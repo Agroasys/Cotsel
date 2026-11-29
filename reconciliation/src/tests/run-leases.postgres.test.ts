@@ -66,6 +66,7 @@ test(
               ['202611230002', 'run_manifests'],
               ['202611240003', 'containment_lineage'],
               ['202611240004', 'governance_freeze_requests'],
+              ['202611290001', 'run_alert_envelope'],
             ],
           );
         });

@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cotsel.invalid/events/reconciliation-alert-intent.v1.schema.json",
+  "title": "Cotsel reconciliation alert intent v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["runKey", "kind", "payload"],
+  "properties": {
+    "runKey": { "type": "string", "minLength": 1 },
+    "kind": {
+      "enum": ["CRITICAL_DRIFT", "COVERAGE_BACKLOG", "TRADE_CONTAINED", "TRADE_PAUSE_UNCONFIRMED"]
+    },
+    "payload": { "type": "object" }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": { "const": "CRITICAL_DRIFT" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["runKey", "finding"],
+          "properties": {
+            "runKey": { "type": "string", "minLength": 1 },
+            "finding": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tradeId",
+                "severity",
+                "mismatchCode",
+                "comparedField",
+                "onchainValue",
+                "indexedValue",
+                "details"
+              ],
+              "properties": {
+                "tradeId": { "type": "string", "minLength": 1 },
+                "severity": { "const": "CRITICAL" },
+                "mismatchCode": { "type": "string", "minLength": 1 },
+                "comparedField": { "type": "string" },
+                "onchainValue": { "type": ["string", "null"] },
+                "indexedValue": { "type": ["string", "null"] },
+                "details": {
+                  "type": "object",
+                  "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": { "const": "COVERAGE_BACKLOG" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["runKey", "reason", "uncoveredTail", "chainTradeCounter", "boundaryBlock"],
+          "properties": {
+            "runKey": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 },
+            "uncoveredTail": { "type": "string", "pattern": "^[0-9]+$" },
+            "chainTradeCounter": { "type": "string", "pattern": "^[0-9]+$" },
+            "boundaryBlock": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": { "const": "TRADE_CONTAINED" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "runKey",
+            "tradeId",
+            "incidentReference",
+            "state",
+            "qualifyingCodes",
+            "openedRunKey",
+            "openedAt",
+            "observationCount"
+          ],
+          "properties": {
+            "runKey": { "type": "string", "minLength": 1 },
+            "tradeId": { "type": "string", "minLength": 1 },
+            "incidentReference": { "type": "string", "minLength": 1 },
+            "state": { "enum": ["CONTAINED", "RECONCILED_PENDING_APPROVAL", "RELEASED"] },
+            "qualifyingCodes": { "type": "array", "items": { "type": "string" } },
+            "openedRunKey": { "type": "string", "minLength": 1 },
+            "openedAt": { "type": "string", "format": "date-time" },
+            "observationCount": { "type": "integer", "minimum": 1 },
+            "findingDigests": { "type": "array", "items": { "type": "string" } },
+            "rulesVersion": { "type": "string" },
+            "rulesDigest": { "type": "string" }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": { "const": "TRADE_PAUSE_UNCONFIRMED" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["runKey", "tradeId", "incidentReference", "observedAtBlock", "readError"],
+          "properties": {
+            "runKey": { "type": "string", "minLength": 1 },
+            "tradeId": { "type": "string", "minLength": 1 },
+            "incidentReference": { "type": "string", "minLength": 1 },
+            "observedAtBlock": { "type": "integer", "minimum": 0 },
+            "readError": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  ]
+}

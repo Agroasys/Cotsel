@@ -358,3 +358,107 @@ test('an unregistered callback envelope fails the release check', () => {
   );
   assert.match(registryProblems(root).join('\n'), /producer envelope differs from the registry/);
 });
+
+test('all four reconciliation intent kinds use the registered envelope and payload', async () => {
+  const requireFromGateway = createRequire(path.join(ROOT, 'gateway/package.json'));
+  const ts = requireFromGateway('typescript');
+  const source = fs.readFileSync(
+    path.join(ROOT, 'reconciliation/src/core/runAlertEnvelope.ts'),
+    'utf8',
+  );
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ES2022 },
+  });
+  const { buildRunAlertEnvelope, RUN_ALERT_INTENT_EVENT } = await import(
+    `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
+  );
+  const read = (file) =>
+    JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/api/events', file), 'utf8'));
+  const entry = read('registry.json').events.find(
+    ({ type }) => type === RUN_ALERT_INTENT_EVENT.type,
+  );
+  assert.ok(entry, 'the producer event must be registered');
+  assert.equal(entry.version, RUN_ALERT_INTENT_EVENT.version);
+  assert.deepEqual(entry.producers, [RUN_ALERT_INTENT_EVENT.producer]);
+  assert.equal(entry.outbox, RUN_ALERT_INTENT_EVENT.outbox);
+  const Ajv2020 = requireFromGateway('ajv/dist/2020').default;
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  ajv.addFormat('date-time', (value) => !Number.isNaN(Date.parse(value)));
+  const validateEnvelope = ajv.compile(read('envelope.v1.schema.json'));
+  const schema = read(entry.schema);
+  const validatePayload = ajv.compile(schema);
+  const runKey = 'reconciliation-run';
+  const tradeId = '42';
+  const occurredAt = new Date('2026-11-29T12:00:00.000Z');
+  const eventId = '57dbfd58-b3bf-43b2-91c3-89ad8cee2e85';
+  const cases = {
+    CRITICAL_DRIFT: {
+      runKey,
+      finding: {
+        tradeId,
+        severity: 'CRITICAL',
+        mismatchCode: 'STATUS_MISMATCH',
+        comparedField: 'status',
+        onchainValue: '1',
+        indexedValue: '2',
+        details: {},
+      },
+    },
+    COVERAGE_BACKLOG: {
+      runKey,
+      reason: 'uncovered tail',
+      uncoveredTail: '2',
+      chainTradeCounter: '44',
+      boundaryBlock: 8,
+    },
+    TRADE_CONTAINED: {
+      runKey,
+      tradeId,
+      incidentReference: 'incident',
+      state: 'CONTAINED',
+      qualifyingCodes: ['STATUS_MISMATCH'],
+      openedRunKey: runKey,
+      openedAt: occurredAt.toISOString(),
+      observationCount: 1,
+      findingDigests: ['digest'],
+      rulesVersion: 'v1',
+      rulesDigest: 'rules-digest',
+    },
+    TRADE_PAUSE_UNCONFIRMED: {
+      runKey,
+      tradeId,
+      incidentReference: 'incident',
+      observedAtBlock: 8,
+      readError: null,
+    },
+  };
+  assert.deepEqual(schema.properties.kind.enum, Object.keys(cases));
+  for (const [kind, payload] of Object.entries(cases)) {
+    const envelope = buildRunAlertEnvelope(runKey, { kind, payload }, eventId, occurredAt);
+    assert.ok(validateEnvelope(envelope), `${kind}: ${ajv.errorsText(validateEnvelope.errors)}`);
+    assert.ok(
+      validatePayload(envelope.payload),
+      `${kind}: ${ajv.errorsText(validatePayload.errors)}`,
+    );
+    assert.deepEqual(envelope.payload, { runKey, kind, payload });
+    assert.equal(envelope.eventId, eventId);
+    assert.equal(envelope.occurredAt, '2026-11-29T12:00:00.000Z');
+    const isBacklog = kind === 'COVERAGE_BACKLOG';
+    assert.equal(envelope.settlementId, isBacklog ? null : '42');
+    assert.equal(
+      envelope.orderingKey,
+      isBacklog ? 'reconciliation:run:reconciliation-run' : 'reconciliation:trade:42',
+    );
+  }
+  assert.equal(
+    validatePayload({ runKey, kind: 'TRADE_CONTAINED', payload: cases.COVERAGE_BACKLOG }),
+    false,
+  );
+  assert.throws(
+    () => buildRunAlertEnvelope(runKey, { kind: 'UNREGISTERED' }, eventId, occurredAt),
+    /Unregistered reconciliation alert intent/,
+  );
+  const next = structuredClone(schema);
+  delete next.oneOf[0].properties.payload.additionalProperties;
+  assert.match(compatibilityProblems(schema, next).join('\n'), /oneOf removed or changed/);
+});

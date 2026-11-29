@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { pool } from './connection';
+import { buildRunAlertEnvelope } from '../core/runAlertEnvelope';
 import type { PendingRunAlertRow, RunAlertPayload } from '../types';
 
 /** Either the pool or a client bound to an open transaction. */
@@ -18,10 +20,17 @@ export async function enqueueRunAlert(
   input: { runId: number; runKey: string; alert: RunAlertPayload },
   executor: Executor,
 ): Promise<void> {
+  const envelope = buildRunAlertEnvelope(input.runKey, input.alert, randomUUID(), new Date());
   await executor.query(
-    `INSERT INTO reconcile_alert_outbox (run_id, run_key, kind, payload)
-     VALUES ($1, $2, $3, $4::jsonb)`,
-    [input.runId, input.runKey, input.alert.kind, JSON.stringify(input.alert.payload)],
+    `INSERT INTO reconcile_alert_outbox (run_id, run_key, kind, payload, envelope)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)`,
+    [
+      input.runId,
+      input.runKey,
+      input.alert.kind,
+      JSON.stringify(input.alert.payload),
+      JSON.stringify(envelope),
+    ],
   );
 }
 

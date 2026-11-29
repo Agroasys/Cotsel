@@ -23,6 +23,7 @@ const CONSTRAINT_KEYWORDS = [
   'maxItems',
   'minProperties',
   'maxProperties',
+  'oneOf',
 ];
 
 const asArray = (value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
@@ -32,8 +33,8 @@ const asArray = (value) => (value === undefined ? [] : Array.isArray(value) ? va
  * `previous`. Producers may narrow their output, but must not widen it.
  * Covers the JSON Schema subset the registry uses: type, enum, const,
  * properties, required, additionalProperties, items and value constraints
- * (CONSTRAINT_KEYWORDS). It is deliberately conservative: a changed bound is
- * reported even when it widens, so a person decides.
+ * (CONSTRAINT_KEYWORDS). It conservatively flags changes to bounds and tagged
+ * unions, including changes that might narrow output.
  */
 export function compatibilityProblems(previous, next, at = '$') {
   const problems = [];

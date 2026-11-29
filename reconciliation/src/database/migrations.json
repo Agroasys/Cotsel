@@ -78,6 +78,13 @@
       "file": "011_governance_freeze_requests.sql",
       "sha256": "4acfc6252cd29262b5a9cfa8041299ac772bbaeefae83e5d340f538c73e370c4",
       "schema_sha256": "8ec598c9397a90facd7518a7f8f8a0fe91b082dd4a094d4da870ec1ee7f8b183"
+    },
+    {
+      "version": "202611290001",
+      "name": "run_alert_envelope",
+      "file": "012_run_alert_envelope.sql",
+      "sha256": "bf28d0a8b20dac93ccd45514a8326716ba5fe6ba3c18eebdf8238425cc532009",
+      "schema_sha256": "2fc37a3b06b2f7db74c104fe934ac4de7a05f42b40e910ab9352f3026710d4a9"
     }
   ]
 }

@@ -4,11 +4,12 @@ Audience: engineers who add or change an event that Cotsel publishes. Scope: `do
 
 `registry.json` lists every published event schema:
 
-| Entry                           | Schema                                                                            | Notes                                                                                                                                                                                               |
-| ------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Envelope v1                     | `envelope.v1.schema.json`                                                         | Wraps every published event: `eventId`, `type`, `schemaVersion`, `producer`, `settlementId`, `orderingKey`, `occurredAt`, `payload`. Consumers deduplicate on `eventId` and order by `orderingKey`. |
-| `cotsel.notification` v1        | `notification-event.v1.schema.json`                                               | The operational `NotificationEvent` raised by oracle, reconciliation and indexer and held in `notification_outbox`. Its `type` enum lists every notification type.                                  |
-| `cotsel.settlement-callback.v1` | `CotselSettlementCallbackV1` in `docs/api/cotsel-settlement-provider.openapi.yml` | The settlement callback consumed by the Agroasys backend. The OpenAPI document stays the source of truth; the registry freezes it.                                                                  |
+| Entry                                   | Schema                                                                            | Notes                                                                                                                                                                                               |
+| --------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Envelope v1                             | `envelope.v1.schema.json`                                                         | Wraps every published event: `eventId`, `type`, `schemaVersion`, `producer`, `settlementId`, `orderingKey`, `occurredAt`, `payload`. Consumers deduplicate on `eventId` and order by `orderingKey`. |
+| `cotsel.notification` v1                | `notification-event.v1.schema.json`                                               | The operational `NotificationEvent` raised by oracle, reconciliation and indexer and held in `notification_outbox`. Its `type` enum lists every notification type.                                  |
+| `cotsel.reconciliation-alert-intent` v1 | `reconciliation-alert-intent.v1.schema.json`                                      | A committed reconciliation run's alert intent in `reconcile_alert_outbox`.                                                                                                                          |
+| `cotsel.settlement-callback.v1`         | `CotselSettlementCallbackV1` in `docs/api/cotsel-settlement-provider.openapi.yml` | The settlement callback consumed by the Agroasys backend. The OpenAPI document stays the source of truth; the registry freezes it.                                                                  |
 
 ## Rules
 
@@ -58,6 +59,19 @@ unregistered types.
 The planned relays and consumers (#957, #958) must read `envelope`, deduplicate
 on `eventId`, and order by `orderingKey`. This producer change does not implement
 those consumers.
+
+## Reconciliation alert intent envelopes
+
+Reconciliation migration `202611290001` adds `reconcile_alert_outbox.envelope`.
+Each new row stores a UUID and one UTC timestamp in the transaction that
+records the run evidence. The payload contains `runKey`, `kind`, and the
+existing alert payload. The ordering key is `reconciliation:trade:<tradeId>`
+for trade alerts and `reconciliation:run:<runKey>` for coverage backlog. A
+coverage backlog alert has a `null` settlement ID.
+
+Dispatch still reads the existing alert payload and queues the notification
+separately. Dispatch attempts leave the intent envelope unchanged. Rows from
+older writers can retain a `NULL` envelope during the compatibility window.
 
 ## Settlement callback envelopes
 
