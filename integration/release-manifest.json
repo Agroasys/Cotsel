@@ -10,7 +10,7 @@
       "name": "agroasys-backend",
       "repository": "Agroasys/agroasys-backend",
       "ref": "develop",
-      "commit": "eca43e856cbb437edfca35bbf23106484cf746d4"
+      "commit": "50f3a8fde15c9a652929f8dec45e06a09af04a85"
     },
     {
       "name": "platform.v1",
