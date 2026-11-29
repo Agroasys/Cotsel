@@ -47,8 +47,7 @@ test('queries only the exact SDK version at the GitHub npm authority without ins
 });
 
 for (const [label, summary] of [
-  ['package 404', `Not Found - GET ${registry}/@agroasys%2fsdk - not found`],
-  ['version 404', `No match found for version ${version}`],
+  ['version 404 after successful package metadata lookup', `No match found for version ${version}`],
 ]) {
   test(`recognizes structured ${label} only for the exact pinned registry query`, async () => {
     const result = await inspect(() => {
@@ -64,6 +63,14 @@ for (const [label, error] of [
   ['network failure', Object.assign(new Error(token), { code: 'ENOTFOUND' })],
   ['timeout', Object.assign(new Error(token), { code: 'ETIMEDOUT' })],
   ['unstructured 404', Object.assign(new Error(`E404 ${token}`), { stderr: 'E404' })],
+  [
+    'authorization-masked package 404',
+    npmError('E404', `Not Found - GET ${registry}/@agroasys%2fsdk - not found`),
+  ],
+  [
+    'package 404 with status prefix',
+    npmError('E404', `404 Not Found - GET ${registry}/@agroasys%2fsdk - not found`),
+  ],
   [
     'wrong authority',
     npmError('E404', '404 Not Found - GET https://registry.npmjs.org/@agroasys%2fsdk'),
@@ -231,6 +238,18 @@ test('CLI retains safe JSON and exits unsuccessfully for unknown registry availa
           error: {
             code: 'E404',
             summary: `No match found for version ${version}`,
+            detail: `'${pkg}@${version}' is not in this registry.`,
+            token,
+          },
+        },
+      ],
+      [
+        'unknown',
+        1,
+        {
+          error: {
+            code: 'E404',
+            summary: `Not Found - GET ${registry}/@agroasys%2fsdk - not found`,
             detail: `'${pkg}@${version}' is not in this registry.`,
             token,
           },

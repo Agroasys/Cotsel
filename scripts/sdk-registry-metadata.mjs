@@ -11,35 +11,16 @@ export class RegistryReadError extends Error {
   }
 }
 
-function isExactRegistry404(error, version) {
+function isExactVersion404(error, version) {
   if (error?.code !== 'E404' || typeof error.detail !== 'string') {
     return false;
   }
   if (!error.detail.includes(`'${sdkPackage}@${version}' is not in this registry.`)) {
     return false;
   }
-  // npm synthesizes this E404 when the package exists but the exact version does not.
-  if (error.summary === `No match found for version ${version}`) {
-    return true;
-  }
-  // npm's JSON formatter removes the leading HTTP status from this summary.
-  const match = /^(?:404 )?Not Found - GET (\S+) - /u.exec(error.summary ?? '');
-  if (!match) {
-    return false;
-  }
-  try {
-    const url = new URL(match[1]);
-    return (
-      url.origin === sdkRegistry &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      decodeURIComponent(url.pathname) === `/${sdkPackage}`
-    );
-  } catch {
-    return false;
-  }
+  // npm synthesizes this only after successfully reading the package metadata.
+  // A registry HTTP 404 may hide denied access to a private package; it proves no absence.
+  return error.summary === `No match found for version ${version}`;
 }
 
 // Keep registry authority, package, timeouts, and captured output identical for both callers.
@@ -80,7 +61,7 @@ export function readSdkRegistryMetadata(version, field, execute = execFileSync) 
     } catch {
       throw new RegistryReadError('registry-read-failed');
     }
-    if (isExactRegistry404(response, version)) {
+    if (isExactVersion404(response, version)) {
       throw new RegistryReadError('registry-e404');
     }
     throw new RegistryReadError(
