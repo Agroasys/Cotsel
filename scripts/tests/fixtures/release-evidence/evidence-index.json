@@ -3,12 +3,12 @@
   "candidateId": "cotsel-2026-08-05-fixture",
   "manifest": {
     "path": "scripts/tests/fixtures/release-evidence/candidate-manifest.json",
-    "sha256": "4ea6574e2d7db74a636a938019c1917ad9aae8075ac7ca7320c49b88bd3ea440"
+    "sha256": "378ea957fc0e7e2f93895573f53873693dda949b443178e5a7623167b93db371"
   },
   "environmentReport": {
     "path": "ci-reports/environment-report.json",
     "sha256": "66d51889f1ac4eeee3064c44ab784d5039216adf53c0b1ae073f1c61a5f4e2e1",
-    "manifestSha256": "4ea6574e2d7db74a636a938019c1917ad9aae8075ac7ca7320c49b88bd3ea440",
+    "manifestSha256": "378ea957fc0e7e2f93895573f53873693dda949b443178e5a7623167b93db371",
     "configDigestSha256": "ec9d52dbc40c92b82e4610bcf07d164b31e92da0f59717f9fd5bc1ebbc24a517"
   },
   "generatedAt": "2026-08-05T10:00:00.000Z",
@@ -53,7 +53,7 @@
           "gateway@202611240020_reconciliation_freeze_reviews#sha256:11923eafd30aa793395e5dffa5d8af2326cc715843d7ed6061865f3d897114a4",
           "indexer@1785800000000_notification_outbox_envelope#sha256:ff043bbd83c1485ddccf5b50ae1b06978619b4f0ac29a8a2cf6634d48d80e229",
           "oracle@202611230001_notification_outbox_envelope#sha256:09f1d46900023cd4c4db79f9458b8cbd90c0d2077799ff254dc4ce8a8158f034",
-          "reconciliation@202611240004_governance_freeze_requests#sha256:9fefcb2b66c6c7cf1b69a87b68d2cb9d3da0e4a8a4299b131c35f6c4f7d39506",
+          "reconciliation@202611290001_run_alert_envelope#sha256:081e0febdf3b04dd61efd2c922a4837f21a448a00bd59fe73ea8fd14515d9d1b",
           "ricardian@202609290002_tenant_binding#sha256:ddb8c28133c8f5efb6d4afb32a14777967c30908c860501a097781e8898c96d6",
           "treasury@202611020010_export_bounds#sha256:eb04c0980a6ce07254b28dbf66b30c42f6a898a81a8f0d6d7b0bad9390abc3d4"
         ],
@@ -111,7 +111,7 @@
           "gateway@202611240020_reconciliation_freeze_reviews#sha256:11923eafd30aa793395e5dffa5d8af2326cc715843d7ed6061865f3d897114a4",
           "indexer@1785800000000_notification_outbox_envelope#sha256:ff043bbd83c1485ddccf5b50ae1b06978619b4f0ac29a8a2cf6634d48d80e229",
           "oracle@202611230001_notification_outbox_envelope#sha256:09f1d46900023cd4c4db79f9458b8cbd90c0d2077799ff254dc4ce8a8158f034",
-          "reconciliation@202611240004_governance_freeze_requests#sha256:9fefcb2b66c6c7cf1b69a87b68d2cb9d3da0e4a8a4299b131c35f6c4f7d39506",
+          "reconciliation@202611290001_run_alert_envelope#sha256:081e0febdf3b04dd61efd2c922a4837f21a448a00bd59fe73ea8fd14515d9d1b",
           "ricardian@202609290002_tenant_binding#sha256:ddb8c28133c8f5efb6d4afb32a14777967c30908c860501a097781e8898c96d6",
           "treasury@202611020010_export_bounds#sha256:eb04c0980a6ce07254b28dbf66b30c42f6a898a81a8f0d6d7b0bad9390abc3d4"
         ],
