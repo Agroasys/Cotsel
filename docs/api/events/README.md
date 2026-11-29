@@ -85,3 +85,12 @@ The payload follows the frozen `cotsel.settlement-callback.v1` contract. HTTP
 delivery and signatures use the existing request body. Retries preserve the
 stored envelope. A database trigger rejects changes after publication.
 Historical rows and writers that omit the additive column can leave it `NULL`.
+
+## Run-alert rollout and recovery
+
+Apply reconciliation migration `202611290001_run_alert_envelope` before starting the updated writer.
+Legacy rows and writer SQL can leave the new envelope null.
+The startup migration guard rejects an image whose manifest omits an applied migration.
+Recovery therefore requires an image that includes this migration history.
+Retain the ledger and signed evidence during a maintenance hold and forward repair.
+Do not delete migration records to start an older image.
