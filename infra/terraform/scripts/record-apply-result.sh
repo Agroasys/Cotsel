@@ -16,3 +16,5 @@ set -euo pipefail
     printf '| Break-glass reason | `%s` |\n' "$OWNER_BREAK_GLASS_REASON"
   fi
 } >> "$GITHUB_STEP_SUMMARY"
+
+printf '\nDeployment stage: `%s`.\n' "${DEPLOYMENT_STAGE}" >> "$GITHUB_STEP_SUMMARY"

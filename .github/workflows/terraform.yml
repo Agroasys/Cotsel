@@ -10,6 +10,8 @@ on:
       - 'contracts/reports/deploy/base-sepolia/demo-*.json'
       - 'scripts/*base-sepolia*.mjs'
       - 'scripts/validate-base-sepolia-selection.sh'
+      - 'scripts/postgres-migration-preflight.sh'
+      - 'scripts/tests/postgres-migration-preflight.test.mjs'
       - 'scripts/tests/base-sepolia-*.test.mjs'
       - 'scripts/**/*pilot-launch*.mjs'
   workflow_dispatch:
@@ -31,6 +33,12 @@ on:
           - base-sepolia-evidence-archive
           - staging-foundation
           - staging-platform
+      deployment_stage:
+        description: Full runtime changes or registration of the bounded metadata task only.
+        required: true
+        default: full
+        type: choice
+        options: [full, database-metadata-preflight]
       origin_certificate_arn:
         description: Required for plan. ACM certificate ARN for the private origin.
         required: false
@@ -91,6 +99,7 @@ env:
   EVIDENCE_APPLY_ROLE_ARN: arn:aws:iam::655177116834:role/agroasys-cotsel-evidence-archive-apply
   EVIDENCE_PLAN_ROLE_ARN: arn:aws:iam::655177116834:role/agroasys-cotsel-evidence-archive-plan
   ROOT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.root || 'staging-platform' }}
+  DEPLOYMENT_STAGE: ${{ github.event.inputs.deployment_stage || 'full' }}
   TF_VAR_gateway_desired_count: ${{ vars.COTSEL_STAGING_GATEWAY_DESIRED_COUNT || '0' }}
   TF_VAR_dashboard_session_routes_enabled: ${{ vars.COTSEL_STAGING_DASHBOARD_SESSION_ROUTES_ENABLED || 'false' }}
   TF_VAR_dashboard_origin: ${{ vars.COTSEL_STAGING_DASHBOARD_ORIGIN || '' }}
@@ -149,7 +158,7 @@ jobs:
           node infra/terraform/scripts/staging-foundation-selftest.mjs
 
       - name: Test saved-plan metadata and demo alerts
-        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs infra/terraform/scripts/dashboard-auth-wiring.test.mjs
+        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs scripts/tests/postgres-migration-preflight.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs infra/terraform/scripts/dashboard-auth-wiring.test.mjs
       - name: Test dashboard activation inputs with Terraform
         run: node infra/terraform/scripts/dashboard-auth-variable-selftest.mjs
       - name: Test accepted and demo Base Sepolia selection validation
@@ -218,6 +227,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Validate deployment stage
+        run: bash infra/terraform/scripts/guard-runtime-deployment-stage.sh --inputs
+
       - name: Validate Base Sepolia selection
         if: env.ROOT == 'staging-platform'
         env:
@@ -258,39 +270,16 @@ jobs:
           BASE_SEPOLIA_USDC_ADDRESS: ${{ github.event.inputs.base_sepolia_usdc_address }}
           BASE_SEPOLIA_ESCROW_CODEHASH: ${{ github.event.inputs.base_sepolia_escrow_codehash }}
           ESCROW_ABI_FINGERPRINT: ${{ github.event.inputs.escrow_abi_fingerprint }}
-        run: |
-          set -euo pipefail
-          if [ "$ROOT" != "staging-platform" ]; then
-            terraform -chdir="infra/terraform/$ROOT" plan \
-              -input=false \
-              -lock-timeout=5m \
-              -no-color \
-              -out=tfplan \
-              -var="account_id=$AWS_ACCOUNT_ID"
-          else
-            terraform -chdir="infra/terraform/$ROOT" plan \
-              -input=false \
-              -lock-timeout=5m \
-              -no-color \
-              -out=tfplan \
-              -var="account_id=$AWS_ACCOUNT_ID" \
-              -var="edge_certificate_arn=$EDGE_CERTIFICATE_ARN" \
-              -var="origin_certificate_arn=$ORIGIN_CERTIFICATE_ARN" \
-              -var="gateway_image_tag=$GATEWAY_IMAGE_TAG" \
-              -var="base_sepolia_escrow_address=$BASE_SEPOLIA_ESCROW_ADDRESS" \
-              -var="base_sepolia_contract_start_block=$BASE_SEPOLIA_CONTRACT_START_BLOCK" \
-              -var="base_sepolia_usdc_address=$BASE_SEPOLIA_USDC_ADDRESS" \
-              -var="base_sepolia_escrow_codehash=$BASE_SEPOLIA_ESCROW_CODEHASH" \
-              -var="escrow_abi_fingerprint=$ESCROW_ABI_FINGERPRINT"
-          fi
-          terraform -chdir="infra/terraform/$ROOT" show -no-color tfplan > "infra/terraform/$ROOT/plan.txt"
-          terraform -chdir="infra/terraform/$ROOT" show -json tfplan > "infra/terraform/$ROOT/plan.json"
+        run: bash infra/terraform/scripts/plan-runtime-deployment-stage.sh
+
+      - name: Verify deployment-stage scope
+        run: bash infra/terraform/scripts/guard-runtime-deployment-stage.sh --plan
 
       - name: Apply destructive-change policy
         run: node infra/terraform/scripts/check-destructive-changes.mjs < "infra/terraform/$ROOT/plan.json"
 
       - name: Test saved-plan metadata and demo alerts
-        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs
+        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs
 
       - name: Remove rendered plan JSON
         if: always()
@@ -316,7 +305,7 @@ jobs:
             --bucket "$STATE_BUCKET" \
             --key "plans/cotsel-staging-platform/$ROOT/$GITHUB_RUN_ID.tfplan" \
             --body "$PLAN_FILE" \
-            --metadata "action=plan,root=$ROOT,repository=$GITHUB_REPOSITORY,workflow-path=.github/workflows/terraform.yml,run-id=$GITHUB_RUN_ID,run-attempt=$GITHUB_RUN_ATTEMPT,head-sha=$GITHUB_SHA,ref=$GITHUB_REF,actor=$GITHUB_TRIGGERING_ACTOR,plan-sha256=$PLAN_SHA256" \
+            --metadata "action=plan,root=$ROOT,repository=$GITHUB_REPOSITORY,workflow-path=.github/workflows/terraform.yml,run-id=$GITHUB_RUN_ID,run-attempt=$GITHUB_RUN_ATTEMPT,head-sha=$GITHUB_SHA,ref=$GITHUB_REF,actor=$GITHUB_TRIGGERING_ACTOR,plan-sha256=$PLAN_SHA256,deployment-stage=$DEPLOYMENT_STAGE" \
             --query VersionId \
             --output text)
           test -n "$VERSION" && test "$VERSION" != "null" && test "$VERSION" != "None" || {
@@ -338,6 +327,7 @@ jobs:
           {
             printf '### Terraform plan for `%s`\n\n' "$ROOT"
             printf 'Commit `%s`, planned by `%s`.\n\n' "$GITHUB_SHA" "$GITHUB_TRIGGERING_ACTOR"
+            printf 'Deployment stage: `%s`.\n\n' "$DEPLOYMENT_STAGE"
             printf '%s\n' '| Apply input | Value |'
             printf '%s\n' '| --- | --- |'
             printf '| action | `%s` |\n' 'apply'
@@ -427,6 +417,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Validate deployment stage
+        run: bash infra/terraform/scripts/guard-runtime-deployment-stage.sh --inputs
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
         with:
@@ -471,6 +464,7 @@ jobs:
             EXPECTED_RUN_ATTEMPT="$PLAN_ATTEMPT" \
             EXPECTED_HEAD_SHA="$GITHUB_SHA" \
             EXPECTED_ACTOR="$PLAN_ACTOR" \
+            EXPECTED_DEPLOYMENT_STAGE="$DEPLOYMENT_STAGE" \
             node infra/terraform/scripts/verify-plan-metadata.mjs)
 
           aws s3api get-object \
@@ -480,6 +474,9 @@ jobs:
             "infra/terraform/$ROOT/tfplan" >/dev/null
           echo "$PLAN_SHA256  infra/terraform/$ROOT/tfplan" | sha256sum --check --strict
 
+      - name: Check the approved deployment-stage scope
+        run: bash infra/terraform/scripts/guard-runtime-deployment-stage.sh --saved-plan
+
       - name: Apply
         run: terraform -chdir="infra/terraform/$ROOT" apply -input=false -no-color -lock-timeout=5m -auto-approve tfplan
 
@@ -487,6 +484,7 @@ jobs:
         if: always()
         working-directory: .
         env:
+          DEPLOYMENT_STAGE: ${{ env.DEPLOYMENT_STAGE }}
           APPLY_RESULT: ${{ job.status }}
           BREAK_GLASS: ${{ steps.approved_plan.outputs.break_glass }}
           OWNER_BREAK_GLASS_REASON: ${{ github.event.inputs.owner_break_glass_reason }}
