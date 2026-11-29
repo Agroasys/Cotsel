@@ -21,7 +21,7 @@
   "crossRepositoryManifest": {
     "path": "integration/release-manifest.json",
     "schemaVersion": "cotsel.release-manifest.v1",
-    "sha256": "1e154314dd444e40ac222153aa03de874e08104d420e6b5bef5eb1debd5b6326"
+    "sha256": "b51d6c41bf297427b2d6e3572162613d1e4873447cc4dd303c6754ab0553d585"
   },
   "artifacts": [
     {
@@ -268,7 +268,7 @@
       "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "reference": "example.invalid/agroasys-backend@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "sourceRepository": "Agroasys/agroasys-backend",
-      "sourceCommit": "eca43e856cbb437edfca35bbf23106484cf746d4",
+      "sourceCommit": "50f3a8fde15c9a652929f8dec45e06a09af04a85",
       "producingWorkflow": ".github/workflows/release-image.yml",
       "producingRunId": "fixture-backend",
       "provenance": {
