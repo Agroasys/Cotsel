@@ -65,9 +65,14 @@ group, and ECS cluster ARN. Do not read or record a secret value.
 
 ## Check the migration ledger and legacy containments
 
-Use the approved `database-parity-verification` task with the exact reviewed
-revision. Its `COTSEL_DB_PREFLIGHT_*` records contain migration metadata and
-containment counts. The task reads each database in a separate read-only snapshot.
+Use the approved `database-metadata-verification` task with the exact reviewed revision.
+Follow the [bounded metadata preflight](staging-migration-metadata-preflight.md) procedure.
+Its `COTSEL_DB_PREFLIGHT_*` records contain migration metadata and bounded containment counts.
+Each database uses a separate read-only snapshot with fixed queries and timeouts.
+These records do not prove application-row parity or a consistent snapshot across databases.
+
+The separate `database-parity-verification` task also scans and hashes application data.
+Run that task only within an approved recovery window with coordinated writer holds.
 
 Before the migration, compare the task output with the manifest in the reviewed
 image. Use `<service>/src/database/migrations.json` for a service database. Use

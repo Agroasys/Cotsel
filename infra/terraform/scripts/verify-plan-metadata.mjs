@@ -2,6 +2,7 @@
 
 const EXPECTED = {
   action: 'plan',
+  'deployment-stage': process.env.EXPECTED_DEPLOYMENT_STAGE,
   root: process.env.EXPECTED_ROOT,
   repository: process.env.EXPECTED_REPOSITORY,
   'workflow-path': '.github/workflows/terraform.yml',

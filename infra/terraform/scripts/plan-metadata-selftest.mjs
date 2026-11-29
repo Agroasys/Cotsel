@@ -10,6 +10,7 @@ const digest = 'a'.repeat(64);
 const expectedEnvironment = {
   ...process.env,
   EXPECTED_ROOT: 'staging-platform',
+  EXPECTED_DEPLOYMENT_STAGE: 'full',
   EXPECTED_REPOSITORY: 'Agroasys/Cotsel',
   EXPECTED_RUN_ID: '123456',
   EXPECTED_RUN_ATTEMPT: '1',
@@ -18,6 +19,7 @@ const expectedEnvironment = {
 };
 const validMetadata = {
   action: 'plan',
+  'deployment-stage': 'full',
   root: 'staging-platform',
   repository: 'Agroasys/Cotsel',
   'workflow-path': '.github/workflows/terraform.yml',
@@ -36,6 +38,22 @@ const cases = [
     metadata: { ...validMetadata, root: 'staging-foundation' },
     expected: 0,
     environment: { EXPECTED_ROOT: 'staging-foundation' },
+  },
+  {
+    name: 'valid bounded metadata stage',
+    metadata: { ...validMetadata, 'deployment-stage': 'database-metadata-preflight' },
+    expected: 0,
+    environment: { EXPECTED_DEPLOYMENT_STAGE: 'database-metadata-preflight' },
+  },
+  {
+    name: 'wrong deployment stage',
+    metadata: { ...validMetadata, 'deployment-stage': 'database-metadata-preflight' },
+    expected: 1,
+  },
+  {
+    name: 'missing deployment stage',
+    metadata: { ...validMetadata, 'deployment-stage': undefined },
+    expected: 1,
   },
   { name: 'apply action', metadata: { ...validMetadata, action: 'apply' }, expected: 1 },
   { name: 'wrong root', metadata: { ...validMetadata, root: 'bootstrap' }, expected: 1 },
