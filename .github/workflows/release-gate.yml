@@ -236,7 +236,7 @@ jobs:
           run_check pilot-launch-profile pnpm run launch-profile:check
           run_check release-supply-chain pnpm run release:supply-chain:check
           run_check governance-policy node --test scripts/tests/wp6-governance-policy.test.mjs
-          run_check security-scan-evidence node --test scripts/tests/security-scan-evidence.test.mjs scripts/tests/sdk-release-evidence.test.mjs scripts/tests/license-inventory.test.mjs
+          run_check security-scan-evidence node --test scripts/tests/security-scan-evidence.test.mjs scripts/tests/sdk-release-evidence.test.mjs scripts/tests/sdk-registry-inspection.test.mjs scripts/tests/license-inventory.test.mjs
           run_check dependency-license-inventory pnpm run licenses:report
           run_check relayer-tests pnpm --filter @agroasys/relayer run test
           run_check relayer-build pnpm --filter @agroasys/relayer run build
