@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
+import { readSdkRegistryMetadata } from './sdk-registry-metadata.mjs';
 
 export function verifyPackageIntegrity(bytes, packedIntegrity, publishedIntegrity) {
   const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
@@ -14,22 +14,7 @@ export function verifyPackageIntegrity(bytes, packedIntegrity, publishedIntegrit
 }
 
 function readPublishedIntegrity(version) {
-  return JSON.parse(
-    execFileSync(
-      'npm',
-      [
-        'view',
-        `@agroasys/sdk@${version}`,
-        'dist.integrity',
-        '--json',
-        '--registry',
-        'https://npm.pkg.github.com',
-        '--fetch-retries=0',
-        '--fetch-timeout=10000',
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 },
-    ),
-  );
+  return readSdkRegistryMetadata(version, 'dist.integrity');
 }
 
 export async function verifyPublishedIntegrity({
