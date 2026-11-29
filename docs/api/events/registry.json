@@ -14,6 +14,14 @@
       "producers": ["oracle", "reconciliation", "indexer"],
       "outbox": "notification_outbox",
       "sha256": "2013058347e59950e5e132a5d55559a954325b9487fe1769b1b4dbc7fe512c42"
+    },
+    {
+      "type": "cotsel.reconciliation-alert-intent",
+      "version": "v1",
+      "schema": "reconciliation-alert-intent.v1.schema.json",
+      "producers": ["reconciliation"],
+      "outbox": "reconcile_alert_outbox",
+      "sha256": "c41e63c5d4f70986956a07c4661d7358d72195a423ce42c1a75754a54f006e5f"
     }
   ],
   "contracts": [
