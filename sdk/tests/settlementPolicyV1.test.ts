@@ -9,7 +9,7 @@ import {
   type ComplianceProgressionControlFacts,
   type GatewayOracleProgressionFacts,
   type OracleTriggerFacts,
-} from '../src/policy/settlementPolicyV1';
+} from '../src/policy';
 import {
   AGROASYS_LAUNCH_TEMPLATE_V1,
   settlementTemplateHash,
