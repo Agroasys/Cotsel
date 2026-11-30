@@ -83,7 +83,10 @@ const locallyPatchedAdvisories = new Map([
       moduleName: 'glob',
       severity: 'moderate',
       versions: new Set(['10.5.0', '13.0.6']),
-      patchedVersions: '>=14.0.2',
+      // GitHub revised the advisory on 30 Nov 2026: 13.0.7 is now a patched release.
+      // Both locked versions keep the local backport (pnpm-workspace.yaml patchedDependencies).
+      patchedVersions: '>=13.0.7',
+      vulnerableVersions: '>=9.0.0 <13.0.7',
       upstreamCommit: '4682e8c9babee1b385202ede36389634e12076d7',
     },
   ],
