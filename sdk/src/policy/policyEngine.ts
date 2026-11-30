@@ -22,6 +22,7 @@ export const POLICY_ENGINE_REASON_CODES = Object.freeze({
   commandUnknown: 'POL_COMMAND_UNKNOWN',
   inputMissing: 'POL_INPUT_MISSING',
   inputUnavailable: 'POL_INPUT_UNAVAILABLE',
+  inputInvalid: 'POL_INPUT_INVALID',
   ruleError: 'POL_RULE_ERROR',
 });
 
@@ -77,7 +78,7 @@ export interface PolicyDecision {
   reasonCodes: string[];
   failedRules: string[];
   skippedRules: string[];
-  /** SHA-256 over the canonical bundle identity, command and facts. */
+  /** SHA-256 over the canonical bundle identity, command and recorded input. */
   inputDigest: string;
   /** Present only for a fail-closed deny: what was missing or failed. */
   detail?: string;
@@ -109,21 +110,145 @@ export function policyBundleHash(bundle: PolicyBundle): string {
   });
 }
 
-/** Digest that binds a decision to exactly the facts it was made from. */
-export function policyInputDigest(bundle: PolicyBundle, command: string, facts: unknown): string {
+/**
+ * What a decision was made from: the loaded facts, or the reason they could
+ * not be loaded. A decision record stores this, so replay takes the same path.
+ */
+export type PolicyEvaluationInput<F extends object = object> =
+  { kind: 'facts'; facts: F } | { kind: 'unavailable'; detail: string };
+
+const MAX_DETAIL_LENGTH = 200;
+const MAX_FACT_DEPTH = 32;
+
+/** The input exactly as the engine records it (an unavailable detail is truncated). */
+export function normalizePolicyInput<F extends object>(
+  input: PolicyEvaluationInput<F>,
+): PolicyEvaluationInput<F> {
+  return input.kind === 'unavailable'
+    ? { kind: 'unavailable', detail: String(input.detail).slice(0, MAX_DETAIL_LENGTH) }
+    : input;
+}
+
+/**
+ * An input the engine refused to evaluate (a malformed envelope or facts that
+ * are not plain data). Only the problem is hashed, under its own kind, so a
+ * rejection never shares a digest with loaded facts or a load failure.
+ */
+interface RejectedPolicyInput {
+  kind: 'rejected';
+  problem: string;
+}
+
+type RecordedPolicyInput = PolicyEvaluationInput | RejectedPolicyInput;
+
+/** Digest that binds a decision to exactly the input it was made from. */
+export function policyInputDigest(
+  bundle: PolicyBundle,
+  command: string,
+  input: PolicyEvaluationInput,
+): string {
+  return recordedInputDigest(bundle, command, normalizePolicyInput(input));
+}
+
+function recordedInputDigest(
+  bundle: PolicyBundle,
+  command: string,
+  input: RecordedPolicyInput,
+): string {
   return canonicalExecutionHash({
     schemaVersion: POLICY_DECISION_SCHEMA_VERSION,
     bundleId: bundle.bundleId,
     bundleVersion: bundle.version,
     command,
-    facts,
+    input,
   });
+}
+
+/**
+ * Facts are plain data: null, booleans, strings, finite numbers, bigints,
+ * dense arrays and plain objects with enumerable data properties. Anything
+ * else (a Map, Set, Date or other class instance, a function, a symbol, an
+ * accessor, a cycle, NaN, -0, `undefined`, or a key starting with `$`, which
+ * the canonical encoding reserves) cannot be frozen or hashed without losing
+ * information, so it is rejected before any rule runs.
+ *
+ * Returns the first problem found, or null when the value is plain data.
+ */
+export function policyFactProblem(value: unknown, path = 'facts'): string | null {
+  return factProblem(value, path, 0, new Set());
+}
+
+function factProblem(
+  value: unknown,
+  path: string,
+  depth: number,
+  ancestors: Set<object>,
+): string | null {
+  if (value === null) return null;
+  switch (typeof value) {
+    case 'boolean':
+    case 'string':
+    case 'bigint':
+      return null;
+    case 'number':
+      if (!Number.isFinite(value)) return `${path} is not a finite number`;
+      if (Object.is(value, -0)) return `${path} is negative zero`;
+      return null;
+    case 'object':
+      break;
+    default:
+      return `${path} has unsupported type ${typeof value}`;
+  }
+
+  const object = value;
+  if (depth >= MAX_FACT_DEPTH) return `${path} is nested deeper than ${MAX_FACT_DEPTH} levels`;
+  if (ancestors.has(object)) return `${path} contains a cycle`;
+  if (Object.getOwnPropertySymbols(object).length > 0) return `${path} has symbol keys`;
+
+  const isArray = Array.isArray(object);
+  const prototype = Object.getPrototypeOf(object);
+  if (!isArray && prototype !== Object.prototype && prototype !== null)
+    return `${path} is not a plain object or array`;
+
+  const descriptors = Object.getOwnPropertyDescriptors(object);
+  const keys = Object.keys(descriptors).filter((key) => !(isArray && key === 'length'));
+  if (isArray) {
+    const length = (object as unknown[]).length;
+    if (keys.length !== length || keys.some((key, index) => key !== String(index)))
+      return `${path} is not a dense array`;
+  }
+
+  ancestors.add(object);
+  try {
+    for (const key of keys) {
+      const descriptor = descriptors[key];
+      const child = isArray ? `${path}[${key}]` : `${path}.${key}`;
+      if (!isArray && key.startsWith('$')) return `${child} uses a reserved key`;
+      if (!('value' in descriptor)) return `${child} is an accessor`;
+      if (!descriptor.enumerable) return `${child} is not enumerable`;
+      if (descriptor.value === undefined) return `${child} is undefined`;
+      const problem = factProblem(descriptor.value, child, depth + 1, ancestors);
+      if (problem) return problem;
+    }
+  } finally {
+    ancestors.delete(object);
+  }
+  return null;
+}
+
+/** A frozen deep copy of validated plain data. */
+function frozenCopy<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return Object.freeze(value.map(frozenCopy)) as T;
+  return Object.freeze(
+    Object.fromEntries(Object.entries(value).map(([key, child]) => [key, frozenCopy(child)])),
+  ) as T;
 }
 
 function baseDecision(
   bundle: PolicyBundle,
   command: string,
-  facts: unknown,
+  input: RecordedPolicyInput,
 ): Omit<PolicyDecision, 'outcome' | 'reasonCodes' | 'failedRules' | 'skippedRules'> {
   return {
     schemaVersion: POLICY_DECISION_SCHEMA_VERSION,
@@ -131,44 +256,39 @@ function baseDecision(
     bundleVersion: bundle.version,
     bundleHash: policyBundleHash(bundle),
     command,
-    inputDigest: policyInputDigest(bundle, command, facts),
+    inputDigest: recordedInputDigest(bundle, command, input),
   };
 }
 
 function failClosed(
   bundle: PolicyBundle,
   command: string,
-  facts: unknown,
+  input: RecordedPolicyInput,
   reasonCode: string,
   detail: string,
   evaluated: { failedRules?: string[]; skippedRules?: string[] } = {},
 ): PolicyDecision {
   return {
-    ...baseDecision(bundle, command, facts),
+    ...baseDecision(bundle, command, input),
     outcome: 'deny',
     reasonCodes: [reasonCode],
     failedRules: evaluated.failedRules ?? [],
     skippedRules: evaluated.skippedRules ?? [],
-    detail,
+    detail: detail.slice(0, MAX_DETAIL_LENGTH),
   };
 }
 
 /**
  * The decision for a command whose facts could not be loaded (a read error or
- * a timeout). Callers use it instead of evaluating with partial facts.
+ * a timeout). Callers use it instead of evaluating with partial facts, and
+ * record `{ kind: 'unavailable', detail }` as the decision's input.
  */
 export function policyDecisionForUnavailableInput(
   bundle: PolicyBundle,
   command: string,
   detail: string,
 ): PolicyDecision {
-  return failClosed(
-    bundle,
-    command,
-    null,
-    POLICY_ENGINE_REASON_CODES.inputUnavailable,
-    detail.slice(0, 200),
-  );
+  return evaluatePolicyInput(bundle, command, { kind: 'unavailable', detail });
 }
 
 /** Evaluate one command against a bundle. Pure and deterministic. */
@@ -177,6 +297,30 @@ export function evaluatePolicy<F extends object>(
   command: string,
   facts: F,
 ): PolicyDecision {
+  return evaluatePolicyInput(bundle, command, { kind: 'facts', facts });
+}
+
+/** Evaluate a recorded input: loaded facts, or a fact load that failed. */
+export function evaluatePolicyInput<F extends object>(
+  bundle: PolicyBundle,
+  command: string,
+  rawInput: PolicyEvaluationInput<F>,
+): PolicyDecision {
+  if (
+    !rawInput ||
+    typeof rawInput !== 'object' ||
+    (rawInput.kind !== 'facts' && rawInput.kind !== 'unavailable')
+  ) {
+    return failClosed(
+      bundle,
+      command,
+      { kind: 'rejected', problem: 'invalid input envelope' },
+      POLICY_ENGINE_REASON_CODES.inputInvalid,
+      'input must be { kind: "facts" } or { kind: "unavailable" }',
+    );
+  }
+  const input = normalizePolicyInput(rawInput);
+
   const definition = Object.prototype.hasOwnProperty.call(bundle.commands, command)
     ? (bundle.commands[command] as PolicyCommandDefinition<F>)
     : undefined;
@@ -184,17 +328,28 @@ export function evaluatePolicy<F extends object>(
     return failClosed(
       bundle,
       command,
-      facts,
+      input,
       POLICY_ENGINE_REASON_CODES.commandUnknown,
       `Policy bundle ${bundle.bundleId} v${bundle.version} has no command ${command}`,
     );
   }
 
-  if (!facts || typeof facts !== 'object') {
+  if (input.kind === 'unavailable') {
     return failClosed(
       bundle,
       command,
-      facts,
+      input,
+      POLICY_ENGINE_REASON_CODES.inputUnavailable,
+      input.detail,
+    );
+  }
+
+  const facts = input.facts as unknown;
+  if (!facts || typeof facts !== 'object' || Array.isArray(facts)) {
+    return failClosed(
+      bundle,
+      command,
+      { kind: 'rejected', problem: 'facts is not an object' },
       POLICY_ENGINE_REASON_CODES.inputMissing,
       'facts must be an object',
     );
@@ -203,16 +358,33 @@ export function evaluatePolicy<F extends object>(
     (name) => (facts as Record<string, unknown>)[name] === undefined,
   );
   if (missing.length > 0) {
+    // Hash the facts that are present; `undefined` cannot be encoded.
+    const present = Object.fromEntries(
+      Object.entries(facts).filter(([, value]) => value !== undefined),
+    );
+    const problem = policyFactProblem(present);
     return failClosed(
       bundle,
       command,
-      facts,
+      problem ? { kind: 'rejected', problem } : { kind: 'facts', facts: present },
       POLICY_ENGINE_REASON_CODES.inputMissing,
       `Missing facts: ${missing.join(', ')}`,
     );
   }
 
-  const frozenFacts = deepFreeze(structuredClone(facts));
+  const problem = policyFactProblem(facts);
+  if (problem) {
+    // Unencodable facts cannot be hashed faithfully; the digest binds the rejection instead.
+    return failClosed(
+      bundle,
+      command,
+      { kind: 'rejected', problem },
+      POLICY_ENGINE_REASON_CODES.inputInvalid,
+      problem,
+    );
+  }
+
+  const frozenFacts = frozenCopy(facts) as F;
   const failedRules: string[] = [];
   const skippedRules: string[] = [];
   const reasonCodes: string[] = [];
@@ -232,12 +404,9 @@ export function evaluatePolicy<F extends object>(
       return failClosed(
         bundle,
         command,
-        facts,
+        input,
         POLICY_ENGINE_REASON_CODES.ruleError,
-        `Rule ${rule.id} failed: ${error instanceof Error ? error.message : String(error)}`.slice(
-          0,
-          200,
-        ),
+        `Rule ${rule.id} failed: ${error instanceof Error ? error.message : String(error)}`,
         { failedRules: [...failedRules, rule.id], skippedRules },
       );
     }
@@ -245,7 +414,7 @@ export function evaluatePolicy<F extends object>(
       return failClosed(
         bundle,
         command,
-        facts,
+        input,
         POLICY_ENGINE_REASON_CODES.ruleError,
         `Rule ${rule.id} returned a non-boolean result`,
         { failedRules: [...failedRules, rule.id], skippedRules },
@@ -259,7 +428,7 @@ export function evaluatePolicy<F extends object>(
   }
 
   return {
-    ...baseDecision(bundle, command, facts),
+    ...baseDecision(bundle, command, input),
     outcome: failedRules.length === 0 ? 'allow' : 'deny',
     reasonCodes,
     failedRules,
@@ -268,15 +437,16 @@ export function evaluatePolicy<F extends object>(
 }
 
 /**
- * Re-evaluate stored facts and report whether the stored decision is
- * reproduced. Used to audit decision records.
+ * Re-evaluate a recorded input and report whether the stored decision is
+ * reproduced exactly, including its digest, reasons and detail. Used to
+ * audit decision records.
  */
 export function reproducesPolicyDecision(
   bundle: PolicyBundle,
   stored: PolicyDecision,
-  facts: object,
+  recordedInput: PolicyEvaluationInput,
 ): boolean {
-  const replayed = evaluatePolicy(bundle, stored.command, facts);
+  const replayed = evaluatePolicyInput(bundle, stored.command, recordedInput);
   return canonicalExecutionHash(replayed) === canonicalExecutionHash(stored);
 }
 
@@ -307,12 +477,4 @@ export function policyBundleProblems(bundle: PolicyBundle): string[] {
     }
   }
   return problems;
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
-  }
-  return value;
 }
