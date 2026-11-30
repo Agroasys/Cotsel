@@ -1,0 +1,318 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ */
+/**
+ * Deterministic policy engine (#941).
+ *
+ * One evaluator decides whether a settlement command may proceed. It is pure:
+ * callers load the input facts, the evaluator reads only those facts, and the
+ * same facts under the same bundle always produce the same decision. Every
+ * failure mode denies: an unknown command, a missing fact, a rule that throws
+ * or returns something other than a boolean, and a fact load that failed.
+ *
+ * The contract stays authoritative on-chain. This engine decides whether
+ * Cotsel may submit a command; it never decides what the chain accepts.
+ */
+import { canonicalExecutionHash } from '../execution/verification';
+
+export const POLICY_DECISION_SCHEMA_VERSION = 'cotsel.policy-decision.v1';
+
+/** Reason codes the engine itself produces, independent of any bundle. */
+export const POLICY_ENGINE_REASON_CODES = Object.freeze({
+  commandUnknown: 'POL_COMMAND_UNKNOWN',
+  inputMissing: 'POL_INPUT_MISSING',
+  inputUnavailable: 'POL_INPUT_UNAVAILABLE',
+  ruleError: 'POL_RULE_ERROR',
+});
+
+export type PolicyOutcome = 'allow' | 'deny';
+
+export interface PolicyRule<F> {
+  /** Stable rule identifier, unique within its command. */
+  id: string;
+  /** Reason code reported when the rule fails. */
+  reasonCode: string;
+  /** What the rule requires, in one sentence. */
+  description: string;
+  /**
+   * Rules that must pass before this rule is evaluated. A rule whose
+   * dependency failed or was skipped is skipped, and is reported as skipped.
+   */
+  dependsOn?: readonly string[];
+  /** Returns true when the command satisfies the rule. Must be pure. */
+  evaluate(facts: Readonly<F>): boolean;
+}
+
+export interface PolicyCommandDefinition<F> {
+  command: string;
+  /** Facts that must be present (not `undefined`). `null` is an explicit value. */
+  requiredFacts: readonly (keyof F & string)[];
+  /** Evaluated in order; the order of reason codes follows it. */
+  rules: readonly PolicyRule<F>[];
+}
+
+export interface PolicyTemplateBinding {
+  templateId: string;
+  version: number;
+  hash: string;
+}
+
+export interface PolicyBundle {
+  bundleId: string;
+  version: number;
+  /** Settlement templates this bundle governs (#940). */
+  templates: readonly PolicyTemplateBinding[];
+  /** Each command owns its fact type; `never` accepts any of them. */
+  commands: Readonly<Record<string, PolicyCommandDefinition<never>>>;
+}
+
+export interface PolicyDecision {
+  schemaVersion: typeof POLICY_DECISION_SCHEMA_VERSION;
+  bundleId: string;
+  bundleVersion: number;
+  bundleHash: string;
+  command: string;
+  outcome: PolicyOutcome;
+  /** Ordered reason codes of every failed rule, or the engine reason for a fail-closed deny. */
+  reasonCodes: string[];
+  failedRules: string[];
+  skippedRules: string[];
+  /** SHA-256 over the canonical bundle identity, command and facts. */
+  inputDigest: string;
+  /** Present only for a fail-closed deny: what was missing or failed. */
+  detail?: string;
+}
+
+/**
+ * SHA-256 over the bundle's declared shape: identity, templates, commands,
+ * required facts and each rule's id, reason code and dependencies. Rule logic
+ * is code, so any change to it must also change `version`.
+ */
+export function policyBundleHash(bundle: PolicyBundle): string {
+  return canonicalExecutionHash({
+    bundleId: bundle.bundleId,
+    version: bundle.version,
+    templates: bundle.templates,
+    commands: Object.fromEntries(
+      Object.entries(bundle.commands).map(([name, definition]) => [
+        name,
+        {
+          requiredFacts: [...definition.requiredFacts],
+          rules: definition.rules.map((rule) => ({
+            id: rule.id,
+            reasonCode: rule.reasonCode,
+            dependsOn: rule.dependsOn ? [...rule.dependsOn] : [],
+          })),
+        },
+      ]),
+    ),
+  });
+}
+
+/** Digest that binds a decision to exactly the facts it was made from. */
+export function policyInputDigest(bundle: PolicyBundle, command: string, facts: unknown): string {
+  return canonicalExecutionHash({
+    schemaVersion: POLICY_DECISION_SCHEMA_VERSION,
+    bundleId: bundle.bundleId,
+    bundleVersion: bundle.version,
+    command,
+    facts,
+  });
+}
+
+function baseDecision(
+  bundle: PolicyBundle,
+  command: string,
+  facts: unknown,
+): Omit<PolicyDecision, 'outcome' | 'reasonCodes' | 'failedRules' | 'skippedRules'> {
+  return {
+    schemaVersion: POLICY_DECISION_SCHEMA_VERSION,
+    bundleId: bundle.bundleId,
+    bundleVersion: bundle.version,
+    bundleHash: policyBundleHash(bundle),
+    command,
+    inputDigest: policyInputDigest(bundle, command, facts),
+  };
+}
+
+function failClosed(
+  bundle: PolicyBundle,
+  command: string,
+  facts: unknown,
+  reasonCode: string,
+  detail: string,
+  evaluated: { failedRules?: string[]; skippedRules?: string[] } = {},
+): PolicyDecision {
+  return {
+    ...baseDecision(bundle, command, facts),
+    outcome: 'deny',
+    reasonCodes: [reasonCode],
+    failedRules: evaluated.failedRules ?? [],
+    skippedRules: evaluated.skippedRules ?? [],
+    detail,
+  };
+}
+
+/**
+ * The decision for a command whose facts could not be loaded (a read error or
+ * a timeout). Callers use it instead of evaluating with partial facts.
+ */
+export function policyDecisionForUnavailableInput(
+  bundle: PolicyBundle,
+  command: string,
+  detail: string,
+): PolicyDecision {
+  return failClosed(
+    bundle,
+    command,
+    null,
+    POLICY_ENGINE_REASON_CODES.inputUnavailable,
+    detail.slice(0, 200),
+  );
+}
+
+/** Evaluate one command against a bundle. Pure and deterministic. */
+export function evaluatePolicy<F extends object>(
+  bundle: PolicyBundle,
+  command: string,
+  facts: F,
+): PolicyDecision {
+  const definition = Object.prototype.hasOwnProperty.call(bundle.commands, command)
+    ? (bundle.commands[command] as PolicyCommandDefinition<F>)
+    : undefined;
+  if (!definition) {
+    return failClosed(
+      bundle,
+      command,
+      facts,
+      POLICY_ENGINE_REASON_CODES.commandUnknown,
+      `Policy bundle ${bundle.bundleId} v${bundle.version} has no command ${command}`,
+    );
+  }
+
+  if (!facts || typeof facts !== 'object') {
+    return failClosed(
+      bundle,
+      command,
+      facts,
+      POLICY_ENGINE_REASON_CODES.inputMissing,
+      'facts must be an object',
+    );
+  }
+  const missing = definition.requiredFacts.filter(
+    (name) => (facts as Record<string, unknown>)[name] === undefined,
+  );
+  if (missing.length > 0) {
+    return failClosed(
+      bundle,
+      command,
+      facts,
+      POLICY_ENGINE_REASON_CODES.inputMissing,
+      `Missing facts: ${missing.join(', ')}`,
+    );
+  }
+
+  const frozenFacts = deepFreeze(structuredClone(facts));
+  const failedRules: string[] = [];
+  const skippedRules: string[] = [];
+  const reasonCodes: string[] = [];
+  const blocked = new Set<string>();
+
+  for (const rule of definition.rules) {
+    if (rule.dependsOn?.some((dependency) => blocked.has(dependency))) {
+      skippedRules.push(rule.id);
+      blocked.add(rule.id);
+      continue;
+    }
+
+    let passed: unknown;
+    try {
+      passed = rule.evaluate(frozenFacts);
+    } catch (error) {
+      return failClosed(
+        bundle,
+        command,
+        facts,
+        POLICY_ENGINE_REASON_CODES.ruleError,
+        `Rule ${rule.id} failed: ${error instanceof Error ? error.message : String(error)}`.slice(
+          0,
+          200,
+        ),
+        { failedRules: [...failedRules, rule.id], skippedRules },
+      );
+    }
+    if (typeof passed !== 'boolean') {
+      return failClosed(
+        bundle,
+        command,
+        facts,
+        POLICY_ENGINE_REASON_CODES.ruleError,
+        `Rule ${rule.id} returned a non-boolean result`,
+        { failedRules: [...failedRules, rule.id], skippedRules },
+      );
+    }
+    if (!passed) {
+      failedRules.push(rule.id);
+      blocked.add(rule.id);
+      if (!reasonCodes.includes(rule.reasonCode)) reasonCodes.push(rule.reasonCode);
+    }
+  }
+
+  return {
+    ...baseDecision(bundle, command, facts),
+    outcome: failedRules.length === 0 ? 'allow' : 'deny',
+    reasonCodes,
+    failedRules,
+    skippedRules,
+  };
+}
+
+/**
+ * Re-evaluate stored facts and report whether the stored decision is
+ * reproduced. Used to audit decision records.
+ */
+export function reproducesPolicyDecision(
+  bundle: PolicyBundle,
+  stored: PolicyDecision,
+  facts: object,
+): boolean {
+  const replayed = evaluatePolicy(bundle, stored.command, facts);
+  return canonicalExecutionHash(replayed) === canonicalExecutionHash(stored);
+}
+
+/** Problems with a bundle's declaration; an empty list means it is well formed. */
+export function policyBundleProblems(bundle: PolicyBundle): string[] {
+  const problems: string[] = [];
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(bundle.bundleId)) problems.push('bundleId is invalid');
+  if (!Number.isInteger(bundle.version) || bundle.version < 1)
+    problems.push('version must be a positive integer');
+  for (const template of bundle.templates) {
+    if (!/^0x[0-9a-f]{64}$/.test(template.hash))
+      problems.push(`template ${template.templateId} hash is invalid`);
+  }
+  for (const [name, definition] of Object.entries(bundle.commands)) {
+    if (definition.command !== name)
+      problems.push(`command ${name} is registered under another name`);
+    if (definition.rules.length === 0) problems.push(`command ${name} has no rules`);
+    const seen = new Set<string>();
+    for (const rule of definition.rules) {
+      if (seen.has(rule.id)) problems.push(`command ${name} repeats rule ${rule.id}`);
+      if (!/^POL_[A-Z0-9_]+$/.test(rule.reasonCode))
+        problems.push(`rule ${rule.id} reason code ${rule.reasonCode} is invalid`);
+      for (const dependency of rule.dependsOn ?? []) {
+        if (!seen.has(dependency))
+          problems.push(`rule ${rule.id} depends on ${dependency}, which is not an earlier rule`);
+      }
+      seen.add(rule.id);
+    }
+  }
+  return problems;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+  }
+  return value;
+}
