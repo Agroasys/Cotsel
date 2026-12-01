@@ -69,24 +69,31 @@ without a funded binding has `fundedBinding: null`, and the rule
 ### Fact format
 
 Facts are plain data: `null`, booleans, strings, finite numbers, bigints,
-dense arrays and plain objects with enumerable data properties. The engine
-checks every fact before it hashes the input or runs a rule, and denies with
-`POL_INPUT_INVALID` when it finds any of these:
+native dense arrays and plain objects with enumerable data properties. The
+engine checks every fact before it hashes the input or runs a rule, and denies
+with `POL_INPUT_INVALID` when it finds any of these:
 
-- a `Map`, `Set`, `Date` or other class instance;
+- a `Map`, `Set`, `Date`, `Array` subclass or other class instance;
 - a function or a symbol, as a value or as a key;
 - an accessor property or a non-enumerable property;
 - `undefined`, `NaN`, `Infinity` or `-0`;
 - a sparse array or an array with extra properties;
 - a cycle, or nesting deeper than 32 levels;
 - an object key that starts with `$`, which the canonical encoding reserves
-  for bigints.
+  for bigints;
+- a value whose inspection throws, for example a `Proxy` trap.
+
+The check reads only property descriptors. It never calls a getter or a
+method of the input, including on a required fact and when another required
+fact is missing. It builds a frozen copy of the facts from those descriptors,
+with native arrays and plain objects. Rules, the input digest and replay use
+only this copy, never the caller's objects.
 
 These rules have two purposes:
 
-- **Immutability.** The engine gives rules a frozen deep copy of the facts.
-  `Object.freeze` cannot freeze the contents of a `Map` or a `Date`, so a rule
-  could otherwise change a fact that a later rule reads.
+- **Immutability.** `Object.freeze` cannot freeze the contents of a `Map` or
+  a `Date`, and an `Array` subclass can override `map()`. Without the check, a
+  rule or a method of the input could change what a later rule reads.
 - **Exact digests.** The canonical encoding keeps every accepted value. A
   `Date` encodes as `{}`, so two different dates would share an input digest.
   Callers encode times as ISO-8601 strings.
