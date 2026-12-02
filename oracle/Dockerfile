@@ -43,8 +43,6 @@ RUN pnpm --filter @agroasys/sdk run build \
   && pnpm --filter oracle run build
 
 FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS runtime
-ARG COTSEL_COMMIT_SHA
-ENV COTSEL_COMMIT_SHA=${COTSEL_COMMIT_SHA}
 ENV NODE_ENV=production
 WORKDIR /app
 
@@ -108,6 +106,9 @@ COPY --from=builder /app/oracle/src/database/migrations.json /app/oracle/src/dat
 
 RUN addgroup -S agro && adduser -S agro -G agro \
   && chown -R agro:agro /app
+
+ARG COTSEL_COMMIT_SHA
+ENV COTSEL_COMMIT_SHA=${COTSEL_COMMIT_SHA}
 
 USER agro
 
