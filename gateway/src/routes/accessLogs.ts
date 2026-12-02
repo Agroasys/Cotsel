@@ -5,9 +5,10 @@ import { Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
 import { type AccessLogReader, validateAccessLogCreateRequest } from '../core/accessLogService';
-import { decodeAccessLogCursor } from '../core/accessLogStore';
+import { exportAccessLogs } from '../core/accessLogExport';
+import { parseAccessLogQuery } from './accessLogQuery';
 import { IdempotencyStore } from '../core/idempotencyStore';
-import { diagnosticReason, GatewayError } from '../errors';
+import { GatewayError } from '../errors';
 import {
   createAuthenticationMiddleware,
   requireGatewayRole,
@@ -31,71 +32,6 @@ function getPathParam(value: string | string[] | undefined, field: string): stri
   return value;
 }
 
-function parseLimit(raw: unknown): number {
-  if (raw === undefined) {
-    return 50;
-  }
-
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
-    throw new GatewayError(400, 'VALIDATION_ERROR', "Query parameter 'limit' must be an integer");
-  }
-
-  const limit = Number.parseInt(raw, 10);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      "Query parameter 'limit' must be between 1 and 200",
-    );
-  }
-
-  return limit;
-}
-
-function parseString(raw: unknown, field: string): string | undefined {
-  if (raw === undefined) {
-    return undefined;
-  }
-
-  if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      `Query parameter '${field}' must be a non-empty string`,
-    );
-  }
-
-  return raw.trim();
-}
-
-function parseCursor(raw: unknown): string | undefined {
-  if (raw === undefined) {
-    return undefined;
-  }
-
-  if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      "Query parameter 'cursor' must be a non-empty string",
-    );
-  }
-
-  try {
-    decodeAccessLogCursor(raw);
-  } catch (error) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      "Query parameter 'cursor' is invalid",
-      undefined,
-      { reason: diagnosticReason(error) },
-    );
-  }
-
-  return raw;
-}
-
 export function createAccessLogRouter(options: AccessLogRouterOptions): Router {
   const router = Router();
   const authenticate = createAuthenticationMiddleware(options.authSessionClient, options.config);
@@ -107,13 +43,36 @@ export function createAccessLogRouter(options: AccessLogRouterOptions): Router {
     requireGatewayRole('operator:read'),
     async (req, res, next) => {
       try {
-        const snapshot = await options.accessLogService.list({
-          eventType: parseString(req.query.eventType, 'eventType'),
-          outcome: parseString(req.query.outcome, 'outcome'),
-          actorUserId: parseString(req.query.actorUserId, 'actorUserId'),
-          limit: parseLimit(req.query.limit),
-          cursor: parseCursor(req.query.cursor),
-        });
+        const snapshot = await options.accessLogService.list(parseAccessLogQuery(req.query));
+        res.status(200).json(successResponse(snapshot));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/access-logs/export',
+    authenticate,
+    requireGatewayRole('operator:read'),
+    async (req, res, next) => {
+      try {
+        if (!req.gatewayPrincipal || !req.requestContext) {
+          throw new GatewayError(
+            500,
+            'INTERNAL_ERROR',
+            'Authenticated request context was not initialized',
+          );
+        }
+        const snapshot = await exportAccessLogs(
+          options.accessLogService,
+          parseAccessLogQuery(req.query, true),
+          req.gatewayPrincipal,
+          req.requestContext,
+          req,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Disposition', 'attachment; filename="access-log-export.json"');
         res.status(200).json(successResponse(snapshot));
       } catch (error) {
         next(error);

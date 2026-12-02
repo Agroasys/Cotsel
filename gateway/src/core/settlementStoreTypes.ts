@@ -186,6 +186,8 @@ export interface TradeSettlementProjection {
   handoffId: string;
   platformId: string;
   platformHandoffId: string;
+  upstreamOrderId?: string | null;
+  upstreamOrderReference?: string | null;
   phase: string;
   settlementChannel: string;
   displayCurrency: string;

@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  cross-spawn@>=7 <7.1.0: 7.1.0
   '@babel/core@<=7.29.0': 7.29.6
   '@graphql-tools/utils@<12.0.4': 12.0.4
   '@humanfs/node': 0.16.8
@@ -36,8 +37,8 @@ overrides:
   tmp: 0.2.7
   undici@<7: 6.29.1
   uuid@<11.1.1: 11.1.1
-  ws@>=7 <7.5.11: 7.5.11
-  ws@>=8 <8.20.1: 8.21.0
+  ws@>=7 <7.5.14: 7.5.14
+  ws@>=8 <8.23.0: 8.23.0
   zod@>=4 <4.6.6: 4.6.6
 
 pnpmfileChecksum: sha256-BhxFwSptmovUgoqsKcWJ2d1iP0uNM098rsXQIS5OaDQ=
@@ -62,19 +63,19 @@ patchedDependencies:
     hash: aa3a98d243db59427689bada80d8824e3e8b7cff11bf6007c528d70324791dd3
     path: patches/glob@10.5.0.patch
   glob@13.0.6:
-    hash: 3eae7d01c361a7acda6b682a963c3b6ceb254da74e5007e8e4ee57ba82616154
+    hash: 019e82f02c6278175c73b845c482d3ad076e420509f5ccff195dd715a9b3c74f
     path: patches/glob@13.0.6.patch
   i18next@25.8.12:
     hash: 6e0b536cedba4ea6a7b7b1399cff6bce0bb97e78a1264ed37fb6a20a7b392227
     path: patches/i18next@25.8.12.patch
   minimatch@10.2.5:
-    hash: 22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1
+    hash: 0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681
     path: patches/minimatch@10.2.5.patch
   minimatch@10.2.6:
-    hash: 22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1
+    hash: 0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681
     path: patches/minimatch@10.2.6.patch
   minimatch@9.0.9:
-    hash: 0c6f52c82276fb3f067779b9c3a176d0b80884b4d92ba949488b4bb0e7f35ec6
+    hash: 340ec81e0946d6189884eecb5c9a2944f0f962bb8d3bb601132c66f24ccbacc9
     path: patches/minimatch@9.0.9.patch
   stream-json@1.9.1:
     hash: fe64e65732c5c53cc420309600b9b089075436191a85e4101e1024c2ce90b786
@@ -5625,10 +5626,10 @@ packages:
       }
     engines: { node: '>=16.0.0' }
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.0:
     resolution:
       {
-        integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==,
+        integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==,
       }
     engines: { node: '>= 8' }
 
@@ -7545,7 +7546,7 @@ packages:
         integrity: sha512-BhBvN2MBpWTaSHdWRb/bwdZJ1WaehQ2L1KngkCkfLUGF0mAWAT1sQUQacEmQ0jXkFw/czDXPNQSL5u2/Krsz1w==,
       }
     peerDependencies:
-      ws: 7.5.11
+      ws: 7.5.14
 
   isows@1.0.7:
     resolution:
@@ -7553,7 +7554,7 @@ packages:
         integrity: sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg==,
       }
     peerDependencies:
-      ws: 7.5.11
+      ws: 7.5.14
 
   istanbul-lib-coverage@3.2.2:
     resolution:
@@ -11058,10 +11059,10 @@ packages:
       }
     engines: { node: ^14.17.0 || ^16.13.0 || >=18.0.0 }
 
-  ws@7.5.11:
+  ws@7.5.14:
     resolution:
       {
-        integrity: sha512-zS54Oen9bITtp7kp2XM3AydrCIq1D+HwJOuH+c+e4LfpL/lotP5osijd+UoMnxwAam1GN8R4KtLAyIrIcBNpiA==,
+        integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==,
       }
     engines: { node: '>=8.3.0' }
     peerDependencies:
@@ -11073,25 +11074,10 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.21.0:
+  ws@8.23.0:
     resolution:
       {
-        integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==,
-      }
-    engines: { node: '>=10.0.0' }
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
-  ws@8.22.2:
-    resolution:
-      {
-        integrity: sha512-/rEZ2ejown2N5gxVTHUu9bVVC7ttu0/Tgzf5hbTOixR3Fs7mbbXgn2DbdbcKgJOmpQMtrIUWivtYuVMnp/W/yA==,
+        integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==,
       }
     engines: { node: '>=10.0.0' }
     peerDependencies:
@@ -12167,7 +12153,7 @@ snapshots:
       chalk: 4.1.2
       collect-v8-coverage: 1.0.3
       exit-x: 0.2.2
-      glob: 13.0.6(patch_hash=3eae7d01c361a7acda6b682a963c3b6ceb254da74e5007e8e4ee57ba82616154)
+      glob: 13.0.6(patch_hash=019e82f02c6278175c73b845c482d3ad076e420509f5ccff195dd715a9b3c74f)
       graceful-fs: 4.2.11
       istanbul-lib-coverage: 3.2.2
       istanbul-lib-instrument: 6.0.3
@@ -13190,7 +13176,7 @@ snapshots:
       graphql-ws: 5.16.2(graphql@15.10.2)
       keyv: 4.5.4
       pg: 8.23.1
-      ws: 8.22.2(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       '@subsquid/big-decimal': 1.0.0
       typeorm: 1.1.3(ioredis@5.11.1)(pg@8.23.1)(ts-node@10.9.2(@types/node@26.6.6)(typescript@6.0.3))
@@ -13239,7 +13225,7 @@ snapshots:
       graphql-ws: 5.16.2(graphql@15.10.2)
       inflected: 2.1.0
       pg: 8.23.1
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       '@subsquid/big-decimal': 1.0.0
     transitivePeerDependencies:
@@ -13269,7 +13255,7 @@ snapshots:
       graphql-ws: 5.16.2(graphql@15.10.2)
       inflected: 2.1.0
       pg: 8.23.1
-      ws: 8.22.2(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       '@subsquid/big-decimal': 1.0.0
     transitivePeerDependencies:
@@ -13779,7 +13765,7 @@ snapshots:
 
   '@types/minimatch@6.0.0':
     dependencies:
-      minimatch: 10.2.5(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1)
+      minimatch: 10.2.5(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681)
 
   '@types/mocha@10.0.10': {}
 
@@ -13915,7 +13901,7 @@ snapshots:
       '@typescript-eslint/types': 8.72.2
       '@typescript-eslint/visitor-keys': 8.72.2
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 10.2.6(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1)
+      minimatch: 10.2.6(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681)
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -14102,7 +14088,7 @@ snapshots:
       '@walletconnect/jsonrpc-utils': 1.0.8
       '@walletconnect/safe-json': 1.0.2
       events: 3.3.0
-      ws: 7.5.11(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 7.5.14(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -14462,7 +14448,7 @@ snapshots:
     dependencies:
       '@noble/hashes': 1.8.0
       eventemitter3: 5.0.1
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -15171,7 +15157,7 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.0:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -15366,7 +15352,7 @@ snapshots:
       '@socket.io/component-emitter': 3.1.2
       debug: 4.4.3(supports-color@8.1.1)
       engine.io-parser: 5.2.3
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
       xmlhttprequest-ssl: 2.1.2
     transitivePeerDependencies:
       - bufferutil
@@ -15488,7 +15474,7 @@ snapshots:
       '@humanwhocodes/retry': 0.4.3
       '@types/estree': 1.0.10
       ajv: 6.15.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       debug: 4.4.3(supports-color@8.1.1)
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.2
@@ -15607,7 +15593,7 @@ snapshots:
       '@types/node': 22.7.5
       aes-js: 4.0.0-beta.5
       tslib: 2.7.0
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -15620,7 +15606,7 @@ snapshots:
       '@types/node': 22.7.5
       aes-js: 4.0.0-beta.5
       tslib: 2.7.0
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -15653,7 +15639,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
@@ -15879,7 +15865,7 @@ snapshots:
 
   foreground-child@3.3.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.0
       signal-exit: 4.1.0
 
   form-data@4.0.6:
@@ -15985,14 +15971,14 @@ snapshots:
     dependencies:
       foreground-child: 3.3.1
       jackspeak: 3.4.3
-      minimatch: 9.0.9(patch_hash=0c6f52c82276fb3f067779b9c3a176d0b80884b4d92ba949488b4bb0e7f35ec6)
+      minimatch: 9.0.9(patch_hash=340ec81e0946d6189884eecb5c9a2944f0f962bb8d3bb601132c66f24ccbacc9)
       minipass: 7.1.3
       package-json-from-dist: 1.0.1
       path-scurry: 1.11.1
 
-  glob@13.0.6(patch_hash=3eae7d01c361a7acda6b682a963c3b6ceb254da74e5007e8e4ee57ba82616154):
+  glob@13.0.6(patch_hash=019e82f02c6278175c73b845c482d3ad076e420509f5ccff195dd715a9b3c74f):
     dependencies:
-      minimatch: 10.2.6(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1)
+      minimatch: 10.2.6(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681)
       minipass: 7.1.3
       path-scurry: 2.0.2
 
@@ -16165,7 +16151,7 @@ snapshots:
       tsort: 0.0.1
       undici: 6.29.1
       uuid: 11.1.1
-      ws: 7.5.11(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      ws: 7.5.14(bufferutil@4.2.0)(utf-8-validate@5.0.10)
     optionalDependencies:
       ts-node: 10.9.2(@types/node@26.6.6)(typescript@6.0.3)
       typescript: 6.0.3
@@ -16466,17 +16452,17 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  isomorphic-ws@4.0.1(ws@7.5.11(bufferutil@4.2.0)(utf-8-validate@6.0.6)):
+  isomorphic-ws@4.0.1(ws@7.5.14(bufferutil@4.2.0)(utf-8-validate@6.0.6)):
     dependencies:
-      ws: 7.5.11(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 7.5.14(bufferutil@4.2.0)(utf-8-validate@6.0.6)
 
-  isows@1.0.7(ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)):
+  isows@1.0.7(ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)):
     dependencies:
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
 
-  isows@1.0.7(ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)):
+  isows@1.0.7(ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)):
     dependencies:
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
 
   istanbul-lib-coverage@3.2.2: {}
 
@@ -16524,11 +16510,11 @@ snapshots:
       delay: 5.0.0
       es6-promisify: 5.0.0
       eyes: 0.1.8
-      isomorphic-ws: 4.0.1(ws@7.5.11(bufferutil@4.2.0)(utf-8-validate@6.0.6))
+      isomorphic-ws: 4.0.1(ws@7.5.14(bufferutil@4.2.0)(utf-8-validate@6.0.6))
       json-stringify-safe: 5.0.1
       stream-json: 1.9.1(patch_hash=fe64e65732c5c53cc420309600b9b089075436191a85e4101e1024c2ce90b786)
       uuid: 11.1.1
-      ws: 7.5.11(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 7.5.14(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -16614,7 +16600,7 @@ snapshots:
       chalk: 4.1.2
       ci-info: 4.4.0
       deepmerge: 4.3.1(patch_hash=75f9fc55c3162b8db6082253627cf293309cb30fc0f9b29c18bdfb8591d54281)
-      glob: 13.0.6(patch_hash=3eae7d01c361a7acda6b682a963c3b6ceb254da74e5007e8e4ee57ba82616154)
+      glob: 13.0.6(patch_hash=019e82f02c6278175c73b845c482d3ad076e420509f5ccff195dd715a9b3c74f)
       graceful-fs: 4.2.11
       jest-circus: 30.5.2
       jest-docblock: 30.5.0
@@ -16805,7 +16791,7 @@ snapshots:
       cjs-module-lexer: 2.2.0
       collect-v8-coverage: 1.0.3
       es-module-lexer: 2.3.2
-      glob: 13.0.6(patch_hash=3eae7d01c361a7acda6b682a963c3b6ceb254da74e5007e8e4ee57ba82616154)
+      glob: 13.0.6(patch_hash=019e82f02c6278175c73b845c482d3ad076e420509f5ccff195dd715a9b3c74f)
       graceful-fs: 4.2.11
       jest-haste-map: 30.5.1
       jest-message-util: 30.5.1
@@ -17150,11 +17136,11 @@ snapshots:
 
   minimalistic-crypto-utils@1.0.1: {}
 
-  minimatch@10.2.5(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1):
+  minimatch@10.2.5(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681):
     dependencies:
       brace-expansion: 5.0.12(patch_hash=768ede5a8ef3d3b80fa0a27e28c06dde7a637ca6e991469774e7a4431cf742f0)
 
-  minimatch@10.2.6(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1):
+  minimatch@10.2.6(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681):
     dependencies:
       brace-expansion: 5.0.12(patch_hash=768ede5a8ef3d3b80fa0a27e28c06dde7a637ca6e991469774e7a4431cf742f0)
 
@@ -17171,7 +17157,7 @@ snapshots:
     dependencies:
       brace-expansion: 5.0.12(patch_hash=768ede5a8ef3d3b80fa0a27e28c06dde7a637ca6e991469774e7a4431cf742f0)
 
-  minimatch@9.0.9(patch_hash=0c6f52c82276fb3f067779b9c3a176d0b80884b4d92ba949488b4bb0e7f35ec6):
+  minimatch@9.0.9(patch_hash=340ec81e0946d6189884eecb5c9a2944f0f962bb8d3bb601132c66f24ccbacc9):
     dependencies:
       brace-expansion: 5.0.12(patch_hash=768ede5a8ef3d3b80fa0a27e28c06dde7a637ca6e991469774e7a4431cf742f0)
 
@@ -17229,7 +17215,7 @@ snapshots:
       is-path-inside: 3.0.3
       js-yaml: 4.3.2
       log-symbols: 4.1.0
-      minimatch: 9.0.9(patch_hash=0c6f52c82276fb3f067779b9c3a176d0b80884b4d92ba949488b4bb0e7f35ec6)
+      minimatch: 9.0.9(patch_hash=340ec81e0946d6189884eecb5c9a2944f0f962bb8d3bb601132c66f24ccbacc9)
       ms: 2.1.3
       picocolors: 1.1.1
       serialize-javascript: 7.1.3
@@ -17313,7 +17299,7 @@ snapshots:
       chokidar: 3.6.0
       debug: 4.4.3(supports-color@5.5.0)
       ignore-by-default: 1.0.1
-      minimatch: 10.2.5(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1)
+      minimatch: 10.2.5(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681)
       pstree.remy: 1.1.8
       semver: 7.7.4
       simple-update-notifier: 2.0.0
@@ -17909,7 +17895,7 @@ snapshots:
       buffer: 6.0.3
       eventemitter3: 5.0.4
       uuid: 11.1.1
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       bufferutil: 4.2.0
       utf-8-validate: 6.0.6
@@ -18329,7 +18315,7 @@ snapshots:
     dependencies:
       '@istanbuljs/schema': 0.1.6
       glob: 10.5.0(patch_hash=aa3a98d243db59427689bada80d8824e3e8b7cff11bf6007c528d70324791dd3)
-      minimatch: 10.2.6(patch_hash=22cdec6c47402add7095162a13280d3663ea55e66f3e6eedacf8f53f420091a1)
+      minimatch: 10.2.6(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681)
 
   text-encoding-utf-8@1.0.2: {}
 
@@ -18695,9 +18681,9 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@6.0.3)(zod@4.6.6)
-      isows: 1.0.7(ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))
+      isows: 1.0.7(ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))
       ox: 0.11.3(typescript@6.0.3)(zod@4.6.6)
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
     optionalDependencies:
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -18712,9 +18698,9 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@6.0.3)(zod@4.6.6)
-      isows: 1.0.7(ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6))
+      isows: 1.0.7(ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6))
       ox: 0.14.67(typescript@6.0.3)(zod@4.6.6)
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -18843,27 +18829,22 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 4.1.0
 
-  ws@7.5.11(bufferutil@4.2.0)(utf-8-validate@5.0.10):
+  ws@7.5.14(bufferutil@4.2.0)(utf-8-validate@5.0.10):
     optionalDependencies:
       bufferutil: 4.2.0
       utf-8-validate: 5.0.10
 
-  ws@7.5.11(bufferutil@4.2.0)(utf-8-validate@6.0.6):
+  ws@7.5.14(bufferutil@4.2.0)(utf-8-validate@6.0.6):
     optionalDependencies:
       bufferutil: 4.2.0
       utf-8-validate: 6.0.6
 
-  ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@5.0.10):
+  ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10):
     optionalDependencies:
       bufferutil: 4.2.0
       utf-8-validate: 5.0.10
 
-  ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6):
-    optionalDependencies:
-      bufferutil: 4.2.0
-      utf-8-validate: 6.0.6
-
-  ws@8.22.2(bufferutil@4.2.0)(utf-8-validate@6.0.6):
+  ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6):
     optionalDependencies:
       bufferutil: 4.2.0
       utf-8-validate: 6.0.6
@@ -18889,7 +18870,7 @@ snapshots:
       ripple-address-codec: 4.3.1
       ripple-binary-codec: 1.11.0
       ripple-keypairs: 1.3.1
-      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
+      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
       xrpl-secret-numbers: 0.3.5(bufferutil@4.2.0)(utf-8-validate@6.0.6)
     transitivePeerDependencies:
       - bufferutil
