@@ -7,8 +7,13 @@ paths:
       description: |
         Indexer-backed dashboard trade registry. This surface is read-only and combines:
         - indexed trade lifecycle state from `indexer/schema.graphql`
-        - indexed trade-event history for timeline rendering
+        - up to 20 recent indexed events plus the trade-lock reference; `timelineComplete` is false on list records
         - current gateway compliance ledger status, when available
+
+        Filtering, sorting and pagination run at the owner before records are returned. Pagination
+        reports `hasMore` and `nextOffset`; it does not claim a total count or a snapshot across requests.
+        Concurrent changes can move offset boundaries; refresh the registry to restart investigation.
+        Detail reads retain their existing complete trade-event history.
 
         Amounts are normalized to display-scale USDC values for dashboard rendering. The response
         also includes indexer freshness metadata so clients can distinguish:
@@ -19,6 +24,26 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: search
+          in: query
+          description: Case-insensitive substring of trade identifier, buyer, or supplier; outer whitespace is removed. Control characters are refused.
+          schema:
+            type: string
+            maxLength: 200
+        - name: status
+          in: query
+          description: ACTIVE excludes paused trades. PAUSED filters the independent pause flag without replacing lifecycle status.
+          schema:
+            type: string
+            enum: [ALL, ACTIVE, PAUSED, COMPLETED, DISPUTED]
+            default: ALL
+        - name: sort
+          in: query
+          description: Applied by the indexer; amounts use exact stored integers. Equal values use trade identifier ascending.
+          schema:
+            type: string
+            enum: [CREATED_DESC, AMOUNT_ASC, AMOUNT_DESC]
+            default: CREATED_DESC
         - name: limit
           in: query
           schema:
@@ -31,6 +56,7 @@ paths:
           schema:
             type: integer
             minimum: 0
+            maximum: 2147483647
             default: 0
       responses:
         '200':

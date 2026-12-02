@@ -123,6 +123,20 @@ through both public entries. It ignores unused virtual-store copies.
 Malformed audit reports, failed audit commands, unrecognized findings, and any
 production finding block the gate.
 
+## December compatibility repairs
+
+The dependency gate recognizes the following exact-source repairs. New findings still fail closed.
+
+- `ws` resolves to patched 7.5.14 or 8.23.0 within its existing major version.
+- `cross-spawn` resolves to 7.1.0 for GHSA-ghv9-86vm-4v8m. The release-age exception names only that version.
+- `minimatch` 9.0.9, 10.2.5 and 10.2.6 retain their public APIs. Their patches backport literal escaping from published 11.0.8 for GHSA-c859-jr93-m5j4.
+- Pattern preprocessing rejects amplification beyond its configured bound. It does not silently truncate matching alternatives.
+- `glob` 13.0.6 bounds ignore expansion at 10,000 alternatives for GHSA-qxr8-q827-836c.
+
+Both CommonJS and ESM regressions cover literal filenames, nested brace syntax, long Unicode patterns and bounded expansion. The compatibility check also verifies ordinary process execution through ESLint's resolved `cross-spawn`.
+
+These are source repairs, not severity exceptions. The gate validates patch hashes and installed dependency paths before accepting the corresponding development findings. Production findings remain blocking. Maintainers must retire each backport when its consumers support the fixed upstream major version.
+
 ## Hardhat Major Deferral Policy (Issue #192)
 
 ### Deferral Rationale
