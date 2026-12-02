@@ -48,8 +48,10 @@ for (const version of ['9.0.9', '10.2.5', '10.2.6']) {
       );
       const { Minimatch } = await import(pathToFileURL(file).href);
       const pattern = Array(30).fill('**/../a/b').join('/');
-      const bounded = new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 64 });
-      assert.equal(bounded.set.length, 64);
+      assert.throws(
+        () => new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 64 }),
+        /too many patterns/,
+      );
       const simple = new Minimatch('**/../a/b/**/../c/d', { optimizationLevel: 2 });
       assert.equal(simple.set.length, 4);
       assert.equal(simple.match('../a/b/../c/d'), true);
