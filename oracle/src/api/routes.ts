@@ -1,3 +1,4 @@
+import { serviceVersion } from '@agroasys/shared-edge';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, hmacMiddleware } from '../middleware/middleware';
 import type { ReadinessResult } from '@agroasys/shared-edge';
@@ -14,6 +15,10 @@ export function createRouter(
   readinessCheck?: () => Promise<ReadinessResult>,
 ): Router {
   const router = Router();
+
+  router.get('/version', authMiddleware, hmacMiddleware, (_req, res) =>
+    res.status(200).json(serviceVersion('oracle')),
+  );
 
   router.get('/health', (_req, res) => {
     res.json({

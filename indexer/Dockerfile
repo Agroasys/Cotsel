@@ -39,6 +39,8 @@ RUN pnpm --filter @agroasys/notifications run build \
   && pnpm --filter indexer run build
 
 FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS runtime
+ARG COTSEL_COMMIT_SHA
+ENV COTSEL_COMMIT_SHA=${COTSEL_COMMIT_SHA}
 ENV NODE_ENV=production
 WORKDIR /app
 

@@ -11293,6 +11293,12 @@ components:
                 enum:
                   - available
                   - unavailable
+              reason:
+                type: string
+                enum:
+                  - not_applicable
+                  - not_configured
+                  - owner_unavailable
               version:
                 anyOf:
                   - type: 'null'
@@ -11305,9 +11311,13 @@ components:
                       version:
                         type: string
                       commitSha:
-                        type: string
+                        type:
+                          - string
+                          - 'null'
                       buildTime:
-                        type: string
+                        type:
+                          - string
+                          - 'null'
         indexer:
           type: object
           required:

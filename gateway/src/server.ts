@@ -1,3 +1,4 @@
+import { OperationsServiceVersions } from './core/operationsServiceVersions';
 import { createUserActionInventoryReader } from './core/userActionEngine/inventory';
 import { resolveUserActionRetirementDependency } from './config/userActionRetirement';
 import { loadReconciliationEvidenceConfig } from './config/reconciliationEvidenceConfig';
@@ -420,6 +421,9 @@ async function bootstrap(): Promise<void> {
         config,
         loadPackageVersion(),
         pool,
+        undefined,
+        undefined,
+        new OperationsServiceVersions(config, orchestrator),
       ),
       gaslessSettlementService,
       failedOperationStore,

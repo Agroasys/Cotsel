@@ -1,4 +1,8 @@
 /** SPDX-License-Identifier: Apache-2.0 */
+import type {
+  OperationsVersionsReader,
+  ServiceVersionObservation,
+} from './operationsServiceVersions';
 import type { GatewayConfig } from '../config/env';
 import { GatewayError } from '../errors';
 
@@ -39,11 +43,7 @@ export interface OperationsDiagnosticsReader {
 }
 export interface OperationsDiagnosticsSnapshot {
   generatedAt: string;
-  services: Array<{
-    key: string;
-    version: { version: string; commitSha: string; buildTime: string } | null;
-    versionState: 'available' | 'unavailable';
-  }>;
+  services: ServiceVersionObservation[];
   indexer: IndexerDiagnostic;
   runbooks: Array<{ id: string; title: string; path: string }>;
 }
@@ -103,31 +103,40 @@ export class OperationsDiagnosticsService implements OperationsDiagnosticsReader
     private readonly database: DiagnosticQueryReader,
     private readonly fetcher: typeof fetch = fetch,
     private readonly now: () => Date = () => new Date(),
+    private readonly versions?: OperationsVersionsReader,
   ) {}
 
   async getDiagnostics(): Promise<OperationsDiagnosticsSnapshot> {
     return {
       generatedAt: this.now().toISOString(),
       services: [
-        'gateway',
-        'oracle',
-        'indexer',
-        'reconciliation',
-        'treasury',
-        'ricardian',
-        'notifications',
-      ].map((key) => ({
-        key,
-        version:
-          key === 'gateway'
-            ? {
-                version: this.version,
-                commitSha: this.config.commitSha,
-                buildTime: this.config.buildTime,
-              }
-            : null,
-        versionState: key === 'gateway' ? ('available' as const) : ('unavailable' as const),
-      })),
+        {
+          key: 'gateway',
+          version: {
+            version: this.version,
+            commitSha: this.config.commitSha,
+            buildTime: this.config.buildTime,
+          },
+          versionState: 'available',
+        },
+        ...(this.versions
+          ? await this.versions.read()
+          : [
+              'oracle',
+              'indexer',
+              'reconciliation',
+              'treasury',
+              'ricardian',
+              'auth',
+              'notifications',
+            ].map((key) => ({
+              key,
+              version: null,
+              versionState: 'unavailable' as const,
+              reason:
+                key === 'notifications' ? ('not_applicable' as const) : ('not_configured' as const),
+            }))),
+      ],
       indexer: await this.readIndexer(),
       runbooks: RUNBOOKS.map((runbook) => ({ ...runbook })),
     };

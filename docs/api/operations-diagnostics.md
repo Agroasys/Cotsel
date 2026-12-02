@@ -6,7 +6,11 @@ The audience is dashboard engineers and staging operators. These APIs require an
 
 `GET /operations/summary` remains the service-probe summary. Its incident entries are derived health alerts, not durable human-managed incident records.
 
-`GET /operations/diagnostics` adds version metadata, indexer evidence and maintained runbook references. Gateway version metadata comes from its package and deployment configuration. Other versions remain explicitly unavailable until their owners publish them.
+`GET /operations/diagnostics` adds version metadata, indexer evidence and maintained runbook references. Each independently deployed service publishes its own `/version` read. Oracle, Treasury and Ricardian retain service authentication. Auth uses its existing API prefix. Indexer and Reconciliation use private probe ports.
+
+The gateway reads only configured owner destinations. It validates the service name and exposes only version, commit and build time. An owner failure does not suppress other versions. Notifications is a shared library, so its independent deployment version is marked not applicable.
+
+Package versions come from each owner's local manifest. Release images receive `COTSEL_COMMIT_SHA` from the build workflow. An unversioned package, such as Indexer, uses that validated revision as its version identifier. Missing commit or build-time metadata remains null; request time never replaces build time. Existing images without a version endpoint remain explicitly unavailable.
 
 The gateway reads the configured indexer coverage endpoint and its sibling `/ready` endpoint. It does not read the indexer database. The browser does not contact either private endpoint.
 
