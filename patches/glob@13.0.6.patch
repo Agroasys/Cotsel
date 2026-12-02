@@ -134,3 +134,21 @@ index 3d68196c4f175f6b314b444e409f9b8a77164963..c3d401c2246bca0822bbb8f29a576beb
        }
      }
    },
+--- a/dist/commonjs/ignore.js
++++ b/dist/commonjs/ignore.js
+@@ -31,5 +31,6 @@
+         this.platform = platform;
+         this.mmopts = {
++            braceExpandMax: 10_000,
+             dot: true,
+             nobrace,
+             nocase,
+--- a/dist/esm/ignore.js
++++ b/dist/esm/ignore.js
+@@ -31,5 +31,6 @@
+         this.platform = platform;
+         this.mmopts = {
++            braceExpandMax: 10_000,
+             dot: true,
+             nobrace,
+             nocase,
