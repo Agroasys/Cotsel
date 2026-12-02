@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { randomUUID } from 'crypto';
+import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'node:util';
 import type { SettlementExecutionBinding } from './settlementExecutionBinding';
 import { Pool, PoolClient } from 'pg';
@@ -756,28 +757,7 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
       const map = new Map<string, TradeSettlementProjection>();
       for (const row of result.rows) {
         const handoff = mapHandoffRow(row);
-        map.set(handoff.tradeId, {
-          handoffId: handoff.handoffId,
-          platformId: handoff.platformId,
-          platformHandoffId: handoff.platformHandoffId,
-          phase: handoff.phase,
-          settlementChannel: handoff.settlementChannel,
-          displayCurrency: handoff.displayCurrency,
-          displayAmount: handoff.displayAmount,
-          executionStatus: handoff.executionStatus,
-          reconciliationStatus: handoff.reconciliationStatus,
-          callbackStatus: handoff.callbackStatus,
-          providerStatus: handoff.providerStatus,
-          txHash: handoff.txHash,
-          externalReference: handoff.externalReference,
-          latestEventType: handoff.latestEventType,
-          latestEventDetail: handoff.latestEventDetail,
-          latestEventAt: handoff.latestEventAt,
-          callbackDeliveredAt: handoff.callbackDeliveredAt,
-          settlementTemplate: handoff.settlementTemplate ?? null,
-          createdAt: handoff.createdAt,
-          updatedAt: handoff.updatedAt,
-        });
+        map.set(handoff.tradeId, projectSettlementTrade(handoff));
       }
 
       return map;

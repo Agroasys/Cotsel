@@ -76,7 +76,7 @@ test('image jobs reuse only the pinned Syft tool prepared for the same run and s
   const consumers = workflow.slice(workflow.indexOf('\n  build:'));
   assert.match(
     producer,
-    /anchore\/sbom-action\/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c/u,
+    /anchore\/sbom-action\/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56/u,
   );
   assert.match(producer, /syft-version: v1\.54\.1/u);
   assert.match(producer, /actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/u);

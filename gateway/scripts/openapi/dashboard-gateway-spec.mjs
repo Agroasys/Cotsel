@@ -158,16 +158,17 @@ export function renderDashboardGatewayIndex() {
       ),
     ]),
   );
-  const body = yaml.dump(
-    { ...root, paths: indexedPaths, components: indexedComponents },
-    {
-      lineWidth: -1,
-      noRefs: true,
-      noCompatMode: true,
-      sortKeys: false,
-      flowLevel: 3,
-    },
-  );
+  const dumpOptions = {
+    lineWidth: -1,
+    noRefs: true,
+    noCompatMode: true,
+    sortKeys: false,
+  };
+  // Keep each path or component reference on one line in the generated index.
+  const body =
+    yaml.dump(root, dumpOptions) +
+    yaml.dump({ paths: indexedPaths }, { ...dumpOptions, flowLevel: 2 }) +
+    yaml.dump({ components: indexedComponents }, { ...dumpOptions, flowLevel: 3 });
   return [
     '# MODULAR OPENAPI INDEX. EDIT THE REFERENCED DOMAIN FRAGMENTS.',
     '# Manifest: ./cotsel-dashboard-gateway/manifest.json',
