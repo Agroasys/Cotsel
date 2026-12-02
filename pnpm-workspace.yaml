@@ -111,8 +111,8 @@ overrides:
   # GHSA-xjj6-f33q-929c and GHSA-4qv8-2p9j-2685.
   undici@<7: 6.29.1
   uuid@<11.1.1: 11.1.1
-  ws@>=7 <7.5.11: 7.5.11
-  ws@>=8 <8.20.1: 8.21.0
+  ws@>=7 <7.5.14: 7.5.14
+  ws@>=8 <8.23.0: 8.23.0
   # GHSA-mrhx-c7xc-m3w5 (viem > abitype > zod).
   zod@>=4 <4.6.6: 4.6.6
 
