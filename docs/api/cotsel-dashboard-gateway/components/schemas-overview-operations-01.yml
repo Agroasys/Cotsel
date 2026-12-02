@@ -47,6 +47,10 @@ components:
             - lastProcessedBlock
             - lastTradeEventAt
           properties:
+            staleAfterMs:
+              type: integer
+              minimum: 0
+              description: Owner freshness threshold in milliseconds for aging a cached observation.
             lastIndexedAt:
               anyOf:
                 - type: string
