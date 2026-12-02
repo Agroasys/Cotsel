@@ -71,6 +71,12 @@ describe('gasless relayer HTTP boundary', () => {
 
   test('keeps health public but protects signer identity', async () => {
     expect((await fetch(`${baseUrl}/api/relayer/health`)).status).toBe(200);
+    const version = await fetch(`${baseUrl}/api/relayer/version`);
+    expect(version.status).toBe(200);
+    expect(await version.json()).toMatchObject({
+      service: 'relayer',
+      version: { version: '1.0.0' },
+    });
     expect((await fetch(`${baseUrl}${addressPath}`)).status).toBe(401);
     const response = await fetch(`${baseUrl}${addressPath}`, {
       headers: { ...authHeaders('GET', addressPath, undefined, 'address-once') },

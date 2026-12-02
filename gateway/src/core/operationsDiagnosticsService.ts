@@ -128,6 +128,7 @@ export class OperationsDiagnosticsService implements OperationsDiagnosticsReader
               'treasury',
               'ricardian',
               'auth',
+              'relayer',
               'notifications',
             ].map((key) => ({
               key,

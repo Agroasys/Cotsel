@@ -3,6 +3,7 @@ import { OperationsServiceVersions } from '../src/core/operationsServiceVersions
 import type { DownstreamServiceOrchestrator } from '../src/core/serviceOrchestrator';
 
 const config = {
+  gaslessManagedSignerUrl: 'http://relayer:3006',
   authBaseUrl: 'http://auth:3000/api/auth/v1',
   reconciliationBaseUrl: 'http://reconciliation:9090',
   indexerCoverageUrl: 'http://indexer:4351/coverage',
@@ -41,8 +42,9 @@ it('reads configured owners with service authentication and allowlists returned 
     'http://indexer:4351/version',
     'http://reconciliation:9090/version',
     'http://auth:3000/api/auth/v1/version',
+    'http://relayer:3006/api/relayer/version',
   ]);
-  expect(result.filter((row) => row.versionState === 'available')).toHaveLength(6);
+  expect(result.filter((row) => row.versionState === 'available')).toHaveLength(7);
   expect(JSON.stringify(result)).not.toContain('secret');
   expect(result.find((row) => row.key === 'notifications')).toMatchObject({
     reason: 'not_applicable',
@@ -79,6 +81,7 @@ it('isolates a failed, malformed or timed out owner without dropping the other v
     'ricardian',
     'reconciliation',
     'auth',
+    'relayer',
   ]);
   expect(result.find((row) => row.key === 'auth')?.version).toEqual({
     version: '1.0.0',

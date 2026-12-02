@@ -23,7 +23,11 @@ export class OperationsServiceVersions implements OperationsVersionsReader {
   constructor(
     private readonly config: Pick<
       GatewayConfig,
-      'indexerCoverageUrl' | 'reconciliationBaseUrl' | 'authBaseUrl' | 'indexerRequestTimeoutMs'
+      | 'indexerCoverageUrl'
+      | 'reconciliationBaseUrl'
+      | 'authBaseUrl'
+      | 'indexerRequestTimeoutMs'
+      | 'gaslessManagedSignerUrl'
     >,
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly fetcher: typeof fetch = fetch,
@@ -47,6 +51,7 @@ export class OperationsServiceVersions implements OperationsVersionsReader {
       this.readPrivate('indexer', this.config.indexerCoverageUrl, '/version', true),
       this.readPrivate('reconciliation', this.config.reconciliationBaseUrl, '/version'),
       this.readPrivate('auth', this.config.authBaseUrl, '/version'),
+      this.readPrivate('relayer', this.config.gaslessManagedSignerUrl, '/api/relayer/version'),
       Promise.resolve({
         key: 'notifications',
         version: null,

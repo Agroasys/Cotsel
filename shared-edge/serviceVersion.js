@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const SERVICES = new Set([
   'auth',
+  'relayer',
   'oracle',
   'indexer',
   'reconciliation',
