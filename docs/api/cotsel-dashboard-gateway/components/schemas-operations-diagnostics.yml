@@ -1,0 +1,186 @@
+components:
+  schemas:
+    OperationsDiagnosticsSnapshot:
+      type: object
+      required:
+        - generatedAt
+        - services
+        - indexer
+        - runbooks
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        services:
+          type: array
+          items:
+            type: object
+            required:
+              - key
+              - version
+              - versionState
+            properties:
+              key:
+                type: string
+              versionState:
+                type: string
+                enum:
+                  - available
+                  - unavailable
+              version:
+                anyOf:
+                  - type: 'null'
+                  - type: object
+                    required:
+                      - version
+                      - commitSha
+                      - buildTime
+                    properties:
+                      version:
+                        type: string
+                      commitSha:
+                        type: string
+                      buildTime:
+                        type: string
+        indexer:
+          type: object
+          required:
+            - state
+            - source
+            - checkedAt
+            - observedAt
+            - checkpoint
+            - checks
+            - reason
+          properties:
+            state:
+              type: string
+              enum:
+                - ready
+                - unavailable
+                - degraded
+            source:
+              type: string
+              const: indexer_probe
+            checkedAt:
+              type: string
+              format: date-time
+            observedAt:
+              anyOf:
+                - type: string
+                  format: date-time
+                - type: 'null'
+            checkpoint:
+              anyOf:
+                - type: 'null'
+                - type: object
+                  required:
+                    - chainId
+                    - escrowAddress
+                    - blockNumber
+                    - blockHash
+                  properties:
+                    chainId:
+                      type: string
+                      pattern: ^[0-9]+$
+                    escrowAddress:
+                      type: string
+                    blockNumber:
+                      type: string
+                      pattern: ^[0-9]+$
+                    blockHash:
+                      type: string
+                      pattern: ^0x[0-9a-fA-F]{64}$
+            checks:
+              type: array
+              items:
+                type: object
+                required:
+                  - name
+                  - ready
+                properties:
+                  name:
+                    type: string
+                  ready:
+                    type: boolean
+            reason:
+              anyOf:
+                - type: string
+                - type: 'null'
+        runbooks:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - title
+              - path
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              path:
+                type: string
+    RelayerAttemptsSnapshot:
+      type: object
+      required:
+        - source
+        - queriedAt
+        - items
+        - pagination
+      properties:
+        source:
+          type: string
+          const: settlement_execution_events
+        queriedAt:
+          type: string
+          format: date-time
+        pagination:
+          type: object
+          required:
+            - limit
+            - offset
+            - hasMore
+          properties:
+            limit:
+              type: integer
+              minimum: 1
+              maximum: 200
+            offset:
+              type: integer
+              minimum: 0
+              maximum: 1000000
+            hasMore:
+              type: boolean
+        items:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required:
+              - eventId
+              - handoffId
+              - tradeId
+              - eventType
+              - transactionHash
+              - requestId
+              - createdAt
+            properties:
+              eventId:
+                type: string
+              handoffId:
+                type: string
+              tradeId:
+                type: string
+              eventType:
+                type: string
+              transactionHash:
+                anyOf:
+                  - type: string
+                  - type: 'null'
+              requestId:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
