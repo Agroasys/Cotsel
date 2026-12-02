@@ -1,0 +1,139 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ */
+export const listTradesQuery = `
+  query DashboardTrades($limit: Int!, $offset: Int!, $where: TradeWhereInput, $orderBy: [TradeOrderByInput!]) {
+    overviewSnapshotById(id: "singleton") {
+      lastIndexedAt
+      lastProcessedBlock
+      lastTradeEventAt
+    }
+    trades(where: $where, orderBy: $orderBy, limit: $limit, offset: $offset) {
+      tradeId
+      buyer
+      supplier
+      status
+      paused
+      totalAmountLocked
+      logisticsAmount
+      platformFeesAmount
+      platformFeeNetAmount
+      settlementSupportFeeAmount
+      ricardianHash
+      createdAt
+      arrivalTimestamp
+      lockEvents: events(where: {eventName_eq: "TradeLocked"}, orderBy: id_ASC, limit: 1) {
+        eventName
+        timestamp
+        blockNumber
+        transactionIndex
+        logIndex
+        txHash
+        totalAmount
+      }
+      events(orderBy: [timestamp_DESC, blockNumber_DESC, transactionIndex_DESC, logIndex_DESC, id_DESC], limit: 20) {
+        eventName
+        timestamp
+        blockNumber
+        transactionIndex
+        logIndex
+        txHash
+        totalAmount
+        releasedFirstTranche
+        releasedLogisticsAmount
+        paidPlatformFees
+        paidPlatformFeeNet
+        paidSettlementSupportFee
+        inspectionAvailableAt
+        finalTranche
+        finalRecipient
+        refundedAmount
+        refundedTo
+        refundedBuyerPrincipal
+        claimType
+        claimRecipient
+        claimAmount
+        payoutRecipient
+        payoutAmount
+        payoutType
+        relayedAction
+        relayedUser
+        relayedRelayer
+        gaslessBuyer
+        usdcAuthorizationNonce
+        supplierPayoutRecipient
+        supplierPayoutAmount
+        supplierPayoutType
+        supplierPayoutTriggeredBy
+        buyerRefundRecipient
+        buyerRefundAmount
+        buyerRefundType
+        buyerRefundTriggeredBy
+      }
+    }
+  }
+`;
+
+export const tradeDetailQuery = `
+  query DashboardTradeDetail($tradeId: String!) {
+    overviewSnapshotById(id: "singleton") {
+      lastIndexedAt
+      lastProcessedBlock
+      lastTradeEventAt
+    }
+    trades(where: { tradeId_eq: $tradeId }, limit: 1) {
+      tradeId
+      buyer
+      supplier
+      status
+      paused
+      totalAmountLocked
+      logisticsAmount
+      platformFeesAmount
+      platformFeeNetAmount
+      settlementSupportFeeAmount
+      ricardianHash
+      createdAt
+      arrivalTimestamp
+      events(orderBy: timestamp_ASC) {
+        eventName
+        timestamp
+        blockNumber
+        transactionIndex
+        logIndex
+        txHash
+        totalAmount
+        releasedFirstTranche
+        releasedLogisticsAmount
+        paidPlatformFees
+        paidPlatformFeeNet
+        paidSettlementSupportFee
+        inspectionAvailableAt
+        finalTranche
+        finalRecipient
+        refundedAmount
+        refundedTo
+        refundedBuyerPrincipal
+        claimType
+        claimRecipient
+        claimAmount
+        payoutRecipient
+        payoutAmount
+        payoutType
+        relayedAction
+        relayedUser
+        relayedRelayer
+        gaslessBuyer
+        usdcAuthorizationNonce
+        supplierPayoutRecipient
+        supplierPayoutAmount
+        supplierPayoutType
+        supplierPayoutTriggeredBy
+        buyerRefundRecipient
+        buyerRefundAmount
+        buyerRefundType
+        buyerRefundTriggeredBy
+      }
+    }
+  }
+`;

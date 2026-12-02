@@ -167,6 +167,9 @@ paths:
         Returns append-only access-log records for operator audit surfaces. Session and IP fields are
         returned as stable masked/fingerprint pairs so operators can correlate events without
         exposing raw bearer-session or client network identifiers.
+        Context and reference filters apply before pagination. Cursors belong to their original
+        filter set. Changing filters requires a new first page. Legacy unscoped cursors remain
+        valid only for unfiltered requests.
       operationId: listAccessLogEntries
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -183,6 +186,36 @@ paths:
           in: query
           schema:
             type: string
+        - name: contextType
+          in: query
+          description: Exact metadata context type; requires contextId. This filter does not grant access.
+          schema:
+            type: string
+            maxLength: 64
+        - name: contextId
+          in: query
+          description: Exact metadata context identifier; requires contextType.
+          schema:
+            type: string
+            maxLength: 256
+        - name: referenceType
+          in: query
+          description: Exact audit reference type; requires reference.
+          schema:
+            type: string
+            enum:
+              - audit_log
+              - access_log
+              - governance_action
+              - compliance_decision
+              - settlement_handoff
+              - external
+        - name: reference
+          in: query
+          description: Exact audit reference identifier; requires referenceType.
+          schema:
+            type: string
+            maxLength: 256
         - name: limit
           in: query
           schema:
@@ -201,6 +234,94 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccessLogListResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /access-logs/export:
+    get:
+      tags:
+        - Access Logs
+      summary: Export scoped operator access log entries
+      description: |
+        Returns at most 1000 records, read in batches of at most 200. `truncated=true` and
+        `nextCursor` identify further records. Continue with the same filters and cursor.
+        An `access_log.exported` owner record is persisted before this response is returned.
+        `exportAuditReference` identifies that access-log entry. An audit storage failure fails
+        the export. This read requires operator authority and remains available in read-only mode.
+
+        Returns append-only access-log records for operator audit surfaces. Session and IP fields are
+        returned as stable masked/fingerprint pairs so operators can correlate events without
+        exposing raw bearer-session or client network identifiers.
+        Context and reference filters apply before pagination. Cursors belong to their original
+        filter set. Changing filters requires a new first page. Legacy unscoped cursors remain
+        valid only for unfiltered requests.
+      operationId: exportAccessLogEntries
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: eventType
+          in: query
+          schema:
+            type: string
+        - name: outcome
+          in: query
+          schema:
+            type: string
+        - name: actorUserId
+          in: query
+          schema:
+            type: string
+        - name: contextType
+          in: query
+          description: Exact metadata context type; requires contextId. This filter does not grant access.
+          schema:
+            type: string
+            maxLength: 64
+        - name: contextId
+          in: query
+          description: Exact metadata context identifier; requires contextType.
+          schema:
+            type: string
+            maxLength: 256
+        - name: referenceType
+          in: query
+          description: Exact audit reference type; requires reference.
+          schema:
+            type: string
+            enum:
+              - audit_log
+              - access_log
+              - governance_action
+              - compliance_decision
+              - settlement_handoff
+              - external
+        - name: reference
+          in: query
+          description: Exact audit reference identifier; requires referenceType.
+          schema:
+            type: string
+            maxLength: 256
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1000
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Bounded export with explicit truncation, continuation and durable access evidence.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessLogExportResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -522,8 +643,13 @@ paths:
       description: |
         Indexer-backed dashboard trade registry. This surface is read-only and combines:
         - indexed trade lifecycle state from `indexer/schema.graphql`
-        - indexed trade-event history for timeline rendering
+        - up to 20 recent indexed events plus the trade-lock reference; `timelineComplete` is false on list records
         - current gateway compliance ledger status, when available
+
+        Filtering, sorting and pagination run at the owner before records are returned. Pagination
+        reports `hasMore` and `nextOffset`; it does not claim a total count or a snapshot across requests.
+        Concurrent changes can move offset boundaries; refresh the registry to restart investigation.
+        Detail reads retain their existing complete trade-event history.
 
         Amounts are normalized to display-scale USDC values for dashboard rendering. The response
         also includes indexer freshness metadata so clients can distinguish:
@@ -534,6 +660,34 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: search
+          in: query
+          description: Case-insensitive substring of trade identifier, buyer, or supplier; outer whitespace is removed. Control characters are refused.
+          schema:
+            type: string
+            maxLength: 200
+        - name: status
+          in: query
+          description: ACTIVE excludes paused trades. PAUSED filters the independent pause flag without replacing lifecycle status.
+          schema:
+            type: string
+            enum:
+              - ALL
+              - ACTIVE
+              - PAUSED
+              - COMPLETED
+              - DISPUTED
+            default: ALL
+        - name: sort
+          in: query
+          description: Applied by the indexer; amounts use exact stored integers. Equal values use trade identifier ascending.
+          schema:
+            type: string
+            enum:
+              - CREATED_DESC
+              - AMOUNT_ASC
+              - AMOUNT_DESC
+            default: CREATED_DESC
         - name: limit
           in: query
           schema:
@@ -546,6 +700,7 @@ paths:
           schema:
             type: integer
             minimum: 0
+            maximum: 2147483647
             default: 0
       responses:
         '200':
@@ -4001,6 +4156,10 @@ components:
             - lastProcessedBlock
             - lastTradeEventAt
           properties:
+            staleAfterMs:
+              type: integer
+              minimum: 0
+              description: Owner freshness threshold in milliseconds for aging a cached observation.
             lastIndexedAt:
               anyOf:
                 - type: string
@@ -4741,6 +4900,7 @@ components:
           type: string
           enum:
             - audit_log
+            - access_log
             - governance_action
             - compliance_decision
             - settlement_handoff
@@ -4938,6 +5098,46 @@ components:
           const: true
         data:
           $ref: '#/components/schemas/AccessLogListEnvelope'
+        timestamp:
+          type: string
+          format: date-time
+    AccessLogExportEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/AccessLogListEnvelope'
+        - type: object
+          required:
+            - truncated
+            - exportAuditReference
+            - nextCursor
+          properties:
+            truncated:
+              type: boolean
+              description: True when additional scoped records remain after this bounded export.
+            exportAuditReference:
+              type: object
+              required:
+                - type
+                - reference
+              properties:
+                type:
+                  type: string
+                  enum:
+                    - access_log
+                reference:
+                  type: string
+                  description: Durable owner access-log entry identifier, readable through GET /access-logs/{entryId}.
+    AccessLogExportResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/AccessLogExportEnvelope'
         timestamp:
           type: string
           format: date-time
@@ -5473,6 +5673,12 @@ components:
           const: USDC
         status:
           $ref: '#/components/schemas/TradeStatus'
+        paused:
+          type: boolean
+          description: Independent owner pause flag; lifecycle status is preserved.
+        timelineComplete:
+          type: boolean
+          description: False for registry rows containing a bounded event excerpt. Open the detail route for full history.
         txHash:
           type: string
           nullable: true
@@ -5540,6 +5746,18 @@ components:
           type: string
         platformHandoffId:
           type: string
+        upstreamOrderId:
+          anyOf:
+            - type: string
+              maxLength: 200
+            - type: 'null'
+          description: Allowlisted upstream order identifier from the signed handoff metadata. Unsafe numeric identifiers are omitted.
+        upstreamOrderReference:
+          anyOf:
+            - type: string
+              maxLength: 200
+            - type: 'null'
+          description: Allowlisted display reference from the signed handoff metadata. Raw metadata is never exposed here.
         phase:
           type: string
         settlementChannel:
@@ -5620,6 +5838,7 @@ components:
         - success
         - data
         - freshness
+        - pagination
         - timestamp
       properties:
         success:
@@ -5631,9 +5850,33 @@ components:
             $ref: '#/components/schemas/Trade'
         freshness:
           $ref: '#/components/schemas/TradeReadFreshness'
+        pagination:
+          $ref: '#/components/schemas/TradeRegistryPagination'
         timestamp:
           type: string
           format: date-time
+    TradeRegistryPagination:
+      type: object
+      required:
+        - limit
+        - offset
+        - hasMore
+        - nextOffset
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+        offset:
+          type: integer
+          minimum: 0
+        hasMore:
+          type: boolean
+        nextOffset:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: 'null'
     TradeReadFreshness:
       allOf:
         - $ref: '#/components/schemas/GatewayReadFreshness'
@@ -5647,6 +5890,10 @@ components:
             - lastProcessedBlock
             - lastTradeEventAt
           properties:
+            staleAfterMs:
+              type: integer
+              minimum: 0
+              description: Owner freshness policy in milliseconds, also used when aging a cached observation.
             source:
               type: string
               enum:
