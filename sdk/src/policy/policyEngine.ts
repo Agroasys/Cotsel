@@ -177,6 +177,19 @@ function baseDecision(
   };
 }
 
+/** Exception rendering must not execute methods or getters on a thrown value. */
+function ruleFailureMessage(error: unknown): string {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function'))
+    return String(error);
+  try {
+    const message = Object.getOwnPropertyDescriptor(error, 'message');
+    if (message && 'value' in message && typeof message.value === 'string') return message.value;
+  } catch {
+    /* An uninspectable thrown value still produces a denial. */
+  }
+  return 'uninspectable rule failure';
+}
+
 function failClosed(
   bundle: PolicyBundle,
   command: string,
@@ -325,7 +338,7 @@ function evaluateRecordedPolicyInput<F extends object>(
         command,
         input.recorded,
         POLICY_ENGINE_REASON_CODES.ruleError,
-        `Rule ${rule.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `Rule ${rule.id} failed: ${ruleFailureMessage(error)}`,
         { failedRules: [...failedRules, rule.id], skippedRules },
       );
     }

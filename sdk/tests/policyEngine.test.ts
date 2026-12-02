@@ -243,3 +243,29 @@ describe('policy engine', () => {
     ]);
   });
 });
+
+it('fails closed when a rule throws an uninspectable value', () => {
+  const thrown = Proxy.revocable({}, {});
+  thrown.revoke();
+  const hostile = {
+    ...bundle,
+    commands: {
+      'test.command': {
+        ...definition,
+        rules: [
+          {
+            ...definition.rules[0],
+            id: 'hostile',
+            reasonCode: 'DENY',
+            description: 'probe',
+            evaluate: () => {
+              throw thrown.proxy;
+            },
+          },
+        ],
+      },
+    },
+  };
+  expect(() => evaluatePolicy(hostile, 'test.command', allowed)).not.toThrow();
+  expect(evaluatePolicy(hostile, 'test.command', allowed).reasonCodes).toEqual(['POL_RULE_ERROR']);
+});
