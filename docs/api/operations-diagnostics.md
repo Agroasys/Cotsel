@@ -6,7 +6,7 @@ The audience is dashboard engineers and staging operators. These APIs require an
 
 `GET /operations/summary` remains the service-probe summary. Its incident entries are derived health alerts, not durable human-managed incident records.
 
-`GET /operations/diagnostics` adds version metadata, indexer evidence and maintained runbook references. Each independently deployed service publishes its own `/version` read. Oracle, Treasury and Ricardian retain service authentication. Oracle also applies a route-local version burst limit before authentication, using its existing burst policy. The shared global limiter remains in place. Auth uses its existing API prefix. Indexer and Reconciliation use private probe ports.
+`GET /operations/diagnostics` adds version metadata, indexer evidence and maintained runbook references. Each independently deployed service publishes its own `/version` read. Oracle, Treasury and Ricardian retain service authentication. Oracle also applies a route-local version burst limit before authentication, using a dedicated version-read bucket. Metadata polling does not consume the financial-action rate budget. The shared global limiter remains in place. Auth uses its existing API prefix. Indexer and Reconciliation use private probe ports.
 
 The gateway reads only configured owner destinations. It validates the service name and exposes only version, commit and build time. An owner failure does not suppress other versions. Notifications is a shared library, so its independent deployment version is marked not applicable.
 
