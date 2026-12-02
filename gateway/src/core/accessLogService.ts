@@ -9,6 +9,7 @@ import {
   type AccessAuditReference,
   type AccessLogEntry,
   type AccessLogStore,
+  type ListAccessLogInput,
 } from './accessLogStore';
 import type { GatewayPrincipal } from '../middleware/auth';
 import type { RequestContext } from '../middleware/requestContext';
@@ -47,13 +48,7 @@ export interface AccessLogReader {
     requestContext: RequestContext,
     request: Request,
   ): Promise<AccessLogEntry>;
-  list(input: {
-    eventType?: string;
-    outcome?: string;
-    actorUserId?: string;
-    limit: number;
-    cursor?: string;
-  }): Promise<AccessLogListEnvelope>;
+  list(input: ListAccessLogInput): Promise<AccessLogListEnvelope>;
   get(entryId: string): Promise<AccessLogEntryEnvelope>;
 }
 
@@ -246,13 +241,7 @@ export class AccessLogService implements AccessLogReader {
     });
   }
 
-  async list(input: {
-    eventType?: string;
-    outcome?: string;
-    actorUserId?: string;
-    limit: number;
-    cursor?: string;
-  }): Promise<AccessLogListEnvelope> {
+  async list(input: ListAccessLogInput): Promise<AccessLogListEnvelope> {
     const result = await this.store.list(input);
     return {
       items: result.items,

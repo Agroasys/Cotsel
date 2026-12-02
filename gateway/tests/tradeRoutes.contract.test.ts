@@ -101,6 +101,7 @@ async function startServer(role: 'admin' | 'buyer' | null) {
     listTradesSnapshot: jest.fn().mockResolvedValue({
       items: [tradeFixture],
       freshness: freshnessFixture,
+      pagination: { limit: 20, offset: 0, hasMore: false, nextOffset: null },
     }),
     getTradeSnapshot: jest.fn().mockImplementation(async (tradeId: string) => ({
       item: tradeId === tradeFixture.id ? tradeFixture : null,
@@ -136,6 +137,7 @@ async function startServer(role: 'admin' | 'buyer' | null) {
 
   return {
     server,
+    tradeReadService,
     baseUrl: `http://127.0.0.1:${address.port}/api/dashboard-gateway/v1`,
   };
 }
@@ -164,6 +166,46 @@ describe('gateway trade routes contract', () => {
       expect(validateList(payload)).toBe(true);
       expect(payload.data[0].id).toBe(tradeFixture.id);
       expect(payload.freshness).toEqual(freshnessFixture);
+      expect(payload.pagination).toEqual({
+        limit: 20,
+        offset: 0,
+        hasMore: false,
+        nextOffset: null,
+      });
+    } finally {
+      server.close();
+    }
+  });
+
+  test('passes validated search, status and sort to the owner reader', async () => {
+    const { server, baseUrl, tradeReadService } = await startServer('admin');
+    try {
+      const response = await fetch(
+        `${baseUrl}/trades?search=%20buyer%20&status=PAUSED&sort=AMOUNT_ASC&limit=8&offset=208`,
+        {
+          headers: { Authorization: 'Bearer sess-admin' },
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(tradeReadService.listTradesSnapshot).toHaveBeenCalledWith(8, 208, {
+        search: 'buyer',
+        status: 'PAUSED',
+        sort: 'AMOUNT_ASC',
+      });
+      for (const query of [
+        'status=anything',
+        'sort=amount',
+        'search=x&search=y',
+        `search=${'a'.repeat(201)}`,
+        'offset=2147483648',
+        'limit=2.5',
+      ]) {
+        const invalid = await fetch(`${baseUrl}/trades?${query}`, {
+          headers: { Authorization: 'Bearer sess-admin' },
+        });
+        expect(invalid.status).toBe(400);
+      }
+      expect(tradeReadService.listTradesSnapshot).toHaveBeenCalledTimes(1);
     } finally {
       server.close();
     }
