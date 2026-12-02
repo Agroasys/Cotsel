@@ -103,26 +103,21 @@ data.
 
 ### Recorded input and replay
 
-A decision is made from a recorded input:
+A decision record contains one of three input envelopes:
 
-- `{ kind: 'facts', facts }` when the facts loaded;
-- `{ kind: 'unavailable', detail }` when a fact load failed (a read error or a
-  timeout).
+- `{ kind: 'facts', facts }` when facts loaded successfully;
+- `{ kind: 'unavailable', detail }` when a fact read failed or timed out;
+- `{ kind: 'rejected', status, problem, missing? }` when input validation refused evaluation.
 
-The input digest covers this envelope, so a load failure and loaded facts
-never share a digest. An input that the engine rejects (a malformed envelope
-or facts that are not plain data) is hashed under a separate internal kind
-that holds only the problem.
+`evaluatePolicyRecord(bundle, command, input)` returns the decision and its recorded input from the same inspection. A caller stores both. This avoids capturing one value and evaluating a later mutation.
 
-Callers use `policyDecisionForUnavailableInput()` when a fact load fails, and
-record `{ kind: 'unavailable', detail }`. They never evaluate with partial
-facts. The engine records at most 200 characters of `detail`.
+The input digest binds the complete envelope. Loaded facts, unavailable facts and rejected inputs use separate kinds. Rejection records preserve the denial status and missing-fact names, including a missing-input failure that also contains invalid data.
 
-`reproducesPolicyDecision(bundle, stored, recordedInput)` evaluates the
-recorded input again. It returns `true` only when the new decision is equal to
-the stored decision, including the digest, reason codes and detail. Facts
-include the evaluation time (`evaluatedAt`) where a rule compares times, so a
-decision does not depend on the clock at replay.
+Rejection envelopes are audit replay metadata. Live `evaluatePolicyInput()` accepts only loaded or unavailable facts. It refuses a supplied rejection envelope. Replay validates the rejection record and always denies; it never runs bundle rules for that record. Invalid replay metadata returns `false`.
+
+`policyDecisionForUnavailableInput()` remains the entry point for a failed fact read. It records at most 200 characters of unavailable detail. Existing loaded-fact and unavailable-input digests are unchanged. Rejection digests now include the denial context; this library has no deployed persistence consumer yet.
+
+`reproducesPolicyDecision(bundle, stored, recordedInput)` returns `true` only when the repeated decision matches the stored decision, including its digest, reasons and detail. Recorded rejection metadata survives JSON storage. Loaded facts must retain their accepted types; callers must encode large quantities and times using the documented exact representations. Evaluation time is a fact, so replay does not read the clock.
 
 ## Settlement policy bundle v1
 

@@ -30,12 +30,14 @@ export function normalizePolicyInput<F extends object>(
 
 /**
  * An input the engine refused to evaluate (a malformed envelope or facts that
- * are not plain data). Only the problem is hashed, under its own kind, so a
- * rejection never shares a digest with loaded facts or a load failure.
+ * are not plain data). The rejection status, problem and any missing-fact names are hashed under
+ * their own kind. Rejections never share a digest with loaded facts or load failures.
  */
 export interface RejectedPolicyInput {
   kind: 'rejected';
+  status: 'envelope_invalid' | 'not_object' | 'missing' | 'invalid';
   problem: string;
+  missing?: readonly string[];
 }
 
 export type RecordedPolicyInput = PolicyEvaluationInput | RejectedPolicyInput;
@@ -61,13 +63,33 @@ export function policyFactProblem(value: unknown, path = 'facts'): string | null
   return result.ok ? null : result.problem;
 }
 
+/** Render inspection failures without reading properties on a thrown input value. */
+function inspectionErrorKind(error: unknown): string {
+  try {
+    const prototype: unknown = Object.getPrototypeOf(error);
+    for (const builtin of [
+      Error,
+      TypeError,
+      RangeError,
+      ReferenceError,
+      SyntaxError,
+      URIError,
+      EvalError,
+    ])
+      if (prototype === builtin.prototype) return builtin.name;
+  } catch {
+    /* A revoked Proxy or hostile trap is itself uninspectable. */
+  }
+  return 'error';
+}
+
 function safeSnapshot(value: unknown, path: string): Snapshot {
   try {
     return snapshot(value, path, 0, new Set());
   } catch (error) {
     return {
       ok: false,
-      problem: `${path} could not be inspected: ${error instanceof Error ? error.name : 'error'}`,
+      problem: `${path} could not be inspected: ${inspectionErrorKind(error)}`,
     };
   }
 }
@@ -162,8 +184,8 @@ function dataValue(object: object, key: string): { found: boolean; value?: unkno
 
 /**
  * Turn a caller's input into what the engine records and evaluates. Only
- * descriptors are read: no getter, method or other input code runs,
- * and anything that throws while being inspected is rejected.
+ * descriptors are read: no getter or input method is invoked. Proxy inspection can execute traps;
+ * any exception from inspection is rejected.
  */
 export function recordPolicyInput(
   rawInput: unknown,
@@ -171,7 +193,7 @@ export function recordPolicyInput(
 ): RecordedInputResult {
   const envelopeInvalid: RecordedInputResult = {
     status: 'envelope_invalid',
-    recorded: { kind: 'rejected', problem: 'invalid input envelope' },
+    recorded: { kind: 'rejected', status: 'envelope_invalid', problem: 'invalid input envelope' },
   };
   let kind: unknown;
   let payload: unknown;
@@ -197,14 +219,14 @@ export function recordPolicyInput(
   if (!facts || typeof facts !== 'object')
     return {
       status: 'not_object',
-      recorded: { kind: 'rejected', problem: 'facts is not an object' },
+      recorded: { kind: 'rejected', status: 'not_object', problem: 'facts is not an object' },
     };
 
   try {
     if (Array.isArray(facts))
       return {
         status: 'not_object',
-        recorded: { kind: 'rejected', problem: 'facts is not an object' },
+        recorded: { kind: 'rejected', status: 'not_object', problem: 'facts is not an object' },
       };
     const descriptors = Object.getOwnPropertyDescriptors(facts);
     const missing = requiredFacts.filter((name) => {
@@ -231,12 +253,16 @@ export function recordPolicyInput(
         missing,
         recorded: copied.ok
           ? { kind: 'facts', facts: copied.value as object }
-          : { kind: 'rejected', problem: copied.problem },
+          : { kind: 'rejected', status: 'missing', missing, problem: copied.problem },
       };
     }
   } catch (error) {
-    const problem = `facts could not be inspected: ${error instanceof Error ? error.name : 'error'}`;
-    return { status: 'invalid', problem, recorded: { kind: 'rejected', problem } };
+    const problem = `facts could not be inspected: ${inspectionErrorKind(error)}`;
+    return {
+      status: 'invalid',
+      problem,
+      recorded: { kind: 'rejected', status: 'invalid', problem },
+    };
   }
 
   const copied = safeSnapshot(facts, 'facts');
@@ -245,11 +271,63 @@ export function recordPolicyInput(
     return {
       status: 'invalid',
       problem: copied.problem,
-      recorded: { kind: 'rejected', problem: copied.problem },
+      recorded: { kind: 'rejected', status: 'invalid', problem: copied.problem },
     };
   return {
     status: 'ok',
     facts: copied.value as object,
     recorded: { kind: 'facts', facts: copied.value as object },
   };
+}
+
+/** Restore recorded denial metadata for audit replay only, never live authorization. */
+export function restorePolicyReplayInput(
+  rawInput: unknown,
+  requiredFacts: readonly string[],
+): RecordedInputResult | null {
+  try {
+    if (!rawInput || typeof rawInput !== 'object') return null;
+    const kind = dataValue(rawInput, 'kind').value;
+    if (kind === 'facts' || kind === 'unavailable')
+      return recordPolicyInput(rawInput, requiredFacts);
+    if (kind !== 'rejected') return null;
+  } catch {
+    return null;
+  }
+  const copied = safeSnapshot(rawInput, 'recorded input');
+  if (
+    !copied.ok ||
+    !copied.value ||
+    typeof copied.value !== 'object' ||
+    Array.isArray(copied.value)
+  )
+    return null;
+  const value = copied.value as Record<string, unknown>;
+  if (value.kind !== 'rejected') return null;
+  const { status, problem, missing } = value;
+  const keys =
+    status === 'missing' ? ['kind', 'status', 'problem', 'missing'] : ['kind', 'status', 'problem'];
+  if (
+    Object.keys(value).length !== keys.length ||
+    Object.keys(value).some((key) => !keys.includes(key)) ||
+    typeof problem !== 'string'
+  )
+    return null;
+  if (status === 'missing') {
+    if (
+      !Array.isArray(missing) ||
+      missing.length === 0 ||
+      missing.some((name) => typeof name !== 'string' || !requiredFacts.includes(name))
+    )
+      return null;
+    return { status, missing, recorded: value as unknown as RejectedPolicyInput };
+  }
+  if (status === 'invalid')
+    return { status, problem, recorded: value as unknown as RejectedPolicyInput };
+  if (
+    (status === 'envelope_invalid' && problem === 'invalid input envelope') ||
+    (status === 'not_object' && problem === 'facts is not an object')
+  )
+    return { status, recorded: value as unknown as RejectedPolicyInput };
+  return null;
 }

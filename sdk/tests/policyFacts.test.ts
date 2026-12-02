@@ -352,3 +352,18 @@ describe('policy engine fact boundary', () => {
     expect(policyFactProblem(root)).toMatch(/nested deeper than 32 levels/);
   });
 });
+
+it('fails closed when a hostile inspection throws an uninspectable value', () => {
+  const thrown = Proxy.revocable({}, {});
+  thrown.revoke();
+  const hostile = new Proxy(
+    { ...allowed },
+    {
+      ownKeys() {
+        throw thrown.proxy;
+      },
+    },
+  );
+  expect(() => evaluatePolicy(bundle, 'test.command', hostile)).not.toThrow();
+  expect(evaluatePolicy(bundle, 'test.command', hostile).outcome).toBe('deny');
+});

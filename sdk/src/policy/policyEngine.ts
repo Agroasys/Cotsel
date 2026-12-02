@@ -17,11 +17,18 @@ import { canonicalExecutionHash } from '../execution/verification';
 import {
   MAX_DETAIL_LENGTH,
   recordPolicyInput,
+  restorePolicyReplayInput,
+  type RecordedInputResult,
   type PolicyEvaluationInput,
   type RecordedPolicyInput,
 } from './policyInput';
 
-export { normalizePolicyInput, policyFactProblem, type PolicyEvaluationInput } from './policyInput';
+export {
+  normalizePolicyInput,
+  policyFactProblem,
+  type PolicyEvaluationInput,
+  type RecordedPolicyInput,
+} from './policyInput';
 
 export const POLICY_DECISION_SCHEMA_VERSION = 'cotsel.policy-decision.v1';
 
@@ -216,9 +223,29 @@ export function evaluatePolicyInput<F extends object>(
   command: string,
   rawInput: PolicyEvaluationInput<F>,
 ): PolicyDecision {
+  return evaluatePolicyRecord(bundle, command, rawInput).decision;
+}
+
+/** Capture a decision and its exact replay input in one inspection. */
+export function evaluatePolicyRecord<F extends object>(
+  bundle: PolicyBundle,
+  command: string,
+  rawInput: PolicyEvaluationInput<F>,
+): { decision: PolicyDecision; input: RecordedPolicyInput } {
   const definition = commandDefinition<F>(bundle, command);
   const input = recordPolicyInput(rawInput, definition?.requiredFacts ?? []);
+  return {
+    decision: evaluateRecordedPolicyInput(bundle, command, definition, input),
+    input: input.recorded,
+  };
+}
 
+function evaluateRecordedPolicyInput<F extends object>(
+  bundle: PolicyBundle,
+  command: string,
+  definition: PolicyCommandDefinition<F> | undefined,
+  input: RecordedInputResult,
+): PolicyDecision {
   if (input.status === 'envelope_invalid') {
     return failClosed(
       bundle,
@@ -336,9 +363,12 @@ export function evaluatePolicyInput<F extends object>(
 export function reproducesPolicyDecision(
   bundle: PolicyBundle,
   stored: PolicyDecision,
-  recordedInput: PolicyEvaluationInput,
+  recordedInput: RecordedPolicyInput,
 ): boolean {
-  const replayed = evaluatePolicyInput(bundle, stored.command, recordedInput);
+  const definition = commandDefinition(bundle, stored.command);
+  const input = restorePolicyReplayInput(recordedInput, definition?.requiredFacts ?? []);
+  if (!input) return false;
+  const replayed = evaluateRecordedPolicyInput(bundle, stored.command, definition, input);
   return canonicalExecutionHash(replayed) === canonicalExecutionHash(stored);
 }
 
