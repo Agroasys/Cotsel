@@ -93,6 +93,7 @@ describe('overview service', () => {
 
     expect(snapshot.feedFreshness.trades).toEqual({
       source: 'indexer_graphql',
+      staleAfterMs: 300000,
       state: 'unavailable',
       queriedAt: null,
       freshAt: null,
@@ -162,6 +163,7 @@ describe('overview service', () => {
     });
     expect(snapshot.feedFreshness.trades).toEqual({
       source: 'indexer_graphql',
+      staleAfterMs: 300000,
       state: 'unavailable',
       queriedAt: null,
       freshAt: null,

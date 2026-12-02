@@ -1,26 +1,52 @@
 diff --git a/dist/commonjs/index.js b/dist/commonjs/index.js
-index c12dc5e6476874f9dbba429a19e445a4a688e1df..093f6210fd72cbf74f1c42648d8074f427a89c47 100644
+index c12dc5e..ad0862c 100644
 --- a/dist/commonjs/index.js
 +++ b/dist/commonjs/index.js
-@@ -446,6 +446,7 @@ class Minimatch {
+@@ -157,7 +157,20 @@ const braceExpand = (pattern, options = {}) => {
+         // shortcut. no need to expand.
+         return [pattern];
+     }
+-    return (0, brace_expansion_1.default)(pattern);
++    // brace-expansion turns each escaped backslash '\\' into a single '\',
++    // which then escapes the next character instead, and can turn an
++    // escaped magic character (for example '\\\*') into a live one.
++    // Double every pair, so an escaped backslash comes back out still
++    // escaped. The parity of each run of backslashes is unchanged.
++    let p = pattern.replace(/\\\\/g, '\\\\\\\\');
++    // brace-expansion does not know about [...] classes. In
++    // windowsPathsNoEscape mode, escape() writes a literal brace as '[{]'
++    // or '[}]'. Escape the brace for brace-expansion, which removes that
++    // backslash again, leaving '[{]' or '[}]'.
++    if (options.windowsPathsNoEscape || options.allowWindowsEscape === false) {
++        p = p.replace(/\[([{}])\]/g, '[\\$1]');
++    }
++    return (0, brace_expansion_1.default)(p, { max: options.braceExpandMax });
+ };
+ exports.braceExpand = braceExpand;
+ exports.minimatch.braceExpand = exports.braceExpand;
+@@ -446,6 +459,9 @@ class Minimatch {
      // **/*/<rest> -> */**/<rest> <== not valid because ** doesn't follow
      // this WOULD be allowed if ** did follow symlinks, or * didn't
      firstPhasePreProcess(globParts) {
 +        const { braceExpandMax = 100000 } = this.options;
++        let splitCells = 0;
++        const maxSplitCells = 1000000;
          let didSomething = false;
          do {
              didSomething = false;
-@@ -473,7 +474,8 @@ class Minimatch {
-                         p === '..' ||
-                         !p2 ||
-                         p2 === '.' ||
--                        p2 === '..') {
-+                        p2 === '..' ||
-+                        globParts.length >= braceExpandMax) {
+@@ -476,6 +492,11 @@ class Minimatch {
+                         p2 === '..') {
                          continue;
                      }
++                    const addedCells = parts.length - 1;
++                    if (globParts.length >= braceExpandMax || splitCells + addedCells > maxSplitCells) {
++                        throw new RangeError("optimizationLevel 2: too many patterns from '**/..'");
++                    }
++                    splitCells += addedCells;
                      didSomething = true;
-@@ -530,6 +532,8 @@ class Minimatch {
+                     // edit parts in place, and push the new one
+                     parts.splice(gs, 1);
+@@ -530,6 +551,8 @@ class Minimatch {
      // {<pre>/**/<rest>,<pre>/**/<p>/<rest>} -> <pre>/**/<rest>
      // ^-- not valid because ** doens't follow symlinks
      secondPhasePreProcess(globParts) {
@@ -30,28 +56,54 @@ index c12dc5e6476874f9dbba429a19e445a4a688e1df..093f6210fd72cbf74f1c42648d8074f4
              for (let j = i + 1; j < globParts.length; j++) {
                  const matched = this.partsMatch(globParts[i], globParts[j], !this.preserveMultipleSlashes);
 diff --git a/dist/esm/index.js b/dist/esm/index.js
-index 737c8095415235e69e4717b505d0ee4ea3c0b6fa..f38759d142aeb9a57c2df26174ed7a6649e0cda5 100644
+index 737c809..d655f9e 100644
 --- a/dist/esm/index.js
 +++ b/dist/esm/index.js
-@@ -434,6 +434,7 @@ export class Minimatch {
+@@ -148,7 +148,20 @@ export const braceExpand = (pattern, options = {}) => {
+         // shortcut. no need to expand.
+         return [pattern];
+     }
+-    return expand(pattern);
++    // brace-expansion turns each escaped backslash '\\' into a single '\',
++    // which then escapes the next character instead, and can turn an
++    // escaped magic character (for example '\\\*') into a live one.
++    // Double every pair, so an escaped backslash comes back out still
++    // escaped. The parity of each run of backslashes is unchanged.
++    let p = pattern.replace(/\\\\/g, '\\\\\\\\');
++    // brace-expansion does not know about [...] classes. In
++    // windowsPathsNoEscape mode, escape() writes a literal brace as '[{]'
++    // or '[}]'. Escape the brace for brace-expansion, which removes that
++    // backslash again, leaving '[{]' or '[}]'.
++    if (options.windowsPathsNoEscape || options.allowWindowsEscape === false) {
++        p = p.replace(/\[([{}])\]/g, '[\\$1]');
++    }
++    return expand(p, { max: options.braceExpandMax });
+ };
+ minimatch.braceExpand = braceExpand;
+ // parse a component of the expanded set.
+@@ -434,6 +447,9 @@ export class Minimatch {
      // **/*/<rest> -> */**/<rest> <== not valid because ** doesn't follow
      // this WOULD be allowed if ** did follow symlinks, or * didn't
      firstPhasePreProcess(globParts) {
 +        const { braceExpandMax = 100000 } = this.options;
++        let splitCells = 0;
++        const maxSplitCells = 1000000;
          let didSomething = false;
          do {
              didSomething = false;
-@@ -461,7 +462,8 @@ export class Minimatch {
-                         p === '..' ||
-                         !p2 ||
-                         p2 === '.' ||
--                        p2 === '..') {
-+                        p2 === '..' ||
-+                        globParts.length >= braceExpandMax) {
+@@ -464,6 +480,11 @@ export class Minimatch {
+                         p2 === '..') {
                          continue;
                      }
++                    const addedCells = parts.length - 1;
++                    if (globParts.length >= braceExpandMax || splitCells + addedCells > maxSplitCells) {
++                        throw new RangeError("optimizationLevel 2: too many patterns from '**/..'");
++                    }
++                    splitCells += addedCells;
                      didSomething = true;
-@@ -518,6 +520,8 @@ export class Minimatch {
+                     // edit parts in place, and push the new one
+                     parts.splice(gs, 1);
+@@ -518,6 +539,8 @@ export class Minimatch {
      // {<pre>/**/<rest>,<pre>/**/<p>/<rest>} -> <pre>/**/<rest>
      // ^-- not valid because ** doens't follow symlinks
      secondPhasePreProcess(globParts) {
@@ -60,3 +112,108 @@ index 737c8095415235e69e4717b505d0ee4ea3c0b6fa..f38759d142aeb9a57c2df26174ed7a66
          for (let i = 0; i < globParts.length - 1; i++) {
              for (let j = i + 1; j < globParts.length; j++) {
                  const matched = this.partsMatch(globParts[i], globParts[j], !this.preserveMultipleSlashes);
+diff --git a/dist/commonjs/escape.js b/dist/commonjs/escape.js
+index 02a4f8a..97b3800 100644
+--- a/dist/commonjs/escape.js
++++ b/dist/commonjs/escape.js
+@@ -4,19 +4,42 @@ exports.escape = void 0;
+ /**
+  * Escape all magic characters in a glob pattern.
+  *
+- * If the {@link windowsPathsNoEscape | GlobOptions.windowsPathsNoEscape}
++ * If the {@link MinimatchOptions.windowsPathsNoEscape}
+  * option is used, then characters are escaped by wrapping in `[]`, because
+  * a magic character wrapped in a character class can only be satisfied by
+  * that exact character.  In this mode, `\` is _not_ escaped, because it is
+  * not interpreted as a magic character, but instead as a path separator.
++ *
++ * If the {@link MinimatchOptions.magicalBraces} option is used,
++ * then braces (`{` and `}`) will be escaped.
++ *
++ * A leading `#` or `!` is escaped as well, so that the result is never a
++ * comment or a negated pattern. In `windowsPathsNoEscape` mode, a leading
++ * `!` is written as `@(!)`, because `[!` starts a negated class.
+  */
+-const escape = (s, { windowsPathsNoEscape = false, } = {}) => {
++const escape = (s, { windowsPathsNoEscape = false, magicalBraces = false, } = {}) => {
+     // don't need to escape +@! because we escape the parens
+     // that make those magic, and escaping ! as [!] isn't valid,
+     // because [!]] is a valid glob class meaning not ']'.
+-    return windowsPathsNoEscape
+-        ? s.replace(/[?*()[\]]/g, '[$&]')
+-        : s.replace(/[?*()[\]\\]/g, '\\$&');
++    // However, at the start of the pattern, '!' negates the pattern and
++    // '#' makes it a comment, so the first character is handled below.
++    const e = magicalBraces ?
++        windowsPathsNoEscape ? s.replace(/[?*()[\]{}]/g, '[$&]')
++            : s.replace(/[?*()[\]\\{}]/g, '\\$&')
++        : windowsPathsNoEscape ? s.replace(/[?*()[\]]/g, '[$&]')
++            : s.replace(/[?*()[\]\\]/g, '\\$&');
++    const c = e.charAt(0);
++    if (c === '#') {
++        return (windowsPathsNoEscape ? '[#]' : '\\#') + e.slice(1);
++    }
++    if (c === '!') {
++        // '[!]' can not be used, because '[!' starts a negated class, and
++        // '\' is a path separator in windowsPathsNoEscape mode. '@(!)'
++        // matches only '!'. If extglobs are disabled with `noext`, it
++        // matches nothing, rather than everything.
++        return (windowsPathsNoEscape ? '@(!)' : '\\!') + e.slice(1);
++    }
++    return e;
+ };
+ exports.escape = escape;
+ //# sourceMappingURL=escape.js.map
+\ No newline at end of file
+diff --git a/dist/esm/escape.js b/dist/esm/escape.js
+index 16f7c8c..9333486 100644
+--- a/dist/esm/escape.js
++++ b/dist/esm/escape.js
+@@ -1,18 +1,41 @@
+ /**
+  * Escape all magic characters in a glob pattern.
+  *
+- * If the {@link windowsPathsNoEscape | GlobOptions.windowsPathsNoEscape}
++ * If the {@link MinimatchOptions.windowsPathsNoEscape}
+  * option is used, then characters are escaped by wrapping in `[]`, because
+  * a magic character wrapped in a character class can only be satisfied by
+  * that exact character.  In this mode, `\` is _not_ escaped, because it is
+  * not interpreted as a magic character, but instead as a path separator.
++ *
++ * If the {@link MinimatchOptions.magicalBraces} option is used,
++ * then braces (`{` and `}`) will be escaped.
++ *
++ * A leading `#` or `!` is escaped as well, so that the result is never a
++ * comment or a negated pattern. In `windowsPathsNoEscape` mode, a leading
++ * `!` is written as `@(!)`, because `[!` starts a negated class.
+  */
+-export const escape = (s, { windowsPathsNoEscape = false, } = {}) => {
++export const escape = (s, { windowsPathsNoEscape = false, magicalBraces = false, } = {}) => {
+     // don't need to escape +@! because we escape the parens
+     // that make those magic, and escaping ! as [!] isn't valid,
+     // because [!]] is a valid glob class meaning not ']'.
+-    return windowsPathsNoEscape
+-        ? s.replace(/[?*()[\]]/g, '[$&]')
+-        : s.replace(/[?*()[\]\\]/g, '\\$&');
++    // However, at the start of the pattern, '!' negates the pattern and
++    // '#' makes it a comment, so the first character is handled below.
++    const e = magicalBraces ?
++        windowsPathsNoEscape ? s.replace(/[?*()[\]{}]/g, '[$&]')
++            : s.replace(/[?*()[\]\\{}]/g, '\\$&')
++        : windowsPathsNoEscape ? s.replace(/[?*()[\]]/g, '[$&]')
++            : s.replace(/[?*()[\]\\]/g, '\\$&');
++    const c = e.charAt(0);
++    if (c === '#') {
++        return (windowsPathsNoEscape ? '[#]' : '\\#') + e.slice(1);
++    }
++    if (c === '!') {
++        // '[!]' can not be used, because '[!' starts a negated class, and
++        // '\' is a path separator in windowsPathsNoEscape mode. '@(!)'
++        // matches only '!'. If extglobs are disabled with `noext`, it
++        // matches nothing, rather than everything.
++        return (windowsPathsNoEscape ? '@(!)' : '\\!') + e.slice(1);
++    }
++    return e;
+ };
+ //# sourceMappingURL=escape.js.map
+\ No newline at end of file

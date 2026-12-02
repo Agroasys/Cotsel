@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { randomUUID } from 'crypto';
+import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'util';
 import { GatewayError } from '../errors';
 import { validateExecutionTransition } from './settlementStateMachine';
@@ -459,28 +460,7 @@ export function createInMemorySettlementStore(
         if (!record) {
           continue;
         }
-        map.set(tradeId, {
-          handoffId: record.handoffId,
-          platformId: record.platformId,
-          platformHandoffId: record.platformHandoffId,
-          phase: record.phase,
-          settlementChannel: record.settlementChannel,
-          displayCurrency: record.displayCurrency,
-          displayAmount: record.displayAmount,
-          executionStatus: record.executionStatus,
-          reconciliationStatus: record.reconciliationStatus,
-          callbackStatus: record.callbackStatus,
-          providerStatus: record.providerStatus,
-          txHash: record.txHash,
-          externalReference: record.externalReference,
-          latestEventType: record.latestEventType,
-          latestEventDetail: record.latestEventDetail,
-          latestEventAt: record.latestEventAt,
-          callbackDeliveredAt: record.callbackDeliveredAt,
-          settlementTemplate: record.settlementTemplate ?? null,
-          createdAt: record.createdAt,
-          updatedAt: record.updatedAt,
-        });
+        map.set(tradeId, projectSettlementTrade(record));
       }
       return map;
     },

@@ -95,10 +95,14 @@ for (const version of ['9.0.9', '10.2.5', '10.2.6']) {
     await import(pathToFileURL(path.join(directory, 'dist/esm/index.js')).href),
   ]) {
     const match = new matcher.Minimatch('src/**/*.ts', { optimizationLevel: 2, braceExpandMax: 4 });
-    const amplified = match.firstPhasePreProcess([
-      ['**', '..', 'a', 'b', '**', '..', 'c', 'd', '**', '..', 'e', 'f'],
-    ]);
-    assert.ok(amplified.length <= 4, `minimatch ${version} must cap generated patterns`);
+    assert.throws(
+      () =>
+        match.firstPhasePreProcess([
+          ['**', '..', 'a', 'b', '**', '..', 'c', 'd', '**', '..', 'e', 'f'],
+        ]),
+      /too many patterns/,
+      `minimatch ${version} rejects excessive amplification`,
+    );
     const many = Array.from({ length: 1001 }, (_, index) => [String(index)]);
     match.partsMatch = () => {
       throw new Error('Unexpected quadratic preprocessing');
