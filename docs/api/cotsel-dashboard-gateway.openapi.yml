@@ -51,6 +51,8 @@ paths:
     $ref: ./cotsel-dashboard-gateway/paths/auth-01.yml#/paths/~1auth~1capabilities
   /access-logs:
     $ref: ./cotsel-dashboard-gateway/paths/access-logs-01.yml#/paths/~1access-logs
+  /access-logs/export:
+    $ref: ./cotsel-dashboard-gateway/paths/access-logs-01.yml#/paths/~1access-logs~1export
   /access-logs/{entryId}:
     $ref: ./cotsel-dashboard-gateway/paths/access-logs-01.yml#/paths/~1access-logs~1{entryId}
   /settings/role-assignments:
@@ -303,6 +305,8 @@ components:
     AccessLogEntryResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/AccessLogEntryResponse}
     AccessLogListEnvelope: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/AccessLogListEnvelope}
     AccessLogListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/AccessLogListResponse}
+    AccessLogExportEnvelope: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/AccessLogExportEnvelope}
+    AccessLogExportResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/AccessLogExportResponse}
     SettingsFreshness: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/SettingsFreshness}
     RoleAssignment: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/RoleAssignment}
     RoleAssignmentListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-access-settings-01.yml#/components/schemas/RoleAssignmentListResponse}
