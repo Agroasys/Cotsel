@@ -5768,6 +5768,18 @@ components:
           type: string
         amount:
           type: number
+        amountBaseUnits:
+          type: string
+          pattern: ^[0-9]+$
+          description: Exact escrow amount in USDC base units (six decimals).
+        platformFeeBaseUnits:
+          type: string
+          pattern: ^[0-9]+$
+          description: Exact net platform fee in USDC base units.
+        logisticsAmountBaseUnits:
+          type: string
+          pattern: ^[0-9]+$
+          description: Exact logistics amount in USDC base units.
         currency:
           type: string
           const: USDC
