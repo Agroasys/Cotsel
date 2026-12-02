@@ -2,9 +2,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { Pool } from 'pg';
+import { decodeAccessLogCursor, nextAccessLogCursor } from './accessLogQuery';
+export { decodeAccessLogCursor, encodeAccessLogCursor } from './accessLogQuery';
 
 export const ACCESS_AUDIT_REFERENCE_TYPES = [
   'audit_log',
+  'access_log',
   'governance_action',
   'compliance_decision',
   'settlement_handoff',
@@ -53,6 +56,7 @@ export interface AccessLogEntry {
 }
 
 export interface AccessLogCursor {
+  scope?: string;
   createdAt: string;
   entryId: string;
 }
@@ -61,6 +65,10 @@ export interface ListAccessLogInput {
   eventType?: string;
   outcome?: string;
   actorUserId?: string;
+  contextType?: string;
+  contextId?: string;
+  referenceType?: AccessAuditReferenceType;
+  reference?: string;
   limit: number;
   cursor?: string;
 }
@@ -143,35 +151,6 @@ function mapRow(row: AccessLogRow): AccessLogEntry {
   };
 }
 
-export function encodeAccessLogCursor(cursor: AccessLogCursor): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
-}
-
-export function decodeAccessLogCursor(cursor: string): AccessLogCursor {
-  const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as AccessLogCursor;
-  if (!parsed.createdAt || !parsed.entryId) {
-    throw new Error('Cursor is missing required fields');
-  }
-
-  if (Number.isNaN(Date.parse(parsed.createdAt))) {
-    throw new Error('Cursor createdAt must be an ISO timestamp');
-  }
-
-  return parsed;
-}
-
-function nextCursorFromItems(items: AccessLogEntry[], limit: number): string | null {
-  if (items.length <= limit) {
-    return null;
-  }
-
-  const boundary = items[limit - 1];
-  return encodeAccessLogCursor({
-    createdAt: boundary.createdAt,
-    entryId: boundary.entryId,
-  });
-}
-
 export function createPostgresAccessLogStore(pool: Pool): AccessLogStore {
   const selectColumns = `SELECT
     entry_id AS "entryId",
@@ -192,7 +171,7 @@ export function createPostgresAccessLogStore(pool: Pool): AccessLogStore {
     request_route AS "requestRoute",
     audit_references AS "auditReferences",
     metadata,
-    created_at AS "createdAt"`;
+    created_at AT TIME ZONE 'UTC' AS "createdAt"`;
 
   return {
     async append(entry) {
@@ -282,8 +261,18 @@ export function createPostgresAccessLogStore(pool: Pool): AccessLogStore {
         conditions.push(`actor_user_id = $${values.length}`);
       }
 
+      if (input.contextType && input.contextId) {
+        values.push(JSON.stringify({ contextType: input.contextType, contextId: input.contextId }));
+        conditions.push(`metadata @> $${values.length}::jsonb`);
+      }
+
+      if (input.referenceType && input.reference) {
+        values.push(JSON.stringify([{ type: input.referenceType, reference: input.reference }]));
+        conditions.push(`audit_references @> $${values.length}::jsonb`);
+      }
+
       if (input.cursor) {
-        const cursor = decodeAccessLogCursor(input.cursor);
+        const cursor = decodeAccessLogCursor(input.cursor, input);
         values.push(cursor.createdAt);
         const createdAtIndex = values.length;
         values.push(cursor.entryId);
@@ -309,7 +298,7 @@ export function createPostgresAccessLogStore(pool: Pool): AccessLogStore {
       const mapped = result.rows.map(mapRow);
       return {
         items: mapped.slice(0, input.limit),
-        nextCursor: nextCursorFromItems(mapped, input.limit),
+        nextCursor: nextAccessLogCursor(mapped, input),
       };
     },
   };
@@ -356,8 +345,25 @@ export function createInMemoryAccessLogStore(initial: AccessLogEntry[] = []): Ac
         candidates = candidates.filter((entry) => entry.actor.userId === input.actorUserId);
       }
 
+      if (input.contextType && input.contextId) {
+        candidates = candidates.filter(
+          (entry) =>
+            entry.metadata.contextType === input.contextType &&
+            entry.metadata.contextId === input.contextId,
+        );
+      }
+
+      if (input.referenceType && input.reference) {
+        candidates = candidates.filter((entry) =>
+          entry.auditReferences.some(
+            (reference) =>
+              reference.type === input.referenceType && reference.reference === input.reference,
+          ),
+        );
+      }
+
       if (input.cursor) {
-        const cursor = decodeAccessLogCursor(input.cursor);
+        const cursor = decodeAccessLogCursor(input.cursor, input);
         candidates = candidates.filter(
           (entry) =>
             entry.createdAt < cursor.createdAt ||
@@ -368,7 +374,7 @@ export function createInMemoryAccessLogStore(initial: AccessLogEntry[] = []): Ac
       const page = candidates.slice(0, input.limit + 1);
       return {
         items: page.slice(0, input.limit).map(cloneEntry),
-        nextCursor: nextCursorFromItems(page, input.limit),
+        nextCursor: nextAccessLogCursor(page, input),
       };
     },
   };
