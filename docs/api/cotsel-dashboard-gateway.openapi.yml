@@ -328,6 +328,7 @@ components:
     TradeSettlementState: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeSettlementState}
     TradeResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeResponse}
     TradeListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeListResponse}
+    TradeRegistryPagination: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeRegistryPagination}
     TradeReadFreshness: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeReadFreshness}
     TradeEvidenceFreshness: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeEvidenceFreshness}
     TradeEvidencePayload: {$ref: ./cotsel-dashboard-gateway/components/schemas-trades-01.yml#/components/schemas/TradeEvidencePayload}

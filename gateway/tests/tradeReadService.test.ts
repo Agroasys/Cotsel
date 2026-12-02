@@ -106,7 +106,12 @@ describe('trade read service', () => {
         assetAmount: 125000,
         ricardianHash: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         externalReference: 'EXT-1',
-        metadata: { source: 'platform' },
+        metadata: {
+          source: 'platform',
+          orderId: 9001,
+          orderReference: 'AG-9001',
+          privateToken: 'never-return-this',
+        },
         executionStatus: 'confirmed',
         reconciliationStatus: 'matched',
         callbackStatus: 'delivered',
@@ -136,6 +141,7 @@ describe('trade read service', () => {
     expect(records).toHaveLength(1);
     expect(snapshot.freshness).toEqual({
       source: 'indexer_graphql',
+      staleAfterMs: 300000,
       state: 'current',
       queriedAt: expect.any(String),
       sourceFreshAt: '2026-03-07T10:10:00.000Z',
@@ -144,6 +150,7 @@ describe('trade read service', () => {
       lastTradeEventAt: '2026-03-07T10:00:00.000Z',
     });
     expect(records[0]).toEqual({
+      timelineComplete: false,
       id: 'TRD-9001',
       buyer: 'buyer@demo',
       supplier: 'supplier@demo',
@@ -163,6 +170,8 @@ describe('trade read service', () => {
         handoffId: 'sth-1',
         platformId: 'agroasys-platform',
         platformHandoffId: 'handoff-1',
+        upstreamOrderId: '9001',
+        upstreamOrderReference: 'AG-9001',
         phase: 'stage_2',
         settlementChannel: 'cotsel_escrow',
         displayCurrency: 'USD',

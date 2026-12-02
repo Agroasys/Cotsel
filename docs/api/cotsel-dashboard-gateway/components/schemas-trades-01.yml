@@ -71,6 +71,12 @@ components:
           const: USDC
         status:
           $ref: '#/components/schemas/TradeStatus'
+        paused:
+          type: boolean
+          description: Independent owner pause flag; lifecycle status is preserved.
+        timelineComplete:
+          type: boolean
+          description: False for registry rows containing a bounded event excerpt. Open the detail route for full history.
         txHash:
           type: string
           nullable: true
@@ -138,6 +144,18 @@ components:
           type: string
         platformHandoffId:
           type: string
+        upstreamOrderId:
+          anyOf:
+            - type: string
+              maxLength: 200
+            - type: 'null'
+          description: Allowlisted upstream order identifier from the signed handoff metadata. Unsafe numeric identifiers are omitted.
+        upstreamOrderReference:
+          anyOf:
+            - type: string
+              maxLength: 200
+            - type: 'null'
+          description: Allowlisted display reference from the signed handoff metadata. Raw metadata is never exposed here.
         phase:
           type: string
         settlementChannel:
@@ -218,6 +236,7 @@ components:
         - success
         - data
         - freshness
+        - pagination
         - timestamp
       properties:
         success:
@@ -229,9 +248,29 @@ components:
             $ref: '#/components/schemas/Trade'
         freshness:
           $ref: '#/components/schemas/TradeReadFreshness'
+        pagination:
+          $ref: '#/components/schemas/TradeRegistryPagination'
         timestamp:
           type: string
           format: date-time
+    TradeRegistryPagination:
+      type: object
+      required: [limit, offset, hasMore, nextOffset]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+        offset:
+          type: integer
+          minimum: 0
+        hasMore:
+          type: boolean
+        nextOffset:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: 'null'
     TradeReadFreshness:
       allOf:
         - $ref: '#/components/schemas/GatewayReadFreshness'
@@ -245,6 +284,10 @@ components:
             - lastProcessedBlock
             - lastTradeEventAt
           properties:
+            staleAfterMs:
+              type: integer
+              minimum: 0
+              description: Owner freshness policy in milliseconds, also used when aging a cached observation.
             source:
               type: string
               enum:

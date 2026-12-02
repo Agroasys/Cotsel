@@ -2,10 +2,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { formatUnits } from 'ethers';
+import { listTradesQuery, tradeDetailQuery } from './tradeReadQueries';
+import {
+  buildTradeRegistryVariables,
+  TradeRegistryFilters,
+  TradeRegistryPagination,
+} from './tradeRegistryQuery';
 import { splitPlatformFeeComponents } from '@agroasys/sdk';
 import { ComplianceStore } from './complianceStore';
 import {
   deriveIndexerFreshnessState,
+  INDEXER_STALE_THRESHOLD_MS,
   IndexerFreshnessState,
   IndexerGraphqlClient,
 } from './indexerGraphqlClient';
@@ -38,6 +45,8 @@ export interface DashboardTradeRecord {
   amount: number;
   currency: 'USDC';
   status: DashboardTradeStatus;
+  paused?: boolean;
+  timelineComplete?: boolean;
   txHash: string | null;
   createdAt: string;
   updatedAt: string;
@@ -53,6 +62,7 @@ export interface DashboardTradeRecord {
 
 export interface DashboardTradeReadFreshness {
   source: 'indexer_graphql';
+  staleAfterMs?: number;
   state: IndexerFreshnessState;
   queriedAt: string;
   sourceFreshAt: string | null;
@@ -63,6 +73,7 @@ export interface DashboardTradeReadFreshness {
 
 export interface DashboardTradeListSnapshot {
   items: DashboardTradeRecord[];
+  pagination: TradeRegistryPagination;
   freshness: DashboardTradeReadFreshness;
 }
 
@@ -75,6 +86,8 @@ export interface DashboardTradeSettlementRecord {
   handoffId: string;
   platformId: string;
   platformHandoffId: string;
+  upstreamOrderId?: string | null;
+  upstreamOrderReference?: string | null;
   phase: string;
   settlementChannel: string;
   displayCurrency: string;
@@ -99,6 +112,8 @@ interface TradeGraphQlRecord {
   buyer: string;
   supplier: string;
   status: 'LOCKED' | 'IN_TRANSIT' | 'ARRIVAL_CONFIRMED' | 'FROZEN' | 'CLOSED';
+  paused?: boolean;
+  lockEvents?: TradeEventGraphQlRecord[];
   totalAmountLocked: string;
   logisticsAmount: string;
   platformFeesAmount: string;
@@ -112,6 +127,9 @@ interface TradeGraphQlRecord {
 
 interface TradeEventGraphQlRecord {
   eventName: string;
+  blockNumber?: number;
+  transactionIndex?: number;
+  logIndex?: number;
   timestamp: string;
   txHash?: string | null;
   totalAmount?: string | null;
@@ -392,7 +410,11 @@ function mapTimeline(
   explorerBaseUrl?: string | null,
 ): DashboardTradeEventRecord[] {
   const sorted = [...(events ?? [])].sort(
-    (left, right) => new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime(),
+    (left, right) =>
+      new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime() ||
+      (left.blockNumber ?? 0) - (right.blockNumber ?? 0) ||
+      (left.transactionIndex ?? 0) - (right.transactionIndex ?? 0) ||
+      (left.logIndex ?? 0) - (right.logIndex ?? 0),
   );
 
   return sorted.map((event) => {
@@ -474,6 +496,7 @@ function mapTradeFreshness(
   );
   return {
     source: 'indexer_graphql',
+    staleAfterMs: INDEXER_STALE_THRESHOLD_MS,
     state: deriveIndexerFreshnessState(sourceFreshAt, Date.parse(queriedAt)),
     queriedAt,
     sourceFreshAt,
@@ -485,129 +508,13 @@ function mapTradeFreshness(
   };
 }
 
-const listTradesQuery = `
-  query DashboardTrades($limit: Int!, $offset: Int!) {
-    overviewSnapshotById(id: "singleton") {
-      lastIndexedAt
-      lastProcessedBlock
-      lastTradeEventAt
-    }
-    trades(orderBy: createdAt_DESC, limit: $limit, offset: $offset) {
-      tradeId
-      buyer
-      supplier
-      status
-      totalAmountLocked
-      logisticsAmount
-      platformFeesAmount
-      platformFeeNetAmount
-      settlementSupportFeeAmount
-      ricardianHash
-      createdAt
-      arrivalTimestamp
-      events(orderBy: timestamp_ASC) {
-        eventName
-        timestamp
-        txHash
-        totalAmount
-        releasedFirstTranche
-        releasedLogisticsAmount
-        paidPlatformFees
-        paidPlatformFeeNet
-        paidSettlementSupportFee
-        inspectionAvailableAt
-        finalTranche
-        finalRecipient
-        refundedAmount
-        refundedTo
-        refundedBuyerPrincipal
-        claimType
-        claimRecipient
-        claimAmount
-        payoutRecipient
-        payoutAmount
-        payoutType
-        relayedAction
-        relayedUser
-        relayedRelayer
-        gaslessBuyer
-        usdcAuthorizationNonce
-        supplierPayoutRecipient
-        supplierPayoutAmount
-        supplierPayoutType
-        supplierPayoutTriggeredBy
-        buyerRefundRecipient
-        buyerRefundAmount
-        buyerRefundType
-        buyerRefundTriggeredBy
-      }
-    }
-  }
-`;
-
-const tradeDetailQuery = `
-  query DashboardTradeDetail($tradeId: String!) {
-    overviewSnapshotById(id: "singleton") {
-      lastIndexedAt
-      lastProcessedBlock
-      lastTradeEventAt
-    }
-    trades(where: { tradeId_eq: $tradeId }, limit: 1) {
-      tradeId
-      buyer
-      supplier
-      status
-      totalAmountLocked
-      logisticsAmount
-      platformFeesAmount
-      platformFeeNetAmount
-      settlementSupportFeeAmount
-      ricardianHash
-      createdAt
-      arrivalTimestamp
-      events(orderBy: timestamp_ASC) {
-        eventName
-        timestamp
-        txHash
-        totalAmount
-        releasedFirstTranche
-        releasedLogisticsAmount
-        paidPlatformFees
-        paidPlatformFeeNet
-        paidSettlementSupportFee
-        inspectionAvailableAt
-        finalTranche
-        finalRecipient
-        refundedAmount
-        refundedTo
-        refundedBuyerPrincipal
-        claimType
-        claimRecipient
-        claimAmount
-        payoutRecipient
-        payoutAmount
-        payoutType
-        relayedAction
-        relayedUser
-        relayedRelayer
-        gaslessBuyer
-        usdcAuthorizationNonce
-        supplierPayoutRecipient
-        supplierPayoutAmount
-        supplierPayoutType
-        supplierPayoutTriggeredBy
-        buyerRefundRecipient
-        buyerRefundAmount
-        buyerRefundType
-        buyerRefundTriggeredBy
-      }
-    }
-  }
-`;
-
 export interface TradeReadReader {
   checkReadiness(): Promise<void>;
-  listTradesSnapshot(limit?: number, offset?: number): Promise<DashboardTradeListSnapshot>;
+  listTradesSnapshot(
+    limit?: number,
+    offset?: number,
+    filters?: TradeRegistryFilters,
+  ): Promise<DashboardTradeListSnapshot>;
   listTrades(limit?: number, offset?: number): Promise<DashboardTradeRecord[]>;
   getTradeSnapshot(tradeId: string): Promise<DashboardTradeDetailSnapshot>;
   getTrade(tradeId: string): Promise<DashboardTradeRecord | null>;
@@ -661,9 +568,19 @@ export class TradeReadService implements TradeReadReader {
     readTradesArray(response);
   }
 
-  async listTradesSnapshot(limit = 100, offset = 0): Promise<DashboardTradeListSnapshot> {
-    const response = await this.executeQuery('DashboardTrades', listTradesQuery, { limit, offset });
-    const trades = readTradesArray(response);
+  async listTradesSnapshot(
+    limit = 100,
+    offset = 0,
+    filters: TradeRegistryFilters = {},
+  ): Promise<DashboardTradeListSnapshot> {
+    const response = await this.executeQuery(
+      'DashboardTrades',
+      listTradesQuery,
+      buildTradeRegistryVariables(limit, offset, filters),
+    );
+    const rows = readTradesArray(response);
+    const hasMore = rows.length > limit;
+    const trades = rows.slice(0, limit);
     const freshness = mapTradeFreshness(readOverviewSnapshot(response), new Date().toISOString());
     const settlementProjectionMap = this.settlementReadStore
       ? await this.settlementReadStore.getTradeSettlementProjectionMap(
@@ -674,10 +591,13 @@ export class TradeReadService implements TradeReadReader {
     return {
       items: await Promise.all(
         trades.map((trade) =>
-          this.mapTradeRecord(trade, settlementProjectionMap.get(trade.tradeId) ?? null),
+          this.mapTradeRecord(trade, settlementProjectionMap.get(trade.tradeId) ?? null).then(
+            (record) => ({ ...record, timelineComplete: false }),
+          ),
         ),
       ),
       freshness,
+      pagination: { limit, offset, hasMore, nextOffset: hasMore ? offset + limit : null },
     };
   }
 
@@ -714,7 +634,20 @@ export class TradeReadService implements TradeReadReader {
     trade: TradeGraphQlRecord,
     settlementProjection: TradeSettlementProjection | null,
   ): Promise<DashboardTradeRecord> {
-    const timeline = mapTimeline(trade.events, this.explorerBaseUrl);
+    const events = [...(trade.events ?? [])];
+    for (const lockEvent of trade.lockEvents ?? []) {
+      if (
+        !events.some(
+          (event) =>
+            event.eventName === lockEvent.eventName &&
+            event.timestamp === lockEvent.timestamp &&
+            event.txHash === lockEvent.txHash,
+        )
+      ) {
+        events.push(lockEvent);
+      }
+    }
+    const timeline = mapTimeline(events, this.explorerBaseUrl);
     const lockReference =
       timeline.find((event) => event.stage === 'Lock' && event.txHash)?.txHash ??
       timeline.find((event) => event.txHash)?.txHash ??
@@ -735,6 +668,7 @@ export class TradeReadService implements TradeReadReader {
       amount: asUsdcNumber(trade.totalAmountLocked, 'trade.totalAmountLocked'),
       currency: 'USDC',
       status: mapTradeStatus(trade.status),
+      ...(trade.paused !== undefined ? { paused: trade.paused } : {}),
       txHash: lockReference,
       createdAt: assertIsoTimestamp(trade.createdAt, 'trade.createdAt'),
       updatedAt,
@@ -753,6 +687,8 @@ export class TradeReadService implements TradeReadReader {
             handoffId: settlementProjection.handoffId,
             platformId: settlementProjection.platformId,
             platformHandoffId: settlementProjection.platformHandoffId,
+            upstreamOrderId: settlementProjection.upstreamOrderId ?? null,
+            upstreamOrderReference: settlementProjection.upstreamOrderReference ?? null,
             phase: settlementProjection.phase,
             settlementChannel: settlementProjection.settlementChannel,
             displayCurrency: settlementProjection.displayCurrency,
