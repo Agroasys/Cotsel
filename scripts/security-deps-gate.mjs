@@ -8,6 +8,34 @@ import { verifiedProductionDispositions } from './production-dependency-disposit
 
 const locallyPatchedAdvisories = new Map([
   [
+    'GHSA-qxr8-q827-836c',
+    {
+      moduleName: 'glob',
+      severity: 'moderate',
+      versions: new Set(['13.0.6']),
+      vulnerableVersions: '>=13.0.5 <=14.0.5',
+      patchedVersions: '>=14.0.6',
+      overviewHash: '9eb18517067e2de611427e73a639af256a4c0d8d74579a7684f1752cf4315a4e',
+      patchFile: 'patches/glob@13.0.6.patch',
+      disposition:
+        'ignore expansion uses the same 10000-row bound as ordinary patterns; regression tested',
+    },
+  ],
+  [
+    'GHSA-c859-jr93-m5j4',
+    {
+      moduleName: 'minimatch',
+      severity: 'moderate',
+      versions: new Set(['9.0.9', '10.2.5', '10.2.6']),
+      vulnerableVersions: '>=7.4.0 <=11.0.7',
+      patchedVersions: '>=11.0.8',
+      overviewHash: '6d734a00f351b38e996917e7cf343b77a7be895ddc747a9f2adb86d9fded97b8',
+      upstreamCommit: 'npm:minimatch@11.0.8',
+      disposition:
+        'published escape and brace-expansion fixes backported to both distributed module formats; literal-path regressions tested',
+    },
+  ],
+  [
     'GHSA-6jcc-5g8w-32mx',
     {
       moduleName: 'i18next',
@@ -83,10 +111,9 @@ const locallyPatchedAdvisories = new Map([
       moduleName: 'glob',
       severity: 'moderate',
       versions: new Set(['10.5.0', '13.0.6']),
-      // GitHub revised the advisory on 30 Nov 2026: 13.0.7 is now a patched release.
-      // Both locked versions keep the local backport (pnpm-workspace.yaml patchedDependencies).
       patchedVersions: '>=13.0.7',
       vulnerableVersions: '>=9.0.0 <13.0.7',
+      overviewHash: '679f0f73955b7c1c604131cc13407088cd31bc3f1416118ec70083b24ec4e675',
       upstreamCommit: '4682e8c9babee1b385202ede36389634e12076d7',
     },
   ],

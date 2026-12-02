@@ -10,6 +10,7 @@ components:
           type: string
           enum:
             - audit_log
+            - access_log
             - governance_action
             - compliance_decision
             - settlement_handoff
@@ -207,6 +208,37 @@ components:
           const: true
         data:
           $ref: '#/components/schemas/AccessLogListEnvelope'
+        timestamp:
+          type: string
+          format: date-time
+    AccessLogExportEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/AccessLogListEnvelope'
+        - type: object
+          required: [truncated, exportAuditReference, nextCursor]
+          properties:
+            truncated:
+              type: boolean
+              description: True when additional scoped records remain after this bounded export.
+            exportAuditReference:
+              type: object
+              required: [type, reference]
+              properties:
+                type:
+                  type: string
+                  enum: [access_log]
+                reference:
+                  type: string
+                  description: Durable owner access-log entry identifier, readable through GET /access-logs/{entryId}.
+    AccessLogExportResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/AccessLogExportEnvelope'
         timestamp:
           type: string
           format: date-time
