@@ -5,6 +5,7 @@ import { ComplianceStore } from './complianceStore';
 import { EscrowGovernanceReader } from './governanceStatusService';
 import {
   deriveIndexerFreshnessState,
+  INDEXER_STALE_THRESHOLD_MS,
   IndexerFreshnessState,
   IndexerGraphqlClient,
 } from './indexerGraphqlClient';
@@ -32,6 +33,7 @@ export interface OverviewFeedStatus {
 
 export interface OverviewTradeFeedStatus extends OverviewFeedStatus {
   lastIndexedAt: string | null;
+  staleAfterMs?: number;
   lastProcessedBlock: string | null;
   lastTradeEventAt: string | null;
 }
@@ -213,6 +215,7 @@ export class OverviewService implements OverviewReader {
       snapshotAvailable && indexerSnapshot
         ? {
             source: 'indexer_graphql',
+            staleAfterMs: INDEXER_STALE_THRESHOLD_MS,
             state: deriveIndexerFreshnessState(indexerSnapshot.lastIndexedAt, nowMs),
             queriedAt: now,
             freshAt: indexerSnapshot.lastIndexedAt,
@@ -223,6 +226,7 @@ export class OverviewService implements OverviewReader {
           }
         : {
             source: 'indexer_graphql',
+            staleAfterMs: INDEXER_STALE_THRESHOLD_MS,
             state: 'unavailable',
             queriedAt: null,
             freshAt: null,
