@@ -209,6 +209,60 @@ describe('policy engine fact boundary', () => {
       expect(quiet).not.toHaveBeenCalled();
     });
 
+    it('denies revoked proxies without throwing during array inspection', () => {
+      const { proxy, revoke } = Proxy.revocable({}, {});
+      revoke();
+      let decision: ReturnType<typeof evaluatePolicy> | undefined;
+      expect(() => {
+        decision = evaluatePolicy(bundle, 'test.command', proxy as Facts);
+      }).not.toThrow();
+      expect(decision).toMatchObject({ outcome: 'deny', reasonCodes: ['POL_INPUT_INVALID'] });
+      expect(policyFactProblem(proxy)).toBe('facts could not be inspected: TypeError');
+    });
+
+    it('records an own __proto__ fact when another required fact is missing', () => {
+      const facts = Object.defineProperty({ amount: 1, limit: 10 }, '__proto__', {
+        value: { reference: 'first' },
+        enumerable: true,
+      });
+      const other = Object.defineProperty({ amount: 1, limit: 10 }, '__proto__', {
+        value: { reference: 'second' },
+        enumerable: true,
+      });
+      const stored = evaluatePolicy(bundle, 'test.command', facts as Facts);
+      expect(stored.reasonCodes).toEqual(['POL_INPUT_MISSING']);
+      expect(evaluatePolicy(bundle, 'test.command', other as Facts).inputDigest).not.toBe(
+        stored.inputDigest,
+      );
+      expect(reproducesPolicyDecision(bundle, stored, { kind: 'facts', facts: other })).toBe(false);
+    });
+
+    it('rejects nested object and array accessors without invoking them', () => {
+      const getter = jest.fn(() => {
+        throw new Error('nested getter');
+      });
+      const nested = Object.defineProperty({}, 'value', { get: getter, enumerable: true });
+      const array = Object.defineProperty([10], '0', { get: getter, enumerable: true });
+      for (const extra of [nested, [nested], array]) {
+        expect(evaluatePolicy(bundle, 'test.command', { ...allowed, extra }).reasonCodes).toEqual([
+          'POL_INPUT_INVALID',
+        ]);
+      }
+      expect(getter).not.toHaveBeenCalled();
+    });
+
+    it('preserves decisions for frozen facts and dense native arrays', () => {
+      const extra = Object.freeze([Object.freeze({ value: 1 }), 2n, null]);
+      const facts = Object.freeze({ ...allowed, extra });
+      expect(policyFactProblem(facts)).toBeNull();
+      const stored = evaluatePolicy(bundle, 'test.command', facts);
+      expect(stored.outcome).toBe('allow');
+      expect(
+        evaluatePolicy(bundle, 'test.command', { ...allowed, extra: [{ value: 1 }, 2n, null] }),
+      ).toEqual(stored);
+      expect(reproducesPolicyDecision(bundle, stored, { kind: 'facts', facts })).toBe(true);
+    });
+
     it('rejects accessor envelopes and inputs whose inspection throws', () => {
       const kind = jest.fn(() => 'facts');
       const envelope = Object.defineProperty({ facts: allowed }, 'kind', {

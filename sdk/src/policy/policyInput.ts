@@ -194,13 +194,18 @@ export function recordPolicyInput(
   }
 
   const facts = payload;
-  if (!facts || typeof facts !== 'object' || Array.isArray(facts))
+  if (!facts || typeof facts !== 'object')
     return {
       status: 'not_object',
       recorded: { kind: 'rejected', problem: 'facts is not an object' },
     };
 
   try {
+    if (Array.isArray(facts))
+      return {
+        status: 'not_object',
+        recorded: { kind: 'rejected', problem: 'facts is not an object' },
+      };
     const descriptors = Object.getOwnPropertyDescriptors(facts);
     const missing = requiredFacts.filter((name) => {
       const descriptor = descriptors[name] as PropertyDescriptor | undefined;
@@ -208,7 +213,7 @@ export function recordPolicyInput(
     });
     if (missing.length > 0) {
       // Record the facts that are present; `undefined` cannot be encoded.
-      const present: PropertyDescriptorMap = {};
+      const present: PropertyDescriptorMap = Object.create(null) as PropertyDescriptorMap;
       for (const key of Reflect.ownKeys(descriptors)) {
         const descriptor = descriptors[key as string];
         if (!('value' in descriptor) || descriptor.value !== undefined)
