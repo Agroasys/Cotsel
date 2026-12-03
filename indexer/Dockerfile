@@ -104,6 +104,9 @@ COPY --from=builder /app/shared-telemetry /app/shared-telemetry
 RUN addgroup -S agro && adduser -S agro -G agro \
   && chown -R agro:agro /app
 
+ARG COTSEL_COMMIT_SHA
+ENV COTSEL_COMMIT_SHA=${COTSEL_COMMIT_SHA}
+
 USER agro
 
 WORKDIR /app/indexer

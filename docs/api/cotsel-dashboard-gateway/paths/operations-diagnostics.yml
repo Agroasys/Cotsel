@@ -1,0 +1,114 @@
+paths:
+  /operations/diagnostics:
+    get:
+      tags:
+        - Operations
+      summary: Owner-backed version and indexer diagnostics
+      description: >
+        Requires the existing operator-read role. The gateway reads private indexer readiness and
+        coverage endpoints.
+
+        Readiness includes RPC, checkpoint freshness, canonicality and quarantine checks. Liveness
+        is not substituted for readiness.
+
+        Missing or invalid owner data is unavailable. Downstream versions remain unavailable until
+        their owners publish version metadata.
+
+        Runbook paths identify maintained repository documents; they are not execution or
+        incident-approval commands.
+      operationId: getOperationsDiagnostics
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Diagnostics with explicit partial availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/OperationsDiagnosticsSnapshot'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/gasless-relayer/attempts:
+    get:
+      tags:
+        - Operations
+      summary: Bounded durable gasless settlement execution history
+      description: >
+        Returns persisted gasless execution observations, ordered by creation time and event
+        identifier descending.
+
+        One request can have several observations. These rows are not process-local queue counters
+        or a count of broadcasts.
+
+        Offset pagination is a live view; refresh when concurrent writes change the list. Metadata
+        and raw failure details are withheld.
+      operationId: listGaslessRelayerAttempts
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
+        - in: query
+          name: handoffId
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        '200':
+          description: One bounded page of execution observations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    $ref: '#/components/schemas/RelayerAttemptsSnapshot'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'

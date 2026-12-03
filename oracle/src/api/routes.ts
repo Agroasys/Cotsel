@@ -1,3 +1,6 @@
+import { rateLimit } from 'express-rate-limit';
+import { oracleRateLimitPolicy } from '../httpSecurity';
+import { serviceVersion } from '@agroasys/shared-edge';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, hmacMiddleware } from '../middleware/middleware';
 import type { ReadinessResult } from '@agroasys/shared-edge';
@@ -14,6 +17,19 @@ export function createRouter(
   readinessCheck?: () => Promise<ReadinessResult>,
 ): Router {
   const router = Router();
+
+  // Keep this metadata read bounded even when the router is mounted separately.
+  // The bootstrap's shared Redis-backed limiter still applies to all routes.
+  const versionPolicy = oracleRateLimitPolicy({ path: '/version' })!;
+  const versionLimiter = rateLimit({
+    windowMs: versionPolicy.burst.windowSeconds * 1000,
+    limit: versionPolicy.burst.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
+  router.get('/version', versionLimiter, authMiddleware, hmacMiddleware, (_req, res) =>
+    res.status(200).json(serviceVersion('oracle')),
+  );
 
   router.get('/health', (_req, res) => {
     res.json({

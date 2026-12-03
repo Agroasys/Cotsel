@@ -1,3 +1,4 @@
+import { serviceVersion } from '@agroasys/shared-edge';
 import { RequestHandler, Router } from 'express';
 import { RicardianController } from './controller';
 
@@ -52,6 +53,10 @@ export function createRouter(
     options.authMiddleware,
     options.rateLimitMiddleware,
   ].filter(Boolean) as RequestHandler[];
+
+  router.get('/version', ...readMiddlewares, (_req, res) =>
+    res.status(200).json(serviceVersion('ricardian')),
+  );
 
   router.get('/auth-check', ...readMiddlewares, (_req, res) => {
     res.status(200).json({
