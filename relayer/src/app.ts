@@ -1,3 +1,4 @@
+import { serviceVersion } from '@agroasys/shared-edge';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { RelayerReadinessResult } from './readiness';
 import helmet from 'helmet';
@@ -87,6 +88,10 @@ export function createRelayerApp(config: RelayerConfig, dependencies: RelayerApp
       },
     }),
   );
+
+  app.get('/api/relayer/version', (_req, res) => {
+    res.status(200).json(serviceVersion('relayer'));
+  });
 
   app.get('/api/relayer/health', (_req, res) => {
     res.status(200).json({ success: true, service: 'gasless-relayer' });

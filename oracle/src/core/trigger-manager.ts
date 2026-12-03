@@ -1,8 +1,7 @@
-import { type SettlementFundedBinding } from '@agroasys/sdk';
-import { type OracleTriggerFinality, triggerFinality } from './trigger-finality';
+import { triggerFinality } from './trigger-finality';
 import { SDKClient } from '../blockchain/sdk-client';
 import { StateValidator } from './state-validator';
-import { Trigger, TriggerType, TriggerStatus, CreateTriggerData } from '../types/trigger';
+import { Trigger, TriggerStatus, CreateTriggerData } from '../types/trigger';
 import {
   createTrigger,
   getTriggerByIdempotencyKey,
@@ -10,7 +9,7 @@ import {
   updateTrigger,
 } from '../database/queries';
 import { generateActionKey, generateRequestId, generateIdempotencyKey } from '../utils/crypto';
-import { getErrorMessage, storedFailureMessage, ValidationError } from '../utils/errors';
+import { getErrorMessage, ValidationError } from '../utils/errors';
 import { Logger } from '../utils/logger';
 import {
   incrementOracleRedriveAttempts,
@@ -24,28 +23,14 @@ import { NOOP_ORACLE_ACTION_LOCK, type OracleActionLock } from './oracle-action-
 import { createContainmentGuard, type ContainmentGuard } from './containment-guard';
 import { executeTriggerWithRetry } from './trigger-execution';
 import { requireFundedBinding } from './funded-settlement-instruction';
-
-export interface TriggerRequest {
-  fundedBinding?: SettlementFundedBinding;
-  tradeId: string;
-  requestId: string;
-  triggerType: TriggerType;
-  requestHash?: string;
-  isRedrive?: boolean;
-}
-
-export interface TriggerResponse {
-  idempotencyKey: string;
-  actionKey: string;
-  requestId: string;
-  status: TriggerStatus;
-  txHash?: string;
-  blockNumber?: number;
-  idempotent: boolean;
-  message: string;
-  /** Shared WP-2 finality position; absent when the trigger owns no transaction. */
-  finality?: OracleTriggerFinality | null;
-}
+import {
+  buildExistingTriggerResponse,
+  buildResponseFromTrigger,
+  isActionAlreadyCompleted as isTriggerAlreadyCompleted,
+  notifyTerminalStatus,
+} from './trigger-manager-adapters';
+import type { TriggerRequest, TriggerResponse } from './trigger-manager-types';
+export type { TriggerRequest, TriggerResponse } from './trigger-manager-types';
 
 export class TriggerManager {
   constructor(
@@ -95,9 +80,9 @@ export class TriggerManager {
     )
       throw new ValidationError('The original funded progression instruction cannot be replaced');
 
-    if (latestTrigger?.dispatch_started_at && !this.isActionAlreadyCompleted(latestTrigger))
+    if (latestTrigger?.dispatch_started_at && !isTriggerAlreadyCompleted(latestTrigger))
       return this.handleExistingTrigger(latestTrigger, actionKey);
-    if (latestTrigger && this.isActionAlreadyCompleted(latestTrigger)) {
+    if (latestTrigger && isTriggerAlreadyCompleted(latestTrigger)) {
       Logger.info('Action already completed', {
         actionKey,
         status: latestTrigger.status,
@@ -195,10 +180,6 @@ export class TriggerManager {
       }
       throw error;
     }
-  }
-
-  private isActionAlreadyCompleted(trigger: Trigger): boolean {
-    return trigger.status === TriggerStatus.CONFIRMED || trigger.status === TriggerStatus.SUBMITTED;
   }
 
   // Per-trade pause is an admin hold that the contract enforces by reverting
@@ -310,52 +291,7 @@ export class TriggerManager {
       txHash: trigger.tx_hash,
     });
 
-    if (trigger.status === TriggerStatus.CONFIRMED || trigger.status === TriggerStatus.SUBMITTED) {
-      return {
-        idempotencyKey: trigger.idempotency_key,
-        actionKey,
-        requestId: trigger.request_id,
-        status: trigger.status,
-        txHash: trigger.tx_hash || undefined,
-        blockNumber: trigger.block_number ? Number(trigger.block_number) : undefined,
-        idempotent: true,
-        message: 'Trigger already executed for this request (idempotent)',
-        finality: triggerFinality(trigger),
-      };
-    }
-
-    if (trigger.status === TriggerStatus.TERMINAL_FAILURE) {
-      return {
-        idempotencyKey: trigger.idempotency_key,
-        actionKey,
-        requestId: trigger.request_id,
-        status: trigger.status,
-        idempotent: false,
-        message: storedFailureMessage(trigger.error_type),
-      };
-    }
-
-    if (trigger.status === TriggerStatus.EXHAUSTED_NEEDS_REDRIVE) {
-      return {
-        idempotencyKey: trigger.idempotency_key,
-        actionKey,
-        requestId: trigger.request_id,
-        status: trigger.status,
-        idempotent: false,
-        message:
-          'Trigger exhausted retries. Use re-drive endpoint to retry with on-chain verification.',
-      };
-    }
-
-    return {
-      idempotencyKey: trigger.idempotency_key,
-      actionKey,
-      requestId: trigger.request_id,
-      status: trigger.status,
-      idempotent: false,
-      message: 'Trigger in progress',
-      finality: triggerFinality(trigger),
-    };
+    return buildExistingTriggerResponse(trigger, actionKey);
   }
 
   async resumeAfterApproval(idempotencyKey: string, actor: string): Promise<TriggerResponse> {
@@ -366,12 +302,12 @@ export class TriggerManager {
       if (!existing) {
         throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
       }
-      return this.buildResponseFromTrigger(existing, 'Trigger already processed');
+      return buildResponseFromTrigger(existing, 'Trigger already processed');
     }
 
     return this.actionLock.withLock(updated.action_key, async () => {
       const current = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (current && this.isActionAlreadyCompleted(current)) {
+      if (current && isTriggerAlreadyCompleted(current)) {
         return this.handleExistingTrigger(current, current.action_key);
       }
 
@@ -404,7 +340,7 @@ export class TriggerManager {
       if (!existing) {
         throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
       }
-      return this.buildResponseFromTrigger(existing, 'Trigger already processed');
+      return buildResponseFromTrigger(existing, 'Trigger already processed');
     }
 
     incrementOracleRejected(updated.action_key);
@@ -417,21 +353,7 @@ export class TriggerManager {
       rejectedAt: updated.rejected_at,
     });
 
-    return this.buildResponseFromTrigger(updated, `Trigger rejected by ${actor}`);
-  }
-
-  private buildResponseFromTrigger(trigger: Trigger, message: string): TriggerResponse {
-    return {
-      idempotencyKey: trigger.idempotency_key,
-      actionKey: trigger.action_key,
-      requestId: trigger.request_id,
-      status: trigger.status,
-      txHash: trigger.tx_hash ?? undefined,
-      blockNumber: trigger.block_number ? Number(trigger.block_number) : undefined,
-      idempotent: this.isActionAlreadyCompleted(trigger),
-      message,
-      finality: triggerFinality(trigger),
-    };
+    return buildResponseFromTrigger(updated, `Trigger rejected by ${actor}`);
   }
 
   private async createNewTrigger(request: TriggerRequest, actionKey: string): Promise<Trigger> {
@@ -477,33 +399,14 @@ export class TriggerManager {
     message: string,
     attempt: number,
   ): Promise<void> {
-    if (!this.notifier) {
-      return;
-    }
-
-    const eventType =
-      status === TriggerStatus.TERMINAL_FAILURE
-        ? 'ORACLE_TRIGGER_TERMINAL_FAILURE'
-        : 'ORACLE_TRIGGER_EXHAUSTED_NEEDS_REDRIVE';
-
-    await this.notifier.notify({
-      source: 'oracle',
-      type: eventType,
-      severity: 'critical',
-      dedupKey: `oracle:${status}:${actionKey}`,
+    await notifyTerminalStatus(
+      this.notifier,
+      this.maxAttempts,
+      trigger,
+      actionKey,
+      status,
       message,
-      correlation: {
-        tradeId: trigger.trade_id,
-        actionKey,
-        requestId: trigger.request_id,
-        txHash: trigger.tx_hash || undefined,
-      },
-      metadata: {
-        triggerType: trigger.trigger_type,
-        status,
-        attempt,
-        maxAttempts: this.maxAttempts,
-      },
-    });
+      attempt,
+    );
   }
 }
