@@ -7,6 +7,8 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "serviceVersion.js",
+    "serviceVersion.d.ts",
     "cors.js",
     "cors.d.ts",
     "rateLimit.js",

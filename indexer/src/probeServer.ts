@@ -1,3 +1,4 @@
+import { serviceVersion } from '@agroasys/shared-edge';
 import { createIndexerReadinessCheck, type IndexerReadinessDependencies } from './chainReadiness';
 import type { IndexerConfig } from './config';
 import { createServer, type Server, type ServerResponse } from 'node:http';
@@ -32,6 +33,11 @@ export function createProbeServer(
     const path = (request.url ?? '').split('?')[0];
     if (request.method !== 'GET') {
       sendJson(response, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    if (path === '/version') {
+      sendJson(response, 200, serviceVersion('indexer'));
       return;
     }
 

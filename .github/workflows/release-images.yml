@@ -204,6 +204,8 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: |
+            COTSEL_COMMIT_SHA=${{ github.sha }}
           target: runtime
           push: true
           tags: ${{ steps.ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}
@@ -216,6 +218,8 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: |
+            COTSEL_COMMIT_SHA=${{ github.sha }}
           target: runtime
           push: false
           load: true
