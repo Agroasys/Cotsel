@@ -76,7 +76,7 @@ test('image jobs reuse only the pinned Syft tool prepared for the same run and s
   const consumers = workflow.slice(workflow.indexOf('\n  build:'));
   assert.match(
     producer,
-    /anchore\/sbom-action\/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c/u,
+    /anchore\/sbom-action\/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56/u,
   );
   assert.match(producer, /syft-version: v1\.54\.1/u);
   assert.match(producer, /actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/u);
@@ -184,7 +184,7 @@ test('published images require provenance, an SBOM, and verified keyless signatu
 
   assert.match(workflow, /provenance: mode=max/);
   assert.match(workflow, /anchore\/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56/);
-  assert.match(workflow, /sigstore\/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532/);
+  assert.match(workflow, /sigstore\/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab/);
   assert.match(workflow, /cosign sign --yes "\$IMAGE_REFERENCE"/);
   assert.match(workflow, /cosign verify \\/);
   assert.match(workflow, /sbom-image-\$\{\{ matrix\.service \}\}\.spdx\.json/);
