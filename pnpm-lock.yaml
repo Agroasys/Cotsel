@@ -464,6 +464,9 @@ importers:
       express:
         specifier: ^5.3.0
         version: 5.3.0
+      express-rate-limit:
+        specifier: 8.7.2
+        version: 8.7.2(express@5.3.0)
       helmet:
         specifier: ^8.3.0
         version: 8.3.0
@@ -6400,6 +6403,15 @@ packages:
         integrity: sha512-0LNuMvs8/5mRYhnCR4k+lGV7fqPMs6Bnksda4S3zsCUmdxBpAn4zU4NNzXdq1pMKe/H4W5t/zVIDSJ/H3e0vDA==,
       }
     engines: { node: ^18.14.0 || ^20.0.0 || ^22.0.0 || >=24.0.0 }
+
+  express-rate-limit@8.7.2:
+    resolution:
+      {
+        integrity: sha512-U1ScocxDD9WI09LaBVypvNkOtNR5yWAmZLkuKJdAzIchA4YKFYF6GT5IKER7epG58oXtjvGlV0/6ii0F83EyZg==,
+      }
+    engines: { node: '>= 16' }
+    peerDependencies:
+      express: '>= 4.11'
 
   express-rate-limit@8.7.4:
     resolution:
@@ -13399,7 +13411,7 @@ snapshots:
       '@web3auth/auth': 10.8.0(@babel/runtime@7.28.6)(@sentry/core@9.47.1)(bufferutil@4.2.0)(color@5.0.3)(utf-8-validate@6.0.6)
       async-mutex: 0.5.0
       bignumber.js: 9.3.1
-      bowser: 2.14.1
+      bowser: 2.15.0
       ethereum-cryptography: 3.2.0
       events: 3.3.0
       jwt-decode: 4.0.0
@@ -14359,7 +14371,7 @@ snapshots:
       assert: 2.1.0
       bignumber.js: 9.3.1
       bn.js: 4.12.3
-      bowser: 2.14.1
+      bowser: 2.15.0
       deepmerge: 4.3.1(patch_hash=75f9fc55c3162b8db6082253627cf293309cb30fc0f9b29c18bdfb8591d54281)
       ethers: 6.17.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
       json-rpc-random-id: 1.0.1
@@ -15650,6 +15662,14 @@ snapshots:
       jest-message-util: 30.5.1
       jest-mock: 30.5.2
       jest-util: 30.5.1
+
+  express-rate-limit@8.7.2(express@5.3.0):
+    dependencies:
+      debug: 4.4.3(supports-color@8.1.1)
+      express: 5.3.0
+      ip-address: 10.7.6
+    transitivePeerDependencies:
+      - supports-color
 
   express-rate-limit@8.7.4(express@5.3.0):
     dependencies:

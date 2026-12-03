@@ -7,6 +7,12 @@ const ORACLE_HEALTH_RATE_LIMIT: RouteRateLimitPolicy = {
   sustained: { limit: 600, windowSeconds: 60 },
 };
 
+const ORACLE_VERSION_RATE_LIMIT: RouteRateLimitPolicy = {
+  name: 'version',
+  burst: { limit: 20, windowSeconds: 10 },
+  sustained: { limit: 120, windowSeconds: 60 },
+};
+
 const ORACLE_MUTATION_RATE_LIMIT: RouteRateLimitPolicy = {
   name: 'mutation',
   burst: { limit: 20, windowSeconds: 10 },
@@ -15,6 +21,8 @@ const ORACLE_MUTATION_RATE_LIMIT: RouteRateLimitPolicy = {
 
 export function oracleRateLimitPolicy(req: Pick<Request, 'path'>): RouteRateLimitPolicy | null {
   const path = normalizeRoutePath(req.path);
+
+  if (path === '/version') return ORACLE_VERSION_RATE_LIMIT;
 
   if (path === '/health' || path === '/ready') {
     return ORACLE_HEALTH_RATE_LIMIT;

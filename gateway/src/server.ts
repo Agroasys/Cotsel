@@ -1,3 +1,4 @@
+import { OperationsServiceVersions } from './core/operationsServiceVersions';
 import { createUserActionInventoryReader } from './core/userActionEngine/inventory';
 import { resolveUserActionRetirementDependency } from './config/userActionRetirement';
 import { loadReconciliationEvidenceConfig } from './config/reconciliationEvidenceConfig';
@@ -49,6 +50,7 @@ import { IndexerGraphqlClient } from './core/indexerGraphqlClient';
 import { createGovernanceRuntime } from './governanceRuntime';
 import { EvidenceReadService } from './core/evidenceReadService';
 import { OperationsSummaryService } from './core/operationsSummaryService';
+import { OperationsDiagnosticsService } from './core/operationsDiagnosticsService';
 import { OverviewService } from './core/overviewService';
 import { TreasuryReadService } from './core/treasuryReadService';
 import { TreasuryWorkflowService } from './core/treasuryWorkflowService';
@@ -415,6 +417,14 @@ async function bootstrap(): Promise<void> {
       config,
       auditLogStore,
       operationsSummaryService,
+      operationsDiagnosticsService: new OperationsDiagnosticsService(
+        config,
+        loadPackageVersion(),
+        pool,
+        undefined,
+        undefined,
+        new OperationsServiceVersions(config, orchestrator),
+      ),
       gaslessSettlementService,
       failedOperationStore,
       failedOperationReplayer,
