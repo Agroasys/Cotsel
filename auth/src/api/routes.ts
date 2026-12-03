@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { serviceVersion } from '@agroasys/shared-edge';
 import { Router, Request, Response, NextFunction, RequestHandler } from 'express';
 import { SessionController } from './controller';
 import { AdminController } from './adminController';
@@ -29,6 +30,8 @@ export function createRouter(
 ): Router {
   const router = Router();
   const sessionMiddleware = createSessionMiddleware((id) => sessionService.resolve(id));
+
+  router.get('/version', (_req, res) => res.status(200).json(serviceVersion('auth')));
 
   router.get('/health', (_req, res) => {
     res.json({

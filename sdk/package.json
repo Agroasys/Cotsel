@@ -54,7 +54,7 @@
     "test": "npm run build && jest --runInBand && node --test scripts/buyer-lock-payload.check.mjs",
     "test:buyer": "jest tests/buyerSDK.test.ts --runInBand",
     "test:oracle": "jest tests/oracleSDK.test.ts --runInBand",
-    "test:admin": "jest tests/adminSDK.test.ts --runInBand",
+    "test:admin": "jest --runInBand --runTestsByPath tests/adminSDK.test.ts tests/adminSDK.smoke.test.ts",
     "test:buyer-manual": "jest tests/manualBuyerSDK.test.ts --runInBand",
     "test:admin-manual": "jest tests/manualAdminSDK.test.ts --runInBand",
     "lint": "eslint --max-warnings=0 .",

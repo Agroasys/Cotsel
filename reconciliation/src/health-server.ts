@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { serviceVersion } from '@agroasys/shared-edge';
 import http from 'http';
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import { config } from './config';
@@ -83,6 +84,11 @@ export function startHealthServer(): http.Server {
       }
 
       const timestamp = new Date().toISOString();
+
+      if (req.url === '/version') {
+        json(res, 200, serviceVersion('reconciliation'));
+        return;
+      }
 
       if (req.url === '/health') {
         json(res, 200, { success: true, service: 'reconciliation', status: 'ok', timestamp });

@@ -24,11 +24,14 @@ import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { requireRecentStepUp } from '../middleware/stepUp';
 import { successResponse } from '../responses';
 import { GatewayError } from '../errors';
+import type { OperationsDiagnosticsReader } from '../core/operationsDiagnosticsService';
+import { registerOperationsDiagnosticRoutes } from './operationsDiagnostics';
 
 export interface OperationsRouterOptions {
   authSessionClient: AuthSessionClient;
   config: GatewayConfig;
   operationsSummaryService: OperationsSummaryReader;
+  operationsDiagnosticsService?: OperationsDiagnosticsReader;
   gaslessSettlementService?: GaslessSettlementExecutionService | null;
   failedOperationStore?: FailedOperationStore | null;
   failedOperationReplayer?: GatewayFailedOperationReplayer | null;
@@ -140,6 +143,8 @@ export function createOperationsRouter(options: OperationsRouterOptions): Router
       next(error);
     }
   };
+
+  registerOperationsDiagnosticRoutes(router, options.operationsDiagnosticsService);
 
   router.get('/operations', respondWithOperationsSummary);
   router.get('/operations/summary', respondWithOperationsSummary);
