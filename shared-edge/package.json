@@ -19,7 +19,7 @@
     "deploymentProfile.d.ts"
   ],
   "dependencies": {
-    "ioredis": "^6.0.0"
+    "ioredis": "^6.1.0"
   },
   "devDependencies": {
     "jest": "^30.5.2"

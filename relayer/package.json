@@ -17,11 +17,11 @@
     "@agroasys/sdk": "workspace:*",
     "@agroasys/shared-auth": "workspace:*",
     "@agroasys/shared-telemetry": "workspace:*",
-    "@aws-sdk/client-kms": "3.1169.0",
+    "@aws-sdk/client-kms": "3.1177.0",
     "ethers": "^6.17.0",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
-    "ioredis": "^6.0.0",
+    "ioredis": "^6.1.0",
     "@agroasys/shared-edge": "workspace:*"
   },
   "devDependencies": {
