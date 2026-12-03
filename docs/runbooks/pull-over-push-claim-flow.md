@@ -114,6 +114,11 @@ new receiver, and approval evidence.
 Illustrative AdminSDK sequence for an approved direct-wallet integration. The
 signers remain external to Cotsel custody:
 
+Use the following example only with SDK version 3 and the independently accepted #641 contract.
+Confirm that the release manifest identifies both artifacts before signing.
+Existing deployments require their pinned SDK and contract ABI.
+The implementation candidate does not authorize rotation or recovery.
+
 ```ts
 const adminSDK = new AdminSDK({ rpc, chainId, escrowAddress, usdcAddress });
 

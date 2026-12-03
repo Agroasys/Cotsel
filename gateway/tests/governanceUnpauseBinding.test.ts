@@ -39,6 +39,27 @@ async function prepare(baseUrl: string, endpoint: string, key: string, extra: ob
 }
 
 describe('unpause proposal identity across Gateway signing and handoff', () => {
+  it.each(['CLAIMS', 'TRADE'] as const)(
+    'does not require an active Oracle for %s recovery',
+    async (scope) => {
+      const h = await startGovernanceEvidenceServer(proposal(), undefined);
+      try {
+        const status = await h.governanceStatusService.getGovernanceStatus();
+        jest
+          .mocked(h.governanceStatusService.getGovernanceStatus)
+          .mockResolvedValue({ ...status, oracleActive: false });
+        const result = await prepare(h.baseUrl, 'unpause/proposal', `inactive-oracle-${scope}`, {
+          scope,
+          tradeId: '0',
+          incidentRef,
+        });
+        expect(result.status).toBe(200);
+      } finally {
+        h.server.close();
+      }
+    },
+  );
+
   it.each(['GLOBAL', 'CLAIMS', 'TRADE'] as const)(
     'prepares the real %s proposal selector and explicit incident',
     async (scope) => {

@@ -60,7 +60,7 @@ export function registerGovernanceCorePrepareRoutes(
       if (unpauseBinding.scope === 'CLAIMS' && !status.claimsPaused) {
         throw new GatewayError(409, 'CONFLICT', 'Claims are not currently paused');
       }
-      if (!status.oracleActive) {
+      if (unpauseBinding.scope === 'GLOBAL' && !status.oracleActive) {
         throw new GatewayError(
           409,
           'CONFLICT',

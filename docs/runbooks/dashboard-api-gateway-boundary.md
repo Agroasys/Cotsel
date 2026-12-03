@@ -88,7 +88,10 @@ Current backend truth in this repo:
 
 ### On-chain governed controls
 
-These are existing contract-backed actions and must resolve to a transaction hash / chain event:
+The following signatures describe the #641 implementation candidate.
+Use them only after independent acceptance of the matching contract, gateway and SDK version 3.
+Existing deployments retain their pinned ABI. This candidate does not authorize deployment.
+Executed actions must resolve to a transaction hash and chain event.
 
 - `pause()`
 - `proposeUnpause(scope, tradeId, incidentRef)`
