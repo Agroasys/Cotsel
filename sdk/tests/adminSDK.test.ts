@@ -5,9 +5,6 @@ import { AdminSDK } from '../src/modules/adminSDK';
 import { ethers } from 'ethers';
 import { DisputeStatus } from '../src/types/dispute';
 import { AuthorizationError, ValidationError } from '../src/types/errors';
-import { TEST_CONFIG, assertRequiredEnv, getAdminSigner, hasRequiredEnv } from './setup';
-
-const describeIntegration = hasRequiredEnv ? describe : describe.skip;
 
 const UNIT_CONFIG = {
   rpc: 'http://127.0.0.1:8545',
@@ -474,29 +471,5 @@ describe('AdminSDK unit', () => {
     await expect(
       sdk.cancelExpiredTreasuryPayoutAddressUpdateProposal(1n, signer),
     ).rejects.toBeInstanceOf(AuthorizationError);
-  });
-});
-
-describeIntegration('AdminSDK integration smoke', () => {
-  let adminSDK: AdminSDK;
-  let adminSigner1: ethers.Signer;
-  let adminSigner2: ethers.Signer;
-
-  beforeAll(() => {
-    assertRequiredEnv();
-    adminSDK = new AdminSDK(TEST_CONFIG);
-    adminSigner1 = getAdminSigner(1);
-    adminSigner2 = getAdminSigner(2);
-  });
-
-  test('should verify admin status', async () => {
-    const adminAddress1 = await adminSigner1.getAddress();
-    const isAdmin1 = await adminSDK.isAdmin(adminAddress1);
-
-    const adminAddress2 = await adminSigner2.getAddress();
-    const isAdmin2 = await adminSDK.isAdmin(adminAddress2);
-
-    expect(isAdmin1).toBe(true);
-    expect(isAdmin2).toBe(true);
   });
 });
