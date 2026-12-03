@@ -89,6 +89,8 @@ Do not enable gasless execution until all gates pass:
 9. Complete the Base Sepolia failure and recovery rehearsal.
 
 Keep `GATEWAY_GASLESS_EXECUTION_ENABLED=false` until these gates are accepted.
+Before first ledger activation, reconcile any historical signing with the same key.
+An empty ledger does not prove the key was unused. Unresolved attempts block activation.
 
 ## Local setup
 

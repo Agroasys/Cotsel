@@ -15,7 +15,7 @@ export async function connectSigningDatabase() {
   const database = required('DB_NAME');
   if (database !== 'cotsel_relayer')
     throw new Error('Signing ledger requires the dedicated cotsel_relayer database');
-  const production = process.env.NODE_ENV === 'production';
+  const production = process.env.NODE_ENV?.trim() === 'production';
   const sslMode = process.env.DB_SSL_MODE?.trim() || (production ? 'verify-full' : 'disable');
   if (production && sslMode !== 'verify-full')
     throw new Error('Signing ledger requires verified database TLS');

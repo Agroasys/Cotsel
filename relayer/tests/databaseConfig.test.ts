@@ -11,9 +11,12 @@ test('refuses another service database before opening a pool', async () => {
   await expect(connectSigningDatabase()).rejects.toThrow('dedicated cotsel_relayer');
 });
 
-test('production refuses database TLS without certificate verification', async () => {
-  process.env.NODE_ENV = 'production';
-  process.env.DB_NAME = 'cotsel_relayer';
-  process.env.DB_SSL_MODE = 'require';
-  await expect(connectSigningDatabase()).rejects.toThrow('verified database TLS');
-});
+test.each(['production', ' production '])(
+  '%s refuses database TLS without certificate verification',
+  async (nodeEnv) => {
+    process.env.NODE_ENV = nodeEnv;
+    process.env.DB_NAME = 'cotsel_relayer';
+    process.env.DB_SSL_MODE = 'require';
+    await expect(connectSigningDatabase()).rejects.toThrow('verified database TLS');
+  },
+);

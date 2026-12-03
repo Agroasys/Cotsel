@@ -63,6 +63,10 @@ A separate HTTP liveness listener binds only to loopback port 3301 and exposes n
 ## Compatibility and recovery
 
 Deploy the database, runtime grants, migration, certificate secrets, and trust root before the new relayer image.
+A fresh ledger does not reconstruct signing attempts made by the TTL-based predecessor.
+Before same-key activation, reconcile historical KMS calls, Gateway reservations, and chain nonces.
+Alternatively, prove no earlier transaction signing or use a separately approved key rotation.
+Unresolved historical signing attempts block activation.
 Deploy the matching Gateway HTTPS configuration before enabling gasless work.
 Keep the relayer desired count zero and gasless execution disabled until independent acceptance.
 The added database is not permission to grant new roles access to existing service databases.
