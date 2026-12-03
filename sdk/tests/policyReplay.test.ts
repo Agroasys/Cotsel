@@ -5,8 +5,11 @@ import {
   reproducesPolicyDecision,
   type PolicyEvaluationInput,
   type RecordedPolicyInput,
+  type PolicyBundle,
 } from '../src/policy/policyEngine';
 import { recordPolicyInput } from '../src/policy/policyInput';
+import { SETTLEMENT_POLICY_BUNDLE_V1 } from '../src/policy/settlementPolicyV1';
+import { SETTLEMENT_POLICY_COMMANDS } from '../src/policy/settlementPolicyCodes';
 import { allowed, bundle, definition } from './fixtures/policyTestBundle';
 
 const roundTrip = (value: RecordedPolicyInput): RecordedPolicyInput =>
@@ -121,3 +124,63 @@ it('rejects accessor metadata without invoking the getter', () => {
     } as unknown as RecordedPolicyInput),
   ).toBe(false);
 });
+
+it('evaluates and records the same captured facts even when a Proxy changes later inspections', () => {
+  const target = {
+    tradeId: '1',
+    triggerType: 'RELEASE_STAGE_1',
+    trade: { status: 0, arrivalRecorded: false },
+    tradePaused: false,
+    containment: { state: 'clear' },
+  };
+  let inspections = 0;
+  const facts = new Proxy(target, {
+    ownKeys(value) {
+      inspections += 1;
+      return Reflect.ownKeys(value).filter((key) => inspections === 1 || key !== 'tradePaused');
+    },
+  });
+  const record = evaluatePolicyRecord(
+    SETTLEMENT_POLICY_BUNDLE_V1,
+    SETTLEMENT_POLICY_COMMANDS.oracleTrigger,
+    { kind: 'facts', facts },
+  );
+  expect(record.decision.outcome).toBe('allow');
+  expect(inspections).toBe(1);
+  expect(record.input).toEqual({ kind: 'facts', facts: target });
+  expect(
+    reproducesPolicyDecision(SETTLEMENT_POLICY_BUNDLE_V1, record.decision, roundTrip(record.input)),
+  ).toBe(true);
+});
+
+it.each(['toString', 'constructor', '__proto__'])(
+  'requires an own fact named %s rather than accepting an inherited descriptor',
+  (name) => {
+    const evaluate = jest.fn(() => true);
+    const isolated: PolicyBundle = {
+      ...bundle,
+      commands: {
+        'own.command': {
+          command: 'own.command',
+          requiredFacts: [name],
+          rules: [
+            { id: 'probe', reasonCode: 'DENY', description: 'Probe required facts.', evaluate },
+          ],
+        },
+      },
+    };
+    const record = evaluatePolicyRecord(isolated, 'own.command', { kind: 'facts', facts: {} });
+    expect(record.decision).toMatchObject({ outcome: 'deny', reasonCodes: ['POL_INPUT_MISSING'] });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(reproducesPolicyDecision(isolated, record.decision, roundTrip(record.input))).toBe(true);
+
+    const present = evaluatePolicyRecord(isolated, 'own.command', {
+      kind: 'facts',
+      facts: { [name]: true },
+    });
+    expect(present.decision.outcome).toBe('allow');
+    expect(reproducesPolicyDecision(isolated, present.decision, roundTrip(present.input))).toBe(
+      true,
+    );
+  },
+);

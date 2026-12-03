@@ -222,6 +222,7 @@ export function recordPolicyInput(
       recorded: { kind: 'rejected', status: 'not_object', problem: 'facts is not an object' },
     };
 
+  let captured: object;
   try {
     if (Array.isArray(facts))
       return {
@@ -230,7 +231,8 @@ export function recordPolicyInput(
       };
     const descriptors = Object.getOwnPropertyDescriptors(facts);
     const missing = requiredFacts.filter((name) => {
-      const descriptor = descriptors[name] as PropertyDescriptor | undefined;
+      const descriptor = Object.getOwnPropertyDescriptor(descriptors, name)?.value as
+        PropertyDescriptor | undefined;
       return !descriptor || ('value' in descriptor && descriptor.value === undefined);
     });
     if (missing.length > 0) {
@@ -256,6 +258,11 @@ export function recordPolicyInput(
           : { kind: 'rejected', status: 'missing', missing, problem: copied.problem },
       };
     }
+    // Evaluate and record the same descriptors whose required fields were checked.
+    captured = Object.defineProperties(
+      Object.create(Object.getPrototypeOf(facts) as object | null),
+      descriptors,
+    );
   } catch (error) {
     const problem = `facts could not be inspected: ${inspectionErrorKind(error)}`;
     return {
@@ -265,7 +272,7 @@ export function recordPolicyInput(
     };
   }
 
-  const copied = safeSnapshot(facts, 'facts');
+  const copied = safeSnapshot(captured, 'facts');
   if (!copied.ok)
     // Unencodable facts cannot be hashed faithfully; the digest binds the rejection instead.
     return {
