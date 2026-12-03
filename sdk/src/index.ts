@@ -64,6 +64,9 @@ export { AgroasysEscrow__factory } from './types/typechain-types/factories/src/A
 // execution adapter interfaces, custody firewall and router (#942)
 export * from './execution';
 
+// deterministic policy engine and settlement policy bundle (#941)
+export * from './policy';
+
 // types
 export * from './types/trade';
 export * from './types/dispute';
