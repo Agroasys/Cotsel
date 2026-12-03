@@ -22,8 +22,10 @@ It rejects wrong signers, chains, recipients, selectors, values, fees, gas limit
 
 The relayer consumes each HMAC nonce once. It also consumes each signing `requestId` once.
 Gateway derives that request ID deterministically from the canonical application request,
-resource, operation, chain, signer, and transaction nonce. Production uses Redis for both
-relayer replay controls; PostgreSQL remains the canonical nonce-reservation authority.
+resource, operation, chain, signer, and transaction nonce. Redis protects short-lived HMAC nonces. The dedicated `cotsel_relayer` PostgreSQL database
+permanently records signing claims and reserves each chain/signer/EOA nonce before KMS.
+Gateway retains its separate nonce-reservation authority; the relayer never accesses Gateway tables.
+See [ADR 0645](../docs/adr/adr-0645-durable-signing-requests.md) for the proposed boundary and acceptance requirements.
 
 An expired `reserved` row may be recovered only for the exact same intent. Once signing may
 have started, the reservation is deliberately quarantined because a timeout does not prove that
@@ -40,6 +42,14 @@ Never grant the gateway, administrator, treasury, or deployer roles access to ei
 
 ## Required configuration
 
+Apply the dedicated migration before startup. Runtime validates the bundled migration history.
+Set `DB_NAME=cotsel_relayer`, `DB_HOST`, `DB_PORT`, `DB_USER`, and `DB_PASSWORD`.
+Use only the relayer runtime role. Production requires `DB_SSL_MODE=verify-full`.
+
+Set `RELAYER_TLS_CERT_PEM` and `RELAYER_TLS_KEY_PEM` from the protected `relayer-server-tls` secret.
+The certificate must cover the private relayer hostname and remain within its validity period.
+Supply the approved root through the `relayer-server-ca` secret to Gateway.
+
 Set these non-secret variables:
 
 - `RELAYER_CHAIN_ID`
@@ -54,9 +64,11 @@ Set `RELAYER_API_KEYS_JSON` from the protected `gateway-managed-signer` secret.
 The secret must contain `id`, `secret`, and `active` fields. Every HMAC `secret` must be at
 least 32 bytes and generated through the controlled bootstrap or rotation procedure.
 
-## HTTP interface
+## HTTPS interface
 
 - `GET /api/relayer/health` is an unauthenticated liveness endpoint.
+- `GET /api/relayer/ready` requires KMS, the signing ledger, and configured Redis to be available.
+- Local HTTP port 3301 exposes liveness only. It binds to loopback.
 - `GET /api/signers/gasless-relayer/address` requires HMAC authentication.
 - `POST /api/signers/gasless-relayer/sign-transaction` requires HMAC authentication.
 
@@ -77,3 +89,21 @@ Do not enable gasless execution until all gates pass:
 9. Complete the Base Sepolia failure and recovery rehearsal.
 
 Keep `GATEWAY_GASLESS_EXECUTION_ENABLED=false` until these gates are accepted.
+
+## Local setup
+
+The optional Compose `signer` profile adds the isolated database bootstrap, migration, and relayer.
+Ordinary `runtime` startup does not start the signer. No relayer port is published to the host.
+The profile requires the `runtime` dependencies and explicit KMS, service-authentication, and TLS configuration.
+It supplies no AWS credentials or signer activation approval.
+Use a separate, protected signer environment file with Compose.
+Keep signer credentials and certificate PEM values out of the ordinary `.env.runtime` profile.
+The `scripts/cotsel.sh` wrapper continues to manage only the `runtime` profile.
+
+## Recovery
+
+A duplicate signing request returns 409. A timeout does not authorize another signing request.
+Treat a claim without terminal evidence as unknown. Preserve the request and nonce.
+Follow [gasless outcome recovery](../docs/runbooks/gasless-transaction-outcome-recovery.md).
+Keep signing disabled after database restore until the restored ledger and external outcomes are reconciled.
+Never run the old TTL-based signer as a rollback for the same key.

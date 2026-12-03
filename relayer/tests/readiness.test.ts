@@ -1,3 +1,4 @@
+import { createTestSigningRequestLedger } from './helpers';
 import type { AddressInfo } from 'net';
 import { GetPublicKeyCommand, KeySpec, KeyUsageType, SignCommand } from '@aws-sdk/client-kms';
 import { createInMemoryNonceStore, type NonceStore } from '@agroasys/shared-auth';
@@ -65,6 +66,7 @@ describe('relayer readiness', () => {
     });
     const signer = createKmsRelayerSigner(config, kms as never);
     const result = await createRelayerReadinessCheck({
+      ledgerProbe: async () => {},
       signerProbe: () => signer.checkReadiness(),
     })();
     expect(result.ready).toBe(false);
@@ -80,6 +82,7 @@ describe('relayer readiness', () => {
       .mockRejectedValueOnce(new Error('ThrottlingException'))
       .mockResolvedValueOnce(undefined);
     const check = createRelayerReadinessCheck({
+      ledgerProbe: async () => {},
       signerProbe,
       signerSuccessTtlMs: 1_000,
       now: () => clock,
@@ -102,6 +105,7 @@ describe('relayer readiness', () => {
       close: async () => {},
     };
     const result = await createRelayerReadinessCheck({
+      ledgerProbe: async () => {},
       signerProbe: async () => {},
       replayStore: failing,
     })();
@@ -109,19 +113,39 @@ describe('relayer readiness', () => {
     expect(result.ready).toBe(false);
     expect(result.dependencies).toEqual([
       { name: 'kms-signer', required: true, status: 'ok' },
+      { name: 'signing-ledger', required: true, status: 'ok' },
       { name: 'replay-store', required: true, status: 'unavailable', reason: 'failed' },
     ]);
     expect(JSON.stringify(result)).not.toContain('secret');
 
     const healthy = await createRelayerReadinessCheck({
+      ledgerProbe: async () => {},
       signerProbe: async () => {},
       replayStore: createInMemoryNonceStore(),
     })();
     expect(healthy.ready).toBe(true);
   });
 
+  test('a ledger failure refuses readiness without exposing database details', async () => {
+    const result = await createRelayerReadinessCheck({
+      signerProbe: async () => {},
+      ledgerProbe: async () => {
+        throw new Error('password=private database unavailable');
+      },
+    })();
+    expect(result.ready).toBe(false);
+    expect(result.dependencies).toContainEqual({
+      name: 'signing-ledger',
+      required: true,
+      status: 'unavailable',
+      reason: 'failed',
+    });
+    expect(JSON.stringify(result)).not.toContain('private');
+  });
+
   test('bounds a hung KMS call by the timeout', async () => {
     const result = await createRelayerReadinessCheck({
+      ledgerProbe: async () => {},
       signerProbe: () => new Promise(() => {}),
       timeoutMs: 50,
     })();
@@ -135,8 +159,9 @@ describe('relayer readiness', () => {
       createRelayerApp(config, {
         signer,
         authNonceStore: createInMemoryNonceStore(),
-        requestStore: createInMemoryNonceStore(),
+        signingRequests: createTestSigningRequestLedger(),
         readinessCheck: createRelayerReadinessCheck({
+          ledgerProbe: async () => {},
           signerProbe: async () => {
             throw new Error('AccessDeniedException');
           },
@@ -145,7 +170,7 @@ describe('relayer readiness', () => {
       createRelayerApp(config, {
         signer,
         authNonceStore: createInMemoryNonceStore(),
-        requestStore: createInMemoryNonceStore(),
+        signingRequests: createTestSigningRequestLedger(),
       }),
     ];
 

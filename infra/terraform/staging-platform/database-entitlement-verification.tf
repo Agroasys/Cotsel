@@ -10,6 +10,10 @@ locals {
     : "$${INDEXER_READER_PASSWORD:?INDEXER_READER_PASSWORD is required}"
     : "$${RECONCILIATION_READER_USERNAME:?RECONCILIATION_READER_USERNAME is required}"
     : "$${RECONCILIATION_READER_PASSWORD:?RECONCILIATION_READER_PASSWORD is required}"
+    : "$${RELAYER_MIGRATION_USERNAME:?RELAYER_MIGRATION_USERNAME is required}"
+    : "$${RELAYER_MIGRATION_PASSWORD:?RELAYER_MIGRATION_PASSWORD is required}"
+    : "$${RELAYER_RUNTIME_USERNAME:?RELAYER_RUNTIME_USERNAME is required}"
+    : "$${RELAYER_RUNTIME_PASSWORD:?RELAYER_RUNTIME_PASSWORD is required}"
     : "$${RICARDIAN_MIGRATION_USERNAME:?RICARDIAN_MIGRATION_USERNAME is required}"
     : "$${RICARDIAN_MIGRATION_PASSWORD:?RICARDIAN_MIGRATION_PASSWORD is required}"
     : "$${RICARDIAN_RUNTIME_USERNAME:?RICARDIAN_RUNTIME_USERNAME is required}"
@@ -24,6 +28,8 @@ locals {
     [ "$${INDEXER_RUNTIME_USERNAME}" = 'cotsel_indexer_app' ]
     [ "$${INDEXER_READER_USERNAME}" = 'cotsel_indexer_reader' ]
     [ "$${RECONCILIATION_READER_USERNAME}" = 'cotsel_reconciliation_reader' ]
+    [ "$${RELAYER_MIGRATION_USERNAME}" = 'cotsel_relayer_migrator' ]
+    [ "$${RELAYER_RUNTIME_USERNAME}" = 'cotsel_relayer_runtime' ]
     [ "$${RICARDIAN_MIGRATION_USERNAME}" = 'cotsel_ricardian_migrator' ]
     [ "$${RICARDIAN_RUNTIME_USERNAME}" = 'cotsel_ricardian_runtime' ]
     [ "$${TREASURY_MIGRATION_USERNAME}" = 'cotsel_treasury_migrator' ]
@@ -260,9 +266,56 @@ locals {
 
     verify_reconciliation_reader
 
+    verify_relayer() {
+      for identity in MIGRATION RUNTIME; do
+        if [ "$${identity}" = MIGRATION ]; then
+          export PGUSER="$${RELAYER_MIGRATION_USERNAME}" PGPASSWORD="$${RELAYER_MIGRATION_PASSWORD}"
+        else
+          export PGUSER="$${RELAYER_RUNTIME_USERNAME}" PGPASSWORD="$${RELAYER_RUNTIME_PASSWORD}"
+        fi
+        verify_restricted_role cotsel_relayer "$${PGUSER}"
+        for service in auth gateway indexer oracle reconciliation ricardian treasury; do
+          verify_connection_denied "cotsel_$${service}" "$${PGUSER}"
+        done
+      done
+      permissions="$(psql --dbname cotsel_relayer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
+    SELECT count(*) FROM (VALUES ('relayer_signing_requests'), ('relayer_signing_request_events')) AS tables(name)
+    WHERE has_table_privilege(current_user, 'public.' || name, 'SELECT')
+      AND has_table_privilege(current_user, 'public.' || name, 'INSERT')
+      AND NOT has_table_privilege(current_user, 'public.' || name, 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER');
+    SQL
+    )"
+      [ "$${permissions}" = 2 ] || { printf '%s\n' 'Relayer runtime requires exactly append-only signing-table grants.' >&2; exit 1; }
+      ledger_readonly="$(psql --dbname cotsel_relayer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
+    SELECT has_table_privilege(current_user, 'public.cotsel_schema_migrations', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.cotsel_schema_migrations', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER');
+    SQL
+    )"
+      [ "$${ledger_readonly}" = t ] || { printf '%s\n' 'Relayer migration ledger must remain read-only at runtime.' >&2; exit 1; }
+      psql --dbname cotsel_relayer --set ON_ERROR_STOP=1 --quiet >/dev/null <<'SQL'
+    BEGIN READ ONLY;
+    SET LOCAL app.service_name = 'relayer';
+    SELECT 1 FROM public.relayer_signing_requests LIMIT 1;
+    SELECT 1 FROM public.relayer_signing_request_events LIMIT 1;
+    ROLLBACK;
+    SQL
+      if psql --dbname cotsel_relayer --set ON_ERROR_STOP=1 --quiet >/dev/null 2>&1 <<'SQL'
+    BEGIN;
+    CREATE TABLE public.cotsel_relayer_runtime_ddl_probe (id bigint);
+    ROLLBACK;
+    SQL
+      then
+        printf '%s\n' 'Relayer runtime unexpectedly created a table.' >&2
+        exit 1
+      fi
+    }
+
+    verify_relayer
+
+    unset RELAYER_MIGRATION_PASSWORD RELAYER_RUNTIME_PASSWORD
     unset INDEXER_MIGRATION_PASSWORD INDEXER_RUNTIME_PASSWORD INDEXER_READER_PASSWORD RECONCILIATION_READER_PASSWORD
     unset RICARDIAN_MIGRATION_PASSWORD RICARDIAN_RUNTIME_PASSWORD TREASURY_MIGRATION_PASSWORD TREASURY_RUNTIME_PASSWORD
-    printf '%s\n' 'Cotsel Indexer, Treasury, and Ricardian database entitlement verification passed.'
+    printf '%s\n' 'Cotsel Indexer, Relayer, Treasury, and Ricardian database entitlement verification passed.'
   COMMAND
 }
 
@@ -374,6 +427,10 @@ resource "aws_ecs_task_definition" "database_entitlement_verification" {
         { name = "INDEXER_READER_USERNAME", valueFrom = "${local.database_bootstrap_services.indexer.reader_secret}:username::" },
         { name = "RECONCILIATION_READER_PASSWORD", valueFrom = "${local.foundation_secret_arns["database/reconciliation/reader"]}:password::" },
         { name = "RECONCILIATION_READER_USERNAME", valueFrom = "${local.foundation_secret_arns["database/reconciliation/reader"]}:username::" },
+        { name = "RELAYER_MIGRATION_PASSWORD", valueFrom = "${local.database_bootstrap_services.relayer.migration_secret}:password::" },
+        { name = "RELAYER_MIGRATION_USERNAME", valueFrom = "${local.database_bootstrap_services.relayer.migration_secret}:username::" },
+        { name = "RELAYER_RUNTIME_PASSWORD", valueFrom = "${local.database_bootstrap_services.relayer.runtime_secret}:password::" },
+        { name = "RELAYER_RUNTIME_USERNAME", valueFrom = "${local.database_bootstrap_services.relayer.runtime_secret}:username::" },
         { name = "RICARDIAN_MIGRATION_PASSWORD", valueFrom = "${local.database_bootstrap_services.ricardian.migration_secret}:password::" },
         { name = "RICARDIAN_MIGRATION_USERNAME", valueFrom = "${local.database_bootstrap_services.ricardian.migration_secret}:username::" },
         { name = "RICARDIAN_RUNTIME_PASSWORD", valueFrom = "${local.database_bootstrap_services.ricardian.runtime_secret}:password::" },

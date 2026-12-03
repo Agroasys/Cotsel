@@ -60,7 +60,7 @@ locals {
     { name = "PORT", value = "3600" },
     ], local.gasless_policy_environment, local.relayer_kms_enabled ? [
     { name = "GATEWAY_GASLESS_KMS_EXPECTED_ADDRESS", value = var.relayer_kms_expected_address },
-    { name = "GATEWAY_GASLESS_MANAGED_SIGNER_URL", value = "http://relayer.cotsel-staging.internal:3300" },
+    { name = "GATEWAY_GASLESS_MANAGED_SIGNER_URL", value = "https://relayer.cotsel-staging.internal:3300" },
   ] : [])
 
   gateway_secrets = concat([
@@ -78,6 +78,7 @@ locals {
     { name = "GATEWAY_TREASURY_SERVICE_API_KEY", valueFrom = "${aws_secretsmanager_secret.platform["gateway-to-treasury-auth"].arn}:id::" },
     { name = "GATEWAY_TREASURY_SERVICE_API_SECRET", valueFrom = "${aws_secretsmanager_secret.platform["gateway-to-treasury-auth"].arn}:secret::" },
     ], local.relayer_kms_enabled ? [
+    { name = "GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM", valueFrom = aws_secretsmanager_secret.platform["relayer-server-ca"].arn },
     { name = "GATEWAY_GASLESS_MANAGED_SIGNER_API_KEY", valueFrom = "${aws_secretsmanager_secret.platform["gateway-managed-signer"].arn}:id::" },
     { name = "GATEWAY_GASLESS_MANAGED_SIGNER_API_SECRET", valueFrom = "${aws_secretsmanager_secret.platform["gateway-managed-signer"].arn}:secret::" },
   ] : [])

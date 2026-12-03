@@ -7,14 +7,17 @@ an externally visible protocol decision and requires signer-platform review
 before staging deployment. It does not authorize a release, signer, wallet, or
 contract.
 
-Gateway and Oracle clients fail closed until the signer platform implements this
-contract. A legacy response containing only signedTransaction is incompatible
+The standalone Gateway relayer implements this response contract. Oracle adapters
+require their own compatible signer implementation. A legacy response containing only signedTransaction is incompatible
 and must never be treated as accepted evidence.
 
 ## Transport and authentication
 
-- Direct AWS KMS custody uses the workload's IAM role and a dedicated KMS key;
-  it does not use a signer URL or API key.
+- Oracle direct AWS KMS custody uses its workload IAM role and dedicated key.
+- Gateway KMS custody calls the private standalone relayer over authenticated HTTPS.
+  Only the relayer workload role can call its dedicated KMS key.
+- Gateway private PKI uses `GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM`.
+  Certificate and hostname verification remain enabled.
 - MPC or another external signer service requires authenticated HTTPS.
 - Gateway and Oracle require their own authenticated external-signer API key.
 - Credentials remain in the approved secret store and are never logged or
@@ -24,7 +27,7 @@ and must never be treated as accepted evidence.
 
 ## Request contract
 
-For MPC or another external signer, each signing request contains:
+For the standalone relayer, MPC, or another external signer, each signing request contains:
 
 - custodyMode: kms or mpc;
 - operation: the explicit approved Cotsel operation;
@@ -55,7 +58,9 @@ JSON.stringify output of the canonical intent.
 The signer must independently canonicalize the request, verify intentHash,
 permit only the requested operation and signer, atomically consume requestId,
 and reject a duplicate request ID. It must not silently rewrite transaction
-fields.
+fields. The standalone relayer commits permanent request and chain/signer/nonce claims
+before KMS. It retains ambiguous outcomes without automatic re-signing.
+See [ADR 0645](../adr/adr-0645-durable-signing-requests.md).
 
 ## Response contract
 

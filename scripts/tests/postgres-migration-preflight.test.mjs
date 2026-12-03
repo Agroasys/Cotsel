@@ -13,6 +13,7 @@ const roles = {
   indexer: 'app',
   oracle: 'app',
   reconciliation: 'app',
+  relayer: 'runtime',
   ricardian: 'runtime',
   treasury: 'runtime',
 };
@@ -35,7 +36,7 @@ function mock(bin, name, body) {
   writeFileSync(path.join(bin, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o700 });
 }
 
-test('preflight publishes seven bounded read-only snapshots and no data fingerprints', () => {
+test('preflight publishes eight bounded read-only snapshots and no data fingerprints', () => {
   const bin = mkdtempSync(path.join(tmpdir(), 'cotsel-preflight-'));
   try {
     mock(bin, 'wget', 'exit 0');
@@ -68,18 +69,21 @@ test('preflight publishes seven bounded read-only snapshots and no data fingerpr
     const env = fixtureEnvironment(bin);
     const result = spawnSync('sh', [script], { env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((result.stdout.match(/^COTSEL_DB_PREFLIGHT_LEDGER/gmu) ?? []).length, 7);
+    assert.equal((result.stdout.match(/^COTSEL_DB_PREFLIGHT_LEDGER/gmu) ?? []).length, 8);
     assert.match(result.stdout, /^Cotsel migration preflight collection passed\.$/mu);
     assert.doesNotMatch(result.stdout, /DATABASE_RECOVERY|fixture-private-password/u);
 
-    const failure = spawnSync('sh', [script], {
-      env: { ...env, FAIL_DATABASE: 'cotsel_treasury' },
-      encoding: 'utf8',
-    });
-    assert.notEqual(failure.status, 0);
-    assert.equal(failure.stdout, '');
-    assert.match(failure.stderr, /treasury/u);
-    assert.doesNotMatch(failure.stderr, /fixture-private-password/u);
+    for (const service of Object.keys(roles)) {
+      assert.match(result.stdout, new RegExp(`service=${service} database=cotsel_${service} `));
+      const failure = spawnSync('sh', [script], {
+        env: { ...env, FAIL_DATABASE: `cotsel_${service}` },
+        encoding: 'utf8',
+      });
+      assert.notEqual(failure.status, 0);
+      assert.equal(failure.stdout, '');
+      assert.match(failure.stderr, new RegExp(service));
+      assert.doesNotMatch(failure.stderr, /fixture-private-password/u);
+    }
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
@@ -218,7 +222,7 @@ test(
       };
       const result = run();
       ok(result);
-      assert.equal((result.stdout.match(/^COTSEL_DB_PREFLIGHT_LEDGER/gmu) ?? []).length, 7);
+      assert.equal((result.stdout.match(/^COTSEL_DB_PREFLIGHT_LEDGER/gmu) ?? []).length, 8);
       assert.match(
         result.stdout,
         /indexer database=cotsel_indexer present=true entries=1 missing_checksums=1/u,

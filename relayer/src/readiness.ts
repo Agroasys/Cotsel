@@ -17,6 +17,7 @@ export interface RelayerReadinessOptions {
   signerProbe: () => Promise<void>;
   /** Shared replay store; probed only when it is an external dependency (Redis). */
   replayStore?: NonceStore;
+  ledgerProbe: () => Promise<void>;
   timeoutMs?: number;
   /** A signer success is reused this long so readiness does not call KMS on every probe. */
   signerSuccessTtlMs?: number;
@@ -82,6 +83,7 @@ export function createRelayerReadinessCheck(
   return async () => {
     const dependencies = await Promise.all([
       runCheck('kms-signer', signer, timeoutMs),
+      runCheck('signing-ledger', options.ledgerProbe, timeoutMs),
       ...(replayStore ? [runCheck('replay-store', replay, timeoutMs)] : []),
     ]);
     return {

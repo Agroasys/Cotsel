@@ -9,6 +9,13 @@ locals {
       runtime_role     = "cotsel_indexer_app"
       runtime_secret   = aws_secretsmanager_secret.platform["database/indexer/runtime"].arn
     }
+    relayer = {
+      database_name    = "cotsel_relayer"
+      migration_role   = "cotsel_relayer_migrator"
+      migration_secret = aws_secretsmanager_secret.platform["database/relayer/migration"].arn
+      runtime_role     = "cotsel_relayer_runtime"
+      runtime_secret   = aws_secretsmanager_secret.platform["database/relayer/runtime"].arn
+    }
     ricardian = {
       database_name    = "cotsel_ricardian"
       migration_role   = "cotsel_ricardian_migrator"
@@ -40,6 +47,10 @@ locals {
     : "$${RECONCILIATION_MIGRATION_PASSWORD:?RECONCILIATION_MIGRATION_PASSWORD is required}"
     : "$${RECONCILIATION_READER_USERNAME:?RECONCILIATION_READER_USERNAME is required}"
     : "$${RECONCILIATION_READER_PASSWORD:?RECONCILIATION_READER_PASSWORD is required}"
+    : "$${RELAYER_MIGRATION_USERNAME:?RELAYER_MIGRATION_USERNAME is required}"
+    : "$${RELAYER_MIGRATION_PASSWORD:?RELAYER_MIGRATION_PASSWORD is required}"
+    : "$${RELAYER_RUNTIME_USERNAME:?RELAYER_RUNTIME_USERNAME is required}"
+    : "$${RELAYER_RUNTIME_PASSWORD:?RELAYER_RUNTIME_PASSWORD is required}"
     : "$${RICARDIAN_MIGRATION_USERNAME:?RICARDIAN_MIGRATION_USERNAME is required}"
     : "$${RICARDIAN_MIGRATION_PASSWORD:?RICARDIAN_MIGRATION_PASSWORD is required}"
     : "$${RICARDIAN_RUNTIME_USERNAME:?RICARDIAN_RUNTIME_USERNAME is required}"
@@ -54,6 +65,8 @@ locals {
     [ "$${INDEXER_READER_USERNAME}" = 'cotsel_indexer_reader' ]
     [ "$${RECONCILIATION_MIGRATION_USERNAME}" = 'cotsel_reconciliation_migrator' ]
     [ "$${RECONCILIATION_READER_USERNAME}" = 'cotsel_reconciliation_reader' ]
+    [ "$${RELAYER_MIGRATION_USERNAME}" = 'cotsel_relayer_migrator' ]
+    [ "$${RELAYER_RUNTIME_USERNAME}" = 'cotsel_relayer_runtime' ]
     [ "$${RICARDIAN_MIGRATION_USERNAME}" = 'cotsel_ricardian_migrator' ]
     [ "$${RICARDIAN_RUNTIME_USERNAME}" = 'cotsel_ricardian_runtime' ]
     [ "$${TREASURY_MIGRATION_USERNAME}" = 'cotsel_treasury_migrator' ]
@@ -107,6 +120,10 @@ locals {
     \gexec
     SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', 'cotsel_treasury_runtime')
     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cotsel_treasury_runtime')
+    \gexec
+    SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', role_name)
+    FROM (VALUES ('cotsel_relayer_migrator'), ('cotsel_relayer_runtime')) AS roles(role_name)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name)
     \gexec
     ALTER ROLE cotsel_indexer_migrator LOGIN PASSWORD :'indexer_migration_password';
     ALTER ROLE cotsel_indexer_app LOGIN PASSWORD :'indexer_runtime_password';
@@ -238,10 +255,87 @@ locals {
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO cotsel_treasury_runtime;
     SQL
 
+    export PGUSER="$${MASTER_USERNAME}"
+    export PGPASSWORD="$${MASTER_PASSWORD}"
+    psql --dbname postgres --set ON_ERROR_STOP=1 <<SQL
+    SELECT count(*) = 2 AS relayer_roles_restricted FROM pg_roles r
+    WHERE r.rolname IN ('cotsel_relayer_migrator', 'cotsel_relayer_runtime')
+      AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit OR r.rolreplication OR r.rolbypassrls)
+      AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid)
+    \gset
+    \if :relayer_roles_restricted
+    \else
+    \echo Relayer roles have unexpected privileges or memberships.
+    SELECT 1 / 0 AS relayer_role_drift;
+    \endif
+    -- Stop before enabling credentials if existing database ACLs permit access.
+    -- PUBLIC CONNECT cannot be denied by a per-role REVOKE. Its correction
+    -- requires separately reviewed ACL changes for the existing database owners.
+    SELECT count(*) = 7 AND bool_and(NOT (
+      has_database_privilege('cotsel_relayer_migrator', oid, 'CONNECT')
+      OR has_database_privilege('cotsel_relayer_runtime', oid, 'CONNECT')
+    )) AS relayer_isolated FROM pg_database
+    WHERE datname IN ('cotsel_auth', 'cotsel_gateway', 'cotsel_indexer', 'cotsel_oracle', 'cotsel_reconciliation', 'cotsel_ricardian', 'cotsel_treasury')
+    \gset
+    \if :relayer_isolated
+    \else
+    \echo Relayer isolation failed: obtain reviewed CONNECT ACL corrections from the existing database owners.
+    SELECT 1 / 0 AS relayer_isolation_failed;
+    \endif
+    -- The bootstrap identity owns the database. Only the migrator owns its tables.
+    SELECT 'CREATE DATABASE cotsel_relayer WITH ALLOW_CONNECTIONS FALSE'
+    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'cotsel_relayer')
+    \gexec
+    SELECT pg_get_userbyid(datdba) = current_user AS relayer_owner_valid
+    FROM pg_database WHERE datname = 'cotsel_relayer' \gset
+    \if :relayer_owner_valid
+    \else
+    \echo Relayer database ownership differs from the bootstrap identity.
+    SELECT 1 / 0 AS relayer_owner_mismatch;
+    \endif
+    BEGIN;
+    REVOKE ALL ON DATABASE cotsel_relayer FROM PUBLIC, cotsel_relayer_migrator, cotsel_relayer_runtime;
+    GRANT CONNECT ON DATABASE cotsel_relayer TO cotsel_relayer_migrator, cotsel_relayer_runtime;
+    SELECT NOT EXISTS (
+      SELECT 1 FROM pg_roles WHERE rolname ~ '^cotsel_(auth|gateway|indexer|oracle|reconciliation|ricardian|treasury)_'
+        AND has_database_privilege(oid, 'cotsel_relayer', 'CONNECT')
+    ) AS relayer_owners_isolated \gset
+    \if :relayer_owners_isolated
+    \else
+    \echo Relayer isolation failed: an existing service role can connect to the relayer database.
+    SELECT 1 / 0 AS relayer_foreign_role_access;
+    \endif
+    ALTER DATABASE cotsel_relayer ALLOW_CONNECTIONS TRUE;
+    COMMIT;
+    SQL
+
+    psql --dbname cotsel_relayer --set ON_ERROR_STOP=1 <<SQL
+    \getenv relayer_migration_password RELAYER_MIGRATION_PASSWORD
+    \getenv relayer_runtime_password RELAYER_RUNTIME_PASSWORD
+    BEGIN;
+    REVOKE ALL ON SCHEMA public FROM PUBLIC, cotsel_relayer_migrator, cotsel_relayer_runtime;
+    GRANT USAGE, CREATE ON SCHEMA public TO cotsel_relayer_migrator;
+    GRANT USAGE ON SCHEMA public TO cotsel_relayer_runtime;
+    ALTER ROLE cotsel_relayer_migrator LOGIN PASSWORD :'relayer_migration_password';
+    ALTER ROLE cotsel_relayer_runtime LOGIN PASSWORD :'relayer_runtime_password';
+    COMMIT;
+    SQL
+
+    export PGUSER="$${RELAYER_MIGRATION_USERNAME}"
+    export PGPASSWORD="$${RELAYER_MIGRATION_PASSWORD}"
+    psql --dbname cotsel_relayer --set ON_ERROR_STOP=1 <<SQL
+    -- The migration grants INSERT only on the two immutable signing tables.
+    -- Keep the migration ledger and future tables read-only by default.
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM cotsel_relayer_runtime;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM cotsel_relayer_runtime;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO cotsel_relayer_runtime;
+    SQL
+
+    unset RELAYER_MIGRATION_PASSWORD RELAYER_RUNTIME_PASSWORD
     unset MASTER_PASSWORD INDEXER_MIGRATION_PASSWORD INDEXER_RUNTIME_PASSWORD INDEXER_READER_PASSWORD
     unset RECONCILIATION_MIGRATION_PASSWORD RECONCILIATION_READER_PASSWORD
     unset RICARDIAN_MIGRATION_PASSWORD RICARDIAN_RUNTIME_PASSWORD TREASURY_MIGRATION_PASSWORD TREASURY_RUNTIME_PASSWORD
-    printf '%s\n' 'Cotsel Indexer, Reconciliation, Treasury, and Ricardian database roles and grants are configured.'
+    printf '%s\n' 'Cotsel Indexer, Reconciliation, Relayer, Treasury, and Ricardian database roles and grants are configured.'
   COMMAND
 }
 
@@ -355,6 +449,10 @@ resource "aws_ecs_task_definition" "database_bootstrap" {
         { name = "RECONCILIATION_MIGRATION_USERNAME", valueFrom = "${aws_secretsmanager_secret.platform["database/reconciliation/migration"].arn}:username::" },
         { name = "RECONCILIATION_READER_PASSWORD", valueFrom = "${local.foundation_secret_arns["database/reconciliation/reader"]}:password::" },
         { name = "RECONCILIATION_READER_USERNAME", valueFrom = "${local.foundation_secret_arns["database/reconciliation/reader"]}:username::" },
+        { name = "RELAYER_MIGRATION_PASSWORD", valueFrom = "${local.database_bootstrap_services.relayer.migration_secret}:password::" },
+        { name = "RELAYER_MIGRATION_USERNAME", valueFrom = "${local.database_bootstrap_services.relayer.migration_secret}:username::" },
+        { name = "RELAYER_RUNTIME_PASSWORD", valueFrom = "${local.database_bootstrap_services.relayer.runtime_secret}:password::" },
+        { name = "RELAYER_RUNTIME_USERNAME", valueFrom = "${local.database_bootstrap_services.relayer.runtime_secret}:username::" },
         { name = "RICARDIAN_MIGRATION_PASSWORD", valueFrom = "${local.database_bootstrap_services.ricardian.migration_secret}:password::" },
         { name = "RICARDIAN_MIGRATION_USERNAME", valueFrom = "${local.database_bootstrap_services.ricardian.migration_secret}:username::" },
         { name = "RICARDIAN_RUNTIME_PASSWORD", valueFrom = "${local.database_bootstrap_services.ricardian.runtime_secret}:password::" },

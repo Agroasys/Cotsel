@@ -354,6 +354,11 @@
       "checksumSha256": "081e0febdf3b04dd61efd2c922a4837f21a448a00bd59fe73ea8fd14515d9d1b"
     },
     {
+      "component": "relayer",
+      "headIdentity": "202612030001_signing_request_ledger",
+      "checksumSha256": "889020a6480b5a395f2b851fc04de7eb9b8e35780521a3e5d75b023bab059d1f"
+    },
+    {
       "component": "ricardian",
       "headIdentity": "202609290002_tenant_binding",
       "checksumSha256": "ddb8c28133c8f5efb6d4afb32a14777967c30908c860501a097781e8898c96d6"

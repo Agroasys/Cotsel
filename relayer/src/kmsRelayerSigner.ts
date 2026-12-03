@@ -36,9 +36,10 @@ function requiredBytes(value: Uint8Array | undefined, operation: string): Uint8A
   return value;
 }
 
+// A dispatched Sign timeout is ambiguous. SDK retries must never obtain another signature.
 export function createKmsRelayerSigner(
   config: RelayerConfig,
-  kms = new KMSClient({}),
+  kms = new KMSClient({ maxAttempts: 1 }),
 ): KmsRelayerSigner {
   const client: KmsSigningClient = {
     async getPublicKey(keyId) {

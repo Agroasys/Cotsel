@@ -10,7 +10,15 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SERVICES = ['auth', 'gateway', 'oracle', 'reconciliation', 'ricardian', 'treasury'];
+const SERVICES = [
+  'auth',
+  'gateway',
+  'oracle',
+  'reconciliation',
+  'relayer',
+  'ricardian',
+  'treasury',
+];
 
 for (const service of SERVICES) {
   test(`${service} packages every registered migration`, () => {
