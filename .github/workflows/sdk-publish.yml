@@ -142,7 +142,7 @@ jobs:
           node -e 'const fs = require("fs"); const p = JSON.parse(fs.readFileSync("pack.json"))[0]; fs.appendFileSync(process.env.GITHUB_OUTPUT, `path=sdk/${p.filename}\nintegrity=${p.integrity}\n`);'
 
       - name: Generate SPDX build-workspace SBOM
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
         with:
           syft-version: v1.54.1
           path: .
