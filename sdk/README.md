@@ -61,6 +61,7 @@ All modules extend a shared **Client** base class, which handles provider initia
 │       └── validation.ts
 ├── tests
 │   ├── adminSDK.test.ts
+│   ├── adminSDK.smoke.test.ts
 │   ├── buyerSDK.test.ts
 │   ├── oracleSDK.test.ts
 │   └── setup.ts

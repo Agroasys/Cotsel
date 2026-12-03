@@ -53,18 +53,15 @@
     "scripts/arch-roadmap-sync.mjs": 717,
     "scripts/base-sepolia-pilot-validation.sh": 760,
     "scripts/gasless-relayer-capacity-rehearsal.mjs": 547,
-    "scripts/lib/full-protocol-health-report.mjs": 538,
     "scripts/live-base-sepolia-proof.cjs": 1171,
     "scripts/runtime-gate.sh": 786,
     "scripts/tests/gasless-relayer-capacity-rehearsal.test.mjs": 516,
     "scripts/tests/release-evidence-binding.test.mjs": 787,
     "scripts/trusted-dashboard-session.mjs": 563,
     "sdk/src/modules/adminSDK.ts": 832,
-    "sdk/tests/adminSDK.test.ts": 502,
     "treasury/src/api/controller.ts": 1383,
     "treasury/src/core/closeReporting.ts": 562,
     "treasury/src/database/schema.sql": 528,
-    "treasury/src/types.ts": 548,
     "treasury/tests/adminBridgeRouteSafety.test.ts": 1208
   }
 }
