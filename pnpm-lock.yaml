@@ -670,8 +670,8 @@ importers:
         specifier: ^6.17.0
         version: 6.17.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
       ox:
-        specifier: ^1.8.16
-        version: 1.8.16(typescript@6.0.3)
+        specifier: ^1.8.21
+        version: 1.8.21(typescript@6.0.3)
     devDependencies:
       '@types/jest':
         specifier: ^30.0.0
@@ -792,6 +792,12 @@ importers:
         version: 6.0.3
 
 packages:
+  '@adraffy/ens-normalize.ts@1.0.1':
+    resolution:
+      {
+        integrity: sha512-7wvZTCkt4A/beL2KqvUVBftZvyugvqANY74YFkTOLwX4JtsgIBOMGogItvGrd+yOg2ctDkvrZ6+HV0WtsZ6Q9g==,
+      }
+
   '@adraffy/ens-normalize@1.11.1':
     resolution:
       {
@@ -8842,10 +8848,10 @@ packages:
       typescript:
         optional: true
 
-  ox@1.8.16:
+  ox@1.8.21:
     resolution:
       {
-        integrity: sha512-Gh73v6zaeKyB9vdhxJGwOt6oDn15sttSUF7skE0MwSeGyLLNf+KttlnHJcjxNYGobJ8xjoASwFCWOljO9bZUiQ==,
+        integrity: sha512-mPbCARuTYfNHPMynzFMekICzp5AJUnz6j8Db1qpv90Pi/Prt02FRvFR2sOlMzG7v4qWB12KqI750gRoyZnWG6g==,
       }
     peerDependencies:
       typescript: '>=5.4.0'
@@ -11240,6 +11246,8 @@ packages:
       }
 
 snapshots:
+  '@adraffy/ens-normalize.ts@1.0.1': {}
+
   '@adraffy/ens-normalize@1.11.1': {}
 
   '@apollo/protobufjs@1.2.6':
@@ -17471,9 +17479,9 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  ox@1.8.16(typescript@6.0.3):
+  ox@1.8.21(typescript@6.0.3):
     dependencies:
-      '@adraffy/ens-normalize': 1.11.1
+      '@adraffy/ens-normalize.ts': 1.0.1
       '@noble/ciphers': 2.4.0
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
