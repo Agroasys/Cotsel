@@ -80,9 +80,9 @@ export class TriggerManager {
     )
       throw new ValidationError('The original funded progression instruction cannot be replaced');
 
-    if (latestTrigger?.dispatch_started_at && !this.isActionAlreadyCompleted(latestTrigger))
+    if (latestTrigger?.dispatch_started_at && !isTriggerAlreadyCompleted(latestTrigger))
       return this.handleExistingTrigger(latestTrigger, actionKey);
-    if (latestTrigger && this.isActionAlreadyCompleted(latestTrigger)) {
+    if (latestTrigger && isTriggerAlreadyCompleted(latestTrigger)) {
       Logger.info('Action already completed', {
         actionKey,
         status: latestTrigger.status,
@@ -180,10 +180,6 @@ export class TriggerManager {
       }
       throw error;
     }
-  }
-
-  private isActionAlreadyCompleted(trigger: Trigger): boolean {
-    return isTriggerAlreadyCompleted(trigger);
   }
 
   // Per-trade pause is an admin hold that the contract enforces by reverting
@@ -306,12 +302,12 @@ export class TriggerManager {
       if (!existing) {
         throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
       }
-      return this.buildResponseFromTrigger(existing, 'Trigger already processed');
+      return buildResponseFromTrigger(existing, 'Trigger already processed');
     }
 
     return this.actionLock.withLock(updated.action_key, async () => {
       const current = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (current && this.isActionAlreadyCompleted(current)) {
+      if (current && isTriggerAlreadyCompleted(current)) {
         return this.handleExistingTrigger(current, current.action_key);
       }
 
@@ -344,7 +340,7 @@ export class TriggerManager {
       if (!existing) {
         throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
       }
-      return this.buildResponseFromTrigger(existing, 'Trigger already processed');
+      return buildResponseFromTrigger(existing, 'Trigger already processed');
     }
 
     incrementOracleRejected(updated.action_key);
@@ -357,11 +353,7 @@ export class TriggerManager {
       rejectedAt: updated.rejected_at,
     });
 
-    return this.buildResponseFromTrigger(updated, `Trigger rejected by ${actor}`);
-  }
-
-  private buildResponseFromTrigger(trigger: Trigger, message: string): TriggerResponse {
-    return buildResponseFromTrigger(trigger, message);
+    return buildResponseFromTrigger(updated, `Trigger rejected by ${actor}`);
   }
 
   private async createNewTrigger(request: TriggerRequest, actionKey: string): Promise<Trigger> {
