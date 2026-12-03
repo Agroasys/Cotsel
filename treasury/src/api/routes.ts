@@ -1,3 +1,4 @@
+import { serviceVersion } from '@agroasys/shared-edge';
 import { RequestHandler, Router } from 'express';
 import type { ReadinessResult } from '@agroasys/shared-edge';
 import { TreasuryController } from './controller';
@@ -124,6 +125,10 @@ export function createRouter(
     ...internalMutationMiddlewares,
     options.providerCallbackMiddleware,
   ].filter(Boolean) as RequestHandler[];
+
+  router.get('/version', ...protectedMiddlewares, (_req, res) =>
+    res.status(200).json(serviceVersion('treasury')),
+  );
 
   router.get('/auth-check', ...protectedMiddlewares, (_req, res) => {
     res.status(200).json({

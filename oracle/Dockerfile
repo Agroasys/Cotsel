@@ -107,6 +107,9 @@ COPY --from=builder /app/oracle/src/database/migrations.json /app/oracle/src/dat
 RUN addgroup -S agro && adduser -S agro -G agro \
   && chown -R agro:agro /app
 
+ARG COTSEL_COMMIT_SHA
+ENV COTSEL_COMMIT_SHA=${COTSEL_COMMIT_SHA}
+
 USER agro
 
 EXPOSE 3001
