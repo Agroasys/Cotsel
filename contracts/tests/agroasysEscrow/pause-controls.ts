@@ -243,7 +243,9 @@ export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarnes
       expect(await escrow.tradePaused(tradeId)).to.be.true;
 
       await escrow.connect(admin1).proposeUnpause(2, tradeId, ethers.id('trade-pause-recovery'));
-      await expect(escrow.connect(admin2).approveUnpause())
+      await expect(
+        escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce),
+      )
         .to.emit(escrow, 'TradeUnpaused')
         .withArgs(tradeId, admin2.address);
       expect(await escrow.tradePaused(tradeId)).to.be.false;

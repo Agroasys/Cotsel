@@ -406,3 +406,6 @@ components:
     ReconciliationFreezeRequestResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-freeze-requests-01.yml#/components/schemas/ReconciliationFreezeRequestResponse}
     OperationsDiagnosticsSnapshot: {$ref: ./cotsel-dashboard-gateway/components/schemas-operations-diagnostics.yml#/components/schemas/OperationsDiagnosticsSnapshot}
     RelayerAttemptsSnapshot: {$ref: ./cotsel-dashboard-gateway/components/schemas-operations-diagnostics.yml#/components/schemas/RelayerAttemptsSnapshot}
+    GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
+    GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
+    GovernanceClaimsUnpauseSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceClaimsUnpauseSignerRequest}

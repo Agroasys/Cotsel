@@ -169,6 +169,13 @@ describe('createPostgresGovernanceWriteStore', () => {
 
   test('persists a prepared action and its audit record atomically', async () => {
     const action = buildAction();
+    action.audit.unpauseBinding = {
+      scope: 'TRADE',
+      tradeId: '0',
+      incidentRef: `0x${'12'.repeat(32)}`,
+      proposalNonce: '9007199254740993',
+    };
+    action.signing!.unpauseBinding = action.audit.unpauseBinding;
     const readStore = createReadStore();
     (readStore.get as jest.Mock).mockResolvedValueOnce(action);
     const { pool, query, release } = createPoolMocks();
@@ -206,6 +213,9 @@ describe('createPostgresGovernanceWriteStore', () => {
     expect(insertCall![1][columns.indexOf('prepared_signing_payload')]).toBe(
       JSON.stringify(action.signing),
     );
+    expect(
+      JSON.parse(String(insertCall![1][columns.indexOf('signer_policy_evidence')])).unpauseBinding,
+    ).toEqual(action.audit.unpauseBinding);
     expect(release).toHaveBeenCalledTimes(1);
   });
 

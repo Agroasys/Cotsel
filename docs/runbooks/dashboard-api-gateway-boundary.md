@@ -92,8 +92,8 @@ These are existing contract-backed actions and must resolve to a transaction has
 
 - `pause()`
 - `proposeUnpause(scope, tradeId, incidentRef)`
-- `approveUnpause()`
-- `cancelUnpauseProposal()`
+- `approveUnpause(expectedProposalNonce)`
+- `cancelUnpauseProposal(expectedProposalNonce)`
 - `pauseClaims()`
 - `claimTreasury()`
 - `disableOracleEmergency()`

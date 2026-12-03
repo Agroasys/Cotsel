@@ -53,6 +53,7 @@
     "components/schemas-settlement-user-action-binding.yml",
     "components/schemas-settlement-user-action-inventory.yml",
     "components/schemas-freeze-requests-01.yml",
-    "components/schemas-operations-diagnostics.yml"
+    "components/schemas-operations-diagnostics.yml",
+    "components/schemas-governance-unpause.yml"
   ]
 }

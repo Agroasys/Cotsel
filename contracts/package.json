@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "compile": "hardhat compile --force",
+    "sync:consumers": "hardhat compile && node scripts/sync-escrow-consumers.mjs",
     "prepare:base-sepolia": "npx hardhat run scripts/prepare-base-deployment.ts --network base-sepolia",
     "prepare:base-mainnet": "npx hardhat run scripts/prepare-base-deployment.ts --network base-mainnet",
     "finalize:base-sepolia": "npx hardhat run scripts/deploy-base.ts --network base-sepolia",

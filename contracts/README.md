@@ -18,6 +18,12 @@ Every governance proposal records the current governance epoch. A successful aut
 
 Any administrator may pause the global protocol, claims, or one trade immediately. Recovery is quorum controlled through `proposeUnpause`, `approveUnpause`, and `cancelUnpauseProposal`. An unpause proposal must identify its scope and a non-zero incident reference. Global recovery also requires an active Oracle.
 
+The #641 candidate binds approval and cancellation to the reviewed `proposalNonce`.
+Approval fails after the proposal lifetime or a governance epoch change.
+An expired proposal remains cancellable. The shorter gateway preparation deadline remains off-chain policy.
+This candidate changes bytecode and recovery ABI. Existing deployments remain unchanged.
+See [ADR 0641](../docs/adr/adr-0641-bound-unpause-recovery.md) for compatibility and acceptance boundaries.
+
 The Oracle, treasury, relayer, deployer, administrators, and any declared buyer or supplier wallets must remain separate identities. Deployment validation and contract execution both reject unsafe overlaps.
 
 ## Source layout
@@ -39,6 +45,7 @@ From the repository root:
 
 ```bash
 pnpm --dir contracts compile
+pnpm --dir contracts sync:consumers
 pnpm --dir contracts lint
 pnpm --dir contracts typecheck
 pnpm --dir contracts test

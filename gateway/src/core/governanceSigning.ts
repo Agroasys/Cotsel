@@ -23,15 +23,19 @@ import {
   type GatewayPrincipal,
 } from '../middleware/auth';
 import { GatewayError } from '../errors';
+import {
+  normalizeUnpauseBinding,
+  UNPAUSE_SCOPES,
+  type GovernanceUnpauseBinding,
+} from './governanceUnpauseBinding';
 
 const GOVERNANCE_DIRECT_SIGN_ABI = new Interface([
   'function pause()',
   'function pauseTrade(uint256 _tradeId)',
-  'function proposeUnpause()',
-  'function approveUnpause()',
-  'function cancelUnpauseProposal()',
+  'function proposeUnpause(uint8 scope, uint256 tradeId, bytes32 incidentRef)',
+  'function approveUnpause(uint256 expectedProposalNonce)',
+  'function cancelUnpauseProposal(uint256 expectedProposalNonce)',
   'function pauseClaims()',
-  'function unpauseClaims()',
   'function claimTreasury()',
   'function proposeTreasuryPayoutAddressUpdate(address _newPayoutReceiver)',
   'function approveTreasuryPayoutAddressUpdate(uint256 _proposalId)',
@@ -129,23 +133,33 @@ function buildGovernanceArgs(input: {
   tradeId?: string | null;
   proposalId?: number | null;
   targetAddress?: string | null;
+  unpauseBinding?: GovernanceUnpauseBinding;
+  audit?: { unpauseBinding?: GovernanceUnpauseBinding };
 }): GovernanceSigningArgValue[] {
   switch (input.contractMethod) {
     case 'pauseTrade':
       if (
         !input.tradeId ||
-        !/^[1-9][0-9]{0,77}$/.test(input.tradeId) ||
+        !/^(0|[1-9][0-9]{0,77})$/.test(input.tradeId) ||
         BigInt(input.tradeId) >= 2n ** 256n
       ) {
         throw new GatewayError(400, 'VALIDATION_ERROR', 'Scoped pause requires a valid trade id');
       }
       return [input.tradeId];
-    case 'pause':
-    case 'proposeUnpause':
+    case 'proposeUnpause': {
+      const binding = normalizeUnpauseBinding(input.unpauseBinding ?? input.audit?.unpauseBinding);
+      return [UNPAUSE_SCOPES.indexOf(binding.scope), binding.tradeId, binding.incidentRef];
+    }
     case 'approveUnpause':
-    case 'cancelUnpauseProposal':
+    case 'cancelUnpauseProposal': {
+      const binding = normalizeUnpauseBinding(
+        input.unpauseBinding ?? input.audit?.unpauseBinding,
+        true,
+      );
+      return [binding.proposalNonce!];
+    }
+    case 'pause':
     case 'pauseClaims':
-    case 'unpauseClaims':
     case 'claimTreasury':
     case 'disableOracleEmergency':
       return [];
@@ -219,6 +233,16 @@ function buildPreparedPayloadHash(
       payload.simulation.returnDataHash,
       payload.simulation.pointInTimeOnly,
     ],
+    ...(payload.unpauseBinding
+      ? [
+          [
+            payload.unpauseBinding.scope,
+            payload.unpauseBinding.tradeId,
+            payload.unpauseBinding.incidentRef,
+            payload.unpauseBinding.proposalNonce ?? null,
+          ],
+        ]
+      : []),
   ];
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
@@ -233,6 +257,7 @@ export function buildSigningPayloadDraft(
     proposalId?: number | null;
     targetAddress?: string | null;
     tradeId?: string | null;
+    unpauseBinding?: GovernanceUnpauseBinding;
     expiresAt: string;
     auditReference: string;
     nonce: number;
@@ -253,6 +278,7 @@ export function buildSigningPayloadDraft(
   };
 
   return {
+    ...(input.unpauseBinding ? { unpauseBinding: input.unpauseBinding } : {}),
     actionId: input.actionId,
     intentKey: input.intentKey,
     actionType: input.actionType,
@@ -396,6 +422,7 @@ export function ensurePreparedSigningPayload(
     /^[0-9a-f]{64}$/.test(signing.simulation.returnDataHash) &&
     signing.simulation.pointInTimeOnly === true;
   const payloadWithoutHash = {
+    ...(signing.unpauseBinding ? { unpauseBinding: signing.unpauseBinding } : {}),
     actionId: signing.actionId,
     intentKey: signing.intentKey,
     actionType: signing.actionType,
@@ -420,6 +447,7 @@ export function ensurePreparedSigningPayload(
     signing.auditReference === action.audit.ticketRef &&
     String(signing.chainId) === action.chainId &&
     signing.contractMethod === action.contractMethod &&
+    JSON.stringify(signing.unpauseBinding) === JSON.stringify(action.audit.unpauseBinding) &&
     JSON.stringify(signing.args) === JSON.stringify(expectedArgs) &&
     signing.txRequest.chainId === signing.chainId &&
     signing.txRequest.from === signing.signerWallet &&

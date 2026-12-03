@@ -4,6 +4,20 @@
 
 This SDK provides a **type-safe, role-based interface** to the Agroasys smart contract.
 
+## Version 3 recovery candidate
+
+Version 3 targets the #641 contract candidate. It is incompatible with older recovery ABIs.
+Publishing, deployment and independent acceptance remain separate steps.
+
+Read `getUnpauseProposal()` and review its scope, trade, incident and `proposalNonce`.
+Pass that nonce to `approveUnpause(proposalNonce, signer)` or
+`cancelUnpauseProposal(proposalNonce, signer)`. Retain the reviewed nonce across wallet handoff.
+If the proposal changes, the transaction fails. Review a new proposal before preparing another action.
+
+Approval expires at the contract proposal lifetime. Cancellation can retire an expired proposal.
+The gateway preparation deadline remains a separate off-chain policy.
+See [ADR 0641](../docs/adr/adr-0641-bound-unpause-recovery.md).
+
 ## Version 2 Governance Migration
 
 Version 2 introduces the scoped, quorum-controlled unpause API. This change is
@@ -12,7 +26,7 @@ not backward compatible with version 1:
 - Replace `proposeUnpause(signer)` with `proposeGlobalUnpause(incidentRef, signer)`.
 - Replace `unpauseClaims(signer)` with `proposeClaimsUnpause(incidentRef, signer)`.
 - Use `proposeTradeUnpause(tradeId, incidentRef, signer)` for one trade.
-- Have a different administrator call `approveUnpause(signer)` to complete the proposal.
+- In version 2, a different administrator called `approveUnpause(signer)` to complete the proposal.
 
 `incidentRef` must be a non-zero `bytes32` value that maps to an incident or
 change record. Do not invent a reference in application code. Derive it from a
@@ -261,8 +275,9 @@ It returns explicit failure codes and does not convert a mismatch into a success
 | -------------------------------------------------------------- | ------------------------------------------------------ |
 | `pause(signer)`                                                | Pause normal protocol operations                       |
 | `proposeUnpause(scope, tradeId, incidentRef, signer)`          | Propose scoped recovery with an incident reference     |
-| `approveUnpause(signer)`                                       | Approve the active scoped unpause proposal             |
-| `cancelUnpauseProposal(signer)`                                | Cancel active unpause proposal                         |
+| `getUnpauseProposal()`                                         | Read the exact recovery proposal                       |
+| `approveUnpause(proposalNonce, signer)`                        | Approve the reviewed scoped recovery proposal          |
+| `cancelUnpauseProposal(proposalNonce, signer)`                 | Cancel the reviewed recovery proposal                  |
 | `disableOracleEmergency(signer)`                               | Emergency disable oracle + pause                       |
 | `pauseClaims(signer)`                                          | Pause treasury/partner claims                          |
 | `proposeClaimsUnpause(incidentRef, signer)`                    | Propose quorum recovery of treasury/partner claims     |

@@ -1,7 +1,7 @@
 [profile.default]
 src = "src"
 out = "out"
-libs = ["lib"]
+libs = ["/Users/astonsteven/tmp/cotsel-four-safety-assessment-20261203/contracts/node_modules", "lib"]
 
 remappings = [
   "forge-std/=lib/forge-std/src/",

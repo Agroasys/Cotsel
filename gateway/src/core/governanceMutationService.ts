@@ -33,6 +33,7 @@ import {
 import { createDefaultTransactionVerifier } from './governanceTransactionVerifier';
 import { confirmGovernanceBroadcast } from './governanceConfirmation';
 import { GatewayError } from '../errors';
+import { normalizeUnpauseBinding } from './governanceUnpauseBinding';
 import type { GovernanceWriteStore } from './governanceWriteStore';
 import type { GovernanceTransitionStore } from './governanceTransitionStore';
 
@@ -50,6 +51,17 @@ export class GovernanceMutationService {
   }
 
   async prepareAction(input: PrepareGovernanceActionInput): Promise<GovernanceActionPrepared> {
+    if (
+      ['proposeUnpause', 'approveUnpause', 'cancelUnpauseProposal'].includes(input.contractMethod)
+    ) {
+      input = {
+        ...input,
+        unpauseBinding: normalizeUnpauseBinding(
+          input.unpauseBinding,
+          input.contractMethod !== 'proposeUnpause',
+        ),
+      };
+    }
     const signerWallet = normalizeSignerWallet(input.signerWallet);
     assertGovernanceSignerBinding(this.config, signerWallet, input.signerBinding);
     const preparedAt = new Date().toISOString();
@@ -66,6 +78,7 @@ export class GovernanceMutationService {
       approverWallet: signerWallet,
       signerBindingId: input.signerBinding.bindingId,
       evidenceReference: input.evidenceReference,
+      unpauseBinding: input.unpauseBinding,
     });
     const intentHash = buildGovernanceIntentHash(intentKey);
     const actionId = randomUUID();
@@ -84,6 +97,7 @@ export class GovernanceMutationService {
         proposalId: input.proposalId ?? null,
         targetAddress: input.targetAddress ?? null,
         tradeId: input.tradeId ?? null,
+        unpauseBinding: input.unpauseBinding,
         expiresAt,
         auditReference: input.audit.ticketRef,
         nonce,
@@ -136,6 +150,7 @@ export class GovernanceMutationService {
       monitoringState: 'not_started',
       audit: {
         ...buildAuditRecord(input.audit, input.principal, preparedAt, input.signerBinding),
+        ...(input.unpauseBinding ? { unpauseBinding: input.unpauseBinding } : {}),
         ...(input.reconciliationFreezeRequest
           ? { reconciliationFreezeRequest: input.reconciliationFreezeRequest }
           : {}),
@@ -165,6 +180,7 @@ export class GovernanceMutationService {
           ? { reconciliationFreezeRequest: input.reconciliationFreezeRequest }
           : {}),
         contractMethod: input.contractMethod,
+        ...(input.unpauseBinding ? { unpauseBinding: input.unpauseBinding } : {}),
         proposalId: input.proposalId ?? null,
         targetAddress: input.targetAddress ?? null,
         actorId,
