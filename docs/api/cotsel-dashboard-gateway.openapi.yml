@@ -8,7 +8,6 @@ info:
   summary: Contract-first admin/operator gateway for Cotsel-Dash.
   description: |
     Contract-first API specification for the Cotsel-Dash admin/operator dashboard to interact with Cotsel.
-
     The gateway serves operator read models and authorized settlement, treasury, compliance, and governance actions.
     Auth supplies operator identity. The deployed escrow remains authoritative for on-chain state.
 
@@ -136,6 +135,8 @@ paths:
   /governance/freeze-requests/{requestId}: {$ref: './cotsel-dashboard-gateway/paths/freeze-requests-01.yml#/paths/~1governance~1freeze-requests~1{requestId}'}
   /governance/freeze-requests/{requestId}/review: {$ref: './cotsel-dashboard-gateway/paths/freeze-requests-01.yml#/paths/~1governance~1freeze-requests~1{requestId}~1review'}
   /governance/freeze-requests/{requestId}/prepare: {$ref: './cotsel-dashboard-gateway/paths/freeze-requests-01.yml#/paths/~1governance~1freeze-requests~1{requestId}~1prepare'}
+  /operations/diagnostics: {$ref: ./cotsel-dashboard-gateway/paths/operations-diagnostics.yml#/paths/~1operations~1diagnostics}
+  /operations/gasless-relayer/attempts: {$ref: ./cotsel-dashboard-gateway/paths/operations-diagnostics.yml#/paths/~1operations~1gasless-relayer~1attempts}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}
@@ -403,3 +404,5 @@ components:
     ReconciliationFreezeReviewRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-freeze-requests-01.yml#/components/schemas/ReconciliationFreezeReviewRequest}
     ReconciliationFreezeReviewResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-freeze-requests-01.yml#/components/schemas/ReconciliationFreezeReviewResponse}
     ReconciliationFreezeRequestResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-freeze-requests-01.yml#/components/schemas/ReconciliationFreezeRequestResponse}
+    OperationsDiagnosticsSnapshot: {$ref: ./cotsel-dashboard-gateway/components/schemas-operations-diagnostics.yml#/components/schemas/OperationsDiagnosticsSnapshot}
+    RelayerAttemptsSnapshot: {$ref: ./cotsel-dashboard-gateway/components/schemas-operations-diagnostics.yml#/components/schemas/RelayerAttemptsSnapshot}

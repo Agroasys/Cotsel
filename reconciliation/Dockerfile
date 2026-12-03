@@ -103,6 +103,9 @@ COPY --from=builder /app/reconciliation/dist /app/reconciliation/dist
 RUN addgroup -S agro && adduser -S agro -G agro \
   && chown -R agro:agro /app
 
+ARG COTSEL_COMMIT_SHA
+ENV COTSEL_COMMIT_SHA=${COTSEL_COMMIT_SHA}
+
 USER agro
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \

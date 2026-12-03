@@ -43,6 +43,9 @@ export interface DashboardTradeRecord {
   buyer: string;
   supplier: string;
   amount: number;
+  amountBaseUnits?: string;
+  platformFeeBaseUnits?: string;
+  logisticsAmountBaseUnits?: string;
   currency: 'USDC';
   status: DashboardTradeStatus;
   paused?: boolean;
@@ -666,6 +669,9 @@ export class TradeReadService implements TradeReadReader {
       buyer: trade.buyer,
       supplier: trade.supplier,
       amount: asUsdcNumber(trade.totalAmountLocked, 'trade.totalAmountLocked'),
+      amountBaseUnits: BigInt(trade.totalAmountLocked).toString(),
+      platformFeeBaseUnits: BigInt(trade.platformFeeNetAmount).toString(),
+      logisticsAmountBaseUnits: BigInt(trade.logisticsAmount).toString(),
       currency: 'USDC',
       status: mapTradeStatus(trade.status),
       ...(trade.paused !== undefined ? { paused: trade.paused } : {}),
