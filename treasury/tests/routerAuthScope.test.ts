@@ -150,6 +150,18 @@ describe('treasury router auth scope', () => {
     });
   });
 
+  test('version metadata retains owner read authorization', async () => {
+    expect((await fetch(`${baseUrl}/api/treasury/v1/version`)).status).toBe(401);
+    const response = await fetch(`${baseUrl}/api/treasury/v1/version`, {
+      headers: { 'x-test-auth': 'ok' },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      service: 'treasury',
+      version: { version: '1.0.0', commitSha: null, buildTime: null },
+    });
+  });
+
   test('unauthenticated read route is rejected', async () => {
     const response = await fetch(`${baseUrl}/api/treasury/v1/entries`);
     expect(response.status).toBe(401);

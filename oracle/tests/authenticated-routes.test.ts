@@ -104,6 +104,35 @@ describe('oracle authenticated routes', () => {
     });
   });
 
+  test('version metadata requires the existing signed service identity', async () => {
+    mockConsumeHmacNonce.mockResolvedValue(true);
+    expect((await fetch(`${baseUrl}/api/oracle/version`)).status).toBe(401);
+    const response = await fetch(`${baseUrl}/api/oracle/version`, {
+      headers: createSignedHeaders({}, { signedBody: '' }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      service: 'oracle',
+      version: { version: '1.0.0', commitSha: null, buildTime: null },
+    });
+  });
+
+  test('throttles metadata reads before further service authentication work', async () => {
+    mockConsumeHmacNonce.mockResolvedValue(true);
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/oracle/version`, {
+        headers: createSignedHeaders({}, { signedBody: '', nonce: `version-${attempt}` }),
+      });
+      expect(response.status).toBe(200);
+    }
+    const refused = await fetch(`${baseUrl}/api/oracle/version`, {
+      headers: createSignedHeaders({}, { signedBody: '', nonce: 'version-excess' }),
+    });
+    expect(refused.status).toBe(429);
+    expect(mockConsumeHmacNonce).toHaveBeenCalledTimes(20);
+    expect(refused.headers.get('retry-after')).not.toBeNull();
+  });
+
   test('valid signed request reaches protected release route once', async () => {
     mockConsumeHmacNonce.mockResolvedValue(true);
     const payload = { tradeId: 'trade-1', requestId: 'req-1' };
