@@ -145,7 +145,7 @@ resource "aws_ecs_service" "relayer" {
   health_check_grace_period_seconds  = 60
 
   deployment_circuit_breaker {
-    enable   = true
+    enable = true
     # A prior TTL-based signer can bypass the permanent ledger. Stop on failed rollout.
     rollback = false
   }
