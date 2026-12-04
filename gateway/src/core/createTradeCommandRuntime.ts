@@ -27,6 +27,39 @@ import {
 import type { GaslessWorkflowContext } from './gaslessWorkflowContext';
 import type { SettlementEventType } from './settlementStoreTypes';
 
+const DIAGNOSTIC_CODES = new Set([
+  'AUTH_REQUIRED',
+  'FORBIDDEN',
+  'VALIDATION_ERROR',
+  'WALLET_SIGNER_REQUIRED',
+  'SIGNER_NOT_AUTHORIZED',
+  'SIGNER_POLICY_RESTRICTED',
+  'UPSTREAM_UNAVAILABLE',
+  'CONFLICT',
+  'NOT_FOUND',
+  'INTERNAL_ERROR',
+]);
+const DIAGNOSTIC_REASONS = new Set([
+  'command_signing_fence_unavailable',
+  'operator_kill_switch',
+  'new_trade_intake_paused',
+  'settlement_client_upgrade_required',
+]);
+
+/** Provider errors and authorization payloads must never become diagnostic text. */
+function boundedFailure(error: unknown) {
+  const reason = error instanceof GatewayError ? error.details?.reason : undefined;
+  return {
+    errorCode:
+      error instanceof GatewayError && DIAGNOSTIC_CODES.has(error.code)
+        ? error.code
+        : 'INTERNAL_ERROR',
+    ...(typeof reason === 'string' && DIAGNOSTIC_REASONS.has(reason)
+      ? { failureCode: reason }
+      : {}),
+  };
+}
+
 export function createTradeCommandRuntime(
   commands: CreateTradeCommandStore,
   workflow: () => GaslessWorkflowContext,
@@ -49,10 +82,13 @@ export function createTradeCommandRuntime(
   async function execute(claim: CreateTradeCommandClaim): Promise<void> {
     const context = workflow();
     let signing = false;
+    let stage = 'validation';
     try {
       const normalized = normalizeCreateTradeRequest(context, claim.input);
       assertCreateTradeAuthorization(context, normalized);
+      stage = 'handoff_lookup';
       const handoff = await requireCreateTradeHandoff(context, normalized);
+      stage = 'acceptance_evidence';
       const events = await context.settlementService.listExecutionEvents(handoff.handoffId);
       const accepted = events.find(
         (event) => event.eventType === 'accepted' && event.requestId === normalized.requestId,
@@ -60,43 +96,59 @@ export function createTradeCommandRuntime(
       if (!accepted)
         throw new GatewayError(409, 'CONFLICT', 'Command acceptance evidence is missing');
 
-      await runAcceptedCreateTrade(context, normalized, { event: accepted, handoff }, (perform) =>
-        context.enqueueBroadcast(async () => {
-          if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
-          assertCreateTradeAuthorization(context, normalized);
-          await commands.beginSigning(claim);
-          signing = true;
-          try {
+      await runAcceptedCreateTrade(
+        context,
+        normalized,
+        { event: accepted, handoff },
+        (perform) => {
+          stage = 'broadcast_lock';
+          return context.enqueueBroadcast(async () => {
             if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
             assertCreateTradeAuthorization(context, normalized);
-            const result = await perform();
-            await commands.complete(claim, result.txHash);
-            return result;
-          } catch (error) {
-            const transactionHash =
-              isGaslessTransactionOutcomePendingError(error) ||
-              isGaslessTransactionRevertedError(error)
-                ? error.transactionHash
-                : undefined;
+            stage = 'signing_fence';
+            await commands.beginSigning(claim);
+            signing = true;
             try {
-              await commands.unknown(claim, transactionHash);
-            } catch {
-              Logger.error('Durable create-trade signing outcome could not be recorded', {
+              if (stopping)
+                throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
+              assertCreateTradeAuthorization(context, normalized);
+              const result = await perform();
+              stage = 'completion_recording';
+              await commands.complete(claim, result.txHash);
+              return result;
+            } catch (error) {
+              const transactionHash =
+                isGaslessTransactionOutcomePendingError(error) ||
+                isGaslessTransactionRevertedError(error)
+                  ? error.transactionHash
+                  : undefined;
+              try {
+                await commands.unknown(claim, transactionHash);
+              } catch (recordingError) {
+                Logger.error('Durable create-trade signing outcome could not be recorded', {
+                  commandId: claim.commandId,
+                  requestId: claim.input.requestId,
+                  chainId: claim.input.chainId,
+                  contractAddress: claim.input.contractAddress,
+                  stage: 'outcome_recording',
+                  ...boundedFailure(recordingError),
+                });
+              }
+              Logger.warn('Durable create-trade signing outcome requires reconciliation', {
                 commandId: claim.commandId,
                 requestId: claim.input.requestId,
                 chainId: claim.input.chainId,
                 contractAddress: claim.input.contractAddress,
+                stage,
+                ...boundedFailure(error),
               });
+              throw error;
             }
-            Logger.warn('Durable create-trade signing outcome requires reconciliation', {
-              commandId: claim.commandId,
-              requestId: claim.input.requestId,
-              chainId: claim.input.chainId,
-              contractAddress: claim.input.contractAddress,
-            });
-            throw error;
-          }
-        }),
+          });
+        },
+        (observedStage) => {
+          stage = observedStage;
+        },
       );
     } catch (error) {
       if (!signing) {
@@ -114,6 +166,8 @@ export function createTradeCommandRuntime(
           chainId: claim.input.chainId,
           contractAddress: claim.input.contractAddress,
           reason,
+          stage,
+          ...boundedFailure(error),
         });
       }
     }
@@ -123,20 +177,29 @@ export function createTradeCommandRuntime(
     if (current) return current;
     if (stopping) return Promise.resolve();
     current = (async () => {
+      let stage = 'recovery';
       try {
         await commands.recover();
+        stage = 'queue_status';
         status = await commands.queueStatus();
         if (stopping || options.broadcastPaused) return;
+        stage = 'claim';
         const claim = await commands.claim();
         if (claim) {
           try {
+            stage = 'execution';
             await execute(claim);
           } finally {
+            stage = 'queue_status';
             status = await commands.queueStatus();
           }
         }
       } catch (error) {
         status = undefined;
+        Logger.error('Durable create-trade worker cycle failed', {
+          stage,
+          ...boundedFailure(error),
+        });
         throw error;
       }
     })().finally(() => {
@@ -146,9 +209,8 @@ export function createTradeCommandRuntime(
   }
 
   function wake(): void {
-    void runOnce().catch(() => {
-      Logger.error('Durable create-trade worker cycle failed');
-    });
+    // runOnce records bounded diagnostics for both scheduled and manual cycles.
+    void runOnce().catch(() => undefined);
   }
 
   async function committedResult(

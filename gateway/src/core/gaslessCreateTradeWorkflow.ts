@@ -103,6 +103,14 @@ type CreateTradeAcceptance = Pick<
   'event' | 'handoff'
 >;
 
+export type CreateTradeWorkflowStage =
+  | 'queue_projection'
+  | 'simulation'
+  | 'simulation_projection'
+  | 'execution'
+  | 'submitted_projection'
+  | 'confirmed_projection';
+
 export async function runAcceptedCreateTrade(
   context: GaslessWorkflowContext,
   normalized: GaslessCreateTradeExecutionInput,
@@ -110,7 +118,9 @@ export async function runAcceptedCreateTrade(
   execute: (
     project: () => Promise<GaslessCreateTradeExecutionResult>,
   ) => Promise<GaslessCreateTradeExecutionResult>,
+  observeStage?: (stage: CreateTradeWorkflowStage) => void,
 ): Promise<GaslessCreateTradeExecutionResult> {
+  observeStage?.('queue_projection');
   const queued = await context.settlementService.recordExecutionEvent({
     handoffId: normalized.handoffId,
     eventType: 'queued',
@@ -127,7 +137,9 @@ export async function runAcceptedCreateTrade(
     sourceApiKeyId: normalized.sourceApiKeyId,
   });
 
+  observeStage?.('simulation');
   const simulation = await context.executor.simulateCreateTrade(normalized);
+  observeStage?.('simulation_projection');
   const simulationEvent = await context.settlementService.recordExecutionEvent({
     handoffId: normalized.handoffId,
     eventType: 'simulation_completed',
@@ -146,9 +158,11 @@ export async function runAcceptedCreateTrade(
   });
 
   return execute(async () => {
+    observeStage?.('execution');
     context.assertBroadcastOpen('create_trade');
     const execution = await context.executor.executeCreateTrade(normalized);
     return projectPersistedGaslessTransaction(execution.txHash, async () => {
+      observeStage?.('submitted_projection');
       const submitted = await context.settlementService.recordExecutionEvent({
         handoffId: normalized.handoffId,
         eventType: 'submitted',
@@ -180,6 +194,7 @@ export async function runAcceptedCreateTrade(
       let confirmedEvent: SettlementExecutionEventRecord | undefined;
 
       if (execution.receipt) {
+        observeStage?.('confirmed_projection');
         context.recordExecutionReceipt(execution.receipt);
         const confirmed = await context.settlementService.recordExecutionEvent({
           handoffId: normalized.handoffId,

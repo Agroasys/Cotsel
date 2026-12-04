@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { fork } from 'node:child_process';
 import path from 'node:path';
+import { createServer } from 'node:http';
 import { createPostgresGaslessRelayerBroadcastLock } from '../src/core/gaslessRelayerBroadcastLock';
 import {
   createUserActionEnginePostgres,
@@ -24,10 +25,11 @@ async function killFixtureWorker(
   database: string,
   boundary: string,
   beforeKill: (message: unknown) => Promise<void>,
+  transportUrl?: string,
 ): Promise<void> {
   const child = fork(
     path.join(__dirname, 'helpers/durableCreateTradeWorker.cjs'),
-    [database, String(testPostgresPort()), boundary],
+    [database, String(testPostgresPort()), boundary, ...(transportUrl ? [transportUrl] : [])],
     {
       cwd: path.resolve(__dirname, '..'),
       env: { ...process.env, TS_NODE_PROJECT: path.resolve(__dirname, '../tsconfig.json') },
@@ -172,13 +174,23 @@ suite('durable create-trade acceptance', () => {
 
   test.each([
     ['signing', null, null],
+    ['identity_persisted', localTransactionHash, 'broadcast_pending'],
     ['broadcast', localTransactionHash, 'broadcast_pending'],
     ['confirmation', localTransactionHash, 'confirmation_pending'],
   ] as const)(
     'a killed worker at %s leaves one durable, observation-only command',
     async (boundary, hash, outcome) => {
       const database = await createUserActionEnginePostgres();
+      const broadcasts: unknown[] = [];
+      const rpc = createServer(async (request, response) => {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        broadcasts.push(JSON.parse(Buffer.concat(chunks).toString()));
+        response.writeHead(200).end();
+      });
       try {
+        await new Promise<void>((resolve) => rpc.listen(0, '127.0.0.1', resolve));
+        const address = rpc.address() as { port: number };
         const pool = database.runtime!;
         const input = await makeDurableTrade(pool);
         const neverExecute = jest.fn(async () => {
@@ -189,10 +201,15 @@ suite('durable create-trade acceptance', () => {
           statusCode: 503,
         });
         const { commandId } = createTradeCommandDraft(input, config.usdcAddress);
-        await killFixtureWorker(database.name, boundary, async (message) => {
-          expect(message).toEqual({ boundary, requestId: input.requestId });
-          expect(await gateway.commands.inspect(commandId)).toMatchObject({ state: 'signing' });
-        });
+        await killFixtureWorker(
+          database.name,
+          boundary,
+          async (message) => {
+            expect(message).toEqual({ boundary, requestId: input.requestId });
+            expect(await gateway.commands.inspect(commandId)).toMatchObject({ state: 'signing' });
+          },
+          `http://127.0.0.1:${address.port}`,
+        );
 
         // PostgreSQL releases advisory locks when it processes the child's disconnect.
         for (let attempt = 0; attempt < 30; attempt++) {
@@ -209,13 +226,51 @@ suite('durable create-trade acceptance', () => {
         });
         await gateway.runtime.runOnce();
         expect(neverExecute).not.toHaveBeenCalled();
+        expect(broadcasts).toEqual(boundary === 'broadcast' ? [{ transactionHash: hash }] : []);
         await gateway.runtime.stop();
       } finally {
+        rpc.closeAllConnections();
+        await new Promise<void>((resolve) => rpc.close(() => resolve()));
         await database.close();
       }
     },
     30_000,
   );
+
+  test('a killed pre-signing worker leaves an expiring lease that a replacement revalidates', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const input = await makeDurableTrade(pool);
+      const execute = jest.fn(async (stored: typeof input) => {
+        const evidence = await recordLocalTransaction(pool, stored);
+        await evidence.recorder.markConfirmationPending(evidence.txHash);
+        return { txHash: evidence.txHash };
+      });
+      const replacement = localQueue(pool, execute);
+      await expect(replacement.service.executeCreateTrade(input)).rejects.toMatchObject({
+        statusCode: 503,
+      });
+      const { commandId } = createTradeCommandDraft(input, config.usdcAddress);
+      await killFixtureWorker(database.name, 'before_signing', async (message) => {
+        expect(message).toEqual({ boundary: 'before_signing' });
+        expect(await replacement.commands.inspect(commandId)).toMatchObject({
+          state: 'leased',
+          attempts: 1,
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await replacement.runtime.runOnce();
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(await replacement.commands.inspect(commandId)).toMatchObject({
+        state: 'completed',
+        attempts: 2,
+      });
+      await replacement.runtime.stop();
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
 
   test('terminating the admission process before dequeue leaves work for the replacement worker', async () => {
     const database = await createUserActionEnginePostgres();

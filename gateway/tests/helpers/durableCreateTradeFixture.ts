@@ -48,11 +48,14 @@ export function localQueue(
   options: {
     simulateCreateTrade?: GaslessSettlementExecutor['simulateCreateTrade'];
     drainTimeoutMs?: number;
+    leaseSeconds?: number;
   } = {},
 ) {
   const store = createPostgresSettlementStore(pool);
   const settlement = new SettlementService(config, store);
-  const commands = createPostgresCreateTradeCommandStore(pool);
+  const commands = createPostgresCreateTradeCommandStore(pool, {
+    leaseSeconds: options.leaseSeconds,
+  });
   const unexpected = async () => {
     throw new Error('Unexpected unrelated executor call');
   };

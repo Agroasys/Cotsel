@@ -24,6 +24,8 @@ An ambiguous outcome remains visible and owned, including when no transaction ha
 
 Keep the existing PostgreSQL nonce reservation and transaction-outcome authorities.
 Keep callback leases, stable callback event identity, and service authentication.
+Give each callback attempt a unique lease token, even when a worker identifier is reused.
+Reject completion and failure updates at or after lease expiry.
 Do not activate the dormant user-action capability or change contract economics.
 
 ## Storage and access
@@ -48,7 +50,8 @@ A successful redrive schedules work; it does not establish a financial outcome.
 See the [outcome recovery runbook](../runbooks/gasless-transaction-outcome-recovery.md).
 
 Test database atomicity, concurrent ownership, stale generations, restart scans, overload, and process termination.
-Test termination before dequeue, during signing, after broadcast, and during confirmation.
+Test termination before dequeue, before signing, during signing, after identity persistence, after broadcast, and during confirmation.
+Test sender termination after callback receipt but before delivery acknowledgement.
 Local PostgreSQL and process tests do not prove managed failover, public-chain behavior, or deployed permissions.
 Those remain candidate-bound staging acceptance activities.
 
@@ -70,3 +73,20 @@ The event requires a money-movement freeze and new reconciliation; it never reso
 Do not copy historical amounts into a new canonical reconciliation claim.
 Independent Treasury and Oracle reconciliation controls remain in place.
 External callback receiver behavior requires candidate-bound compatibility evidence.
+
+## Acceptance mapping
+
+The following mapping separates local implementation proof from release acceptance.
+The acceptance owners named in #646 must decide the deployed results.
+
+| Requirement   | Local evidence                                                                                                                                                                    | Remaining release evidence                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| B-04, FAIL-03 | `durableCreateTrade.postgres.test.ts` kills processes at six execution boundaries. Restart preserves one command and existing outcome authority.                                  | Repeat against the intended images, signer, RPC and chain; observe every accepted command or owned exception.  |
+| H-18          | `settlementCallbackCrash.postgres.test.ts` kills the sender after receiver acknowledgement. Lease tests reject expired owners and stale attempts, preserving event identity.      | Verify the real receiving service authenticates and deduplicates that identity after a sender crash.           |
+| INFRA-04      | `durableCreateTradeBoundaries.postgres.test.ts` proves overload rollback, lease reassignment and immutable evidence. The main suite proves poison quarantine and audited redrive. | Exercise the managed HA database's node failover and production-like load with the reviewed configuration.     |
+| FAIL-12       | Existing callback dispatcher, lease and envelope suites preserve signing, retry identity and monotonic projection controls.                                                       | Verify duplicate, delayed, forged and conflicting callbacks across the deployed sender and receiver.           |
+| PRES-06       | Existing service authentication and replay controls remain required; redrive adds no unauthenticated operation.                                                                   | Supply deployed rotation, revocation, replica replay and dependency-failure evidence to `wp9-service-auth`.    |
+| E-2           | Queue, signer and transaction-outcome changes provide source and regression evidence.                                                                                             | Bind all results to one release; obtain Gateway, Oracle and Finance approval in the candidate-specific review. |
+
+This PR does not accept a contributor route or release gate.
+Managed failover, deployed callback behavior and image-level rollback remain unverified until rehearsed.

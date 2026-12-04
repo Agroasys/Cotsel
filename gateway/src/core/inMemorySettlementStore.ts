@@ -380,7 +380,13 @@ export function createInMemorySettlementStore(
 
     async markCallbackDelivered(deliveryId, leaseOwner, completedAt, responseStatus) {
       const delivery = deliveries.get(deliveryId);
-      if (!delivery || delivery.status !== 'delivering' || delivery.leaseOwner !== leaseOwner) {
+      if (
+        !delivery ||
+        delivery.status !== 'delivering' ||
+        delivery.leaseOwner !== leaseOwner ||
+        !delivery.leaseExpiresAt ||
+        delivery.leaseExpiresAt <= completedAt
+      ) {
         return false;
       }
 
@@ -407,7 +413,13 @@ export function createInMemorySettlementStore(
 
     async markCallbackFailed(deliveryId, leaseOwner, update) {
       const delivery = deliveries.get(deliveryId);
-      if (!delivery || delivery.status !== 'delivering' || delivery.leaseOwner !== leaseOwner) {
+      if (
+        !delivery ||
+        delivery.status !== 'delivering' ||
+        delivery.leaseOwner !== leaseOwner ||
+        !delivery.leaseExpiresAt ||
+        delivery.leaseExpiresAt <= update.attemptedAt
+      ) {
         return false;
       }
 

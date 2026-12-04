@@ -18,6 +18,65 @@ const config = {
 };
 
 describe('settlement callback delivery leases', () => {
+  test('a reused worker ID cannot complete the replacement delivery attempt', async () => {
+    const store = createInMemorySettlementStore();
+    const service = new SettlementService(config, store);
+    const handoff = await service.createHandoff({
+      platformId: 'platform',
+      platformHandoffId: 'reused-worker',
+      tradeId: 'trade',
+      phase: 'stage_2',
+      settlementChannel: 'cotsel_escrow',
+      displayCurrency: 'USD',
+      displayAmount: 1,
+      requestId: 'request',
+    });
+    const { callbackDelivery } = await service.recordExecutionEvent({
+      handoffId: handoff.handoffId,
+      eventType: 'submitted',
+      executionStatus: 'submitted',
+      reconciliationStatus: 'pending',
+      observedAt: new Date().toISOString(),
+      requestId: 'event',
+    });
+    let now = new Date('2100-01-01T00:00:00.000Z');
+    const resolvers: Array<(response: Response) => void> = [];
+    const fetchImpl = jest.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const options = {
+      workerId: 'reused-worker',
+      now: () => now,
+      fetchImpl: fetchImpl as typeof fetch,
+    };
+    const original = new SettlementCallbackDispatcher(
+      config,
+      store,
+      options,
+    ).processDueDeliveries();
+    while (resolvers.length < 1) await new Promise((resolve) => setImmediate(resolve));
+    now = new Date('2100-01-01T00:00:30.000Z');
+    const replacement = new SettlementCallbackDispatcher(
+      config,
+      store,
+      options,
+    ).processDueDeliveries();
+    while (resolvers.length < 2) await new Promise((resolve) => setImmediate(resolve));
+    resolvers[0](new Response(null, { status: 202 }));
+    await original;
+    const afterOldResult = await store.getCallbackDelivery(callbackDelivery.deliveryId);
+    resolvers[1](new Response(null, { status: 202 }));
+    await replacement;
+    expect(afterOldResult).toMatchObject({ status: 'delivering', attemptCount: 2 });
+    expect(await store.getCallbackDelivery(callbackDelivery.deliveryId)).toMatchObject({
+      status: 'delivered',
+      attemptCount: 2,
+    });
+  });
+
   test('reclaims an expired lease and preserves the stable event identity', async () => {
     const settlementStore = createInMemorySettlementStore();
     const settlementService = new SettlementService(config, settlementStore);
