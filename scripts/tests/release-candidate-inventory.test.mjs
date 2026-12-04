@@ -45,6 +45,7 @@ test('the release candidate inventory names the complete expected artifact and m
     'indexer',
     'oracle',
     'reconciliation',
+    'relayer',
     'ricardian',
     'treasury',
   ]);

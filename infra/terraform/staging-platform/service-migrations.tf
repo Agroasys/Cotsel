@@ -20,6 +20,11 @@ locals {
       runtime_user  = "cotsel_reconciliation_app"
       manifest_path = "/app/reconciliation/dist/database/migrations.json"
     }
+    relayer = {
+      database      = "cotsel_relayer"
+      runtime_user  = "cotsel_relayer_runtime"
+      manifest_path = "/app/relayer/dist/database/migrations.json"
+    }
     ricardian = {
       database      = "cotsel_ricardian"
       runtime_user  = "cotsel_ricardian_runtime"
@@ -64,7 +69,7 @@ data "aws_iam_policy_document" "service_migration_execution" {
       "ecr:BatchGetImage",
       "ecr:GetDownloadUrlForLayer",
     ]
-    resources = [aws_ecr_repository.service[each.key].arn]
+    resources = [each.key == "relayer" ? data.terraform_remote_state.foundation.outputs.ecr_repository_arns["relayer"] : aws_ecr_repository.service[each.key].arn]
   }
 
   statement {
@@ -74,7 +79,7 @@ data "aws_iam_policy_document" "service_migration_execution" {
       "logs:CreateLogStream",
       "logs:PutLogEvents",
     ]
-    resources = ["${aws_cloudwatch_log_group.service[each.key].arn}:*"]
+    resources = ["${each.key == "relayer" ? data.terraform_remote_state.foundation.outputs.runtime_prerequisite_log_groups["relayer"].arn : aws_cloudwatch_log_group.service[each.key].arn}:*"]
   }
 
   statement {
@@ -148,7 +153,7 @@ resource "aws_ecs_task_definition" "service_migration" {
       logConfiguration = {
         logDriver = "awslogs"
         options = {
-          awslogs-group         = aws_cloudwatch_log_group.service[each.key].name
+          awslogs-group         = each.key == "relayer" ? data.terraform_remote_state.foundation.outputs.runtime_prerequisite_log_groups["relayer"].name : aws_cloudwatch_log_group.service[each.key].name
           awslogs-region        = var.region
           awslogs-stream-prefix = "migrate"
         }

@@ -29,6 +29,24 @@ The service never responds to a nonce error, timeout, connection loss, or
 provider 5xx by signing and broadcasting another transaction. The idempotency
 reservation remains held after a persisted financial identity exists.
 
+## Managed signing without a returned hash
+
+A permanent relayer claim precedes each KMS call.
+A claim without terminal evidence means signing may have occurred.
+A `signed` terminal event records the canonical transaction hash, without signed bytes.
+An `unknown` event does not prove that signing failed.
+
+1. Stop new signing requests for the affected signer.
+2. Preserve the Gateway reservation and relayer claim.
+3. Compare the request identifier, intent hash, chain, signer, nonce, and available transaction hash.
+4. Reconcile receipts, pending transactions, KMS call evidence, and confirmed signer nonces.
+5. Obtain the incident owner's accepted recovery decision before resumption.
+
+Never delete a claim or retry signing under a new identifier.
+This endpoint provides no replacement-transaction or replay authorization.
+After database restoration, keep signing disabled until post-restore-point attempts are reconciled.
+See [ADR 0645](../adr/adr-0645-durable-signing-requests.md) for rollback constraints.
+
 ## Outcome meanings
 
 | Status                 | Meaning                                                                 | Operator action                         |
@@ -154,3 +172,37 @@ The same timer and cycle fence own repair and observation. No signer or broadcas
 A missing lifecycle migration or unavailable repair leaves lifecycle requests unresolved. Existing retained outcome observation continues.
 A signing marker without a canonical signed hash stays quarantined. Process death does not permit another signature.
 See [the lifecycle execution foundation](../architecture/dormant-user-action-engine.md) for configuration and proof limits.
+
+## Durable create-trade command recovery
+
+Audience: Gateway and Operations incident owners. Use this procedure for a durable create-trade
+command that has stopped or entered dead-letter. Keep the incident open until the command has an
+owned outcome. The command ID and original request ID are returned when a request requires
+observation. The operations endpoints use the dashboard gateway API base URL.
+
+Prerequisites:
+
+- Authenticate with an operator-read session to inspect a command.
+- For redrive, use an allowlisted operator-write session with `operations:replay` and recent
+  step-up authentication. Supply a unique `Idempotency-Key`.
+- Record the incident reference and the evidence that the pre-signing failure was corrected.
+- Check the relayer readiness alerts and the authoritative transaction and nonce evidence.
+
+1. Read `GET /operations/create-trade-commands/{commandId}`.
+2. Record the returned state, generation, failure code, request ID, and transaction hash if present.
+3. If state is `signing`, `unknown`, `observed`, or `completed`, do not redrive the command.
+4. For a signing-started command, follow the outcome and nonce recovery procedures above.
+5. If state is `dead_letter`, confirm the reported cause has been corrected.
+6. Confirm the command has no signing, nonce reservation, or transaction outcome evidence.
+7. Set the JSON fields `generation`, `reason`, and `evidenceReference` only.
+8. Use a short reason code and an incident evidence reference. Do not include credentials.
+9. Submit `POST /operations/create-trade-commands/{commandId}/redrive` with the reviewed body and exact generation.
+10. Retain the same idempotency key and body if the response is lost.
+11. Inspect the command again and follow its state through completion or owned exception.
+
+The gateway records the authenticated actor, reason, and evidence reference. It checks the exact
+generation, prior execution evidence, authorization, handoff, and simulation. Simulation holds no database lock.
+The atomic scheduling transaction rechecks the generation and prior execution evidence.
+It permits only one redrive. A `202` response records scheduling; it does not prove signing,
+broadcast, confirmation, or settlement. A conflict or unavailable response requires investigation.
+Do not edit command, attempt, nonce, or outcome records to bypass these checks.

@@ -20,12 +20,14 @@ import {
 
 type GaslessGatewayConfig = Pick<
   GatewayConfig,
+  | 'newTradeIntakePaused'
   | 'gaslessExecutionEnabled'
   | 'gaslessExecutorPrivateKey'
   | 'gaslessSignerCustodyMode'
   | 'gaslessKmsKeyId'
   | 'gaslessKmsExpectedAddress'
   | 'gaslessManagedSignerUrl'
+  | 'gaslessManagedSignerCaPem'
   | 'gaslessManagedSignerApiKey'
   | 'gaslessManagedSignerApiSecret'
   | 'gaslessManagedSignerRequestTimeoutMs'
@@ -209,6 +211,7 @@ export function loadGaslessEnvironment({
   }
 
   return {
+    newTradeIntakePaused: envBool('GATEWAY_NEW_TRADE_INTAKE_PAUSED', true),
     gaslessExecutionEnabled,
     gaslessExecutorPrivateKey,
     gaslessSignerCustodyMode,
@@ -217,6 +220,8 @@ export function loadGaslessEnvironment({
       ? getAddress(gaslessKmsExpectedAddress)
       : undefined,
     gaslessManagedSignerUrl,
+    gaslessManagedSignerCaPem:
+      process.env.GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM?.trim() || undefined,
     gaslessManagedSignerApiKey,
     gaslessManagedSignerApiSecret,
     gaslessManagedSignerRequestTimeoutMs: envNumber(

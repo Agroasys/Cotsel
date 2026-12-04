@@ -1,92 +1,298 @@
 # Contract-cohort rollback
 
-## Purpose
+## Purpose and audience
 
-Use this procedure when a non-upgradeable escrow deployment must stop receiving new trades or when traffic must return to an accepted previous deployment. It does not move active funds between contracts. Each contract address remains authoritative for the trades and funds created there.
+Protocol, Finance, Operations, and Release use this procedure for a non-upgradeable escrow incident.
+Use it to stop new trades or return intake to an accepted previous deployment.
+This procedure does not move active funds between contracts.
+Each contract remains authoritative for its own trades and funds.
 
-## Required record
+## Prerequisites
 
-Before execution, create an incident record with:
+Create an incident record before execution. Include these items:
 
-- incident reference and decision owner;
-- current and rollback contract addresses, chain IDs, deployment blocks, ABI hashes, and bytecode hashes;
-- application and indexer artifact digests;
-- active trade count and USDC exposure for each contract;
-- paused scopes, affected journeys, and known compatibility limits;
-- named Protocol, Finance, Operations, and Release approvers.
+- Incident reference and decision owner.
+- Current and rollback addresses, chain IDs, deployment blocks, ABI hashes, and bytecode hashes.
+- Application and indexer artifact digests.
+- Active trade count and USDC exposure for each contract.
+- Paused scopes, affected journeys, and known compatibility limits.
+- Named Protocol, Finance, Operations, and Release approvers.
 
-Do not continue when an address, artifact, role, exposure value, or owner is unknown.
+Do not continue if an address, artifact, role, exposure value, or owner is unknown.
+Use the [v2 rollback record schema](../../integration/contract-cohort-rollback.v2.schema.json).
+Use the [evidence document schema](../../integration/contract-cohort-evidence.v1.schema.json) for archived JSON payloads.
 
-Record the fields in a JSON document. Validate it before execution:
+The indexer accepts one `INDEXER_CONTRACT_ADDRESS` per deployment.
+The implementation candidate supplies isolated Compose materialization, original-cohort discovery, and observed financial reports.
+Each runtime uses a separate project, private network, database volume, service origins, and signer identities.
+Trade numbers remain local to their original cohort. Shared references require the chain and contract address.
 
-```bash
-node scripts/readiness/validate-contract-cohort-rollback-record.mjs <record.json>
-```
-
-Use schema version `cotsel.contract-cohort-rollback.v1`.
-
-The validator permits pending approvals only while `resumptionAuthorized` is false.
-
-It rejects resumption with pending transactions, unexplained exposure, or missing approvals.
-
-## Implementation prerequisite
-
-The current indexer accepts one `INDEXER_CONTRACT_ADDRESS`. It cannot monitor two active cohorts.
-
-Do not execute a dual-cohort rollback until WP-3 supplies these controls:
-
-- a reviewed list of contract addresses and start blocks;
-- contract-address-qualified trade, proposal, and event identities;
-- independent exposure and reconciliation reports for each address; and
-- monitoring for each address with an unfinished trade or non-zero balance.
-
-Until these controls exist, stop new intake and use a governed forward fix. Do not claim rollback readiness.
+The staging Terraform root still describes one cohort.
+Do not duplicate that root against the same state, resources, or fixed service names.
+Use the separately reviewed isolation topology for the controlled drill.
+Source and local tests do not prove intended-environment isolation, high availability, monitoring, or custody.
+Until those controls receive acceptance, keep intake stopped. Use a governed forward fix if compatibility cannot be proved.
 
 ## Containment
 
 1. Stop new trade intake at the gateway and user interface.
-2. Pause the affected contract scope. Use the smallest scope that contains the incident. Record the transaction hash and incident reference.
-3. Disable deployment promotion and configuration changes for the affected release.
-4. Preserve gateway, indexer, Oracle, treasury, RPC, and contract logs.
-5. Notify Finance and Operations. State that existing trades remain bound to their original contract.
+2. Pause the smallest contract scope that contains the incident.
+3. Record the pause transaction hash and incident reference.
+4. Disable deployment promotion for the affected release.
+5. Disable configuration changes for the affected release.
+6. Preserve gateway, indexer, Oracle, treasury, RPC, and contract logs.
+7. Notify Finance and Operations that existing trades remain bound to their original contract.
+
+Set `GATEWAY_NEW_TRADE_INTAKE_PAUSED=true` for the Gateway.
+Set `RELAYER_NEW_TRADE_INTAKE_PAUSED=true` for the relayer.
+Staging Terraform sets both values through `new_trade_intake_paused`.
+The Terraform variable defaults to `true`.
+The staging workflow uses the repository variable `COTSEL_STAGING_NEW_TRADE_INTAKE_PAUSED` and defaults it to `true`.
+Both processes read their flags at startup.
+Deploy the paused configuration before moving the intake route.
+Stop the preceding instances before moving the intake route.
+Verify that no old instance can receive new requests or start a new trade.
+
+The Gateway rejects new funding handoffs and gasless create-trade execution while paused.
+The relayer rejects signing for `create_trade` while paused.
+Existing-trade observation and eligible progression continue on the original contract.
+Inventory accepted and in-flight requests before a cohort change.
+Resolve each ambiguous signing or broadcast outcome under its original transaction identity.
+
+## Prepare candidate and incident evidence
+
+Record both candidates with their original versioned manifests and evidence indexes.
+Retain the source inventory, migration manifests and SQL, artifact provenance, required SBOMs, and indexed evidence.
+Retain the ABI JSON bytes used to calculate the manifest digest.
+Retain deployed runtime bytecode in the hexadecimal form used to calculate the manifest digest.
+The resolver checks each cohort against its own Git commit.
+Preserve historical manifests as written.
+A missing, incomplete, or incompatible historical candidate prevents rollback to that candidate.
+
+Record redacted database names, HTTPS service origins, and Oracle and relayer addresses for each cohort.
+Use separate databases, origins, trade namespaces, and signer addresses.
+Record a separate incident configuration snapshot for each cohort.
+Keep `intakeEnabled` false in both incident snapshots.
+Use `cotsel.isolated-contract-cohort.v2` for executable runtime preparation.
+Record the exact `tokenAddress` and the incident profile's redacted `runtimeConfigurationSha256`.
+The materializer verifies that digest before preparing any container configuration.
+The v1 snapshot remains valid for offline history checks. It cannot authorize executable materialization.
+The original candidate configurations can describe an earlier intake state.
+Containment evidence binds both incident snapshot hashes to the incident and candidate identities.
+Rollback approvals bind the complete record, both snapshots, and their archive references.
+Require runtime evidence of isolation, permissions, and address propagation before deployment acceptance.
+
+### Archive the runtime configuration
+
+Archive the exact redacted runtime configuration bytes for each candidate.
+The SHA-256 of those bytes must match that candidate's `configDigest.sha256`.
+The loader emits sorted redacted `KEY=value` lines with a final newline.
+Do not retain raw secrets.
+
+1. Select the pinned candidate's approved runtime profile.
+2. Export its redacted bytes with the supported loader:
+
+   ```bash
+   node scripts/lib/strict-runtime-env.mjs --env-file <approved-profile> --redacted-config > <redacted-config.txt>
+   ```
+
+3. Calculate the SHA-256 of the redacted file:
+
+   ```bash
+   shasum -a 256 <redacted-config.txt>
+   ```
+
+4. Compare the result with the candidate's `configDigest.sha256`.
+5. Archive the exact redacted file through the approved writer.
+6. Retain the independent reader's version-specific receipt.
+
+The loader masks API-key JSON collections and private-key collections before hashing or export.
+The loader uses fixed code-point key ordering.
+If these corrections change the digest, recollect and review a current candidate.
+Preserve historical manifests and their original hashes.
+Never publish an old secret-bearing preimage to reproduce a historical hash.
+A historical candidate without safe matching configuration evidence remains ineligible for rollback.
+
+### Validate the offline evidence
+
+Prepare the cache from independently retrieved archive versions.
+Each archive proof names the object and a separate custody receipt.
+Each reference contains `uri`, `versionId`, and the lowercase `sha256` of its original bytes.
+Name each cache file with the SHA-256 of the compact JSON array `[uri, versionId, sha256]` plus `.json`.
+Store the following JSON object in each cache file:
+
+```json
+{ "reference": { "uri": "…", "versionId": "…", "sha256": "…" }, "base64": "…" }
+```
+
+Use the recorded version and encoding for the corresponding receipt.
+Store evidence bytes without credentials, signed transactions, or personal data.
+Run the offline validator:
+
+```bash
+node scripts/readiness/validate-contract-cohort-rollback-record.mjs \
+  <record.json> <offline-cache-directory>
+```
+
+A successful result reports `offline-evidence-consistency`.
+The result always sets `runtimeAcceptance` and `archiveCustodyVerified` to `false`.
+The tool checks retained bytes and receipt claims.
+The independent archive reader must separately verify AWS identity, exact object versions, Object Lock, and retention.
+Validate recorded approvals against their authenticated source before relying on them.
+Legacy v1 validation is diagnostic only; use v2 for candidate evidence.
+
+### Review resumption
+
+Use `intakeCandidateId` only to propose a destination for new trades.
+A rollback proposal can target only the prior promoted cohort.
+Use `null` for a hold or a plan that only continues eligible existing trades.
+The record gives the runtime no dispatch permission.
+
+### Prepare isolated runtime files
+
+Use the commands below only with verified archive cache bytes and clean, pinned source checkouts.
+Use an approved incident runtime profile for each cohort. Keep both intake flags true.
+Run materialization on the intended Docker host. The daemon must have access to the private output path.
+Prepare each cohort in a new private output directory:
+
+```bash
+node scripts/cohorts/runtime.mjs materialize \
+  <record.json> <offline-cache-directory> <candidate-id> \
+  <absolute-pinned-checkout> <absolute-approved-runtime-profile> <absolute-new-output-directory>
+```
+
+The command prepares `compose.json`, `cohort.json`, and specialized relayer database bootstrap SQL.
+It pins application images from the resolved candidate. It removes local builds and shared networks or volumes.
+It rejects an existing volume with another chain, contract, or ABI label.
+It publishes no ports by default. Configure the separately reviewed HTTPS edge for each isolated project.
+The private relayer certificate must match that cohort's recorded signer hostname.
+The recorded relayer origin must include its TLS listener port, currently `3300`.
+The generated Compose model retains the opt-in signer profile. Materialization starts no service.
+The model contains runtime credentials. Keep its directory private and exclude it from evidence archives.
+
+Before activation, review the prepared configuration through the protected deployment procedure.
+Do not use this preparation command as deployment approval.
+
+### Resolve original trade routes
+
+Resolve each trade using its original chain and contract address:
+
+```bash
+node scripts/cohorts/runtime.mjs route \
+  <record.json> <offline-cache-directory> <chain-id> <original-contract-address> <trade-id>
+```
+
+For read-only discovery, start the loopback listener behind the reviewed HTTPS edge:
+
+```bash
+node scripts/cohorts/runtime.mjs serve <record.json> <offline-cache-directory> <loopback-port>
+```
+
+The listener exposes `GET /v1/cohorts/{chainId}/{contractAddress}/trades/{tradeId}`.
+It rejects trade-number-only lookup and financial request forwarding. It keeps `/v1/intake` unavailable.
+Send eligible authorized actions directly to the original cohort's recorded service origin.
+Normal intake resumption uses the existing protected configuration and accepted decision, outside this incident discovery listener.
+
+### Collect observed financial reports
+
+Stop mutation workers while collecting a common observation. Preserve each cohort's indexer at that finalized block.
+The collector rejects unequal checkpoints, wrong hashes, changing database state, incomplete inventory, and incorrect financial projections.
+It reads actual token balances and contract liabilities. Supplied exposure totals cannot substitute for those reads.
+`usdcExposureBaseUnits` records claimable funds plus refundable trade amounts. Balance and unexplained amounts remain separate fields.
+The collector verifies each original `TradeLocked` receipt against its recorded contract, even when both cohorts contain identical trade terms.
+Candidate source must preserve the supported trade-state enum order. An unsupported historical layout requires a reviewed collector change.
+It also inspects durable Gateway outcomes, nonce reservations, accepted handoffs, Oracle dispatches, and relayer request claims.
+Only authoritative reconciled outcomes with canonical finalized receipts clear pending transaction observations.
+
+Prepare a private connection-reference JSON file keyed by `chainId:contractAddress`.
+Each entry requires `checkout` and `databases`. Map each service name to a PostgreSQL URL environment variable name.
+Use read-only credentials for every service database. Remote connections require verified PostgreSQL TLS.
+Set the RPC environment variable to a JSON array of approved RPC URLs.
+
+Run the collector:
+
+```bash
+node scripts/cohorts/runtime.mjs observe \
+  <record.json> <offline-cache-directory> <connection-references.json> \
+  <rpc-url-array-environment-variable> <new-private-report-directory>
+```
+
+The collector checks applied migration histories against each cohort's clean, pinned source checkout.
+It writes `observations.json` and one exposure document per cohort.
+The default inventory bound is 10,000 trades. Exceeding that bound fails; it never truncates a successful report.
+Archive the reports through the approved writer and obtain independent custody receipts.
+Use those exact exposure documents in the incident record. Revalidate the updated decision and approval bindings.
+The collector always reports `runtimeAcceptance=false` and `intakeMayResume=false`.
+An unexplained balance or an unknown transaction keeps intake stopped, even when collection succeeds.
+
+Record both exposure reports at the same finalized block and block hash.
+Observe exposure after intake stops.
+Keep intake stopped for unknown transactions, unexplained exposure, stale observations, or an expired compatibility window.
+Keep the old cohort available until it has no active trades, funds, liabilities, or unknown outcomes.
+
+Request resumption with `resumptionRequested` only after the review evidence exists.
+Use the current reviewed authorization profile for Protocol, Finance, Operations, and Release.
+The profile appoints `czpyioe` for Protocol and `astton` for Finance, Operations, and Release.
+The appointment does not approve a particular recovery decision.
+Require exact-candidate review and independent evidence review before relying on these approvals.
+Each decided approval binds to the same `decisionSha256`.
+Each decided approval names its producer and has independent review.
+Compute that digest with `rollbackDecisionDigest(record, profile)` from `scripts/lib/contract-cohort-approvals.mjs`.
+Do not reuse approvals after changing a cohort, configuration, exposure report, window, or intake destination.
 
 ## Inventory and decision
 
 1. Export every active trade for the current and rollback addresses.
 2. Reconcile contract balances, trade states, pending transactions, indexed events, and treasury records.
 3. Classify each active trade as safe to continue, paused for investigation, or requiring a governed forward fix.
-4. Confirm that the rollback application still supports the ABI and events for every active cohort.
+4. Confirm that the rollback application supports the ABI and events for every active cohort.
 5. Choose one action:
-   - route new trades to the accepted previous address;
-   - keep intake stopped and forward-fix the current release; or
-   - operate both addresses during a time-bounded compatibility window.
+   - Route new trades to the accepted previous address.
+   - Keep intake stopped and forward-fix the current release.
+   - Operate both addresses during a time-bounded compatibility window.
 
 A configuration rollback must never silently reassign an existing trade to another contract.
+Keep the chain and contract address originally bound to the trade for callbacks, retries, and follow-up actions.
+Include the chain and contract address in any trade or event key shared across cohorts.
 
 ## Execution
 
-1. Pin the selected application, gateway, Oracle, SDK, and indexer artifacts by immutable digest.
-2. Configure the new-trade address only after two-person review of the chain, address, ABI, bytecode, USDC token, and role attestation.
-3. Keep event ingestion and reconciliation active for every address with non-zero exposure or an unfinished trade.
-4. Deploy the compatible application artifacts through the protected release path.
-5. Run zero-value probes for contract reads, authorization signing, gateway simulation, event ingestion, and reconciliation.
-6. Re-enable new intake only after the decision owner and required approvers accept the evidence.
+1. Pin the application, gateway, Oracle, SDK, and indexer artifacts by immutable digest.
+2. Obtain two-person review of the chain, address, ABI, bytecode, USDC token, and role attestation.
+3. Configure the new-trade address after that review.
+4. Keep event ingestion active for every address with non-zero exposure or an unfinished trade.
+5. Keep reconciliation active for every address with non-zero exposure or an unfinished trade.
+6. Deploy compatible application artifacts with intake paused through the protected release path.
+7. Run zero-value probes for contract reads, authorization signing, gateway simulation, event ingestion, and reconciliation.
+8. Obtain evidence acceptance from the decision owner and required approvers.
+9. Re-enable new intake on one cohort after that acceptance.
 
 ## Recovery and exit
 
-Do not close the incident until:
+Do not close the incident until all of these conditions are met:
 
-- all active cohorts are visible and reconciled;
-- no pending transaction has an unknown outcome;
-- each contract balance equals its recorded liabilities;
-- the configured new-trade address matches the accepted release manifest;
-- monitoring covers every address that still has exposure;
-- the unpause proposal identifies the incident and has the required quorum;
-- Finance and Operations approve resumption; and
-- the retained evidence includes queries, manifests, transaction hashes, approvals, timestamps, and residual risk.
+- All active cohorts are visible and reconciled.
+- No pending transaction has an unknown outcome.
+- Each contract balance equals its recorded liabilities.
+- The configured new-trade address matches the accepted release manifest.
+- Monitoring covers every address that still has exposure.
+- The unpause proposal identifies the incident and has the required quorum.
+- Finance and Operations approve resumption.
+- Retained evidence includes queries, manifests, transaction hashes, approvals, timestamps, and residual risk.
 
-Retire an old address from consumers only after its active trade count and financial exposure are both zero and the evidence-retention period is approved.
+Retire an old address from consumers only after its active trade count and financial exposure are zero.
+Retire it only after the evidence-retention period is approved.
 
 ## Drill ownership
 
-WP-1 owns this design and its automated contract/configuration tests. WP-8 owns the production-like incident and rollback drill. WP-11 repeats the relevant path against the exact controlled-pilot release candidate. A written procedure is not evidence that either live drill passed.
+The local `CohortRecovery.integration.js` proof runs the Oracle workflow, SDK and PostgreSQL dispatch records against two contracts.
+It rejects intake through the running discovery application before each progression.
+It restarts the application from compatibility source `ac89b34e6e72e32565b867756e5156f0f09dbf6e` and continues servicing the original funded trade.
+That source retains the seven-migration Oracle history and the cohort routing contract.
+The proof uses fixture keys and two loopback hostnames for one synthetic chain.
+It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
+
+WP-1 owns this design and its automated contract and configuration tests.
+WP-8 owns the production-like incident and rollback drill.
+WP-11 repeats the relevant path against the exact controlled-pilot release candidate.
+A written procedure is not evidence that either live drill passed.

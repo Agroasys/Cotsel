@@ -21,6 +21,7 @@ function fixture() {
     'indexer',
     'oracle',
     'reconciliation',
+    'relayer',
     'ricardian',
     'treasury',
   ];

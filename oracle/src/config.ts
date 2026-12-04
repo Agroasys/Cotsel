@@ -6,6 +6,7 @@ import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import { parsePostgresSslMode } from '@agroasys/shared-db';
 import { resolveSettlementRuntime } from '@agroasys/sdk';
 import { OracleConfig } from './types';
+import { parseOracleSigningPolicy } from './blockchain/oracle-signing-policy';
 
 dotenv.config();
 
@@ -144,6 +145,16 @@ export function loadConfig(): OracleConfig {
       );
     }
 
+    const oracleSigningPolicy =
+      oracleSignerCustodyMode === 'raw_private_key'
+        ? undefined
+        : parseOracleSigningPolicy(optionalEnv('ORACLE_SIGNING_POLICY_JSON'));
+    if (
+      oracleSignerCustodyMode === 'kms' &&
+      oracleSigningPolicy?.expectedSignerAddress !== ethers.getAddress(oracleKmsExpectedAddress!)
+    )
+      throw new Error('Oracle KMS identity must match ORACLE_SIGNING_POLICY_JSON');
+
     assert(
       cotselEnvironment !== 'production' || oracleSignerCustodyMode !== 'raw_private_key',
       'Production Oracle must use KMS/MPC signer custody; raw private-key custody is not allowed',
@@ -211,6 +222,7 @@ export function loadConfig(): OracleConfig {
           ? validateEnv('ORACLE_PRIVATE_KEY')
           : optionalEnv('ORACLE_PRIVATE_KEY'),
       oracleKmsKeyId,
+      oracleSigningPolicy,
       oracleKmsExpectedAddress: oracleKmsExpectedAddress
         ? ethers.getAddress(oracleKmsExpectedAddress)
         : undefined,

@@ -1,0 +1,206 @@
+/** SPDX-License-Identifier: Apache-2.0 */
+import type { Pool } from 'pg';
+import {
+  CREATE_TRADE_MAXIMUM_PENDING,
+  createPostgresCreateTradeCommandStore,
+  createTradeCommandDraft,
+} from '../src/core/createTradeCommandStore';
+import { createPostgresSettlementStore } from '../src/core/settlementStore';
+import { SettlementService } from '../src/core/settlementService';
+import { config } from './helpers/gaslessManagedSignerFixtures';
+import { makeDurableTrade } from './helpers/durableCreateTradeFixture';
+import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
+
+async function accept(pool: Pool, label: string) {
+  const input = await makeDurableTrade(pool, label);
+  const draft = createTradeCommandDraft(input, config.usdcAddress);
+  const settlement = new SettlementService(config, createPostgresSettlementStore(pool));
+  const admit = () =>
+    settlement.recordExecutionEvent(
+      {
+        handoffId: input.handoffId,
+        eventType: 'accepted',
+        executionStatus: 'accepted',
+        reconciliationStatus: 'pending',
+        observedAt: new Date().toISOString(),
+        requestId: input.requestId,
+        sourceApiKeyId: input.sourceApiKeyId,
+      },
+      draft,
+    );
+  return { input, draft, admit };
+}
+
+const suite = process.env.SETTLEMENT_ACTIVITY_DATABASE_URL ? describe : describe.skip;
+suite('durable create-trade queue boundaries', () => {
+  test('capacity rejects additional acceptance atomically and permits it after a slot is freed', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      for (let i = 0; i < CREATE_TRADE_MAXIMUM_PENDING; i++) {
+        const item = await accept(pool, `a${i}`);
+        await item.admit();
+      }
+      const overflow = await accept(pool, 'a-overflow');
+      await expect(overflow.admit()).rejects.toMatchObject({
+        statusCode: 503,
+        details: { reason: 'durable_queue_capacity' },
+      });
+      const settlement = createPostgresSettlementStore(pool);
+      expect(await settlement.listExecutionEvents(overflow.input.handoffId)).toEqual([]);
+      expect((await settlement.getHandoff(overflow.input.handoffId))?.executionStatus).toBe(
+        'pending',
+      );
+      const commands = createPostgresCreateTradeCommandStore(pool);
+      expect(await commands.inspect(overflow.draft.commandId)).toBeNull();
+      const claim = (await commands.claim())!;
+      await commands.preSigningFailure(claim, 'pre_signing_validation');
+      await overflow.admit();
+      expect(await commands.inspect(overflow.draft.commandId)).toMatchObject({ state: 'pending' });
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
+  test('an expired pre-signing lease is reassigned once and fences its former owner', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const item = await accept(pool, 'a-lease');
+      await item.admit();
+      const original = createPostgresCreateTradeCommandStore(pool, { leaseSeconds: 1 });
+      const first = (await original.claim())!;
+      for (let attempt = 0; attempt < 150; attempt++) {
+        const { rows } = await pool.query(
+          'SELECT lease_expires_at<=clock_timestamp() AS expired FROM gasless_create_trade_commands WHERE command_id=$1',
+          [first.commandId],
+        );
+        if (rows[0].expired) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const commands = createPostgresCreateTradeCommandStore(pool, { leaseSeconds: 60 });
+      const claims = await Promise.all([commands.claim(), commands.claim()]);
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      const replacement = claims.find((claim) => claim !== null)!;
+      expect(replacement.commandId).toBe(first.commandId);
+      expect(replacement.input).toEqual(first.input);
+      expect(BigInt(replacement.generation)).toBeGreaterThan(BigInt(first.generation));
+      await expect(commands.beginSigning(first)).rejects.toMatchObject({ statusCode: 409 });
+      await expect(
+        commands.preSigningFailure(first, 'pre_signing_validation'),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(await commands.inspect(item.draft.commandId)).toMatchObject({
+        state: 'leased',
+        attempts: 2,
+      });
+      await commands.preSigningFailure(replacement, 'pre_signing_validation');
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+
+  test('an expired signing owner cannot renew or finalize, and recovery remains observation-only', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const item = await accept(pool, 'a-signing-expiry');
+      await item.admit();
+      const commands = createPostgresCreateTradeCommandStore(pool, { leaseSeconds: 1 });
+      const claim = (await commands.claim())!;
+      await commands.beginSigning(claim);
+      expect(await commands.renewSigning(claim)).toBe(true);
+      for (let attempt = 0; attempt < 150; attempt++) {
+        const { rows } = await pool.query(
+          'SELECT lease_expires_at<=clock_timestamp() AS expired FROM gasless_create_trade_commands WHERE command_id=$1',
+          [claim.commandId],
+        );
+        if (rows[0].expired) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(await commands.renewSigning(claim)).toBe(false);
+      await expect(commands.complete(claim, `0x${'45'.repeat(32)}`)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      await commands.recover();
+      expect(await commands.inspect(claim.commandId)).toMatchObject({
+        state: 'unknown',
+        attempts: 1,
+        transactionHash: null,
+      });
+      expect(await commands.claim()).toBeNull();
+      await expect(commands.beginSigning(claim)).rejects.toMatchObject({ statusCode: 409 });
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+
+  test('the runtime database role cannot rewrite command identity or attempt evidence', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const item = await accept(pool, 'a-immutable');
+      await item.admit();
+      await expect(
+        pool.query(
+          "UPDATE gasless_create_trade_commands SET application_request_id='rewritten' WHERE command_id=$1",
+          [item.draft.commandId],
+        ),
+      ).rejects.toThrow();
+      await expect(
+        pool.query(
+          "UPDATE gasless_create_trade_attempts SET event_type='claimed' WHERE command_id=$1",
+          [item.draft.commandId],
+        ),
+      ).rejects.toThrow();
+      await expect(
+        pool.query('DELETE FROM gasless_create_trade_attempts WHERE command_id=$1', [
+          item.draft.commandId,
+        ]),
+      ).rejects.toThrow();
+      const commands = createPostgresCreateTradeCommandStore(pool);
+      expect(await commands.inspect(item.draft.commandId)).toMatchObject({
+        requestId: item.input.requestId,
+        state: 'pending',
+      });
+      const history = await pool.query(
+        'SELECT event_type FROM gasless_create_trade_attempts WHERE command_id=$1',
+        [item.draft.commandId],
+      );
+      expect(history.rows).toEqual([{ event_type: 'accepted' }]);
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+
+  test('competing commands cannot enter signing together after releasing their claim transactions', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      await (await accept(pool, 'competing-a')).admit();
+      await (await accept(pool, 'competing-b')).admit();
+      const firstStore = createPostgresCreateTradeCommandStore(pool);
+      const secondStore = createPostgresCreateTradeCommandStore(pool);
+      const first = (await firstStore.claim())!;
+      const second = (await secondStore.claim())!;
+      expect(first.commandId).not.toBe(second.commandId);
+      const results = await Promise.allSettled([
+        firstStore.beginSigning(first),
+        secondStore.beginSigning(second),
+      ]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+      expect(await firstStore.queueStatus()).toMatchObject({ signing: 1 });
+      expect(await secondStore.claim()).toBeNull();
+      const winner = results[0].status === 'fulfilled' ? first : second;
+      await firstStore.unknown(winner);
+      await firstStore.recover();
+      expect(await secondStore.claim()).toBeNull();
+      expect(await firstStore.inspect(winner.commandId)).toMatchObject({
+        state: 'unknown',
+        transactionHash: null,
+      });
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+});

@@ -1,3 +1,4 @@
+import { registerCreateTradeRecoveryRoutes } from './createTradeRecovery';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -134,6 +135,7 @@ export function createOperationsRouter(options: OperationsRouterOptions): Router
         );
 
   router.use('/operations', authenticate, requireGatewayRole('operator:read'));
+  registerCreateTradeRecoveryRoutes(router, options, replayIdempotency);
 
   const respondWithOperationsSummary = async (_req: Request, res: Response, next: NextFunction) => {
     try {

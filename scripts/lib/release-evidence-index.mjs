@@ -232,9 +232,9 @@ function validateEvidenceEntry(entry, position, expected, authorityProfile, now,
 
 export function validateEvidenceIndex(index, manifest, options = {}) {
   const now = options.now ? new Date(options.now) : new Date();
-  validateCandidateManifest(manifest);
-  assertCandidateBindable(manifest);
-  const authorityProfile = authorityProfileForManifest(manifest);
+  validateCandidateManifest(manifest, options);
+  assertCandidateBindable(manifest, options);
+  const authorityProfile = authorityProfileForManifest(manifest, options.sourceContext);
 
   if (!isPlainObject(index)) {
     failIndex('root must be an object');

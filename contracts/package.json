@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "compile": "hardhat compile --force",
+    "sync:consumers": "hardhat compile && node scripts/sync-escrow-consumers.mjs",
     "prepare:base-sepolia": "npx hardhat run scripts/prepare-base-deployment.ts --network base-sepolia",
     "prepare:base-mainnet": "npx hardhat run scripts/prepare-base-deployment.ts --network base-mainnet",
     "finalize:base-sepolia": "npx hardhat run scripts/deploy-base.ts --network base-sepolia",
@@ -14,7 +15,7 @@
     "verify:base-sepolia": "npx hardhat verify --network base-sepolia",
     "verify:base-mainnet": "npx hardhat verify --network base-mainnet",
     "test": "hardhat test",
-    "test:foundry": "cd foundry && openzeppelin_root=$(realpath ../node_modules/@openzeppelin) && forge test -vvv --lib-paths $(realpath ../node_modules) --remappings @openzeppelin/=$openzeppelin_root/",
+    "test:foundry": "cd foundry && FOUNDRY_LIBS='[\"lib\", \"../node_modules\"]' FOUNDRY_ALLOW_PATHS='[\"../../node_modules\"]' forge test -vvv",
     "coverage": "hardhat coverage",
     "pretypecheck": "hardhat compile",
     "lint": "eslint --max-warnings=0 .",

@@ -1,3 +1,4 @@
+import { createPostgresCreateTradeCommandStore } from './createTradeCommandStore';
 import { createOwnedUserActionAdapter } from './userActionEngine/adapter';
 import { createUserActionRetirementTransport } from './userActionEngine/retirementTransport';
 import { createUserActionFundingVerifier } from './userActionFundingVerification';
@@ -68,6 +69,7 @@ export function createConfiguredGaslessSettlementService(
       usdcAddress: config.usdcAddress,
       requestMaxTtlSeconds: config.gaslessRequestMaxTtlSeconds ?? 900,
       broadcastPaused: config.gaslessBroadcastPaused,
+      newTradeIntakePaused: config.newTradeIntakePaused,
       signerCustodyMode: config.gaslessSignerCustodyMode,
       rpcFallbackCount: config.rpcFallbackUrls.length,
       gasLimitCap: config.gaslessMaxGasLimit,
@@ -84,6 +86,7 @@ export function createConfiguredGaslessSettlementService(
       receiptTimeoutMs: config.gaslessReceiptTimeoutMs,
       repeatedFailureAlertThreshold: config.gaslessRepeatedFailureAlertThreshold,
       broadcastLock: createPostgresGaslessRelayerBroadcastLock(pool),
+      createTradeCommandStore: createPostgresCreateTradeCommandStore(pool),
     },
   );
 }

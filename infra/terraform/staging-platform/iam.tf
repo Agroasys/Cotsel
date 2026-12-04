@@ -92,6 +92,7 @@ data "aws_iam_policy_document" "gateway_execution" {
       aws_secretsmanager_secret.platform["auth-admin-control"].arn,
       ] : [], local.relayer_kms_enabled ? [
       aws_secretsmanager_secret.platform["gateway-managed-signer"].arn,
+      aws_secretsmanager_secret.platform["relayer-server-ca"].arn,
     ] : [])
   }
 

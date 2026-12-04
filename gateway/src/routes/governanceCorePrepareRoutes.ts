@@ -5,6 +5,11 @@ import { RequestHandler, Router } from 'express';
 import { validateGovernanceAuditInput } from '../core/governanceMutationValidation';
 import { UNCONFIGURED_CONTAINMENT_EVIDENCE } from '../core/containmentEvidence';
 import { GatewayError } from '../errors';
+import {
+  bindActiveUnpauseProposal,
+  normalizeUnpauseBinding,
+  sameUnpauseBinding,
+} from '../core/governanceUnpauseBinding';
 import { getMutationContext, prepareAndRespond } from './governanceMutationRouteSupport';
 import type { GovernanceDirectSignRouterOptions } from './governanceDirectSignRouteTypes';
 
@@ -40,15 +45,22 @@ export function registerGovernanceCorePrepareRoutes(
     prepareAndRespond(req, res, next, options, async (signerWallet, signerBinding) => {
       const { principal, requestContext, idempotencyKey } = getMutationContext(req);
       const audit = validateGovernanceAuditInput(req.body);
+      const unpauseBinding = normalizeUnpauseBinding({
+        ...req.body,
+        tradeId: req.body?.tradeId ?? '0',
+      });
       const status = await options.governanceReader.getGovernanceStatus();
-      if (!status.paused) {
+      if (unpauseBinding.scope === 'GLOBAL' && !status.paused) {
         throw new GatewayError(
           409,
           'CONFLICT',
           'Protocol must be paused before creating an unpause proposal',
         );
       }
-      if (!status.oracleActive) {
+      if (unpauseBinding.scope === 'CLAIMS' && !status.claimsPaused) {
+        throw new GatewayError(409, 'CONFLICT', 'Claims are not currently paused');
+      }
+      if (unpauseBinding.scope === 'GLOBAL' && !status.oracleActive) {
         throw new GatewayError(
           409,
           'CONFLICT',
@@ -59,6 +71,8 @@ export function registerGovernanceCorePrepareRoutes(
       return options.mutationService.prepareAction({
         category: 'unpause',
         contractMethod: 'proposeUnpause',
+        unpauseBinding,
+        tradeId: unpauseBinding.tradeId,
         routePath: req.originalUrl || req.path,
         audit,
         principal,
@@ -75,13 +89,7 @@ export function registerGovernanceCorePrepareRoutes(
       const { principal, requestContext, idempotencyKey } = getMutationContext(req);
       const audit = validateGovernanceAuditInput(req.body);
       const proposal = await options.governanceReader.getUnpauseProposalState();
-      if (!proposal.hasActiveProposal) {
-        throw new GatewayError(
-          409,
-          'CONFLICT',
-          'No active unpause proposal is available to approve',
-        );
-      }
+      const unpauseBinding = bindActiveUnpauseProposal(proposal);
 
       // A trade-scoped unpause is decided from signed reconciliation evidence
       // (review R02): either reconciliation positively has no containment for
@@ -89,7 +97,7 @@ export function registerGovernanceCorePrepareRoutes(
       // clearance (Q2). Each approver's prepare re-checks; this is where the
       // gateway can still refuse. Missing, stale or invalid evidence refuses.
       let reconciliationEvidence: Record<string, unknown> | undefined;
-      if (proposal.scope === 'TRADE') {
+      if (unpauseBinding.scope === 'TRADE') {
         if (!proposal.tradeId || !proposal.incidentRef) {
           throw new GatewayError(
             409,
@@ -121,29 +129,28 @@ export function registerGovernanceCorePrepareRoutes(
         contractMethod: 'approveUnpause',
         routePath: req.originalUrl || req.path,
         reconciliationEvidence,
-        revalidateBeforeHandoff:
-          proposal.scope !== 'TRADE'
-            ? undefined
-            : async () => {
-                const current = await options.governanceReader.getUnpauseProposalState();
-                if (
-                  !current.hasActiveProposal ||
-                  current.scope !== 'TRADE' ||
-                  current.tradeId !== proposal.tradeId ||
-                  current.incidentRef !== proposal.incidentRef
-                )
-                  throw new GatewayError(
-                    409,
-                    'CONFLICT',
-                    'The unpause proposal changed before wallet handoff',
-                  );
-                await (
-                  options.containmentEvidence ?? UNCONFIGURED_CONTAINMENT_EVIDENCE
-                ).requireRecovery({
-                  tradeId: proposal.tradeId!,
-                  incidentRef: proposal.incidentRef!,
-                });
-              },
+        unpauseBinding,
+        tradeId: unpauseBinding.tradeId,
+        revalidateBeforeHandoff: async () => {
+          const current = bindActiveUnpauseProposal(
+            await options.governanceReader.getUnpauseProposalState(),
+          );
+          if (!sameUnpauseBinding(current, unpauseBinding)) {
+            throw new GatewayError(
+              409,
+              'CONFLICT',
+              'The unpause proposal changed before wallet handoff',
+            );
+          }
+          if (unpauseBinding.scope === 'TRADE') {
+            await (
+              options.containmentEvidence ?? UNCONFIGURED_CONTAINMENT_EVIDENCE
+            ).requireRecovery({
+              tradeId: unpauseBinding.tradeId,
+              incidentRef: unpauseBinding.incidentRef,
+            });
+          }
+        },
         audit,
         principal,
         signerWallet,
@@ -159,17 +166,26 @@ export function registerGovernanceCorePrepareRoutes(
       const { principal, requestContext, idempotencyKey } = getMutationContext(req);
       const audit = validateGovernanceAuditInput(req.body);
       const proposal = await options.governanceReader.getUnpauseProposalState();
-      if (!proposal.hasActiveProposal) {
-        throw new GatewayError(
-          409,
-          'CONFLICT',
-          'No active unpause proposal is available to cancel',
-        );
-      }
+      const unpauseBinding = bindActiveUnpauseProposal(proposal, true);
 
       return options.mutationService.prepareAction({
         category: 'unpause',
         contractMethod: 'cancelUnpauseProposal',
+        unpauseBinding,
+        tradeId: unpauseBinding.tradeId,
+        revalidateBeforeHandoff: async () => {
+          const current = bindActiveUnpauseProposal(
+            await options.governanceReader.getUnpauseProposalState(),
+            true,
+          );
+          if (!sameUnpauseBinding(current, unpauseBinding)) {
+            throw new GatewayError(
+              409,
+              'CONFLICT',
+              'The unpause proposal changed before wallet handoff',
+            );
+          }
+        },
         routePath: req.originalUrl || req.path,
         audit,
         principal,
@@ -215,7 +231,13 @@ export function registerGovernanceCorePrepareRoutes(
 
       return options.mutationService.prepareAction({
         category: 'claims_unpause',
-        contractMethod: 'unpauseClaims',
+        contractMethod: 'proposeUnpause',
+        unpauseBinding: normalizeUnpauseBinding({
+          scope: 'CLAIMS',
+          tradeId: '0',
+          incidentRef: req.body?.incidentRef,
+        }),
+        tradeId: '0',
         routePath: req.originalUrl || req.path,
         audit,
         principal,

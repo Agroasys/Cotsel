@@ -23,9 +23,11 @@ function createGovernanceContractMock(
     governanceApprovals: jest.fn().mockResolvedValue(0n),
     governanceTimelock: jest.fn().mockResolvedValue(0n),
     requiredApprovals: jest.fn().mockResolvedValue(0n),
+    GOVERNANCE_PROPOSAL_TTL: jest.fn().mockResolvedValue(86400n),
     hasActiveUnpauseProposal: jest.fn().mockResolvedValue(false),
     unpauseHasApproved: jest.fn().mockResolvedValue(false),
     unpauseProposal: jest.fn().mockResolvedValue({
+      proposalNonce: 0n,
       scope: 0n,
       tradeId: 0n,
       incidentRef: `0x${'00'.repeat(32)}`,
@@ -87,6 +89,7 @@ describe('GovernanceStatusService', () => {
         requiredApprovals: jest.fn().mockResolvedValue(1n),
         hasActiveUnpauseProposal: jest.fn().mockResolvedValue(true),
         unpauseProposal: jest.fn().mockResolvedValue({
+          proposalNonce: 17n,
           scope: 1n,
           tradeId: 0n,
           incidentRef: `0x${'11'.repeat(32)}`,
@@ -193,6 +196,7 @@ describe('GovernanceStatusService', () => {
         requiredApprovals: jest.fn().mockResolvedValue(1n),
         hasActiveUnpauseProposal: jest.fn().mockResolvedValue(false),
         unpauseProposal: jest.fn().mockResolvedValue({
+          proposalNonce: 0n,
           scope: 0n,
           tradeId: 0n,
           incidentRef: `0x${'00'.repeat(32)}`,
@@ -286,4 +290,33 @@ describe('GovernanceStatusService', () => {
       }),
     );
   });
+});
+
+it('reads the proposal nonce from the same tuple as its trade and incident', async () => {
+  const contract = createGovernanceContractMock({
+    hasActiveUnpauseProposal: jest.fn().mockResolvedValue(true),
+    unpauseProposal: jest.fn().mockResolvedValue({
+      scope: 2n,
+      tradeId: 0n,
+      incidentRef: `0x${'12'.repeat(32)}`,
+      approvalCount: 1n,
+      executed: false,
+      createdAt: 100n,
+      proposer: '0x0000000000000000000000000000000000000099',
+      epoch: 4n,
+      proposalNonce: 9007199254740993n,
+    }),
+  });
+  const provider = {
+    getNetwork: jest.fn().mockResolvedValue({ chainId: 31337n }),
+  } as unknown as JsonRpcProvider;
+  const service = new GovernanceStatusService(provider, contract, 31337, 8000);
+  expect(await service.getUnpauseProposalState()).toMatchObject({
+    scope: 'TRADE',
+    tradeId: '0',
+    incidentRef: `0x${'12'.repeat(32)}`,
+    proposalNonce: '9007199254740993',
+    expiresAt: new Date((100 + 86400) * 1000).toISOString(),
+  });
+  expect(contract.unpauseProposal).toHaveBeenCalledTimes(1);
 });

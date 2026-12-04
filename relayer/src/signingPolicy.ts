@@ -117,6 +117,9 @@ export function validateSigningRequest(
   );
   if (request.custodyMode !== 'kms') reject('custodyMode must be kms', 403);
   const approvedOperation = operation(request.operation);
+  if (approvedOperation === 'create_trade' && config.newTradeIntakePaused) {
+    throw new RelayerError(503, 'NEW_TRADE_INTAKE_PAUSED', 'New trade intake is paused');
+  }
   const signerAddress = canonicalAddress(request.signerAddress, 'signerAddress');
   if (signerAddress !== config.kmsExpectedAddress) reject('signerAddress is not approved', 403);
   if (

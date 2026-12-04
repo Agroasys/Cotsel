@@ -13,9 +13,15 @@ import type { SettlementConfirmationHeads } from '@agroasys/sdk';
 import { Logger } from '../utils/logger';
 import { ManagedSigner, ManagedSignerOptions, SignerCustodyMode } from './managed-signer';
 import {
+  createOracleTransactionAuthority,
+  type OracleSigningPolicy,
+  type ClaimOracleSigningRequest,
+} from './oracle-signing-policy';
+import {
   createAwsKmsOracleKeyProbe,
   createAwsKmsOracleSigner,
   createAwsKmsSigningClient,
+  type OracleKmsSignerOptions,
 } from './aws-kms-signer';
 
 export interface BlockchainResult {
@@ -26,8 +32,10 @@ export interface BlockchainResult {
 export interface OracleSignerConfig {
   custodyMode: SignerCustodyMode;
   privateKey?: string;
-  kmsSigner?: { keyId: string; expectedAddress: string };
+  kmsSigner?: OracleKmsSignerOptions;
   managedSigner?: Omit<ManagedSignerOptions, 'custodyMode'>;
+  signingPolicy?: OracleSigningPolicy;
+  claimSigningRequest?: ClaimOracleSigningRequest;
 }
 
 interface OracleSignerBinding {
@@ -39,6 +47,8 @@ interface OracleSignerBinding {
 function createOracleSigner(
   signerConfig: OracleSignerConfig,
   provider: ethers.Provider,
+  chainId: number,
+  escrowAddress: string,
 ): OracleSignerBinding {
   if (signerConfig.custodyMode === 'raw_private_key') {
     if (!signerConfig.privateKey) {
@@ -47,13 +57,24 @@ function createOracleSigner(
     return { signer: new ethers.Wallet(signerConfig.privateKey, provider), probe: async () => {} };
   }
 
+  if (!signerConfig.signingPolicy || !signerConfig.claimSigningRequest)
+    throw new Error('Managed Oracle custody requires reviewed policy and durable command claims');
+  const transactionAuthority = createOracleTransactionAuthority(
+    { chainId, escrowAddress, policy: signerConfig.signingPolicy },
+    signerConfig.claimSigningRequest,
+  );
+
   if (signerConfig.custodyMode === 'kms') {
     if (!signerConfig.kmsSigner) {
       throw new Error('AWS KMS signer configuration is required for kms custody');
     }
     const client = createAwsKmsSigningClient();
     return {
-      signer: createAwsKmsOracleSigner(signerConfig.kmsSigner, provider, client),
+      signer: createAwsKmsOracleSigner(
+        { ...signerConfig.kmsSigner, transactionAuthority },
+        provider,
+        client,
+      ),
       probe: createAwsKmsOracleKeyProbe(signerConfig.kmsSigner, client),
     };
   }
@@ -68,14 +89,8 @@ function createOracleSigner(
     {
       ...signerConfig.managedSigner,
       custodyMode: signerConfig.custodyMode,
-      recordValidationEvidence: async (evidence) => {
-        await signerConfig.managedSigner?.recordValidationEvidence?.(evidence);
-        if (evidence.outcome === 'accepted') {
-          Logger.info('Managed signer transaction validated', { ...evidence });
-        } else {
-          Logger.warn('Managed signer transaction rejected before broadcast', { ...evidence });
-        }
-      },
+      expectedAddress: signerConfig.signingPolicy.expectedSignerAddress,
+      transactionAuthority,
     },
     provider,
   );
@@ -112,7 +127,7 @@ export class SDKClient {
       stallTimeoutMs: rpcOptions.stallTimeoutMs,
     });
     this.provider = provider;
-    const signerBinding = createOracleSigner(signerConfig, provider);
+    const signerBinding = createOracleSigner(signerConfig, provider, chainId, escrowAddress);
     this.signer = signerBinding.signer;
     this.signerProbe = signerBinding.probe;
 

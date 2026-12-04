@@ -1,3 +1,9 @@
+import {
+  createTradeCommandRuntime,
+  type CreateTradeCommandRuntime,
+} from './createTradeCommandRuntime';
+import type { CreateTradeCommandStore } from './createTradeCommandStore';
+import { assertNewTradeIntakeOpen } from './newTradeIntake';
 import type { UserActionAdapterBinding } from './userActionEngine/adapter';
 import type { UserActionFundingVerifier } from './userActionFundingVerification';
 /**
@@ -47,6 +53,7 @@ export type {
 export { createEthersGaslessSettlementExecutor } from './gaslessExecutorFactory';
 export type { GaslessRelayerBroadcastLock } from './gaslessRelayerRuntime';
 export class GaslessSettlementExecutionService {
+  readonly createTradeCommands?: CreateTradeCommandRuntime;
   private broadcastQueue: Promise<void> = Promise.resolve();
   private pendingBroadcastQueuedAtMs: number[] = [];
   private pendingBroadcasts = 0;
@@ -68,6 +75,7 @@ export class GaslessSettlementExecutionService {
       userActionAdapter?: UserActionAdapterBinding;
       verifyUserActionFunding?: UserActionFundingVerifier;
       broadcastPaused?: boolean;
+      newTradeIntakePaused?: boolean;
       signerCustodyMode?: 'raw_private_key' | 'kms' | 'mpc';
       rpcFallbackCount?: number;
       gasLimitCap?: bigint;
@@ -84,10 +92,24 @@ export class GaslessSettlementExecutionService {
       receiptTimeoutMs?: number;
       repeatedFailureAlertThreshold?: number;
       broadcastLock?: GaslessRelayerBroadcastLock;
+      createTradeCommandStore?: CreateTradeCommandStore;
+      createTradeRequestWaitMs?: number;
+      createTradeDrainTimeoutMs?: number;
       now?: () => Date;
     },
   ) {
     options.userActionAdapter?.bindRuntime(this.createWorkflowContext());
+    if (options.createTradeCommandStore) {
+      this.createTradeCommands = createTradeCommandRuntime(
+        options.createTradeCommandStore,
+        () => this.createWorkflowContext(),
+        {
+          broadcastPaused: options.broadcastPaused,
+          requestWaitMs: options.createTradeRequestWaitMs,
+          drainTimeoutMs: options.createTradeDrainTimeoutMs,
+        },
+      );
+    }
   }
 
   async executeWalletUsdcTransfer(input: GaslessWalletUsdcTransferExecutionInput): Promise<{
@@ -100,16 +122,39 @@ export class GaslessSettlementExecutionService {
   }
 
   getRelayerReadiness(): GaslessRelayerReadinessSnapshot {
-    return buildGaslessRelayerReadiness({
+    const durable = this.createTradeCommands?.queueStatus();
+    const oldestPending = Math.min(
+      this.pendingBroadcastQueuedAtMs[0] ?? Infinity,
+      durable?.oldest?.getTime() ?? Infinity,
+    );
+    const readiness = buildGaslessRelayerReadiness({
       options: this.options,
-      pendingBroadcastQueuedAtMs: this.pendingBroadcastQueuedAtMs,
-      pendingBroadcasts: this.pendingBroadcasts,
-      activeBroadcasts: this.activeBroadcasts,
+      pendingBroadcastQueuedAtMs: Number.isFinite(oldestPending) ? [oldestPending] : [],
+      pendingBroadcasts: Math.max(this.pendingBroadcasts, durable?.pending ?? 0),
+      activeBroadcasts: Math.max(this.activeBroadcasts, durable?.signing ?? 0),
       lastQueueWaitMs: this.lastQueueWaitMs,
       lastSubmissionAt: this.lastSubmissionAt,
       lastExecutorBalanceWei: this.lastExecutorBalanceWei,
       repeatedFailureCount: this.repeatedFailureCount,
     });
+    if (
+      this.createTradeCommands &&
+      (!durable || durable.untracked || durable.ambiguous || durable.deadLetter)
+    ) {
+      if (readiness.state === 'ready') readiness.state = 'degraded';
+      readiness.alerts.push({
+        code: 'gasless_durable_queue_attention',
+        severity: 'high',
+        detail: !durable
+          ? 'Durable create-trade queue status is unavailable.'
+          : durable.untracked
+            ? 'A signing-started command needs reconciliation before new create-trade commitments.'
+            : durable.ambiguous
+              ? 'A tracked create-trade signing outcome remains ambiguous and needs observation.'
+              : 'A pre-signing command needs dead-letter review.',
+      });
+    }
+    return readiness;
   }
 
   private recordExecutionReceipt(receipt: GaslessExecutionReceipt): void {
@@ -154,6 +199,7 @@ export class GaslessSettlementExecutionService {
   }
 
   private assertBroadcastOpen(action: string): void {
+    if (action === 'create_trade') assertNewTradeIntakeOpen(this.options.newTradeIntakePaused);
     if (!this.options.broadcastPaused) {
       return;
     }
@@ -241,7 +287,9 @@ export class GaslessSettlementExecutionService {
   async executeCreateTrade(
     input: GaslessCreateTradeExecutionInput,
   ): Promise<GaslessCreateTradeExecutionResult> {
-    return executeCreateTradeWorkflow(this.createWorkflowContext(), input);
+    return this.createTradeCommands
+      ? this.createTradeCommands.submit(input)
+      : executeCreateTradeWorkflow(this.createWorkflowContext(), input);
   }
   async executeUserAction(
     input: GaslessUserActionExecutionInput,

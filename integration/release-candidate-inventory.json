@@ -137,6 +137,7 @@
       "component": "reconciliation",
       "manifestPath": "reconciliation/src/database/migrations.json"
     },
+    { "component": "relayer", "manifestPath": "relayer/src/database/migrations.json" },
     { "component": "ricardian", "manifestPath": "ricardian/src/database/migrations.json" },
     { "component": "treasury", "manifestPath": "treasury/src/database/migrations.json" }
   ]

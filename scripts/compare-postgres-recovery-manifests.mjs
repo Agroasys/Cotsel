@@ -10,6 +10,7 @@ const expectedServices = new Set([
   'indexer',
   'oracle',
   'reconciliation',
+  'relayer',
   'ricardian',
   'treasury',
 ]);
@@ -196,7 +197,7 @@ export function parseManifest(content, sourceName) {
   assert.deepEqual(
     [...services].sort(),
     [...expectedServices].sort(),
-    `${sourceName} must contain exactly the seven Cotsel services`,
+    `${sourceName} must contain exactly the eight Cotsel services`,
   );
   for (const service of expectedServices) {
     validateSummaryIntegrity(records, service, sourceName);

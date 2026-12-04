@@ -16,6 +16,7 @@ export type GaslessExecutorConfig = Pick<
   | 'gaslessKmsKeyId'
   | 'gaslessKmsExpectedAddress'
   | 'gaslessManagedSignerUrl'
+  | 'gaslessManagedSignerCaPem'
   | 'gaslessManagedSignerApiKey'
   | 'gaslessManagedSignerApiSecret'
   | 'gaslessManagedSignerRequestTimeoutMs'

@@ -17,6 +17,7 @@ const SERVICES = [
   'indexer',
   'oracle',
   'reconciliation',
+  'relayer',
   'ricardian',
   'treasury',
 ];

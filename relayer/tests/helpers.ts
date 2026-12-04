@@ -28,7 +28,6 @@ export const config: RelayerConfig = {
   apiKeysJson: JSON.stringify({ id: 'gateway', secret: serviceAuthSecret, active: true }),
   authMaxSkewSeconds: 300,
   authNonceTtlSeconds: 600,
-  requestReplayTtlSeconds: 900,
   maxGasLimit: 1_500_000n,
   maxFeePerGasWei: 50_000_000_000n,
   maxNativeCostWei: 100_000_000_000_000_000n,
@@ -103,5 +102,32 @@ export function buildSigningRequest(
       authorizationDeadline: authorizationDeadline.toString(),
     },
     ...overrides,
+  };
+}
+
+/** Test boundary only; production has no in-memory signing ledger fallback. */
+export function createTestSigningRequestLedger() {
+  const requests = new Map<string, import('../src/signingRequestLedger').SigningRequestMetadata>();
+  const nonces = new Set<string>();
+  const outcomes = new Map<string, string>();
+  return {
+    async begin(input: import('../src/signingRequestLedger').SigningRequestMetadata) {
+      const nonce = `${input.chainId}:${input.signerAddress.toLowerCase()}:${input.transactionNonce}`;
+      if (requests.has(input.requestId) || nonces.has(nonce)) return false;
+      requests.set(input.requestId, input);
+      nonces.add(nonce);
+      return true;
+    },
+    async complete(id: string, hash: string) {
+      if (!requests.has(id) || outcomes.has(id))
+        throw new Error('Signing request cannot change outcome');
+      outcomes.set(id, hash);
+    },
+    async uncertain(id: string) {
+      if (!requests.has(id) || outcomes.has(id))
+        throw new Error('Signing request cannot change outcome');
+      outcomes.set(id, 'unknown');
+    },
+    async checkReadiness() {},
   };
 }

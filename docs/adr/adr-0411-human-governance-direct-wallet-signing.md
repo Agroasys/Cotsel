@@ -92,7 +92,7 @@ Every governance action is signed directly by the admin wallet.
 | Unpause approval                        | `approveUnpause`                                   |
 | Unpause proposal cancel                 | `cancelUnpauseProposal`                            |
 | Claims pause                            | `pauseClaims`                                      |
-| Claims unpause                          | `unpauseClaims`                                    |
+| Claims recovery proposal                | `proposeUnpause` with claims scope                 |
 | Treasury sweep                          | `claimTreasury`                                    |
 | Treasury payout receiver proposal       | `proposeTreasuryPayoutAddressUpdate`               |
 | Treasury payout receiver approval       | `approveTreasuryPayoutAddressUpdate`               |
@@ -107,6 +107,9 @@ Every governance action is signed directly by the admin wallet.
 Administrator, threshold, and relayer membership changes are not exposed by
 the current gateway prepare contract. They remain unsupported direct contract
 operations until a separate reviewed API and operating procedure is accepted.
+
+The #641 candidate requires the reviewed proposal nonce for unpause approval and cancellation.
+See [ADR 0641](adr-0641-bound-unpause-recovery.md). The existing deployment retains its previous ABI.
 
 ## Target Architecture
 
