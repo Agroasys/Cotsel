@@ -26,6 +26,7 @@ import {
 } from './gaslessTransactionLifecycle';
 import type { GaslessWorkflowContext } from './gaslessWorkflowContext';
 import type { SettlementEventType } from './settlementStoreTypes';
+import { maintainCreateTradeSigningLease } from './createTradeSigningLease';
 
 const DIAGNOSTIC_CODES = new Set([
   'AUTH_REQUIRED',
@@ -68,7 +69,6 @@ export function createTradeCommandRuntime(
     requestWaitMs?: number;
     pollMs?: number;
     drainTimeoutMs?: number;
-    withRecoveryLock?: <T>(operation: () => Promise<T>) => Promise<T>;
   } = {},
 ) {
   const pollMs = options.pollMs ?? 1_000;
@@ -100,51 +100,51 @@ export function createTradeCommandRuntime(
         context,
         normalized,
         { event: accepted, handoff },
-        (perform) => {
-          stage = 'broadcast_lock';
-          return context.enqueueBroadcast(async () => {
+        async (perform) => {
+          if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
+          assertCreateTradeAuthorization(context, normalized);
+          stage = 'signing_fence';
+          await commands.beginSigning(claim);
+          signing = true;
+          const lease = maintainCreateTradeSigningLease(commands, claim);
+          try {
             if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
             assertCreateTradeAuthorization(context, normalized);
-            stage = 'signing_fence';
-            await commands.beginSigning(claim);
-            signing = true;
+            const result = await perform();
+            lease.assertActive();
+            stage = 'completion_recording';
+            await commands.complete(claim, result.txHash);
+            return result;
+          } catch (error) {
+            const transactionHash =
+              isGaslessTransactionOutcomePendingError(error) ||
+              isGaslessTransactionRevertedError(error)
+                ? error.transactionHash
+                : undefined;
             try {
-              if (stopping)
-                throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
-              assertCreateTradeAuthorization(context, normalized);
-              const result = await perform();
-              stage = 'completion_recording';
-              await commands.complete(claim, result.txHash);
-              return result;
-            } catch (error) {
-              const transactionHash =
-                isGaslessTransactionOutcomePendingError(error) ||
-                isGaslessTransactionRevertedError(error)
-                  ? error.transactionHash
-                  : undefined;
-              try {
-                await commands.unknown(claim, transactionHash);
-              } catch (recordingError) {
-                Logger.error('Durable create-trade signing outcome could not be recorded', {
-                  commandId: claim.commandId,
-                  requestId: claim.input.requestId,
-                  chainId: claim.input.chainId,
-                  contractAddress: claim.input.contractAddress,
-                  stage: 'outcome_recording',
-                  ...boundedFailure(recordingError),
-                });
-              }
-              Logger.warn('Durable create-trade signing outcome requires reconciliation', {
+              await commands.unknown(claim, transactionHash);
+            } catch (recordingError) {
+              Logger.error('Durable create-trade signing outcome could not be recorded', {
                 commandId: claim.commandId,
                 requestId: claim.input.requestId,
                 chainId: claim.input.chainId,
                 contractAddress: claim.input.contractAddress,
-                stage,
-                ...boundedFailure(error),
+                stage: 'outcome_recording',
+                ...boundedFailure(recordingError),
               });
-              throw error;
             }
-          });
+            Logger.warn('Durable create-trade signing outcome requires reconciliation', {
+              commandId: claim.commandId,
+              requestId: claim.input.requestId,
+              chainId: claim.input.chainId,
+              contractAddress: claim.input.contractAddress,
+              stage,
+              ...boundedFailure(error),
+            });
+            throw error;
+          } finally {
+            await lease.stop();
+          }
         },
         (observedStage) => {
           stage = observedStage;
@@ -310,21 +310,19 @@ export function createTradeCommandRuntime(
     queueStatus: () => status,
     inspect: (commandId: string) => commands.inspect(commandId),
     async redrive(input: CreateTradeRedriveRequest): Promise<CreateTradeCommandObservation | null> {
-      if (stopping || !options.withRecoveryLock) {
+      if (stopping) {
         throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Command recovery is unavailable');
       }
-      await options.withRecoveryLock(() =>
-        commands.redrive(input, async (stored) => {
-          if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
-          const context = workflow();
-          const normalized = normalizeCreateTradeRequest(context, stored);
-          assertCreateTradeAuthorization(context, normalized);
-          await requireCreateTradeHandoff(context, normalized);
-          await context.executor.simulateCreateTrade(normalized);
-          if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
-          assertCreateTradeAuthorization(context, normalized);
-        }),
-      );
+      await commands.redrive(input, async (stored) => {
+        if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
+        const context = workflow();
+        const normalized = normalizeCreateTradeRequest(context, stored);
+        assertCreateTradeAuthorization(context, normalized);
+        await requireCreateTradeHandoff(context, normalized);
+        await context.executor.simulateCreateTrade(normalized);
+        if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
+        assertCreateTradeAuthorization(context, normalized);
+      });
       if (timer && !stopping) wake();
       return commands.inspect(input.commandId);
     },

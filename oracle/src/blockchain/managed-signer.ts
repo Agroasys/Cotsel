@@ -7,6 +7,7 @@ import {
   validateManagedSignerResponse,
 } from '@agroasys/sdk';
 import { ethers } from 'ethers';
+import type { OracleTransactionAuthority } from './oracle-signing-policy';
 
 export type SignerCustodyMode = 'raw_private_key' | 'kms' | 'mpc';
 
@@ -17,6 +18,8 @@ export interface ManagedSignerOptions {
   requestTimeoutMs?: number;
   requestIdFactory?: () => string;
   recordValidationEvidence?: (record: ManagedSignerValidationAuditRecord) => Promise<void> | void;
+  expectedAddress?: string;
+  transactionAuthority?: OracleTransactionAuthority;
 }
 
 type ManagedSignerRequestTransaction = Omit<
@@ -88,7 +91,18 @@ export class ManagedSigner extends ethers.AbstractSigner {
     provider: ethers.Provider,
   ) {
     super(provider);
-    const base = options.url.replace(/\/+$/, '');
+    const url = new URL(options.url);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+      throw new Error('Managed Oracle signer requires a certificate-verified HTTPS URL');
+    if (!options.apiKey || !options.expectedAddress || !ethers.isAddress(options.expectedAddress))
+      throw new Error(
+        'Managed Oracle signer requires authentication and a pinned expected address',
+      );
+    if (!options.transactionAuthority || typeof options.recordValidationEvidence !== 'function')
+      throw new Error(
+        'Managed Oracle signer requires command authority and durable validation audit',
+      );
+    const base = url.toString().replace(/\/+$/, '');
     this.signerUrl = `${base}/api/signers/${SIGNER_NAME}/sign-transaction`;
     this.addressUrl = `${base}/api/signers/${SIGNER_NAME}/address`;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -125,7 +139,7 @@ export class ManagedSigner extends ethers.AbstractSigner {
       throw new Error('Managed signer readiness requires the configured chain provider');
     }
     const { chainId } = await this.provider.getNetwork();
-    await this.signTransaction({
+    const transaction = {
       chainId,
       to: address,
       value: 0n,
@@ -135,12 +149,19 @@ export class ManagedSigner extends ethers.AbstractSigner {
       maxFeePerGas: 0n,
       maxPriorityFeePerGas: 0n,
       data: ethers.hexlify(ethers.toUtf8Bytes(`Cotsel oracle readiness v1:${randomUUID()}`)),
+    };
+    // This domain-separated, zero-gas challenge can never execute or consume a financial command.
+    await this.requestSignature({
+      requestId: this.requestIdFactory(),
+      signerAddress: address,
+      ...serializeOracleSigningTransaction(transaction),
     });
   }
 
   private async fetchAddress(): Promise<string> {
     const response = await fetch(this.addressUrl, {
       method: 'GET',
+      redirect: 'error',
       headers: this.headers,
       signal: AbortSignal.timeout(this.requestTimeoutMs),
     });
@@ -153,18 +174,20 @@ export class ManagedSigner extends ethers.AbstractSigner {
       throw new Error('Managed signer returned an invalid address');
     }
 
-    return ethers.getAddress(String(payload.signerAddress));
+    const address = ethers.getAddress(String(payload.signerAddress));
+    if (address !== ethers.getAddress(this.options.expectedAddress!))
+      throw new Error('Managed signer address differs from the pinned expected address');
+    return address;
   }
 
   async signTransaction(tx: ethers.TransactionRequest): Promise<string> {
     const signerAddress = await this.getAddress();
-    const requestTransaction = serializeOracleSigningTransaction(tx);
-    const requestId = this.requestIdFactory();
-    const intent: ManagedSignerTransactionIntent = {
-      requestId,
-      signerAddress,
-      ...requestTransaction,
-    };
+    const intent = await this.options.transactionAuthority!.prepare(tx, signerAddress);
+    return this.requestSignature(intent);
+  }
+
+  private async requestSignature(intent: ManagedSignerTransactionIntent): Promise<string> {
+    const { requestId, signerAddress, ...requestTransaction } = intent;
     const intentHash = buildManagedSignerIntentHash(intent);
     const body = {
       custodyMode: this.options.custodyMode,
@@ -177,6 +200,7 @@ export class ManagedSigner extends ethers.AbstractSigner {
 
     const response = await fetch(this.signerUrl, {
       method: 'POST',
+      redirect: 'error',
       headers: { ...this.headers, 'content-type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(this.requestTimeoutMs),
@@ -190,13 +214,13 @@ export class ManagedSigner extends ethers.AbstractSigner {
     const payload = (await response.json()) as ManagedSignerResponse;
     try {
       const evidence = validateManagedSignerResponse(payload, intent);
-      await this.options.recordValidationEvidence?.({
+      await this.options.recordValidationEvidence!({
         ...evidence,
         outcome: 'accepted',
       });
     } catch (error) {
       if (error instanceof ManagedSignerValidationError) {
-        await this.options.recordValidationEvidence?.({
+        await this.options.recordValidationEvidence!({
           requestId: error.requestId,
           intentHash: error.intentHash,
           ...(error.signedTransactionHash

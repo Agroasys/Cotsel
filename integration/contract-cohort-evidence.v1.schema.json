@@ -38,7 +38,7 @@
       ],
       "properties": {
         "schemaVersion": {
-          "const": "cotsel.isolated-contract-cohort.v1"
+          "enum": ["cotsel.isolated-contract-cohort.v1", "cotsel.isolated-contract-cohort.v2"]
         },
         "candidateId": {
           "type": "string",
@@ -123,8 +123,45 @@
               }
             }
           }
+        },
+        "runtimeConfigurationSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tokenAddress": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$",
+          "not": {
+            "const": "0x0000000000000000000000000000000000000000"
+          }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "schemaVersion": {
+                "const": "cotsel.isolated-contract-cohort.v2"
+              }
+            }
+          },
+          "then": {
+            "required": ["runtimeConfigurationSha256", "tokenAddress"]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["runtimeConfigurationSha256"]
+                },
+                {
+                  "required": ["tokenAddress"]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "exposure": {
       "type": "object",
@@ -248,8 +285,14 @@
           "additionalProperties": false,
           "required": ["current", "rollback"],
           "properties": {
-            "current": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-            "rollback": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+            "current": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "rollback": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
           }
         },
         "controls": {

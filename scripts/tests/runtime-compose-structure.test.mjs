@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+
+const require = createRequire(new URL('../../gateway/package.json', import.meta.url));
+const yaml = require('js-yaml');
+
+test('every runtime Compose source has unambiguous mapping keys', () => {
+  for (const filename of [
+    'docker-compose.services.yml',
+    'docker-compose.migrations.yml',
+    'docker-compose.indexer.yml',
+    'docker-compose.gateway.yml',
+    'docker-compose.relayer.yml',
+  ]) {
+    const source = readFileSync(new URL(`../../${filename}`, import.meta.url), 'utf8');
+    assert.doesNotThrow(
+      () => yaml.load(source),
+      `Invalid or duplicated runtime configuration in ${filename}`,
+    );
+  }
+});
+
+test('release-gate database integration jobs retain valid service wiring', () => {
+  const workflow = yaml.load(
+    readFileSync(new URL('../../.github/workflows/release-gate.yml', import.meta.url), 'utf8'),
+  );
+  assert.ok(
+    workflow.jobs.gateway.env.SETTLEMENT_ACTIVITY_DATABASE_URL,
+    'Gateway PostgreSQL regressions must not become skipped tests',
+  );
+  assert.equal(workflow.jobs.oracle.env.RUN_ORACLE_DISPATCH_POSTGRES, 'true');
+  assert.ok(workflow.jobs.contracts.env.COHORT_TEST_POSTGRES_URL);
+  for (const job of ['gateway', 'oracle', 'contracts']) {
+    assert.ok(workflow.jobs[job].services.postgres.image.includes('@sha256:'));
+    assert.ok(workflow.jobs[job].services.postgres.ports.includes('5432:5432'));
+  }
+});

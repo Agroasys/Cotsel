@@ -20,6 +20,10 @@ Workers claim pre-signing work using expiring leases and increasing generations.
 Commit an irreversible signing fence before calling the executor.
 A replacement worker can reclaim expired pre-signing work only.
 After that fence, recover existing nonce and transaction evidence; never execute the command again automatically.
+Renew the signing lease through short fenced database updates while external calls are pending.
+Hold no database transaction, connection, or advisory lock across signer or RPC calls.
+On lease expiry, mark the command observation-only; reject the former owner's completion and renewal.
+The existing permanent nonce reservation remains authoritative across other supported operations.
 An ambiguous outcome remains visible and owned, including when no transaction hash is available.
 
 Keep the existing PostgreSQL nonce reservation and transaction-outcome authorities.
@@ -27,6 +31,19 @@ Keep callback leases, stable callback event identity, and service authentication
 Give each callback attempt a unique lease token, even when a worker identifier is reused.
 Reject completion and failure updates at or after lease expiry.
 Do not activate the dormant user-action capability or change contract economics.
+
+## Execution entry points
+
+The asynchronous create-trade route records acceptance before its bounded HTTP wait ends.
+Its command, acceptance event, and callback must commit together in the new queue.
+An unresolved financial response keeps its idempotency reservation pending; a later retry reads durable outcome evidence.
+
+The user-action route checks its reviewed capability before recording acceptance.
+Keep that capability disabled; retain the existing durable user-action engine for reviewed future activation.
+The wallet USDC transfer route returns success after receipt confirmation and emits no asynchronous acceptance event.
+Retain its nonce reservation, transaction identity, and unknown-outcome handling; this change adds no wallet-transfer queue.
+Oracle trigger acceptance uses its existing durable dispatch record and the separate permanent signing-request claim.
+Callback delivery and governance execution retain their existing durable stores and fenced ownership.
 
 ## Storage and access
 
@@ -45,7 +62,7 @@ Require an identified operator, reason, and authoritative pre-signing safety che
 Signing-started commands cannot use that redrive path.
 The authenticated operations API exposes sanitized command observations and one audited redrive.
 Redrive requires write authority, replay capability, recent step-up, and an idempotency key.
-The gateway derives the actor and revalidates the command under the relayer lock.
+The gateway derives the actor and revalidates the command before its atomic scheduling update.
 A successful redrive schedules work; it does not establish a financial outcome.
 See the [outcome recovery runbook](../runbooks/gasless-transaction-outcome-recovery.md).
 

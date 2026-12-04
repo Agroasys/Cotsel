@@ -71,7 +71,35 @@ Missing audit configuration or failed audit persistence prevents broadcast.
 Reconnect operations retain the audit boundary.
 Readiness signs a separate message digest; it never creates or broadcasts a transaction.
 
-External MPC custody retains its own endpoint-consumption and deployed-compatibility obligations.
+Oracle KMS and external MPC signing require `ORACLE_SIGNING_POLICY_JSON`.
+The policy has exactly `expectedSignerAddress`, `transactionTypes`, `maxGasLimit`,
+`maxFeePerGasWei`, and `maxNativeCostWei`. Limits use positive decimal base-unit strings.
+Transaction types must explicitly permit legacy type 0, EIP-1559 type 2, or both.
+There are no default policy limits. The KMS address must match the independently configured KMS identity.
+The external endpoint must match the policy's pinned address; its address response cannot select its own authority.
+
+After the durable dispatch claim, Oracle carries the original command through an asynchronous signing context.
+The signing authority checks the exact chain, contract, operation, trade and inspection window before consumption.
+It rejects unsupported envelopes, nonzero value, and gas, fee or maximum native-cost excess.
+The request identifier derives from the immutable command identity. It does not change on a retry.
+Migration `007_signing_request_policy.sql` retains request, intent, policy digest and EOA nonce on the original trigger.
+The consumption transaction rechecks funded binding, operation, trade and reserved signer scope.
+Both signer transports require this transaction to commit before requesting a financial signature.
+Permanent uniqueness also prevents a new command from consuming a previously used signer nonce.
+Existing dispatch and signing fields cannot be cleared or reassigned by runtime updates.
+Historical dispatches receive a retained legacy marker and cannot acquire a new signing request.
+
+Both Oracle modes require durable validation evidence before returning signed bytes.
+Consumption and audit transactions explicitly enforce synchronous commit and bounded lock/statement waits.
+Any ambiguous commit fails closed. A consumed request remains retained after transport failure or audit failure.
+No database transaction remains open during KMS or HTTP calls.
+External HTTP requests require authenticated HTTPS and reject redirects.
+Readiness retains a distinct zero-gas, domain-separated challenge that cannot execute on-chain.
+That challenge cannot consume a financial command.
+
+External MPC custody retains its external endpoint-consumption and deployed-compatibility obligations.
+Local consumption prevents blind client retries; it cannot establish an external service's operational guarantees.
+Keep an unsupported external mode disabled until its protocol and custody evidence receive acceptance.
 This change does not implement an external signer server or authorize its activation.
 
 Deploy the database, runtime grants, migration, certificate secrets, and trust root before the new relayer image.

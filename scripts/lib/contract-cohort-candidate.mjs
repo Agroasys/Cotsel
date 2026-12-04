@@ -55,7 +55,8 @@ function credentialFreeEndpoint(value) {
   return url.origin;
 }
 
-function validateConfiguration(config, manifest) {
+export function validateCohortConfiguration(config, manifest) {
+  const version2 = config?.schemaVersion === 'cotsel.isolated-contract-cohort.v2';
   exactKeys(
     config,
     [
@@ -69,10 +70,23 @@ function validateConfiguration(config, manifest) {
       'databases',
       'endpoints',
       'signers',
+      ...(version2 ? ['runtimeConfigurationSha256', 'tokenAddress'] : []),
     ],
     'Isolated cohort configuration',
   );
-  assert.equal(config.schemaVersion, 'cotsel.isolated-contract-cohort.v1');
+  assert.ok(
+    ['cotsel.isolated-contract-cohort.v1', 'cotsel.isolated-contract-cohort.v2'].includes(
+      config.schemaVersion,
+    ),
+    'Unsupported cohort configuration version',
+  );
+  if (version2)
+    assert.match(
+      config.runtimeConfigurationSha256,
+      /^[0-9a-f]{64}$/,
+      'Incident runtime configuration digest is required',
+    );
+  if (version2) addressesMatch(config.tokenAddress, config.tokenAddress, 'Cohort USDC token');
   assert.equal(config.candidateId, manifest.candidateId);
   assert.equal(config.chainId, manifest.chain.chainId);
   addressesMatch(config.contractAddress, manifest.contract.address, 'Configured contract address');
@@ -303,7 +317,7 @@ export async function resolveCohort(cohort, contract, options) {
   );
   assertRedactedRuntimeConfiguration((await load(cohort.runtimeConfiguration)).toString('utf8'));
   const configuration = await json(cohort.configuration);
-  validateConfiguration(configuration, manifest);
+  validateCohortConfiguration(configuration, manifest);
   const exposure = await json(cohort.exposure);
   const observedAt = validateExposure(exposure, manifest, configuration, contract, options.now);
   return { manifest, configuration, exposure, observedAt };

@@ -1,5 +1,10 @@
 import { ethers } from 'ethers';
-import { ManagedSigner } from './managed-signer';
+import {
+  ManagedSigner,
+  serializeOracleSigningTransaction,
+  type ManagedSignerOptions,
+} from './managed-signer';
+import { randomUUID } from 'node:crypto';
 
 const testSigner = ethers.Wallet.createRandom();
 const SIGNER_ADDRESS = testSigner.address;
@@ -8,6 +13,26 @@ const OTHER_ADDRESS = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 // AbstractSigner requires a provider reference but the managed signer only reaches it
 // for gas/nonce/broadcast, none of which these unit tests exercise.
 const provider = {} as ethers.Provider;
+
+// Isolate response verification here; the policy suite exercises the real command authority.
+function fixtureSigner(options: ManagedSignerOptions, rpc: ethers.Provider) {
+  return new ManagedSigner(
+    {
+      apiKey: 'fixture-token',
+      expectedAddress: SIGNER_ADDRESS,
+      recordValidationEvidence: async () => {},
+      transactionAuthority: {
+        prepare: async (tx, address) => ({
+          requestId: (options.requestIdFactory ?? randomUUID)(),
+          signerAddress: address,
+          ...serializeOracleSigningTransaction(tx),
+        }),
+      },
+      ...options,
+    },
+    rpc,
+  );
+}
 
 function jsonResponse(body: unknown, ok = true, status = 200): Response {
   return {
@@ -34,9 +59,78 @@ describe('ManagedSigner', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
   });
 
+  test('requires pinned identity, authenticated HTTPS, command authority and a durable recorder', () => {
+    expect(
+      () => new ManagedSigner({ url: 'https://signer.internal', custodyMode: 'mpc' }, provider),
+    ).toThrow();
+    expect(() =>
+      fixtureSigner({ url: 'http://signer.internal', custodyMode: 'mpc' }, provider),
+    ).toThrow('HTTPS');
+  });
+
+  test('does not accept the endpoint as the authority for its own expected key', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ signerAddress: OTHER_ADDRESS }));
+    await expect(
+      fixtureSigner({ url: 'https://signer.internal', custodyMode: 'mpc' }, provider).getAddress(),
+    ).rejects.toThrow('pinned expected address');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'error' });
+  });
+
+  test('a failed command claim prevents a financial signing request', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ signerAddress: SIGNER_ADDRESS }));
+    const signer = fixtureSigner(
+      {
+        url: 'https://signer.internal',
+        custodyMode: 'mpc',
+        transactionAuthority: {
+          prepare: async () => {
+            throw new Error('command already consumed');
+          },
+        },
+      },
+      provider,
+    );
+    await expect(signer.signTransaction({})).rejects.toThrow('already consumed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+  });
+
+  test('a valid signature cannot be broadcast when audit persistence fails', async () => {
+    const rpc = { getNetwork: async () => ({ chainId: 84532n }), broadcastTransaction: jest.fn() };
+    const transaction = {
+      chainId: 84532,
+      to: OTHER_ADDRESS,
+      data: '0xabcd',
+      value: 0n,
+      nonce: 7,
+      gasLimit: 100000n,
+      maxFeePerGas: 2n,
+      maxPriorityFeePerGas: 1n,
+    };
+    const signedTransaction = await testSigner.signTransaction(transaction);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ signerAddress: SIGNER_ADDRESS }))
+      .mockImplementationOnce((_url, init: RequestInit) =>
+        echoSigningRequest(init, { signerAddress: SIGNER_ADDRESS, signedTransaction }),
+      );
+    const signer = fixtureSigner(
+      {
+        url: 'https://signer.internal',
+        custodyMode: 'mpc',
+        recordValidationEvidence: async () => {
+          throw new Error('audit unavailable');
+        },
+      },
+      rpc as unknown as ethers.Provider,
+    );
+    await expect(signer.sendTransaction(transaction)).rejects.toThrow('audit unavailable');
+    expect(rpc.broadcastTransaction).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ redirect: 'error' });
+  });
+
   test('resolves the signer address from the address endpoint and caches it', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ signerAddress: SIGNER_ADDRESS }));
-    const signer = new ManagedSigner(
+    const signer = fixtureSigner(
       { url: 'https://signer.internal/', custodyMode: 'kms', apiKey: 'token' },
       provider,
     );
@@ -68,7 +162,7 @@ describe('ManagedSigner', () => {
       .mockImplementationOnce((_url, init: RequestInit) =>
         echoSigningRequest(init, { signerAddress: SIGNER_ADDRESS, signedTransaction }),
       );
-    const signer = new ManagedSigner(
+    const signer = fixtureSigner(
       { url: 'https://signer.internal', custodyMode: 'kms', recordValidationEvidence },
       provider,
     );
@@ -131,7 +225,7 @@ describe('ManagedSigner', () => {
           signedTransaction: tamperedSignedTransaction,
         }),
       );
-    const signer = new ManagedSigner(
+    const signer = fixtureSigner(
       { url: 'https://signer.internal', custodyMode: 'kms', recordValidationEvidence },
       provider,
     );
@@ -165,10 +259,7 @@ describe('ManagedSigner', () => {
           signedTransaction: '0xdeadbeef',
         }),
       );
-    const signer = new ManagedSigner(
-      { url: 'https://signer.internal', custodyMode: 'kms' },
-      provider,
-    );
+    const signer = fixtureSigner({ url: 'https://signer.internal', custodyMode: 'kms' }, provider);
 
     await expect(
       signer.signTransaction({
@@ -190,10 +281,7 @@ describe('ManagedSigner', () => {
           signedTransaction: 'not-hex',
         }),
       );
-    const signer = new ManagedSigner(
-      { url: 'https://signer.internal', custodyMode: 'kms' },
-      provider,
-    );
+    const signer = fixtureSigner({ url: 'https://signer.internal', custodyMode: 'kms' }, provider);
 
     await expect(
       signer.signTransaction({
@@ -210,10 +298,7 @@ describe('ManagedSigner', () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ signerAddress: SIGNER_ADDRESS }))
       .mockResolvedValueOnce(jsonResponse({}, false, 503));
-    const signer = new ManagedSigner(
-      { url: 'https://signer.internal', custodyMode: 'kms' },
-      provider,
-    );
+    const signer = fixtureSigner({ url: 'https://signer.internal', custodyMode: 'kms' }, provider);
 
     await expect(
       signer.signTransaction({
@@ -238,7 +323,7 @@ describe('ManagedSigner', () => {
           signedTransaction: '0xdeadbeef',
         }),
       );
-    const signer = new ManagedSigner(
+    const signer = fixtureSigner(
       { url: 'https://signer.internal', custodyMode: 'kms', recordValidationEvidence },
       provider,
     );
