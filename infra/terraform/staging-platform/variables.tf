@@ -489,3 +489,9 @@ variable "demo_disable_indexer_alerts" {
     error_message = "Disabling alerts is permitted only for the selected Base Sepolia staging demo."
   }
 }
+
+variable "new_trade_intake_paused" {
+  type        = bool
+  default     = true
+  description = "Stop new escrow exposure while preserving existing-trade processing. Resume only after accepted cohort evidence."
+}

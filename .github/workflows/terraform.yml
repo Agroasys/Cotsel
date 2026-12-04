@@ -3,6 +3,8 @@ on:
   pull_request:
     branches:
       - main
+      - repair/signer-request-lifetime-645-20261203
+      - repair/cohort-rollback-643-20261203
     paths:
       - '.github/workflows/terraform.yml'
       - 'infra/terraform/**'
@@ -108,6 +110,7 @@ env:
   TF_VAR_trusted_session_exchange_key_policies_json: ${{ vars.COTSEL_STAGING_TRUSTED_SESSION_EXCHANGE_KEY_POLICIES_JSON || '' }}
   TF_VAR_admin_control_enabled: ${{ vars.COTSEL_STAGING_AUTH_ADMIN_CONTROL_ENABLED || 'false' }}
   TF_VAR_admin_control_allowed_api_key_ids: ${{ vars.COTSEL_STAGING_AUTH_ADMIN_CONTROL_ALLOWED_API_KEY_IDS || '' }}
+  TF_VAR_new_trade_intake_paused: ${{ vars.COTSEL_STAGING_NEW_TRADE_INTAKE_PAUSED || 'true' }}
   TF_VAR_gateway_enable_mutations: ${{ vars.COTSEL_STAGING_GATEWAY_ENABLE_MUTATIONS || 'false' }}
   TF_VAR_indexer_desired_count: ${{ vars.COTSEL_STAGING_INDEXER_DESIRED_COUNT || '0' }}
   TF_VAR_demo_disable_indexer_alerts: ${{ vars.COTSEL_STAGING_DEMO_DISABLE_INDEXER_ALERTS || 'false' }}

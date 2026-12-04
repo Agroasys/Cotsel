@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { candidateSourceFile } from './release-candidate-source.mjs';
 
 import {
   ACCEPTANCE_ROLES,
@@ -34,6 +35,17 @@ function validateNamedTwoPersonAuthorityProfile(profile) {
   const namedIdentities = new Set(Object.values(profile.approvalRoles));
   if (namedIdentities.size !== 2) {
     profileFailure('must name exactly two approval identities');
+  }
+  if (
+    profile.rollbackApprovalRoles !== undefined &&
+    (!isPlainObject(profile.rollbackApprovalRoles) ||
+      Object.entries(profile.rollbackApprovalRoles).some(
+        ([role, identity]) =>
+          !['Protocol', 'Finance', 'Operations', 'Release'].includes(role) ||
+          !namedIdentities.has(identity),
+      ))
+  ) {
+    profileFailure('rollbackApprovalRoles must map rollback roles to named authorities');
   }
 
   for (const identity of namedIdentities) {
@@ -100,9 +112,16 @@ const AUTHORITY_PROFILES_BY_ENVIRONMENT = validateAuthorityProfileRegistry(
   AUTHORITY_PROFILE_REGISTRY,
 );
 
-export function authorityProfileForManifest(manifest) {
+export function authorityProfileForManifest(manifest, sourceContext) {
   const environment = manifest.environment?.name;
-  const profile = AUTHORITY_PROFILES_BY_ENVIRONMENT.get(environment);
+  const profiles = sourceContext
+    ? validateAuthorityProfileRegistry(
+        JSON.parse(
+          candidateSourceFile(sourceContext, 'integration/release-authority-profile.json'),
+        ),
+      )
+    : AUTHORITY_PROFILES_BY_ENVIRONMENT;
+  const profile = profiles.get(environment);
   if (!profile) {
     failManifest(`environment ${environment ?? '<missing>'} has no authority profile`);
   }

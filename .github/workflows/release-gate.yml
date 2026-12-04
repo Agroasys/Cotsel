@@ -6,6 +6,8 @@ on:
       - main
       - codex/revision2-cotsel-foundations
       - codex/revision2-cotsel-lifecycle
+      - repair/signer-request-lifetime-645-20261203
+      - repair/cohort-rollback-643-20261203
   push:
     branches:
       - main
@@ -120,7 +122,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -629,11 +630,12 @@ jobs:
     if: needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.contracts == 'true'
     env:
       WORKSPACE: contracts
+      COHORT_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services: *recovery-postgres-services
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          submodules: recursive
+        with: { fetch-depth: 0, submodules: recursive }
 
       - name: Generate ephemeral contract test accounts
         shell: bash
@@ -687,6 +689,8 @@ jobs:
 
           run_check lint "pnpm --filter ./${WORKSPACE} run --if-present lint"
           run_check typecheck "pnpm --filter ./${WORKSPACE} run --if-present typecheck"
+          run_check cohort-indexer-build "pnpm --filter ./indexer run build"
+          run_check cohort-runtime "node --test scripts/tests/contract-cohort-runtime.test.mjs scripts/tests/contract-cohort-materialization.test.mjs scripts/tests/runtime-compose-structure.test.mjs"
           run_check test "pnpm --filter ./${WORKSPACE} run --if-present test"
           run_check foundry "pnpm --filter ./${WORKSPACE} run test:foundry"
           run_check slither "cd ${WORKSPACE} && pnpm run compile && slither . --hardhat-ignore-compile --exclude-dependencies --filter-paths 'node_modules|tests|test|mocks' --fail-high --json ../ci-reports/slither.json"

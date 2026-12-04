@@ -1,10 +1,16 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { loadStrictRuntimeEnv, parseStrictEnv } from '../lib/strict-runtime-env.mjs';
+import {
+  loadStrictRuntimeEnv,
+  parseStrictEnv,
+  assertRedactedRuntimeConfiguration,
+} from '../lib/strict-runtime-env.mjs';
 
 test('parses literal quoted values without executing shell syntax', () => {
   const values = parseStrictEnv("NETWORK='Base Sepolia'\nLITERAL='$HOME'\n", 'fixture');
@@ -108,5 +114,88 @@ test('exactly two additive retirement dependencies may be absent from old profil
   assert.throws(
     () => loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv: {} }),
     /missing environment key GATEWAY_USER_ACTION_RETIREMENT_EVIDENCE_URL/,
+  );
+});
+
+test('safe runtime evidence masks nested key collections and preserves public financial policy', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'cotsel-safe-export-'));
+  const schemaFile = path.join(directory, 'schema.env');
+  const envFile = path.join(directory, 'runtime.env');
+  const values = {
+    MODE: 'staging',
+    ADMIN_API_KEYS_JSON: '[{"secret":"fixture-hmac"}]',
+    PILOT_DISPUTE_APPROVER_PRIVATE_KEYS_JSON: '["fixture-private-key"]',
+    RECONCILIATION_FINDING_SIGNING_KEY_PEM: 'fixture-private-pem',
+    RELAYER_TLS_KEY_PEM: 'fixture-tls-key',
+    PILOT_NATIVE_TOKEN_USD_PRICE_USD: '2000',
+  };
+  writeFileSync(
+    schemaFile,
+    Object.keys(values)
+      .map((key) => `${key}=`)
+      .join('\n') + '\n',
+  );
+  const write = () =>
+    writeFileSync(
+      envFile,
+      Object.entries(values)
+        .map(([key, value]) => `${key}=${value}`)
+        .join('\n') + '\n',
+    );
+  write();
+  const result = loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv: {} });
+  assert.doesNotMatch(result.redactedConfig, /fixture-/);
+  assert.match(result.redactedConfig, /PILOT_NATIVE_TOKEN_USD_PRICE_USD=2000/);
+  assert.equal(
+    createHash('sha256').update(result.redactedConfig).digest('hex'),
+    result.redactedConfigSha256,
+  );
+  const exported = execFileSync(
+    process.execPath,
+    [
+      'scripts/lib/strict-runtime-env.mjs',
+      '--env-file',
+      envFile,
+      '--schema',
+      schemaFile,
+      '--redacted-config',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(exported, result.redactedConfig);
+  assert.throws(() =>
+    execFileSync(
+      process.execPath,
+      [
+        'scripts/lib/strict-runtime-env.mjs',
+        '--env-file',
+        envFile,
+        '--schema',
+        schemaFile,
+        '--redacted-config',
+        '--emit-hex',
+      ],
+      { stdio: 'pipe' },
+    ),
+  );
+  values.PILOT_NATIVE_TOKEN_USD_PRICE_USD = '2500';
+  write();
+  assert.notEqual(
+    loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv: {} }).redactedConfigSha256,
+    result.redactedConfigSha256,
+  );
+});
+
+test('historical configuration evidence never permits secret-bearing digest preimages', () => {
+  assert.throws(
+    () => assertRedactedRuntimeConfiguration('ADMIN_API_KEYS_JSON=["fixture-secret"]\n'),
+    /not redacted/,
+  );
+  assert.throws(
+    () => assertRedactedRuntimeConfiguration('PILOT_APPROVER_PRIVATE_KEYS_JSON=["fixture-key"]\n'),
+    /not redacted/,
+  );
+  assert.doesNotThrow(() =>
+    assertRedactedRuntimeConfiguration('ADMIN_API_KEYS_JSON=<redacted:present>\nMODE=staging\n'),
   );
 });

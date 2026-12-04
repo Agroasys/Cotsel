@@ -10,6 +10,12 @@
         "Security reviewer": "czpyioe",
         "Operations reviewer": "astton"
       },
+      "rollbackApprovalRoles": {
+        "Protocol": "czpyioe",
+        "Finance": "astton",
+        "Operations": "astton",
+        "Release": "astton"
+      },
       "evidenceReviewers": {
         "astton": "czpyioe",
         "czpyioe": "astton"

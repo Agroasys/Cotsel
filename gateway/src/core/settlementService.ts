@@ -1,3 +1,4 @@
+import { assertNewTradeIntakeOpen } from './newTradeIntake';
 import { FUNDED_SETTLEMENT_PHASES } from '@agroasys/sdk';
 /**
  * SPDX-License-Identifier: Apache-2.0
@@ -194,12 +195,23 @@ export class SettlementService {
 
   async createHandoff(input: CreateSettlementHandoffInput): Promise<SettlementHandoffRecord> {
     if (input.phase === 'gasless_create_trade') {
+      assertNewTradeIntakeOpen(this.config.newTradeIntakePaused);
       input.executionBinding = parseSettlementExecutionBinding(
         input.executionBinding,
         input.sourceApiKeyId,
       );
       if (input.executionBinding.scopeVersion !== 'agroasys.cotsel-execution-binding.v1')
         throw new GatewayError(400, 'VALIDATION_ERROR', 'Create-trade requires a funding binding');
+      if (
+        input.executionBinding.chainId !== String(this.config.chainId) ||
+        input.executionBinding.escrowAddress.toLowerCase() !==
+          this.config.escrowAddress.toLowerCase() ||
+        input.executionBinding.tokenAddress.toLowerCase() !== this.config.usdcAddress.toLowerCase()
+      ) {
+        throw new GatewayError(409, 'CONFLICT', 'New trade binding names another contract cohort', {
+          reason: 'contract_cohort_mismatch',
+        });
+      }
       if (
         input.executionBinding.sourceOperationId !== input.externalReference ||
         input.executionBinding.ricardianHash !== input.ricardianHash?.toLowerCase()

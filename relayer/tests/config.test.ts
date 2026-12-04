@@ -69,3 +69,15 @@ test.each(['staging', 'production', 'Staging'])(
     );
   },
 );
+
+test('new-trade signing starts stopped, preserves an explicit open policy, and rejects ambiguous input', () => {
+  withEnv({ RELAYER_NEW_TRADE_INTAKE_PAUSED: undefined }, () => {
+    expect(loadRelayerConfig().newTradeIntakePaused).toBe(true);
+  });
+  withEnv({ RELAYER_NEW_TRADE_INTAKE_PAUSED: 'false' }, () => {
+    expect(loadRelayerConfig().newTradeIntakePaused).toBe(false);
+  });
+  withEnv({ RELAYER_NEW_TRADE_INTAKE_PAUSED: 'sometimes' }, () => {
+    expect(() => loadRelayerConfig()).toThrow('must be true or false');
+  });
+});

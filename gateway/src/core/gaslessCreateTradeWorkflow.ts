@@ -107,9 +107,10 @@ export async function executeCreateTradeWorkflow(
       sourceApiKeyId: normalized.sourceApiKeyId,
     });
 
-    const execution = await context.enqueueBroadcast(() =>
-      context.executor.executeCreateTrade(normalized),
-    );
+    const execution = await context.enqueueBroadcast(() => {
+      context.assertBroadcastOpen('create_trade');
+      return context.executor.executeCreateTrade(normalized);
+    });
     return await projectPersistedGaslessTransaction(execution.txHash, async () => {
       const submitted = await context.settlementService.recordExecutionEvent({
         handoffId: normalized.handoffId,

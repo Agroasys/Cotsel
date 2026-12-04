@@ -245,20 +245,44 @@ test('shared package changes select every transitive consumer through the full s
   }
 });
 
-test('the three-part compatibility stack runs PR checks while publication remains main-only', () => {
+test('stacked PRs run release and Terraform checks without widening publication', () => {
+  const repairBases = [
+    'repair/signer-request-lifetime-645-20261203',
+    'repair/cohort-rollback-643-20261203',
+  ];
+  const branches = (workflow, event) => {
+    const match = workflow.match(
+      new RegExp(`^  ${event}:\\n    branches:\\n((?:      - [^\\n]+\\n)+)`, 'm'),
+    );
+    assert.ok(match, `${event} branch filter must exist`);
+    return [...match[1].matchAll(/^ {6}- (.+)$/gm)].map((entry) => entry[1]);
+  };
   for (const name of ['release-gate', 'release-images']) {
     const workflow = fs.readFileSync(
       new URL(`../../.github/workflows/${name}.yml`, import.meta.url),
       'utf8',
     );
     const triggers = workflow.slice(workflow.indexOf('on:'), workflow.indexOf('permissions:'));
-    assert.match(
-      triggers,
-      /pull_request:\n {4}branches:\n {6}- main\n {6}- codex\/revision2-cotsel-foundations\n {6}- codex\/revision2-cotsel-lifecycle\n/u,
-    );
-    assert.match(triggers, /push:\n {4}branches:\n {6}- main\n/u);
+    assert.deepEqual(branches(triggers, 'pull_request'), [
+      'main',
+      'codex/revision2-cotsel-foundations',
+      'codex/revision2-cotsel-lifecycle',
+      ...repairBases,
+    ]);
+    assert.deepEqual(branches(triggers, 'push'), ['main']);
     assert.doesNotMatch(triggers, /pull_request_target|branches:\n {6}- ['"]?\*|workflow_run/u);
   }
+  const terraform = fs.readFileSync(
+    new URL('../../.github/workflows/terraform.yml', import.meta.url),
+    'utf8',
+  );
+  const terraformTriggers = terraform.slice(
+    terraform.indexOf('on:'),
+    terraform.indexOf('permissions:'),
+  );
+  assert.deepEqual(branches(terraformTriggers, 'pull_request'), ['main', ...repairBases]);
+  assert.match(terraformTriggers, /paths:\n {6}- '\.github\/workflows\/terraform\.yml'/u);
+  assert.doesNotMatch(terraformTriggers, /pull_request_target|workflow_run|^ {2}push:/mu);
   const images = fs.readFileSync(
     new URL('../../.github/workflows/release-images.yml', import.meta.url),
     'utf8',

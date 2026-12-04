@@ -5,6 +5,7 @@ import { getAddress, isAddress } from 'ethers';
 export interface RelayerConfig {
   port: number;
   nodeEnv: string;
+  newTradeIntakePaused?: boolean;
   chainId: number;
   escrowAddress: string;
   usdcAddress: string;
@@ -68,9 +69,15 @@ export function loadRelayerConfig(): RelayerConfig {
     'RELAYER_REDIS_URL must use rediss:// in production',
   );
 
+  const intakePaused = process.env.RELAYER_NEW_TRADE_INTAKE_PAUSED?.trim().toLowerCase() || 'true';
+  assert(
+    ['true', 'false'].includes(intakePaused),
+    'RELAYER_NEW_TRADE_INTAKE_PAUSED must be true or false',
+  );
   const config: RelayerConfig = {
     port: positiveInteger('PORT', 3300),
     nodeEnv,
+    newTradeIntakePaused: intakePaused === 'true',
     chainId: positiveInteger('RELAYER_CHAIN_ID'),
     escrowAddress: address('RELAYER_ESCROW_ADDRESS'),
     usdcAddress: address('RELAYER_USDC_ADDRESS'),

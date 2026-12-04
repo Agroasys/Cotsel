@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { candidateSourceFile } from './release-candidate-source.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const INVENTORY_PATH = path.join(ROOT_DIR, 'integration/release-candidate-inventory.json');
@@ -77,8 +78,13 @@ function loadInventory() {
 const INVENTORY = loadInventory();
 const RELEASE_MANIFEST = readJson(RELEASE_MANIFEST_PATH);
 
-export function assertCrossRepositoryManifestBinding(manifest) {
-  const actual = sha256(canonicalize(RELEASE_MANIFEST));
+function sourceJson(context, name, fallback) {
+  return context ? JSON.parse(candidateSourceFile(context, name).toString('utf8')) : fallback();
+}
+
+export function assertCrossRepositoryManifestBinding(manifest, context) {
+  const release = sourceJson(context, 'integration/release-manifest.json', () => RELEASE_MANIFEST);
+  const actual = sha256(canonicalize(release));
   if (manifest.crossRepositoryManifest.sha256 !== actual) {
     fail(
       `crossRepositoryManifest.sha256 ${manifest.crossRepositoryManifest.sha256} does not match integration/release-manifest.json (${actual})`,
@@ -91,11 +97,12 @@ export function releaseCandidateInventory() {
   return structuredClone(INVENTORY);
 }
 
-function expectedSourceCommit(artifact, manifest) {
+function expectedSourceCommit(artifact, manifest, context) {
   if (artifact.sourceRepository === 'Agroasys/Cotsel') {
     return manifest.source.commit;
   }
-  const repository = RELEASE_MANIFEST.repositories?.find(
+  const release = sourceJson(context, 'integration/release-manifest.json', () => RELEASE_MANIFEST);
+  const repository = release.repositories?.find(
     (entry) => entry.repository === artifact.sourceRepository,
   );
   if (!repository) {
@@ -139,7 +146,7 @@ function validateSbom(actual, expected, artifactName) {
   requireString(actual.rationale, `artifact ${artifactName} sbom.rationale`);
 }
 
-function validateArtifact(actual, expected, manifest) {
+function validateArtifact(actual, expected, manifest, context) {
   if (!isObject(actual)) {
     fail(`artifact ${expected.name} must be an object`);
   }
@@ -167,7 +174,7 @@ function validateArtifact(actual, expected, manifest) {
     fail(`artifact ${expected.name} sourceRepository does not match the deployment inventory`);
   }
   requireString(actual.sourceCommit, `artifact ${expected.name} sourceCommit`, COMMIT_PATTERN);
-  if (actual.sourceCommit !== expectedSourceCommit(expected, manifest)) {
+  if (actual.sourceCommit !== expectedSourceCommit(expected, manifest, context)) {
     fail(`artifact ${expected.name} sourceCommit does not match its pinned repository commit`);
   }
   if (actual.producingWorkflow !== expected.producingWorkflow) {
@@ -187,8 +194,10 @@ function validateArtifact(actual, expected, manifest) {
   }
 }
 
-function expectedMigration(entry) {
-  const migrationManifest = readJson(path.join(ROOT_DIR, entry.manifestPath));
+function expectedMigration(entry, context) {
+  const migrationManifest = sourceJson(context, entry.manifestPath, () =>
+    readJson(path.join(ROOT_DIR, entry.manifestPath)),
+  );
   if (!Array.isArray(migrationManifest.migrations) || migrationManifest.migrations.length === 0) {
     throw new Error(`Migration manifest ${entry.manifestPath} has no migrations`);
   }
@@ -204,7 +213,12 @@ export function expectedMigrationIdentities() {
   return INVENTORY.migrations.map((entry) => expectedMigration(entry));
 }
 
-export function validateCandidateInventory(manifest) {
+export function validateCandidateInventory(manifest, context) {
+  const inventory = sourceJson(
+    context,
+    'integration/release-candidate-inventory.json',
+    () => INVENTORY,
+  );
   if (!Array.isArray(manifest.artifacts)) {
     fail('artifacts must be an array');
   }
@@ -216,7 +230,7 @@ export function validateCandidateInventory(manifest) {
     }
     actualArtifacts.set(artifact.name, artifact);
   }
-  const expectedArtifacts = new Map(INVENTORY.artifacts.map((entry) => [entry.name, entry]));
+  const expectedArtifacts = new Map(inventory.artifacts.map((entry) => [entry.name, entry]));
   for (const name of expectedArtifacts.keys()) {
     if (!actualArtifacts.has(name)) {
       fail(`required artifact ${name} is missing`);
@@ -228,7 +242,7 @@ export function validateCandidateInventory(manifest) {
     }
   }
   for (const [name, expected] of expectedArtifacts) {
-    validateArtifact(actualArtifacts.get(name), expected, manifest);
+    validateArtifact(actualArtifacts.get(name), expected, manifest, context);
   }
 
   if (!Array.isArray(manifest.migrations)) {
@@ -242,7 +256,7 @@ export function validateCandidateInventory(manifest) {
     }
     actualMigrations.set(migration.component, migration);
   }
-  const expectedMigrations = expectedMigrationIdentities();
+  const expectedMigrations = inventory.migrations.map((entry) => expectedMigration(entry, context));
   for (const expected of expectedMigrations) {
     const actual = actualMigrations.get(expected.component);
     if (!actual) {

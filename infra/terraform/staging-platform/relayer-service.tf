@@ -20,6 +20,7 @@ locals {
     { name = "RELAYER_MAX_NATIVE_COST_WEI", value = try(var.gasless_execution_policy.max_native_cost_wei, "100000000000000000") },
     { name = "RELAYER_REDIS_URL", value = "rediss://${local.redis_primary_endpoint}:6379" },
     { name = "RELAYER_SIGNER_CUSTODY_MODE", value = "kms" },
+    { name = "RELAYER_NEW_TRADE_INTAKE_PAUSED", value = tostring(var.new_trade_intake_paused) },
     { name = "RELAYER_USDC_ADDRESS", value = var.base_sepolia_usdc_address },
   ]
   relayer_secrets = [

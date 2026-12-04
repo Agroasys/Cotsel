@@ -68,6 +68,7 @@ export function createConfiguredGaslessSettlementService(
       usdcAddress: config.usdcAddress,
       requestMaxTtlSeconds: config.gaslessRequestMaxTtlSeconds ?? 900,
       broadcastPaused: config.gaslessBroadcastPaused,
+      newTradeIntakePaused: config.newTradeIntakePaused,
       signerCustodyMode: config.gaslessSignerCustodyMode,
       rpcFallbackCount: config.rpcFallbackUrls.length,
       gasLimitCap: config.gaslessMaxGasLimit,

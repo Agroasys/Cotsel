@@ -222,8 +222,8 @@ function validateApprovals(manifest) {
   }
 }
 
-function validatePromotion(manifest) {
-  const authorityProfile = authorityProfileForManifest(manifest);
+function validatePromotion(manifest, sourceContext) {
+  const authorityProfile = authorityProfileForManifest(manifest, sourceContext);
   if (manifest.status === 'promoted') {
     assertPromotionAllowed(failManifest, authorityProfile);
     const approvedRoles = new Set(
@@ -263,7 +263,7 @@ function validatePromotion(manifest) {
   }
 }
 
-export function validateCandidateManifest(manifest) {
+export function validateCandidateManifest(manifest, { sourceContext } = {}) {
   if (!isPlainObject(manifest)) {
     failManifest('root must be an object');
   }
@@ -322,11 +322,13 @@ export function validateCandidateManifest(manifest) {
     'crossRepositoryManifest.sha256',
     SHA256_PATTERN,
   );
-  assertCrossRepositoryManifestBinding(manifest);
+  if (sourceContext && manifest.source.commit !== sourceContext.sourceCommit)
+    failManifest('source commit does not match verified source');
+  assertCrossRepositoryManifestBinding(manifest, sourceContext);
   if (legacyV1) {
     validateLegacyInventory(manifest);
   } else {
-    validateCandidateInventory(manifest);
+    validateCandidateInventory(manifest, sourceContext);
   }
 
   if (!isPlainObject(manifest.chain)) {
@@ -383,14 +385,14 @@ export function validateCandidateManifest(manifest) {
   }
 
   validateApprovals(manifest);
-  validatePromotion(manifest);
+  validatePromotion(manifest, sourceContext);
   return manifest;
 }
 
-export function assertCandidateBindable(manifest) {
+export function assertCandidateBindable(manifest, { sourceContext } = {}) {
   if (!['candidate', 'promoted'].includes(manifest.status)) {
     failManifest(`status ${manifest.status} cannot bind evidence`);
   }
-  assertEvidenceBindingAllowed(failManifest, authorityProfileForManifest(manifest));
+  assertEvidenceBindingAllowed(failManifest, authorityProfileForManifest(manifest, sourceContext));
   return manifest;
 }
