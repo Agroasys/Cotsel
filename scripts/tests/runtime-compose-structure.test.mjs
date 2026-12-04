@@ -32,6 +32,12 @@ test('release-gate database integration jobs retain valid service wiring', () =>
   );
   assert.equal(workflow.jobs.oracle.env.RUN_ORACLE_DISPATCH_POSTGRES, 'true');
   assert.ok(workflow.jobs.contracts.env.COHORT_TEST_POSTGRES_URL);
+  const contractCheckout = workflow.jobs.contracts.steps.find((step) => step.name === 'Checkout');
+  assert.equal(
+    contractCheckout.with['fetch-depth'],
+    0,
+    'The required application rollback proof needs its pinned compatibility commit',
+  );
   for (const job of ['gateway', 'oracle', 'contracts']) {
     assert.ok(workflow.jobs[job].services.postgres.image.includes('@sha256:'));
     assert.ok(workflow.jobs[job].services.postgres.ports.includes('5432:5432'));
