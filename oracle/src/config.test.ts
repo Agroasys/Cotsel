@@ -203,6 +203,13 @@ describe('oracle signer custody', () => {
         ORACLE_PRIVATE_KEY: undefined,
         ORACLE_KMS_KEY_ID: 'alias/cotsel-staging-oracle',
         ORACLE_KMS_EXPECTED_ADDRESS: '0x1111111111111111111111111111111111111111',
+        ORACLE_SIGNING_POLICY_JSON: JSON.stringify({
+          expectedSignerAddress: '0x1111111111111111111111111111111111111111',
+          transactionTypes: [0, 2],
+          maxGasLimit: '100000',
+          maxFeePerGasWei: '1000000000',
+          maxNativeCostWei: '100000000000000',
+        }),
       },
       () => {
         const config = loadConfigModule().loadConfig();

@@ -21,6 +21,7 @@ import {
 import { incrementOracleExhaustedRetries } from '../metrics/counters';
 import { Logger } from '../utils/logger';
 import { submitTriggerAction } from './blockchain-actions';
+import { withOracleSigningCommand } from '../blockchain/oracle-signing-policy';
 import { requireFundedBinding } from './funded-settlement-instruction';
 
 export type TriggerExecutionDependencies = {
@@ -103,20 +104,25 @@ export async function executeTriggerWithRetry(
         return handleExistingTrigger(original, actionKey);
       }
       dispatchClaimed = true;
-      const result = await submitTriggerAction(
-        sdkClient,
-        trigger.trigger_type,
-        trigger.trade_id,
-        async (hash) => {
-          if (!/^0x[0-9a-fA-F]{64}$/.test(hash))
-            throw new ValidationError('Oracle broadcast returned an invalid transaction identity');
-          observedHash = hash.toLowerCase();
-          await updateTrigger(trigger.idempotency_key, {
-            status: TriggerStatus.SUBMITTED,
-            tx_hash: observedHash,
-            submitted_at: new Date(),
-          });
+      const result = await withOracleSigningCommand(
+        {
+          commandId: trigger.idempotency_key,
+          triggerType: trigger.trigger_type,
+          tradeId: trigger.trade_id,
         },
+        () =>
+          submitTriggerAction(sdkClient, trigger.trigger_type, trigger.trade_id, async (hash) => {
+            if (!/^0x[0-9a-fA-F]{64}$/.test(hash))
+              throw new ValidationError(
+                'Oracle broadcast returned an invalid transaction identity',
+              );
+            observedHash = hash.toLowerCase();
+            await updateTrigger(trigger.idempotency_key, {
+              status: TriggerStatus.SUBMITTED,
+              tx_hash: observedHash,
+              submitted_at: new Date(),
+            });
+          }),
       );
 
       await updateTrigger(trigger.idempotency_key, {

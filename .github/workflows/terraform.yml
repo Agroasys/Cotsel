@@ -113,6 +113,7 @@ env:
   TF_VAR_demo_disable_indexer_alerts: ${{ vars.COTSEL_STAGING_DEMO_DISABLE_INDEXER_ALERTS || 'false' }}
   STATE_BUCKET: agroasys-tfstate-655177116834
   TF_VAR_oracle_kms_expected_address: ${{ vars.COTSEL_STAGING_ORACLE_KMS_EXPECTED_ADDRESS }}
+  TF_VAR_oracle_signing_policy_json: ${{ vars.COTSEL_STAGING_ORACLE_SIGNING_POLICY_JSON }}
   TF_VAR_oracle_desired_count: ${{ vars.COTSEL_STAGING_ORACLE_DESIRED_COUNT || '0' }}
   TF_VAR_reconciliation_desired_count: ${{ vars.COTSEL_STAGING_RECONCILIATION_DESIRED_COUNT || '0' }}
   TF_VAR_relayer_kms_expected_address: ${{ vars.COTSEL_STAGING_RELAYER_KMS_EXPECTED_ADDRESS }}
