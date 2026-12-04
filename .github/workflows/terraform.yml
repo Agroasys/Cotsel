@@ -3,6 +3,8 @@ on:
   pull_request:
     branches:
       - main
+      - repair/signer-request-lifetime-645-20261203
+      - repair/cohort-rollback-643-20261203
     paths:
       - '.github/workflows/terraform.yml'
       - 'infra/terraform/**'
