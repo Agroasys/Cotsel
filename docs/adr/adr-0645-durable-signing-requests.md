@@ -3,7 +3,7 @@
 ## Status and scope
 
 Proposed for independent Gateway and Security review under [#645](https://github.com/Agroasys/Cotsel/issues/645).
-This decision covers the standalone gasless relayer and its Gateway client.
+This decision covers the gasless relayer, its Gateway client, and Oracle direct-KMS audit enforcement.
 Source validation does not authorize activation, custody changes, funding, or a public-chain transaction.
 
 ## Problem
@@ -61,6 +61,18 @@ Signing, readiness, and configured private-CA version queries use this trust con
 A separate HTTP liveness listener binds only to loopback port 3301 and exposes no signing or readiness route.
 
 ## Compatibility and recovery
+
+Oracle direct-KMS custody retains its existing durable trigger-dispatch claim and signer-wide unresolved-outcome exclusion.
+Those controls commit before signing and prevent automatic resubmission after an uncertain dispatch.
+The KMS client makes one attempt and uses `MessageType.DIGEST` with DER signature verification.
+Oracle compares the signed transaction with its populated canonical intent using the shared SDK validator.
+It commits accepted or rejected validation evidence to its append-only audit table before returning valid signed bytes.
+Missing audit configuration or failed audit persistence prevents broadcast.
+Reconnect operations retain the audit boundary.
+Readiness signs a separate message digest; it never creates or broadcasts a transaction.
+
+External MPC custody retains its own endpoint-consumption and deployed-compatibility obligations.
+This change does not implement an external signer server or authorize its activation.
 
 Deploy the database, runtime grants, migration, certificate secrets, and trust root before the new relayer image.
 A fresh ledger does not reconstruct signing attempts made by the TTL-based predecessor.

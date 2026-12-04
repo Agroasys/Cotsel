@@ -16,6 +16,7 @@ import {
   createAwsKmsOracleKeyProbe,
   createAwsKmsOracleSigner,
   createAwsKmsSigningClient,
+  type OracleKmsSignerOptions,
 } from './aws-kms-signer';
 
 export interface BlockchainResult {
@@ -26,7 +27,7 @@ export interface BlockchainResult {
 export interface OracleSignerConfig {
   custodyMode: SignerCustodyMode;
   privateKey?: string;
-  kmsSigner?: { keyId: string; expectedAddress: string };
+  kmsSigner?: OracleKmsSignerOptions;
   managedSigner?: Omit<ManagedSignerOptions, 'custodyMode'>;
 }
 
