@@ -29,7 +29,7 @@ profile is reported as `status: "disabled"` with `required: false`, never as `ok
 | Gateway  | `GET /api/dashboard-gateway/v1/healthz` | `GET /api/dashboard-gateway/v1/readyz` | `postgres`, `auth-service`, `chain-rpc`, `indexer-graphql`; with gasless execution enabled, `gasless-relayer-policy`, plus `gasless-relayer` under KMS custody                                 |
 | Oracle   | `GET /api/oracle/health`                | `GET /api/oracle/ready`                | `postgres`, `chain-rpc`, `oracle-signer`, `indexer-graphql`, `reconciliation-containment` (reported `disabled` only outside staging and production)                                            |
 | Treasury | `GET /api/treasury/v1/health`           | `GET /api/treasury/v1/ready`           | `postgres`, `reconciliation-reader` when a reconciliation database is configured, then chain-evidence ingestion freshness ([treasury-ingestion-freshness.md](treasury-ingestion-freshness.md)) |
-| Relayer  | `GET /api/relayer/health`               | `GET /api/relayer/ready`               | `kms-signer`, and `replay-store` when Redis replay protection is configured                                                                                                                    |
+| Relayer  | `GET /api/relayer/health`               | `GET /api/relayer/ready`               | `kms-signer`, `signing-ledger`, and `replay-store` when Redis is configured                                                                                                                    |
 | Indexer  | `GET /health` on `READINESS_PORT`       | `GET /ready` on `READINESS_PORT`       | `startup-preflight`, `chain-rpc`, `quarantine` (also proves the database), `checkpoint-freshness`, `checkpoint-on-chain` ([indexer startup gates](#indexer-startup-gates))                     |
 
 Dependency-specific rules:
@@ -39,7 +39,7 @@ Dependency-specific rules:
   session resolution is unusable.
 - **Gateway `gasless-relayer`:** under KMS custody, calls the standalone
   relayer's `GET /api/relayer/ready` (at `GATEWAY_GASLESS_MANAGED_SIGNER_URL`)
-  under the probe timeout, so a stopped relayer, an unusable KMS key, or a lost
+  over verified HTTPS with the configured private CA, under the probe timeout, so a stopped relayer, an unusable KMS key, or a lost
   replay store fails gateway readiness before any request has failed. MPC custody
   signs through an external provider and is not probed here.
 - **Gateway `gasless-relayer-policy`:** the gateway's local queue and policy

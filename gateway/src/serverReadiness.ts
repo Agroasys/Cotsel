@@ -26,6 +26,7 @@ type GatewayReadinessChecks = Omit<ReadinessChecks, 'gaslessRelayerService' | 't
     downstreamReadTimeoutMs?: number;
     gaslessSignerCustodyMode?: 'raw_private_key' | 'kms' | 'mpc';
     gaslessManagedSignerUrl?: string;
+    gaslessManagedSignerCaPem?: string;
   };
 };
 
@@ -89,6 +90,7 @@ export function createGatewayReadinessCheck({ config, ...checks }: GatewayReadin
       ? createGaslessRelayerServiceProbe(
           config.gaslessManagedSignerUrl,
           config.downstreamReadTimeoutMs ?? 5_000,
+          config.gaslessManagedSignerCaPem,
         )
       : undefined;
 

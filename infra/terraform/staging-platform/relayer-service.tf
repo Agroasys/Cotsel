@@ -2,6 +2,11 @@ locals {
   relayer_kms_enabled = var.relayer_kms_expected_address != ""
   relayer_environment = [
     { name = "AWS_REGION", value = var.region },
+    { name = "DB_HOST", value = local.postgres_host },
+    { name = "DB_NAME", value = "cotsel_relayer" },
+    { name = "DB_PORT", value = "5432" },
+    { name = "DB_SSL_MODE", value = "verify-full" },
+    { name = "PGSSLMODE", value = "verify-full" },
     { name = "NODE_ENV", value = "production" },
     { name = "PORT", value = "3300" },
     { name = "RELAYER_AUTH_MAX_SKEW_SECONDS", value = "300" },
@@ -14,12 +19,15 @@ locals {
     { name = "RELAYER_MAX_GAS_LIMIT", value = tostring(try(var.gasless_execution_policy.max_gas_limit, 1500000)) },
     { name = "RELAYER_MAX_NATIVE_COST_WEI", value = try(var.gasless_execution_policy.max_native_cost_wei, "100000000000000000") },
     { name = "RELAYER_REDIS_URL", value = "rediss://${local.redis_primary_endpoint}:6379" },
-    { name = "RELAYER_REQUEST_REPLAY_TTL_SECONDS", value = "900" },
     { name = "RELAYER_SIGNER_CUSTODY_MODE", value = "kms" },
     { name = "RELAYER_NEW_TRADE_INTAKE_PAUSED", value = tostring(var.new_trade_intake_paused) },
     { name = "RELAYER_USDC_ADDRESS", value = var.base_sepolia_usdc_address },
   ]
   relayer_secrets = [
+    { name = "DB_USER", valueFrom = "${aws_secretsmanager_secret.platform["database/relayer/runtime"].arn}:username::" },
+    { name = "DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.platform["database/relayer/runtime"].arn}:password::" },
+    { name = "RELAYER_TLS_CERT_PEM", valueFrom = "${aws_secretsmanager_secret.platform["relayer-server-tls"].arn}:cert::" },
+    { name = "RELAYER_TLS_KEY_PEM", valueFrom = "${aws_secretsmanager_secret.platform["relayer-server-tls"].arn}:key::" },
     { name = "RELAYER_API_KEYS_JSON", valueFrom = aws_secretsmanager_secret.platform["gateway-managed-signer"].arn },
   ]
   relayer_container = {
@@ -32,7 +40,7 @@ locals {
     environment            = local.relayer_environment
     secrets                = local.relayer_secrets
     healthCheck = {
-      command     = ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:3300/api/relayer/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'"]
+      command     = ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:3301/api/relayer/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'"]
       interval    = 30
       timeout     = 5
       retries     = 3
@@ -138,8 +146,9 @@ resource "aws_ecs_service" "relayer" {
   health_check_grace_period_seconds  = 60
 
   deployment_circuit_breaker {
-    enable   = true
-    rollback = true
+    enable = true
+    # A prior TTL-based signer can bypass the permanent ledger. Stop on failed rollout.
+    rollback = false
   }
 
   network_configuration {
@@ -152,5 +161,5 @@ resource "aws_ecs_service" "relayer" {
     registry_arn = data.terraform_remote_state.foundation.outputs.runtime_service_discovery_arns["relayer"]
   }
 
-  depends_on = [aws_iam_role_policy.relayer_kms_signing]
+  depends_on = [aws_iam_role_policy.relayer_kms_signing, aws_iam_role_policy.relayer_database_execution]
 }

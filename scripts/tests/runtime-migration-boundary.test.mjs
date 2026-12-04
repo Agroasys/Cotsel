@@ -8,6 +8,7 @@ const runtimeTerraformFiles = [
   'infra/terraform/staging-platform/runtime-gateway-auth.tf',
   'infra/terraform/staging-platform/runtime-oracle-reconciliation.tf',
   'infra/terraform/staging-platform/runtime-treasury-ricardian.tf',
+  'infra/terraform/staging-platform/relayer-service.tf',
 ];
 
 function sha256(content) {
@@ -48,8 +49,17 @@ test('long-running Cotsel services cannot receive migration credentials', async 
 
   const compose =
     (await readFile('docker-compose.services.yml', 'utf8')) +
-    (await readFile('docker-compose.gateway.yml', 'utf8'));
-  for (const service of ['ricardian', 'auth', 'gateway', 'treasury', 'oracle', 'reconciliation']) {
+    (await readFile('docker-compose.gateway.yml', 'utf8')) +
+    (await readFile('docker-compose.relayer.yml', 'utf8'));
+  for (const service of [
+    'ricardian',
+    'auth',
+    'gateway',
+    'treasury',
+    'oracle',
+    'reconciliation',
+    'relayer',
+  ]) {
     const [, remainder] = compose.split(`\n  ${service}:\n`);
     assert.ok(remainder, `missing compose service ${service}`);
     const [serviceBlock] = remainder.split(/\n {2}[a-z][a-z0-9-]*:\n/, 1);
@@ -127,7 +137,15 @@ test('oracle reads reconciliation containment with its dedicated reader identity
 test('every non-indexer schema has a dedicated one-off migration task', async () => {
   const source = await readFile('infra/terraform/staging-platform/service-migrations.tf', 'utf8');
 
-  for (const service of ['auth', 'gateway', 'oracle', 'reconciliation', 'ricardian', 'treasury']) {
+  for (const service of [
+    'auth',
+    'gateway',
+    'oracle',
+    'reconciliation',
+    'relayer',
+    'ricardian',
+    'treasury',
+  ]) {
     assert.match(source, new RegExp(`\\n    ${service} = \\{`));
   }
 
@@ -146,11 +164,22 @@ test('every non-indexer schema has a dedicated one-off migration task', async ()
 test('local runtimes wait for their dedicated migration jobs', async () => {
   const compose =
     (await readFile('docker-compose.services.yml', 'utf8')) +
-    (await readFile('docker-compose.gateway.yml', 'utf8'));
-  const migrations = await readFile('docker-compose.migrations.yml', 'utf8');
+    (await readFile('docker-compose.gateway.yml', 'utf8')) +
+    (await readFile('docker-compose.relayer.yml', 'utf8'));
+  const migrations =
+    (await readFile('docker-compose.migrations.yml', 'utf8')) +
+    (await readFile('docker-compose.relayer.yml', 'utf8'));
 
   assert.match(compose, /include:\n {2}- docker-compose\.migrations\.yml/);
-  for (const service of ['auth', 'gateway', 'oracle', 'reconciliation', 'ricardian', 'treasury']) {
+  for (const service of [
+    'auth',
+    'gateway',
+    'oracle',
+    'reconciliation',
+    'relayer',
+    'ricardian',
+    'treasury',
+  ]) {
     assert.match(
       compose,
       new RegExp(`${service}-migrate:\\n        condition: service_completed_successfully`),
@@ -166,10 +195,18 @@ test('local runtimes wait for their dedicated migration jobs', async () => {
 });
 
 test('service migration manifests pin immutable schema checksums', async () => {
-  for (const service of ['auth', 'gateway', 'oracle', 'reconciliation', 'ricardian', 'treasury']) {
+  for (const service of [
+    'auth',
+    'gateway',
+    'oracle',
+    'reconciliation',
+    'relayer',
+    'ricardian',
+    'treasury',
+  ]) {
     const manifest = await loadAndValidateManifest(`${service}/src/database/migrations.json`);
     assert.equal(manifest.migrations[0].baseline, true);
-    assert.equal(manifest.migrations[0].adopt_existing_schema, true);
+    assert.equal(manifest.migrations[0].adopt_existing_schema ?? false, service !== 'relayer');
     assert.match(manifest.migrations[0].schema_sha256, /^[a-f0-9]{64}$/);
     if (service === 'gateway') {
       assert.deepEqual(
@@ -266,7 +303,15 @@ test('runtime readiness requires the exact applied migration history', async () 
 });
 
 test('every service image and migration task use the built immutable manifest', async () => {
-  const services = ['auth', 'gateway', 'oracle', 'reconciliation', 'ricardian', 'treasury'];
+  const services = [
+    'auth',
+    'gateway',
+    'oracle',
+    'reconciliation',
+    'relayer',
+    'ricardian',
+    'treasury',
+  ];
   const terraform = await readFile(
     'infra/terraform/staging-platform/service-migrations.tf',
     'utf8',
@@ -292,6 +337,7 @@ test('long-running service startup cannot execute schema migrations', async () =
     'gateway/src/server.ts',
     'oracle/src/server.ts',
     'reconciliation/src/cli.ts',
+    'relayer/src/server.ts',
     'ricardian/src/server.ts',
     'treasury/src/server.ts',
   ];

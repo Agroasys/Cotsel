@@ -1,4 +1,5 @@
 /** SPDX-License-Identifier: Apache-2.0 */
+import { fetchSigner } from './signerHttps';
 import type { GatewayConfig } from '../config/gatewayConfig';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 
@@ -28,6 +29,7 @@ export class OperationsServiceVersions implements OperationsVersionsReader {
       | 'authBaseUrl'
       | 'indexerRequestTimeoutMs'
       | 'gaslessManagedSignerUrl'
+      | 'gaslessManagedSignerCaPem'
     >,
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly fetcher: typeof fetch = fetch,
@@ -80,6 +82,14 @@ export class OperationsServiceVersions implements OperationsVersionsReader {
         ? url.pathname.replace(/\/coverage\/?$/, path)
         : `${url.pathname.replace(/\/$/, '')}${path}`;
       url.search = '';
+      const options = {
+        signal,
+        redirect: 'error' as const,
+        headers: { accept: 'application/json' },
+      };
+      if (key === 'relayer' && this.config.gaslessManagedSignerCaPem) {
+        return fetchSigner(url.toString(), options, this.config.gaslessManagedSignerCaPem);
+      }
       return this.fetcher(url, {
         signal,
         redirect: 'error',

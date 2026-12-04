@@ -158,7 +158,7 @@ jobs:
           node infra/terraform/scripts/staging-foundation-selftest.mjs
 
       - name: Test saved-plan metadata and demo alerts
-        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs scripts/tests/postgres-migration-preflight.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs infra/terraform/scripts/dashboard-auth-wiring.test.mjs
+        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs scripts/tests/postgres-migration-preflight.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs infra/terraform/scripts/dashboard-auth-wiring.test.mjs
       - name: Test dashboard activation inputs with Terraform
         run: node infra/terraform/scripts/dashboard-auth-variable-selftest.mjs
       - name: Test accepted and demo Base Sepolia selection validation
@@ -279,7 +279,7 @@ jobs:
         run: node infra/terraform/scripts/check-destructive-changes.mjs < "infra/terraform/$ROOT/plan.json"
 
       - name: Test saved-plan metadata and demo alerts
-        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs
+        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs
 
       - name: Remove rendered plan JSON
         if: always()
