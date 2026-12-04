@@ -1,0 +1,72 @@
+# ADR 0646: Durable create-trade commands
+
+## Status
+
+Proposed implementation for [Cotsel #646](https://github.com/Agroasys/Cotsel/issues/646).
+Gateway, Platform, Security, and Operations review remains required before deployment.
+This decision supplies transaction-safety evidence; it does not authorize activation or close E-2.
+
+## Context and decision
+
+A create-trade request currently records acceptance before dispatching work through a process-local promise queue.
+The accepted payload cannot be recovered after process termination.
+
+Store the normalized, signed authorization payload in a restricted PostgreSQL command table.
+Commit command insertion, settlement acceptance, and its callback record in one transaction.
+Use one immutable command per handoff and bind retries to its exact payload and issuing service.
+Keep existing HTTP success fields. A bounded wait can return an unavailable response while durable ownership remains.
+
+Workers claim pre-signing work using expiring leases and increasing generations.
+Commit an irreversible signing fence before calling the executor.
+A replacement worker can reclaim expired pre-signing work only.
+After that fence, recover existing nonce and transaction evidence; never execute the command again automatically.
+An ambiguous outcome remains visible and owned, including when no transaction hash is available.
+
+Keep the existing PostgreSQL nonce reservation and transaction-outcome authorities.
+Keep callback leases, stable callback event identity, and service authentication.
+Do not activate the dormant user-action capability or change contract economics.
+
+## Storage and access
+
+Authorization signatures are execution credentials until their deadlines expire.
+Store them only in the dedicated command table, within the existing encrypted RDS storage boundary.
+Restrict access to the Gateway runtime and migration identities with service row-level policies.
+Do not expose payloads through operations read models, attempt history, logs, or callbacks.
+Retain immutable command identity, attempt history, and unresolved evidence.
+Automatic payload deletion is excluded until Operations approves a retention policy that preserves recovery.
+
+## Recovery and verification
+
+Bound active queue capacity and pre-signing attempts.
+Quarantine poison work in a durable dead-letter state.
+Require an identified operator, reason, and authoritative pre-signing safety check for redrive.
+Signing-started commands cannot use that redrive path.
+The authenticated operations API exposes sanitized command observations and one audited redrive.
+Redrive requires write authority, replay capability, recent step-up, and an idempotency key.
+The gateway derives the actor and revalidates the command under the relayer lock.
+A successful redrive schedules work; it does not establish a financial outcome.
+See the [outcome recovery runbook](../runbooks/gasless-transaction-outcome-recovery.md).
+
+Test database atomicity, concurrent ownership, stale generations, restart scans, overload, and process termination.
+Test termination before dequeue, during signing, after broadcast, and during confirmation.
+Local PostgreSQL and process tests do not prove managed failover, public-chain behavior, or deployed permissions.
+Those remain candidate-bound staging acceptance activities.
+
+## Rollout and rollback
+
+Keep gasless execution disabled until the new migration and compatible worker image pass review.
+An older image cannot understand the new migration history or durable command lifecycle.
+Use a reviewed compatibility image retaining both when reverting application behavior.
+Stop intake, preserve signing quarantine, and reconcile all accepted commands before changing workers.
+Do not delete command, nonce, or migration evidence to make a previous image start.
+
+## Canonicality loss
+
+An orphaned block invalidates the handoff's current reconciliation summary.
+Project execution as `confirmation_pending` and reconciliation as `pending`.
+Capture the previous execution and reconciliation statuses under the same handoff lock.
+Retain prior discrepancy events and mark prior drift for review.
+The event requires a money-movement freeze and new reconciliation; it never resolves an incident.
+Do not copy historical amounts into a new canonical reconciliation claim.
+Independent Treasury and Oracle reconciliation controls remain in place.
+External callback receiver behavior requires candidate-bound compatibility evidence.

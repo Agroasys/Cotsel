@@ -1,8 +1,9 @@
+import { settlementExecutionEventDedupeKey } from './settlementExecutionEventIdentity';
+import type { CreateTradeCommandDraft } from './createTradeCommandStore';
 import { FUNDED_SETTLEMENT_PHASES } from '@agroasys/sdk';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { createHash } from 'crypto';
 import { GatewayConfig } from '../config/env';
 import { GatewayError } from '../errors';
 import { parseSettlementExecutionBinding } from './settlementExecutionBinding';
@@ -300,16 +301,21 @@ export class SettlementService {
     });
   }
 
-  async recordExecutionEvent(input: CreateSettlementExecutionEventInput): Promise<{
+  async recordExecutionEvent(
+    input: CreateSettlementExecutionEventInput,
+    createTradeCommand?: CreateTradeCommandDraft,
+  ): Promise<{
     handoff: SettlementHandoffRecord;
     event: SettlementExecutionEventRecord;
     callbackDelivery: SettlementCallbackDeliveryRecord;
   }> {
     const observedAt = parseIsoTimestamp(input.observedAt, 'observedAt');
     const callbackEnabled = this.shouldQueueCallback();
-    const dedupeKey = createHash('sha256')
-      .update(`${input.handoffId}\n${input.eventType}\n${input.requestId}`)
-      .digest('hex');
+    const dedupeKey = settlementExecutionEventDedupeKey(
+      input.handoffId,
+      input.eventType,
+      input.requestId,
+    );
 
     return this.store.recordExecutionEvent(
       {
@@ -326,6 +332,7 @@ export class SettlementService {
         nextAttemptAt: new Date().toISOString(),
         buildRequestBody: (handoff, event) => this.buildCallbackPayload(handoff, event),
       },
+      createTradeCommand,
     );
   }
 

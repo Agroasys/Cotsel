@@ -4,7 +4,7 @@
 import { Pool } from 'pg';
 import { GaslessRelayerBroadcastLock } from './gaslessSettlementExecutionService';
 
-const GASLESS_RELAYER_BROADCAST_LOCK_KEY = 'gasless-relayer:broadcast';
+export const GASLESS_RELAYER_BROADCAST_LOCK_KEY = 'gasless-relayer:broadcast';
 
 export function createPostgresGaslessRelayerBroadcastLock(pool: Pool): GaslessRelayerBroadcastLock {
   return {

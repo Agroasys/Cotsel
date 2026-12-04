@@ -1,3 +1,4 @@
+import { createPostgresCreateTradeCommandStore } from './createTradeCommandStore';
 import { createOwnedUserActionAdapter } from './userActionEngine/adapter';
 import { createUserActionRetirementTransport } from './userActionEngine/retirementTransport';
 import { createUserActionFundingVerifier } from './userActionFundingVerification';
@@ -84,6 +85,7 @@ export function createConfiguredGaslessSettlementService(
       receiptTimeoutMs: config.gaslessReceiptTimeoutMs,
       repeatedFailureAlertThreshold: config.gaslessRepeatedFailureAlertThreshold,
       broadcastLock: createPostgresGaslessRelayerBroadcastLock(pool),
+      createTradeCommandStore: createPostgresCreateTradeCommandStore(pool),
     },
   );
 }
