@@ -37,7 +37,9 @@ const SIGNER_NAME = 'oracle';
 const OPERATION = 'oracle_settlement';
 const DEFAULT_REQUEST_TIMEOUT_MS = 5000;
 
-function serializeTransaction(tx: ethers.TransactionRequest): ManagedSignerRequestTransaction {
+export function serializeOracleSigningTransaction(
+  tx: ethers.TransactionRequest,
+): ManagedSignerRequestTransaction {
   const type =
     tx.type === null || tx.type === undefined
       ? tx.maxFeePerGas !== null && tx.maxFeePerGas !== undefined
@@ -156,7 +158,7 @@ export class ManagedSigner extends ethers.AbstractSigner {
 
   async signTransaction(tx: ethers.TransactionRequest): Promise<string> {
     const signerAddress = await this.getAddress();
-    const requestTransaction = serializeTransaction(tx);
+    const requestTransaction = serializeOracleSigningTransaction(tx);
     const requestId = this.requestIdFactory();
     const intent: ManagedSignerTransactionIntent = {
       requestId,
