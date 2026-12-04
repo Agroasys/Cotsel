@@ -15,7 +15,8 @@ export function approvalBindings(profile) {
 }
 
 export function rollbackDecisionDigest(record, profile) {
-  const { approvals: _approvals, ...decision } = record;
+  const decision = { ...record };
+  delete decision.approvals;
   return canonicalDigest({
     decision,
     authority: profile.profileId,

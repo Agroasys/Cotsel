@@ -19,7 +19,7 @@ import {
 } from '@agroasys/sdk';
 import { randomUUID } from 'node:crypto';
 import { getAddress, getBytes, hashMessage, type Provider, type TransactionRequest } from 'ethers';
-import { serializeOracleSigningTransaction } from './managed-signer';
+import type { OracleTransactionAuthority } from './oracle-signing-policy';
 
 function requiredBytes(value: Uint8Array | undefined, operation: string): Uint8Array {
   if (!value?.length) {
@@ -62,6 +62,7 @@ export interface OracleKmsSignerOptions {
   keyId: string;
   expectedAddress: string;
   recordValidationEvidence?: (record: ManagedSignerValidationAuditRecord) => Promise<void> | void;
+  transactionAuthority?: OracleTransactionAuthority;
 }
 
 export function createAwsKmsOracleSigner(
@@ -72,6 +73,8 @@ export function createAwsKmsOracleSigner(
   if (typeof options.recordValidationEvidence !== 'function') {
     throw new Error('Direct Oracle KMS custody requires a durable validation audit recorder');
   }
+  if (!options.transactionAuthority)
+    throw new Error('Oracle KMS custody requires a command signing authority');
   return new AuditedKmsOracleSigner(client, options, provider);
 }
 
@@ -89,11 +92,10 @@ class AuditedKmsOracleSigner extends KmsEvmSigner {
   }
 
   async signTransaction(transaction: TransactionRequest): Promise<string> {
-    const intent = {
-      requestId: randomUUID(),
-      signerAddress: await this.getAddress(),
-      ...serializeOracleSigningTransaction(transaction),
-    };
+    const intent = await this.custodyOptions.transactionAuthority!.prepare(
+      transaction,
+      await this.getAddress(),
+    );
     // Validate the complete populated intent before the only KMS attempt.
     buildManagedSignerIntentHash(intent);
     const signed = await super.signTransaction(transaction);

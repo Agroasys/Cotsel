@@ -122,7 +122,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -322,7 +321,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.gateway == 'true'
-    services:
+    services: &recovery-postgres-services
       postgres:
         image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
         env:
@@ -631,6 +630,8 @@ jobs:
     if: needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.contracts == 'true'
     env:
       WORKSPACE: contracts
+      COHORT_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services: *recovery-postgres-services
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -689,6 +690,8 @@ jobs:
 
           run_check lint "pnpm --filter ./${WORKSPACE} run --if-present lint"
           run_check typecheck "pnpm --filter ./${WORKSPACE} run --if-present typecheck"
+          run_check cohort-indexer-build "pnpm --filter ./indexer run build"
+          run_check cohort-runtime "node --test scripts/tests/contract-cohort-runtime.test.mjs scripts/tests/contract-cohort-materialization.test.mjs scripts/tests/runtime-compose-structure.test.mjs"
           run_check test "pnpm --filter ./${WORKSPACE} run --if-present test"
           run_check foundry "pnpm --filter ./${WORKSPACE} run test:foundry"
           run_check slither "cd ${WORKSPACE} && pnpm run compile && slither . --hardhat-ignore-compile --exclude-dependencies --filter-paths 'node_modules|tests|test|mocks' --fail-high --json ../ci-reports/slither.json"
@@ -783,6 +786,9 @@ jobs:
     if: needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.oracle == 'true' || needs.changes.outputs.sdk == 'true' || needs.changes.outputs.notifications == 'true'
     env:
       WORKSPACE: oracle
+      RUN_ORACLE_DISPATCH_POSTGRES: 'true'
+      ORACLE_DISPATCH_POSTGRES_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services: *recovery-postgres-services
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -3,12 +3,12 @@
   "candidateId": "cotsel-2026-08-05-fixture",
   "manifest": {
     "path": "scripts/tests/fixtures/release-evidence/candidate-manifest.json",
-    "sha256": "9ec37bf08b7ee34d0f645c710f17659bc077d5e4909b06ba22f29f02c5ace561"
+    "sha256": "c2745024f09865ed0af37a7afc66279961a81a98d941bef0e8e7d261e9ed4057"
   },
   "environmentReport": {
     "path": "ci-reports/environment-report.json",
     "sha256": "66d51889f1ac4eeee3064c44ab784d5039216adf53c0b1ae073f1c61a5f4e2e1",
-    "manifestSha256": "9ec37bf08b7ee34d0f645c710f17659bc077d5e4909b06ba22f29f02c5ace561",
+    "manifestSha256": "c2745024f09865ed0af37a7afc66279961a81a98d941bef0e8e7d261e9ed4057",
     "configDigestSha256": "ec9d52dbc40c92b82e4610bcf07d164b31e92da0f59717f9fd5bc1ebbc24a517"
   },
   "generatedAt": "2026-08-05T10:00:00.000Z",

@@ -54,6 +54,22 @@ test('resolves two isolated cohorts while leaving intake stopped and runtime acc
   assert.notEqual(result.cohorts.current.contractAddress, result.cohorts.rollback.contractAddress);
 });
 
+test('retains v1 configuration history while v2 binds the incident runtime profile and token', async () => {
+  const legacy = cohortRollbackFixture((kind, _side, value) => {
+    if (kind !== 'configuration') return;
+    value.schemaVersion = 'cotsel.isolated-contract-cohort.v1';
+    delete value.runtimeConfigurationSha256;
+    delete value.tokenAddress;
+  });
+  assert.equal((await resolve(legacy)).runtimeAcceptance, false);
+  for (const field of ['runtimeConfigurationSha256', 'tokenAddress']) {
+    const missing = cohortRollbackFixture((kind, side, value) => {
+      if (kind === 'configuration' && side === 'current') delete value[field];
+    });
+    await assert.rejects(resolve(missing), /missing or unexpected/);
+  }
+});
+
 test('retains the original runtime digest independently of incident configuration', async () => {
   const original = cohortRollbackFixture();
   const changed = cohortRollbackFixture((kind, side, value) => {

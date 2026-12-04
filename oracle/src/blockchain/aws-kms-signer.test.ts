@@ -1,6 +1,32 @@
 import { KmsEvmSigner } from '@agroasys/sdk';
 import { SigningKey, Wallet, getBytes, hexlify, type Provider } from 'ethers';
-import { createAwsKmsOracleSigner } from './aws-kms-signer';
+import {
+  createAwsKmsOracleSigner as createSigner,
+  type OracleKmsSignerOptions,
+} from './aws-kms-signer';
+import { serializeOracleSigningTransaction } from './managed-signer';
+
+// These tests isolate signature comparison and audit; policy and durable claims have dedicated suites.
+function createAwsKmsOracleSigner(
+  options: OracleKmsSignerOptions,
+  provider: Provider,
+  client: Parameters<typeof createSigner>[2],
+) {
+  return createSigner(
+    {
+      transactionAuthority: {
+        prepare: async (tx, address) => ({
+          requestId: 'fixture-request',
+          signerAddress: address,
+          ...serializeOracleSigningTransaction(tx),
+        }),
+      },
+      ...options,
+    },
+    provider,
+    client,
+  );
+}
 
 const wallet = new Wallet('0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d');
 const transaction = {
@@ -42,6 +68,24 @@ function provider() {
 }
 describe('Oracle direct KMS audit before broadcast', () => {
   afterEach(() => jest.restoreAllMocks());
+  test('rejects an unapproved command before KMS or broadcast', async () => {
+    const kms = client();
+    const rpc = provider();
+    const options = {
+      keyId: 'fixture',
+      expectedAddress: wallet.address,
+      recordValidationEvidence: jest.fn(async () => {}),
+      transactionAuthority: {
+        prepare: async () => {
+          throw new Error('fixture policy refused');
+        },
+      },
+    };
+    const signer = createAwsKmsOracleSigner(options, rpc as unknown as Provider, kms);
+    await expect(signer.sendTransaction(transaction)).rejects.toThrow('fixture policy refused');
+    expect(kms.signDigest).not.toHaveBeenCalled();
+    expect(rpc.broadcastTransaction).not.toHaveBeenCalled();
+  });
   test('refuses direct custody without a durable validation recorder', () => {
     expect(() =>
       createAwsKmsOracleSigner(
