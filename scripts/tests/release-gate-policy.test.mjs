@@ -255,7 +255,7 @@ test('stacked PRs run release and Terraform checks without widening publication'
       new RegExp(`^  ${event}:\\n    branches:\\n((?:      - [^\\n]+\\n)+)`, 'm'),
     );
     assert.ok(match, `${event} branch filter must exist`);
-    return [...match[1].matchAll(/^      - (.+)$/gm)].map((entry) => entry[1]);
+    return [...match[1].matchAll(/^ {6}- (.+)$/gm)].map((entry) => entry[1]);
   };
   for (const name of ['release-gate', 'release-images']) {
     const workflow = fs.readFileSync(
@@ -282,7 +282,7 @@ test('stacked PRs run release and Terraform checks without widening publication'
   );
   assert.deepEqual(branches(terraformTriggers, 'pull_request'), ['main', ...repairBases]);
   assert.match(terraformTriggers, /paths:\n {6}- '\.github\/workflows\/terraform\.yml'/u);
-  assert.doesNotMatch(terraformTriggers, /pull_request_target|workflow_run|^  push:/mu);
+  assert.doesNotMatch(terraformTriggers, /pull_request_target|workflow_run|^ {2}push:/mu);
   const images = fs.readFileSync(
     new URL('../../.github/workflows/release-images.yml', import.meta.url),
     'utf8',
