@@ -44,6 +44,8 @@ Never grant the gateway, administrator, treasury, or deployer roles access to ei
 
 Apply the dedicated migration before startup. Runtime validates the bundled migration history.
 Set `DB_NAME=cotsel_relayer`, `DB_HOST`, `DB_PORT`, `DB_USER`, and `DB_PASSWORD`.
+For an isolated cohort, use its reviewed database name ending in `_relayer`.
+Runtime verifies the relayer migration history and service entitlement for that database.
 Use only the relayer runtime role. Production requires `DB_SSL_MODE=verify-full`.
 
 Set `RELAYER_TLS_CERT_PEM` and `RELAYER_TLS_KEY_PEM` from the protected `relayer-server-tls` secret.
