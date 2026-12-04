@@ -129,7 +129,11 @@ export function cohortRollbackFixture(edit = () => {}) {
       return proof;
     });
     const configuration = {
-      schemaVersion: 'cotsel.isolated-contract-cohort.v1',
+      schemaVersion: 'cotsel.isolated-contract-cohort.v2',
+      tokenAddress: `0x${'7'.repeat(40)}`,
+      runtimeConfigurationSha256: sha256Bytes(
+        Buffer.from('API_SECRET=<redacted:present>\nGATEWAY_NEW_TRADE_INTAKE_PAUSED=true\n'),
+      ),
       candidateId,
       chainId: manifest.chain.chainId,
       contractAddress: manifest.contract.address,
@@ -142,7 +146,7 @@ export function cohortRollbackFixture(edit = () => {}) {
       endpoints: Object.fromEntries(
         ['gateway', 'indexer', 'oracle', 'reconciliation', 'treasury', 'relayer'].map((service) => [
           service,
-          `https://${name}-${service}.example.test`,
+          `https://${name}-${service}.example.test${service === 'relayer' ? ':3300' : ''}`,
         ]),
       ),
       signers: {

@@ -22,16 +22,16 @@ Do not continue if an address, artifact, role, exposure value, or owner is unkno
 Use the [v2 rollback record schema](../../integration/contract-cohort-rollback.v2.schema.json).
 Use the [evidence document schema](../../integration/contract-cohort-evidence.v1.schema.json) for archived JSON payloads.
 
-The current indexer accepts one `INDEXER_CONTRACT_ADDRESS` per deployment.
-Do not execute a dual-cohort rollback until WP-3 supplies these controls:
+The indexer accepts one `INDEXER_CONTRACT_ADDRESS` per deployment.
+The implementation candidate supplies isolated Compose materialization, original-cohort discovery, and observed financial reports.
+Each runtime uses a separate project, private network, database volume, service origins, and signer identities.
+Trade numbers remain local to their original cohort. Shared references require the chain and contract address.
 
-- Separate deployments or reviewed multi-address ingestion with the correct start block for each address.
-- Contract-address-qualified trade, proposal, and event identities.
-- Independent exposure and reconciliation reports for each address.
-- Monitoring for each address with an unfinished trade or non-zero balance.
-
-Until these controls exist, stop new intake and use a governed forward fix.
-Do not claim rollback readiness.
+The staging Terraform root still describes one cohort.
+Do not duplicate that root against the same state, resources, or fixed service names.
+Use the separately reviewed isolation topology for the controlled drill.
+Source and local tests do not prove intended-environment isolation, high availability, monitoring, or custody.
+Until those controls receive acceptance, keep intake stopped. Use a governed forward fix if compatibility cannot be proved.
 
 ## Containment
 
@@ -73,6 +73,10 @@ Record redacted database names, HTTPS service origins, and Oracle and relayer ad
 Use separate databases, origins, trade namespaces, and signer addresses.
 Record a separate incident configuration snapshot for each cohort.
 Keep `intakeEnabled` false in both incident snapshots.
+Use `cotsel.isolated-contract-cohort.v2` for executable runtime preparation.
+Record the exact `tokenAddress` and the incident profile's redacted `runtimeConfigurationSha256`.
+The materializer verifies that digest before preparing any container configuration.
+The v1 snapshot remains valid for offline history checks. It cannot authorize executable materialization.
 The original candidate configurations can describe an earlier intake state.
 Containment evidence binds both incident snapshot hashes to the incident and candidate identities.
 Rollback approvals bind the complete record, both snapshots, and their archive references.
@@ -143,6 +147,79 @@ Use `intakeCandidateId` only to propose a destination for new trades.
 A rollback proposal can target only the prior promoted cohort.
 Use `null` for a hold or a plan that only continues eligible existing trades.
 The record gives the runtime no dispatch permission.
+
+### Prepare isolated runtime files
+
+Use the commands below only with verified archive cache bytes and clean, pinned source checkouts.
+Use an approved incident runtime profile for each cohort. Keep both intake flags true.
+Prepare each cohort in a new private output directory:
+
+```bash
+node scripts/cohorts/runtime.mjs materialize \
+  <record.json> <offline-cache-directory> <candidate-id> \
+  <absolute-pinned-checkout> <absolute-approved-runtime-profile> <absolute-new-output-directory>
+```
+
+The command prepares `compose.json`, `cohort.json`, and specialized relayer database bootstrap SQL.
+It pins application images from the resolved candidate. It removes local builds and shared networks or volumes.
+It rejects an existing volume with another chain, contract, or ABI label.
+It publishes no ports by default. Configure the separately reviewed HTTPS edge for each isolated project.
+The private relayer certificate must match that cohort's recorded signer hostname.
+The recorded relayer origin must include its TLS listener port, currently `3300`.
+The generated Compose model retains the opt-in signer profile. Materialization starts no service.
+The model contains runtime credentials. Keep its directory private and exclude it from evidence archives.
+
+Before activation, review the prepared configuration through the protected deployment procedure.
+Do not use this preparation command as deployment approval.
+
+### Resolve original trade routes
+
+Resolve each trade using its original chain and contract address:
+
+```bash
+node scripts/cohorts/runtime.mjs route \
+  <record.json> <offline-cache-directory> <chain-id> <original-contract-address> <trade-id>
+```
+
+For read-only discovery, start the loopback listener behind the reviewed HTTPS edge:
+
+```bash
+node scripts/cohorts/runtime.mjs serve <record.json> <offline-cache-directory> <loopback-port>
+```
+
+The listener exposes `GET /v1/cohorts/{chainId}/{contractAddress}/trades/{tradeId}`.
+It rejects trade-number-only lookup and financial request forwarding. It keeps `/v1/intake` unavailable.
+Send eligible authorized actions directly to the original cohort's recorded service origin.
+Normal intake resumption uses the existing protected configuration and accepted decision, outside this incident discovery listener.
+
+### Collect observed financial reports
+
+Stop mutation workers while collecting a common observation. Preserve each cohort's indexer at that finalized block.
+The collector rejects unequal checkpoints, wrong hashes, changing database state, incomplete inventory, and incorrect financial projections.
+It reads actual token balances and contract liabilities. Supplied exposure totals cannot substitute for those reads.
+It also inspects durable Gateway outcomes, nonce reservations, accepted handoffs, Oracle dispatches, and relayer request claims.
+Only authoritative reconciled outcomes with canonical finalized receipts clear pending transaction observations.
+
+Prepare a private connection-reference JSON file keyed by `chainId:contractAddress`.
+Each entry requires `checkout` and `databases`. Map each service name to a PostgreSQL URL environment variable name.
+Use read-only credentials for every service database. Remote connections require verified PostgreSQL TLS.
+Set the RPC environment variable to a JSON array of approved RPC URLs.
+
+Run the collector:
+
+```bash
+node scripts/cohorts/runtime.mjs observe \
+  <record.json> <offline-cache-directory> <connection-references.json> \
+  <rpc-url-array-environment-variable> <new-private-report-directory>
+```
+
+The collector checks applied migration histories against each cohort's clean, pinned source checkout.
+It writes `observations.json` and one exposure document per cohort.
+The default inventory bound is 10,000 trades. Exceeding that bound fails; it never truncates a successful report.
+Archive the reports through the approved writer and obtain independent custody receipts.
+Use those exact exposure documents in the incident record. Revalidate the updated decision and approval bindings.
+The collector always reports `runtimeAcceptance=false` and `intakeMayResume=false`.
+An unexplained balance or an unknown transaction keeps intake stopped, even when collection succeeds.
 
 Record both exposure reports at the same finalized block and block hash.
 Observe exposure after intake stops.
