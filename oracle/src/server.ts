@@ -113,6 +113,7 @@ async function bootstrap() {
             ? {
                 keyId: config.oracleKmsKeyId,
                 expectedAddress: config.oracleKmsExpectedAddress,
+                recordValidationEvidence: (record) => managedSignerAuditStore.append(record),
               }
             : undefined,
         managedSigner: config.oracleManagedSignerUrl
