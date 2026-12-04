@@ -1,3 +1,4 @@
+import { assertNewTradeIntakeOpen } from './newTradeIntake';
 import type { UserActionAdapterBinding } from './userActionEngine/adapter';
 import type { UserActionFundingVerifier } from './userActionFundingVerification';
 /**
@@ -68,6 +69,7 @@ export class GaslessSettlementExecutionService {
       userActionAdapter?: UserActionAdapterBinding;
       verifyUserActionFunding?: UserActionFundingVerifier;
       broadcastPaused?: boolean;
+      newTradeIntakePaused?: boolean;
       signerCustodyMode?: 'raw_private_key' | 'kms' | 'mpc';
       rpcFallbackCount?: number;
       gasLimitCap?: bigint;
@@ -154,6 +156,7 @@ export class GaslessSettlementExecutionService {
   }
 
   private assertBroadcastOpen(action: string): void {
+    if (action === 'create_trade') assertNewTradeIntakeOpen(this.options.newTradeIntakePaused);
     if (!this.options.broadcastPaused) {
       return;
     }

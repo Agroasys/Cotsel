@@ -16,6 +16,7 @@ locals {
     { name = "RELAYER_REDIS_URL", value = "rediss://${local.redis_primary_endpoint}:6379" },
     { name = "RELAYER_REQUEST_REPLAY_TTL_SECONDS", value = "900" },
     { name = "RELAYER_SIGNER_CUSTODY_MODE", value = "kms" },
+    { name = "RELAYER_NEW_TRADE_INTAKE_PAUSED", value = tostring(var.new_trade_intake_paused) },
     { name = "RELAYER_USDC_ADDRESS", value = var.base_sepolia_usdc_address },
   ]
   relayer_secrets = [

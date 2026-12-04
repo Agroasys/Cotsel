@@ -47,6 +47,7 @@ locals {
     { name = "GATEWAY_SETTLEMENT_CALLBACK_ENABLED", value = "true" },
     { name = "GATEWAY_SETTLEMENT_CALLBACK_URL", value = var.backend_settlement_callback_url },
     { name = "GATEWAY_SETTLEMENT_INGRESS_ENABLED", value = "true" },
+    { name = "GATEWAY_NEW_TRADE_INTAKE_PAUSED", value = tostring(var.new_trade_intake_paused) },
     { name = "GATEWAY_SETTLEMENT_RUNTIME", value = "base-sepolia" },
     { name = "GATEWAY_SETTLEMENT_SERVICE_AUTH_MAX_SKEW_SECONDS", value = "300" },
     { name = "GATEWAY_SETTLEMENT_SERVICE_AUTH_NONCE_TTL_SECONDS", value = "600" },

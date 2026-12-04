@@ -20,6 +20,7 @@ import {
 
 type GaslessGatewayConfig = Pick<
   GatewayConfig,
+  | 'newTradeIntakePaused'
   | 'gaslessExecutionEnabled'
   | 'gaslessExecutorPrivateKey'
   | 'gaslessSignerCustodyMode'
@@ -209,6 +210,7 @@ export function loadGaslessEnvironment({
   }
 
   return {
+    newTradeIntakePaused: envBool('GATEWAY_NEW_TRADE_INTAKE_PAUSED', true),
     gaslessExecutionEnabled,
     gaslessExecutorPrivateKey,
     gaslessSignerCustodyMode,
