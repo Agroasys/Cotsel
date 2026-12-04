@@ -106,7 +106,7 @@ module.exports = async function exerciseApplicationRecovery({
           API_KEY: 'fixture',
           HMAC_SECRET: 'fixture',
           DB_HOST: '127.0.0.1',
-          DB_PORT: database.url.port,
+          DB_PORT: database.url.port || '5432',
           DB_NAME: database.databases.oracle,
           DB_USER: `${database.databases.oracle}_app`,
           DB_PASSWORD: 'local-fixture',
