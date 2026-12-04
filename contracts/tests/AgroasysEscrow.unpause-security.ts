@@ -126,4 +126,63 @@ describe('Incident-bound unpause recovery', () => {
     expect(await escrow.hasActiveUnpauseProposal()).to.equal(false);
     expect(await escrow.claimsPaused()).to.equal(true);
   });
+
+  it('permits approval one second before the expiry boundary', async () => {
+    const { escrow, first, second } = await fixture();
+    await escrow.connect(first).proposeUnpause(1, 0, ethers.id('before-boundary'));
+    const proposal = await escrow.unpauseProposal();
+    await time.setNextBlockTimestamp(
+      proposal.createdAt + (await escrow.GOVERNANCE_PROPOSAL_TTL()) - 1n,
+    );
+    await escrow.connect(second).approveUnpause(proposal.proposalNonce);
+    expect(await escrow.claimsPaused()).to.equal(false);
+  });
+
+  it('invalidates pending unpause approvals when the threshold changes', async () => {
+    const { escrow, first, second } = await fixture();
+    const [, , , , , , , fourth] = await ethers.getSigners();
+    await escrow.connect(first).proposeAdminChange(0, ethers.ZeroAddress, fourth.address, 0);
+    await escrow.connect(second).approveAdminChange(0);
+    await time.increase(24 * 3600 + 1);
+    await escrow.connect(first).executeAdminChange(0);
+    await escrow.connect(first).proposeUnpause(1, 0, ethers.id('threshold-change'));
+    const proposal = await escrow.unpauseProposal();
+    await escrow.connect(first).proposeAdminChange(3, ethers.ZeroAddress, ethers.ZeroAddress, 3);
+    await escrow.connect(second).approveAdminChange(1);
+    await time.increase(24 * 3600 + 1);
+    await escrow.connect(first).executeAdminChange(1);
+    await expect(
+      escrow.connect(second).approveUnpause(proposal.proposalNonce),
+    ).to.be.revertedWithCustomError(escrow, 'EscrowStaleGovernanceProposal');
+    expect(await escrow.claimsPaused()).to.equal(true);
+  });
+
+  it('refuses recovery approval from a removed administrator after replacement', async () => {
+    const { escrow, first, second, third } = await fixture();
+    const [, , , , , , , replacement] = await ethers.getSigners();
+    await escrow.connect(first).proposeAdminChange(2, third.address, replacement.address, 0);
+    await escrow.connect(second).approveAdminChange(0);
+    await time.increase(24 * 3600 + 1);
+    await escrow.connect(first).executeAdminChange(0);
+    await escrow.connect(first).proposeUnpause(1, 0, ethers.id('removed-administrator'));
+    const proposal = await escrow.unpauseProposal();
+    await expect(
+      escrow.connect(third).approveUnpause(proposal.proposalNonce),
+    ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyAdmin');
+    expect(await escrow.claimsPaused()).to.equal(true);
+    await escrow.connect(replacement).approveUnpause(proposal.proposalNonce);
+    expect(await escrow.claimsPaused()).to.equal(false);
+  });
+
+  it('does not allow the proposer to supply the independent recovery approval', async () => {
+    const { escrow, first, second } = await fixture();
+    await escrow.connect(first).proposeUnpause(1, 0, ethers.id('independent-approval'));
+    const proposal = await escrow.unpauseProposal();
+    await expect(
+      escrow.connect(first).approveUnpause(proposal.proposalNonce),
+    ).to.be.revertedWithCustomError(escrow, 'EscrowAlreadyApproved');
+    expect(await escrow.claimsPaused()).to.equal(true);
+    await escrow.connect(second).approveUnpause(proposal.proposalNonce);
+    expect(await escrow.claimsPaused()).to.equal(false);
+  });
 });
