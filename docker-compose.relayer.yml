@@ -1,0 +1,76 @@
+# Opt-in signer profile. No public port, wallet key, or default gasless activation.
+services:
+  postgres-relayer-init:
+    image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    profiles: ['signer']
+    restart: 'no'
+    environment:
+      PGHOST: postgres
+      PGUSER: '${POSTGRES_USER}'
+      PGPASSWORD: '${POSTGRES_PASSWORD}'
+      PGDATABASE: '${POSTGRES_DB}'
+      RELAYER_DB_RUNTIME_USER: '${RELAYER_DB_RUNTIME_USER:-cotsel_relayer_app}'
+      RELAYER_DB_RUNTIME_PASSWORD: '${RELAYER_DB_RUNTIME_PASSWORD:-}'
+      RELAYER_DB_MIGRATION_USER: '${RELAYER_DB_MIGRATION_USER:-cotsel_relayer_migrator}'
+      RELAYER_DB_MIGRATION_PASSWORD: '${RELAYER_DB_MIGRATION_PASSWORD:-}'
+    volumes:
+      - ./postgres/init/20-relayer-database.sql:/bootstrap.sql:ro
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+    command: ['psql', '-v', 'ON_ERROR_STOP=1', '-f', '/bootstrap.sql']
+
+  relayer-migrate:
+    profiles: ['signer']
+    build:
+      context: .
+      dockerfile: relayer/Dockerfile
+    restart: 'no'
+    environment:
+      DB_HOST: postgres
+      DB_PORT: '5432'
+      DB_NAME: cotsel_relayer
+      DB_USER: '${RELAYER_DB_MIGRATION_USER:-cotsel_relayer_migrator}'
+      DB_PASSWORD: '${RELAYER_DB_MIGRATION_PASSWORD:-}'
+      DB_RUNTIME_USER: '${RELAYER_DB_RUNTIME_USER:-cotsel_relayer_app}'
+      DB_SSL_MODE: disable
+      MIGRATION_MANIFEST_PATH: /app/relayer/dist/database/migrations.json
+      MIGRATION_SERVICE_NAME: relayer
+      MIGRATION_LOCK_TIMEOUT_MS: '60000'
+      MIGRATION_STATEMENT_TIMEOUT_MS: '300000'
+    depends_on:
+      postgres-relayer-init:
+        condition: service_completed_successfully
+    command: ['node', 'shared-db/migrate.js']
+
+  relayer:
+    profiles: ['signer']
+    build:
+      context: .
+      dockerfile: relayer/Dockerfile
+    restart: 'no'
+    environment:
+      NODE_ENV: development
+      PORT: '3300'
+      AWS_REGION: '${AWS_REGION:-ap-south-1}'
+      DB_HOST: postgres
+      DB_PORT: '5432'
+      DB_NAME: cotsel_relayer
+      DB_USER: '${RELAYER_DB_RUNTIME_USER:-cotsel_relayer_app}'
+      DB_PASSWORD: '${RELAYER_DB_RUNTIME_PASSWORD:-}'
+      DB_SSL_MODE: disable
+      RELAYER_CHAIN_ID: '${RELAYER_CHAIN_ID:-84532}'
+      RELAYER_ESCROW_ADDRESS: '${RELAYER_ESCROW_ADDRESS:-}'
+      RELAYER_USDC_ADDRESS: '${RELAYER_USDC_ADDRESS:-}'
+      RELAYER_KMS_KEY_ID: '${RELAYER_KMS_KEY_ID:-}'
+      RELAYER_KMS_EXPECTED_ADDRESS: '${RELAYER_KMS_EXPECTED_ADDRESS:-}'
+      RELAYER_SIGNER_CUSTODY_MODE: kms
+      RELAYER_API_KEYS_JSON: '${RELAYER_API_KEYS_JSON:-}'
+      RELAYER_REDIS_URL: redis://redis:6379
+      RELAYER_TLS_CERT_PEM: '${RELAYER_TLS_CERT_PEM:-}'
+      RELAYER_TLS_KEY_PEM: '${RELAYER_TLS_KEY_PEM:-}'
+    depends_on:
+      relayer-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy

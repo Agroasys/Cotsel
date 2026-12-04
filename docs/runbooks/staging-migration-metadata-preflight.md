@@ -71,11 +71,15 @@ aws ecs run-task \
   --network-configuration 'awsvpcConfiguration={subnets=[<private-subnet-1>,<private-subnet-2>],securityGroups=[<internal-services-security-group>,<data-client-security-group>],assignPublicIp=DISABLED}'
 ```
 
+The eighth database requires the separately reviewed relayer secrets, permissions, bootstrap, and migration.
+Do not run the expanded collector against an older seven-database installation.
+Keep signing disabled while prerequisites are missing.
+
 1. Record the returned task ARN.
 2. Wait for the task to stop.
 3. Require a zero exit code from the single metadata container.
 4. Read its `metadata` stream in `/agroasys/cotsel/staging/database-parity-verification`.
-5. Require `Cotsel migration preflight collection passed.` after all seven service records.
+5. Require `Cotsel migration preflight collection passed.` after all eight service records.
 6. Compare each applied migration with the leading entries of its reviewed image manifest.
 7. Stop on conflicting entries or unexplained legacy containment counts.
 8. Require an approved baseline-adoption plan before accepting a missing ledger.

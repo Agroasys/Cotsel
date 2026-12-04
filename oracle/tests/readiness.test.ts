@@ -281,7 +281,19 @@ describe('oracle signer readiness probes', () => {
 
     function signer() {
       return new ManagedSigner(
-        { url: 'https://signer.internal', custodyMode: 'kms', requestTimeoutMs: 1_000 },
+        {
+          url: 'https://signer.internal',
+          custodyMode: 'kms',
+          requestTimeoutMs: 1_000,
+          apiKey: 'fixture-token',
+          expectedAddress: wallet.address,
+          recordValidationEvidence: async () => {},
+          transactionAuthority: {
+            prepare: async () => {
+              throw new Error('Readiness must not consume a financial command');
+            },
+          },
+        },
         { getNetwork: async () => ({ chainId: 84532n }) } as never,
       );
     }
@@ -338,7 +350,7 @@ describe('oracle signer readiness probes', () => {
       const managed = signer();
 
       await managed.getAddress();
-      await expect(managed.checkReadiness()).rejects.toThrow('changed since startup');
+      await expect(managed.checkReadiness()).rejects.toThrow('pinned expected address');
     });
 
     test('fails when the signer is unreachable', async () => {

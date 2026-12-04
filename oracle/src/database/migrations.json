@@ -43,6 +43,13 @@
       "file": "schema/006_notification_outbox_envelope.sql",
       "sha256": "2b937d5e1bb23a168add2b70b836a189650c8c93c33367bed20be9186dcc233b",
       "schema_sha256": "a1355f84383e9e72bed8e01c1993100555e0ac6844c1c88557b93ac003545c7a"
+    },
+    {
+      "version": "202612040001",
+      "name": "signing_request_policy",
+      "file": "schema/007_signing_request_policy.sql",
+      "sha256": "f474aa7dcb4057243497c521a3723247d8a61743de646e443af73701720831a9",
+      "schema_sha256": "f7243ad9e0647d8210a0f7928f7be6b5de7c34004716f3cc3aae9556e775841a"
     }
   ]
 }

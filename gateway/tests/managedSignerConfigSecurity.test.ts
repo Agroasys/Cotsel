@@ -2,6 +2,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import path from 'path';
+import { validateGaslessSignerCustodyConfig } from '../src/config/gaslessSignerCustodyMode';
+
+test('rejects plaintext signing transport even on an internal DNS name', () => {
+  expect(() =>
+    validateGaslessSignerCustodyConfig({
+      enabled: true,
+      mode: 'kms',
+      kmsExpectedAddress: '0x1111111111111111111111111111111111111111',
+      managedSignerUrl: 'http://relayer.cotsel-staging.internal:3300',
+      managedSignerApiKey: 'fixture-key',
+      managedSignerApiSecret: 'fixture-secret',
+    }),
+  ).toThrow('HTTPS');
+});
 
 const REQUIRED_ENV: Record<string, string> = {
   PORT: '3600',

@@ -16,7 +16,7 @@ const originalFetch = global.fetch;
 const apiSecret = 'managed-signer-test-secret-at-least-thirty-two-bytes';
 
 const config = {
-  gaslessManagedSignerUrl: 'http://relayer.cotsel-staging.internal:3300',
+  gaslessManagedSignerUrl: 'https://relayer.cotsel-staging.internal:3300',
   gaslessManagedSignerApiKey: 'gateway',
   gaslessManagedSignerApiSecret: apiSecret,
   gaslessManagedSignerRequestTimeoutMs: 5000,
@@ -83,7 +83,7 @@ test('signing requests use body-bound service authentication', async () => {
   const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [string, RequestInit];
   const body = String(init.body);
   expect(url).toBe(
-    'http://relayer.cotsel-staging.internal:3300/api/signers/gasless-relayer/sign-transaction',
+    'https://relayer.cotsel-staging.internal:3300/api/signers/gasless-relayer/sign-transaction',
   );
   expect(body).toBe(JSON.stringify(request));
   expectValidServiceAuth(

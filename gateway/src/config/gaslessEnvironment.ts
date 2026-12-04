@@ -26,6 +26,7 @@ type GaslessGatewayConfig = Pick<
   | 'gaslessKmsKeyId'
   | 'gaslessKmsExpectedAddress'
   | 'gaslessManagedSignerUrl'
+  | 'gaslessManagedSignerCaPem'
   | 'gaslessManagedSignerApiKey'
   | 'gaslessManagedSignerApiSecret'
   | 'gaslessManagedSignerRequestTimeoutMs'
@@ -217,6 +218,8 @@ export function loadGaslessEnvironment({
       ? getAddress(gaslessKmsExpectedAddress)
       : undefined,
     gaslessManagedSignerUrl,
+    gaslessManagedSignerCaPem:
+      process.env.GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM?.trim() || undefined,
     gaslessManagedSignerApiKey,
     gaslessManagedSignerApiSecret,
     gaslessManagedSignerRequestTimeoutMs: envNumber(

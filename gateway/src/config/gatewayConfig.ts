@@ -76,6 +76,7 @@ export interface GatewayConfig {
   gaslessKmsKeyId?: string;
   gaslessKmsExpectedAddress?: string;
   gaslessManagedSignerUrl?: string;
+  gaslessManagedSignerCaPem?: string;
   gaslessManagedSignerApiKey?: string;
   gaslessManagedSignerApiSecret?: string;
   gaslessManagedSignerRequestTimeoutMs?: number;

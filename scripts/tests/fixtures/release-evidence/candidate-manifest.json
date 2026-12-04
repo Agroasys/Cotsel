@@ -345,13 +345,18 @@
     },
     {
       "component": "oracle",
-      "headIdentity": "202611230001_notification_outbox_envelope",
-      "checksumSha256": "09f1d46900023cd4c4db79f9458b8cbd90c0d2077799ff254dc4ce8a8158f034"
+      "headIdentity": "202612040001_signing_request_policy",
+      "checksumSha256": "94e5b58ce2b0fc2905ae0ee36f83113791029c6d85612e69d7259c0e9a0f3372"
     },
     {
       "component": "reconciliation",
       "headIdentity": "202611290001_run_alert_envelope",
       "checksumSha256": "081e0febdf3b04dd61efd2c922a4837f21a448a00bd59fe73ea8fd14515d9d1b"
+    },
+    {
+      "component": "relayer",
+      "headIdentity": "202612030001_signing_request_ledger",
+      "checksumSha256": "889020a6480b5a395f2b851fc04de7eb9b8e35780521a3e5d75b023bab059d1f"
     },
     {
       "component": "ricardian",

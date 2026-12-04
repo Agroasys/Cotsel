@@ -15,13 +15,16 @@ import { RelayerError } from './errors';
 import type { RelayerSigner } from './kmsRelayerSigner';
 import { logger } from './logger';
 import { validateSigningRequest } from './signingPolicy';
+import type { SigningRequestLedger } from './signingRequestLedger';
+import { signingRequestMetadata } from './signingRequestMetadata';
 
 const MINIMUM_API_SECRET_BYTES = 32;
 
 export interface RelayerAppDependencies {
   signer: RelayerSigner;
   authNonceStore: NonceStore;
-  requestStore: NonceStore;
+  signingRequests: SigningRequestLedger;
+  now?: () => Date;
   /** Dependency readiness for /api/relayer/ready; liveness stays at /api/relayer/health. */
   readinessCheck?: () => Promise<RelayerReadinessResult>;
 }
@@ -136,21 +139,53 @@ export function createRelayerApp(config: RelayerConfig, dependencies: RelayerApp
 
   app.post('/api/signers/gasless-relayer/sign-transaction', async (req, res, next) => {
     try {
-      const request = validateSigningRequest(req.body, config);
-      const accepted = await dependencies.requestStore.consume(
-        'intent',
-        request.requestId,
-        config.requestReplayTtlSeconds,
-      );
+      const request = validateSigningRequest(req.body, config, dependencies.now?.());
+      const correlation = {
+        requestId: request.requestId,
+        intentHash: request.intentHash,
+        operation: request.operation,
+      };
+      let accepted: boolean;
+      try {
+        accepted = await dependencies.signingRequests.begin(
+          signingRequestMetadata(request, req.serviceAuth!.apiKeyId, config.kmsKeyId),
+        );
+      } catch (error) {
+        logger.error('Relayer signing claim outcome unknown', correlation);
+        throw error;
+      }
       if (!accepted) {
+        logger.warn('Relayer signing identity already consumed', correlation);
         throw new RelayerError(409, 'SIGNING_REQUEST_REPLAY', 'requestId was already consumed');
       }
-      const signedTransaction = await dependencies.signer.signTransaction(request);
-      const evidence = validateManagedSignerTransaction(signedTransaction, {
-        requestId: request.requestId,
-        signerAddress: request.signerAddress,
-        ...request.transaction,
-      });
+      let signedTransaction: string;
+      let evidence;
+      try {
+        // Database contention must not extend the signed authorization's lifetime.
+        validateSigningRequest(request, config, dependencies.now?.());
+        signedTransaction = await dependencies.signer.signTransaction(request);
+        evidence = validateManagedSignerTransaction(signedTransaction, {
+          requestId: request.requestId,
+          signerAddress: request.signerAddress,
+          ...request.transaction,
+        });
+        await dependencies.signingRequests.complete(
+          request.requestId,
+          evidence.signedTransactionHash,
+        );
+      } catch (error) {
+        logger.error('Relayer signing outcome unknown', correlation);
+        // Signing may have succeeded even if KMS, validation, persistence or the response failed.
+        // The permanent claim is never released; recovery observes hashes and cannot re-sign.
+        try {
+          await dependencies.signingRequests.uncertain(request.requestId);
+        } catch {
+          logger.error('Signing outcome evidence could not be appended', {
+            requestId: request.requestId,
+          });
+        }
+        throw error;
+      }
       logger.info('Relayer transaction signed', {
         apiKeyId: req.serviceAuth?.apiKeyId,
         operation: request.operation,

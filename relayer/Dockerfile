@@ -27,6 +27,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY relayer relayer
 COPY sdk sdk
 COPY shared-auth shared-auth
+COPY shared-db shared-db
 COPY shared-edge shared-edge
 COPY shared-telemetry shared-telemetry
 
@@ -35,6 +36,11 @@ RUN pnpm --filter @agroasys/sdk run build && pnpm --filter @agroasys/relayer run
 FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
+
+ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b \
+  https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
+  /app/aws-rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/app/aws-rds-global-bundle.pem
 
 RUN for attempt in 1 2 3; do \
     apk upgrade --no-cache && break; \
@@ -76,6 +82,7 @@ RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
 COPY --from=builder /app/relayer/dist /app/relayer/dist
 COPY --from=builder /app/sdk/dist /app/sdk/dist
 COPY --from=builder /app/shared-auth /app/shared-auth
+COPY --from=builder /app/shared-db /app/shared-db
 COPY --from=builder /app/shared-edge /app/shared-edge
 COPY --from=builder /app/shared-telemetry /app/shared-telemetry
 
@@ -90,6 +97,6 @@ USER agro
 EXPOSE 3300
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "const p=process.env.PORT||3300;fetch('http://127.0.0.1:'+p+'/api/relayer/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));"
+  CMD node -e "fetch('http://127.0.0.1:3301/api/relayer/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));"
 
 CMD ["node", "relayer/dist/server.js"]

@@ -12,7 +12,15 @@ const {
   withPostgresContainer,
 } = require('./postgres-test-support');
 
-const services = ['auth', 'gateway', 'oracle', 'reconciliation', 'ricardian', 'treasury'];
+const services = [
+  'auth',
+  'gateway',
+  'oracle',
+  'reconciliation',
+  'relayer',
+  'ricardian',
+  'treasury',
+];
 
 test(
   'service baseline manifests pin their resulting PostgreSQL schema',
@@ -41,7 +49,7 @@ test(
             );
             const baseline = manifest.migrations[0];
             assert.equal(baseline.baseline, true);
-            assert.equal(baseline.adopt_existing_schema, true);
+            assert.equal(baseline.adopt_existing_schema ?? false, service !== 'relayer');
             await pool.query(`SET app.runtime_db_user = 'cotsel_fingerprint_runtime'`);
             await pool.query(fs.readFileSync(path.join(serviceRoot, baseline.file), 'utf8'));
             assert.equal(

@@ -16,6 +16,7 @@ const services = [
   'indexer',
   'oracle',
   'reconciliation',
+  'relayer',
   'ricardian',
   'treasury',
 ];
@@ -44,10 +45,25 @@ function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
-test('manifest comparison accepts matching records for all seven databases', () => {
+test('manifest comparison accepts matching records for all eight databases', () => {
   const source = parseManifest(fixtureManifest(), 'source');
   const target = parseManifest(fixtureManifest(), 'target');
   assert.deepEqual(compareManifests(source, target), []);
+});
+
+test('manifest parser rejects any missing database and an unexpected ninth database', () => {
+  for (const service of services) {
+    const incomplete = fixtureManifest()
+      .split('\n')
+      .filter((line) => !line.includes(`service=${service} `))
+      .join('\n');
+    assert.throws(() => parseManifest(incomplete, 'source'), /exactly the eight Cotsel services/);
+  }
+  assert.throws(
+    () =>
+      parseManifest(fixtureManifest().replaceAll('service=relayer ', 'service=unknown '), 'source'),
+    /unexpected service/,
+  );
 });
 
 test('manifest comparison reports a changed restored table without row data', () => {
@@ -258,22 +274,22 @@ function assertRedacted({ stdout, stderr }) {
   }
 }
 
-test('manifest collection emits scoped redacted evidence for all seven databases', async (t) => {
+test('manifest collection emits scoped redacted evidence for all eight databases', async (t) => {
   const runManifest = await manifestCollectionFixture(t);
   const result = runManifest({ verifySchemaScope: true });
   assert.equal(result.status, 0, result.stderr);
   assertRedacted(result);
-  assert.equal((result.stdout.match(/DATABASE_RECOVERY_TABLE/g) ?? []).length, 7);
-  assert.equal((result.stdout.match(/DATABASE_RECOVERY_SEQUENCE/g) ?? []).length, 7);
-  assert.equal((result.stdout.match(/DATABASE_RECOVERY_SUMMARY/g) ?? []).length, 7);
-  assert.equal(result.stdout.split(`schema_sha256=${sha256(`${fixtureSchema}\n`)}`).length - 1, 7);
-  assert.equal(result.stdout.split(`data_sha256=${sha256(`${fixtureRow}\n`)}`).length - 1, 7);
-  assert.equal(result.stdout.split(`state_sha256=${sha256('1|true\n')}`).length - 1, 7);
+  assert.equal((result.stdout.match(/DATABASE_RECOVERY_TABLE/g) ?? []).length, 8);
+  assert.equal((result.stdout.match(/DATABASE_RECOVERY_SEQUENCE/g) ?? []).length, 8);
+  assert.equal((result.stdout.match(/DATABASE_RECOVERY_SUMMARY/g) ?? []).length, 8);
+  assert.equal(result.stdout.split(`schema_sha256=${sha256(`${fixtureSchema}\n`)}`).length - 1, 8);
+  assert.equal(result.stdout.split(`data_sha256=${sha256(`${fixtureRow}\n`)}`).length - 1, 8);
+  assert.equal(result.stdout.split(`state_sha256=${sha256('1|true\n')}`).length - 1, 8);
   assert.match(result.stdout, /Cotsel recovery manifest collection passed/);
   const preflightLines = result.stdout
     .split('\n')
     .filter((line) => line.startsWith('COTSEL_DB_PREFLIGHT_'));
-  assert.equal(preflightLines.length, 15);
+  assert.equal(preflightLines.length, 17);
   for (const service of services) {
     assert.ok(
       preflightLines.includes(
