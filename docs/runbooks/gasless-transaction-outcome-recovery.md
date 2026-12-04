@@ -194,14 +194,15 @@ Prerequisites:
 4. For a signing-started command, follow the outcome and nonce recovery procedures above.
 5. If state is `dead_letter`, confirm the reported cause has been corrected.
 6. Confirm the command has no signing, nonce reservation, or transaction outcome evidence.
-7. Submit `POST /operations/create-trade-commands/{commandId}/redrive` with the exact generation.
-8. Set the JSON fields `generation`, `reason`, and `evidenceReference` only.
-9. Use a short reason code and an incident evidence reference. Do not include credentials.
+7. Set the JSON fields `generation`, `reason`, and `evidenceReference` only.
+8. Use a short reason code and an incident evidence reference. Do not include credentials.
+9. Submit `POST /operations/create-trade-commands/{commandId}/redrive` with the reviewed body and exact generation.
 10. Retain the same idempotency key and body if the response is lost.
 11. Inspect the command again and follow its state through completion or owned exception.
 
 The gateway records the authenticated actor, reason, and evidence reference. It checks the exact
-generation, prior execution evidence, authorization, handoff, and simulation under the relayer
-lock. It permits only one redrive. A `202` response records scheduling; it does not prove signing,
+generation, prior execution evidence, authorization, handoff, and simulation. Simulation holds no database lock.
+The atomic scheduling transaction rechecks the generation and prior execution evidence.
+It permits only one redrive. A `202` response records scheduling; it does not prove signing,
 broadcast, confirmation, or settlement. A conflict or unavailable response requires investigation.
 Do not edit command, attempt, nonce, or outcome records to bypass these checks.

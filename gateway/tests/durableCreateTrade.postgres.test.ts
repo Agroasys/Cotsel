@@ -212,7 +212,7 @@ suite('durable create-trade acceptance', () => {
         );
 
         // PostgreSQL releases advisory locks when it processes the child's disconnect.
-        for (let attempt = 0; attempt < 30; attempt++) {
+        for (let attempt = 0; attempt < 120; attempt++) {
           await gateway.runtime.runOnce();
           if ((await gateway.commands.inspect(commandId))?.state === 'unknown') break;
           await new Promise((resolve) => setTimeout(resolve, 25));

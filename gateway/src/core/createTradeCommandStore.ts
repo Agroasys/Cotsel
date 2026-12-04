@@ -5,7 +5,7 @@ import { GatewayError } from '../errors';
 import type { GaslessCreateTradeExecutionInput } from './gaslessExecutionTypes';
 import type { SettlementHandoffRecord } from './settlementStoreTypes';
 import { assertHandoffMatchesExecution } from './gaslessExecutionValidation';
-import { GASLESS_RELAYER_BROADCAST_LOCK_KEY } from './gaslessRelayerBroadcastLock';
+const SIGNING_CLAIM_LOCK = 'gasless-create-trade:signing-claim';
 
 type CommandState =
   'pending' | 'leased' | 'signing' | 'unknown' | 'completed' | 'observed' | 'dead_letter';
@@ -212,6 +212,7 @@ export function createPostgresCreateTradeCommandStore(
            failure_code=CASE WHEN $4='unknown' THEN 'signing_outcome_unknown' ELSE NULL END,
            updated_at=clock_timestamp()
          WHERE command_id=$1 AND lease_token=$2 AND generation=$3 AND state='signing'
+           AND lease_expires_at>clock_timestamp()
            AND ($4='unknown' OR EXISTS (
              SELECT 1 FROM gasless_transaction_outcomes o
              WHERE ${COMMAND_OUTCOME} AND o.transaction_hash=$5
@@ -224,6 +225,7 @@ export function createPostgresCreateTradeCommandStore(
   }
 
   return {
+    leaseHeartbeatIntervalMs: Math.max(100, Math.floor((leaseSeconds * 1000) / 3)),
     async inspect(commandId: string): Promise<CreateTradeCommandObservation | null> {
       return (
         (
@@ -263,12 +265,14 @@ export function createPostgresCreateTradeCommandStore(
         untracked: boolean;
         deadLetter: boolean;
         ambiguous: number;
+        signing: number;
         oldestAmbiguous: Date | null;
       }>(`SELECT count(*) FILTER (WHERE state IN ('pending','leased'))::int AS pending,
           min(created_at) FILTER (WHERE state IN ('pending','leased')) AS oldest,
           COALESCE(bool_or(${UNTRACKED_COMMAND}), false) AS untracked,
           COALESCE(bool_or(state='dead_letter'), false) AS "deadLetter",
           count(*) FILTER (WHERE state IN ('signing','unknown'))::int AS ambiguous,
+          count(*) FILTER (WHERE state='signing')::int AS signing,
           min(updated_at) FILTER (WHERE state IN ('signing','unknown')) AS "oldestAmbiguous"
         FROM gasless_create_trade_commands WHERE state IN ('pending','leased','signing','unknown','dead_letter')`);
       return result.rows[0];
@@ -300,17 +304,31 @@ export function createPostgresCreateTradeCommandStore(
 
     async beginSigning(claim: CreateTradeCommandClaim): Promise<void> {
       await transaction(async (client) => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [SIGNING_CLAIM_LOCK]);
         const result = await client.query(
           `UPDATE gasless_create_trade_commands c
-           SET state='signing', signing_started_at=clock_timestamp(), updated_at=clock_timestamp()
+           SET state='signing', signing_started_at=clock_timestamp(), updated_at=clock_timestamp(),
+             lease_expires_at=clock_timestamp()+($4*interval '1 second')
            WHERE command_id=$1 AND lease_token=$2 AND generation=$3 AND state='leased'
              AND lease_expires_at>clock_timestamp() AND NOT ${SIGNER_BLOCKED} AND NOT (${PRIOR_EXECUTION})
              AND EXISTS (SELECT 1 FROM settlement_handoffs h WHERE h.handoff_id=c.handoff_id
                AND h.execution_status IN ('accepted','queued'))`,
-          [claim.commandId, claim.token, claim.generation],
+          [claim.commandId, claim.token, claim.generation, leaseSeconds],
         );
         if (result.rowCount !== 1) deny('command_signing_fence_unavailable');
         await recordAttempt(client, claim.commandId, 'signing', claim.generation);
+      });
+    },
+
+    async renewSigning(claim: CreateTradeCommandClaim): Promise<boolean> {
+      return transaction(async (client) => {
+        const result = await client.query(
+          `UPDATE gasless_create_trade_commands SET lease_expires_at=clock_timestamp()+($4*interval '1 second')
+           WHERE command_id=$1 AND lease_token=$2 AND generation=$3 AND state='signing'
+             AND lease_expires_at>clock_timestamp()`,
+          [claim.commandId, claim.token, claim.generation, leaseSeconds],
+        );
+        return result.rowCount === 1;
       });
     },
 
@@ -369,12 +387,11 @@ export function createPostgresCreateTradeCommandStore(
 
         const ownership = await client.query<{ locked: boolean }>(
           'SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked',
-          [GASLESS_RELAYER_BROADCAST_LOCK_KEY],
+          [SIGNING_CLAIM_LOCK],
         );
         if (!ownership.rows[0].locked) return;
 
-        // A live worker holds this same lock from the signing fence through completion.
-        // The durable outcome is the only source allowed to resolve abandoned signing.
+        // Only expired signing leases become observation-only. No signer/RPC call holds a DB lock.
         const recovery = await client.query<{
           commandId: string;
           generation: string;
@@ -385,7 +402,8 @@ export function createPostgresCreateTradeCommandStore(
              SELECT c.command_id, o.transaction_hash, o.outcome_status
              FROM gasless_create_trade_commands c
              LEFT JOIN gasless_transaction_outcomes o ON ${COMMAND_OUTCOME}
-             WHERE c.state='signing' OR (c.state='unknown' AND o.transaction_hash IS NOT NULL
+             WHERE (c.state='signing' AND c.lease_expires_at<=clock_timestamp())
+               OR (c.state='unknown' AND o.transaction_hash IS NOT NULL
                AND (c.transaction_hash IS DISTINCT FROM o.transaction_hash
                  OR c.outcome_status IS DISTINCT FROM o.outcome_status))
              ORDER BY c.updated_at FOR UPDATE OF c SKIP LOCKED LIMIT 100
@@ -425,8 +443,7 @@ export function createPostgresCreateTradeCommandStore(
       ) {
         throw new GatewayError(400, 'VALIDATION_ERROR', 'Redrive audit evidence is invalid');
       }
-      // The caller serializes this operation with all signer use under the broadcast lock.
-      // The verification alone never executes or signs the command.
+      // Verification is read-only and runs outside a transaction. The final update rechecks all fences.
       const candidate = await pool.query<{ input: GaslessCreateTradeExecutionInput }>(
         `SELECT request_payload AS input FROM gasless_create_trade_commands c
          WHERE command_id=$1 AND generation=$2 AND state='dead_letter' AND NOT (${PRIOR_EXECUTION})`,

@@ -64,15 +64,17 @@ async function run() {
       return new Promise(() => {});
     },
     10,
-    boundary === 'before_signing'
-      ? {
-          leaseSeconds: 1,
-          simulateCreateTrade: async () => {
-            process.send({ boundary });
-            return new Promise(() => {});
-          },
-        }
-      : {},
+    {
+      leaseSeconds: 1,
+      ...(boundary === 'before_signing'
+        ? {
+            simulateCreateTrade: async () => {
+              process.send({ boundary });
+              return new Promise(() => {});
+            },
+          }
+        : {}),
+    },
   );
   if (boundary === 'before_dequeue') {
     const input = await makeDurableTrade(pool);

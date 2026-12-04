@@ -107,9 +107,6 @@ export class GaslessSettlementExecutionService {
           broadcastPaused: options.broadcastPaused,
           requestWaitMs: options.createTradeRequestWaitMs,
           drainTimeoutMs: options.createTradeDrainTimeoutMs,
-          withRecoveryLock: options.broadcastLock
-            ? (operation) => options.broadcastLock!.runExclusive(operation)
-            : undefined,
         },
       );
     }
@@ -134,7 +131,7 @@ export class GaslessSettlementExecutionService {
       options: this.options,
       pendingBroadcastQueuedAtMs: Number.isFinite(oldestPending) ? [oldestPending] : [],
       pendingBroadcasts: Math.max(this.pendingBroadcasts, durable?.pending ?? 0),
-      activeBroadcasts: this.activeBroadcasts,
+      activeBroadcasts: Math.max(this.activeBroadcasts, durable?.signing ?? 0),
       lastQueueWaitMs: this.lastQueueWaitMs,
       lastSubmissionAt: this.lastSubmissionAt,
       lastExecutorBalanceWei: this.lastExecutorBalanceWei,

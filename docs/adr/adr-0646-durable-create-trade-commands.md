@@ -20,6 +20,10 @@ Workers claim pre-signing work using expiring leases and increasing generations.
 Commit an irreversible signing fence before calling the executor.
 A replacement worker can reclaim expired pre-signing work only.
 After that fence, recover existing nonce and transaction evidence; never execute the command again automatically.
+Renew the signing lease through short fenced database updates while external calls are pending.
+Hold no database transaction, connection, or advisory lock across signer or RPC calls.
+On lease expiry, mark the command observation-only; reject the former owner's completion and renewal.
+The existing permanent nonce reservation remains authoritative across other supported operations.
 An ambiguous outcome remains visible and owned, including when no transaction hash is available.
 
 Keep the existing PostgreSQL nonce reservation and transaction-outcome authorities.
@@ -45,7 +49,7 @@ Require an identified operator, reason, and authoritative pre-signing safety che
 Signing-started commands cannot use that redrive path.
 The authenticated operations API exposes sanitized command observations and one audited redrive.
 Redrive requires write authority, replay capability, recent step-up, and an idempotency key.
-The gateway derives the actor and revalidates the command under the relayer lock.
+The gateway derives the actor and revalidates the command before its atomic scheduling update.
 A successful redrive schedules work; it does not establish a financial outcome.
 See the [outcome recovery runbook](../runbooks/gasless-transaction-outcome-recovery.md).
 
