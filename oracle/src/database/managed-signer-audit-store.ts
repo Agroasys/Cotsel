@@ -1,6 +1,7 @@
 import type { ManagedSignerValidationAuditRecord } from '@agroasys/sdk';
 import type { Pool } from 'pg';
 import { durableSigningTransaction } from './durable-signing-transaction';
+import { Logger } from '../utils/logger';
 
 export interface ManagedSignerAuditStore {
   append(record: ManagedSignerValidationAuditRecord): Promise<void>;
@@ -33,6 +34,16 @@ export function createPostgresManagedSignerAuditStore(pool: Pool): ManagedSigner
           ],
         ),
       );
+      if (record.outcome === 'rejected') {
+        Logger.warn('Managed signer transaction rejected before broadcast', {
+          requestId: record.requestId,
+          intentHash: record.intentHash,
+          signerAddress: record.signerAddress,
+          nonce: record.nonce,
+          transactionType: record.transactionType,
+          failureReason: record.failureReason,
+        });
+      }
     },
   };
 }
