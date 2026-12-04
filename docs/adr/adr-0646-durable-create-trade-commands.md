@@ -32,6 +32,19 @@ Give each callback attempt a unique lease token, even when a worker identifier i
 Reject completion and failure updates at or after lease expiry.
 Do not activate the dormant user-action capability or change contract economics.
 
+## Execution entry points
+
+The asynchronous create-trade route records acceptance before its bounded HTTP wait ends.
+Its command, acceptance event, and callback must commit together in the new queue.
+An unresolved financial response keeps its idempotency reservation pending; a later retry reads durable outcome evidence.
+
+The user-action route checks its reviewed capability before recording acceptance.
+Keep that capability disabled; retain the existing durable user-action engine for reviewed future activation.
+The wallet USDC transfer route returns success after receipt confirmation and emits no asynchronous acceptance event.
+Retain its nonce reservation, transaction identity, and unknown-outcome handling; this change adds no wallet-transfer queue.
+Oracle trigger acceptance uses its existing durable dispatch record and the separate permanent signing-request claim.
+Callback delivery and governance execution retain their existing durable stores and fenced ownership.
+
 ## Storage and access
 
 Authorization signatures are execution credentials until their deadlines expire.
