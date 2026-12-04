@@ -29,6 +29,24 @@ The service never responds to a nonce error, timeout, connection loss, or
 provider 5xx by signing and broadcasting another transaction. The idempotency
 reservation remains held after a persisted financial identity exists.
 
+## Managed signing without a returned hash
+
+A permanent relayer claim precedes each KMS call.
+A claim without terminal evidence means signing may have occurred.
+A `signed` terminal event records the canonical transaction hash, without signed bytes.
+An `unknown` event does not prove that signing failed.
+
+1. Stop new signing requests for the affected signer.
+2. Preserve the Gateway reservation and relayer claim.
+3. Compare the request identifier, intent hash, chain, signer, nonce, and available transaction hash.
+4. Reconcile receipts, pending transactions, KMS call evidence, and confirmed signer nonces.
+5. Obtain the incident owner's accepted recovery decision before resumption.
+
+Never delete a claim or retry signing under a new identifier.
+This endpoint provides no replacement-transaction or replay authorization.
+After database restoration, keep signing disabled until post-restore-point attempts are reconciled.
+See [ADR 0645](../adr/adr-0645-durable-signing-requests.md) for rollback constraints.
+
 ## Outcome meanings
 
 | Status                 | Meaning                                                                 | Operator action                         |

@@ -13,7 +13,6 @@ const BASE_ENV: Record<string, string> = {
   RELAYER_KMS_EXPECTED_ADDRESS: relayerWallet.address,
   RELAYER_KMS_KEY_ID: 'alias/cotsel-staging-relayer-signer',
   RELAYER_REDIS_URL: 'rediss://redis.example.test:6379',
-  RELAYER_REQUEST_REPLAY_TTL_SECONDS: '900',
   RELAYER_SIGNER_CUSTODY_MODE: 'kms',
   RELAYER_USDC_ADDRESS: '0x2000000000000000000000000000000000000002',
 };
@@ -70,3 +69,15 @@ test.each(['staging', 'production', 'Staging'])(
     );
   },
 );
+
+test('new-trade signing starts stopped, preserves an explicit open policy, and rejects ambiguous input', () => {
+  withEnv({ RELAYER_NEW_TRADE_INTAKE_PAUSED: undefined }, () => {
+    expect(loadRelayerConfig().newTradeIntakePaused).toBe(true);
+  });
+  withEnv({ RELAYER_NEW_TRADE_INTAKE_PAUSED: 'false' }, () => {
+    expect(loadRelayerConfig().newTradeIntakePaused).toBe(false);
+  });
+  withEnv({ RELAYER_NEW_TRADE_INTAKE_PAUSED: 'sometimes' }, () => {
+    expect(() => loadRelayerConfig()).toThrow('must be true or false');
+  });
+});

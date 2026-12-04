@@ -239,6 +239,7 @@ jobs:
           run_check security-scan-evidence node --test scripts/tests/security-scan-evidence.test.mjs scripts/tests/sdk-release-evidence.test.mjs scripts/tests/sdk-registry-inspection.test.mjs scripts/tests/license-inventory.test.mjs
           run_check dependency-license-inventory pnpm run licenses:report
           run_check relayer-tests pnpm --filter @agroasys/relayer run test
+          run_check relayer-bootstrap-postgres node --test infra/terraform/scripts/relayer-bootstrap.postgres.test.mjs
           run_check relayer-build pnpm --filter @agroasys/relayer run build
 
           if [[ "$fail" -ne 0 ]]; then
@@ -433,7 +434,7 @@ jobs:
           run_check telemetry-field-schema-guard node --test scripts/tests/telemetry-field-schema-guard.test.mjs
           run_check settlement-observability-signals node --test infra/terraform/scripts/settlement-observability.test.mjs
           run_check runtime-rds-ca-trust node --test scripts/tests/runtime-rds-ca-trust.test.mjs
-          run_check runtime-configuration node --test scripts/tests/runtime-migration-boundary.test.mjs scripts/tests/staging-production-config.test.mjs
+          run_check runtime-configuration node --test scripts/tests/runtime-migration-boundary.test.mjs scripts/tests/staging-production-config.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs
           run_check runtime-containment-evidence node --test scripts/tests/runtime-containment-evidence.test.mjs
           run_check monitoring-baseline-validator node scripts/monitoring-baseline-validate.mjs --runbook docs/runbooks/monitoring-alerting-baseline.md --out ci-reports/monitoring-baseline-validation.json
           if [[ "$fail" -ne 0 ]]; then

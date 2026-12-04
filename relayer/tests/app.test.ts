@@ -1,3 +1,4 @@
+import { createTestSigningRequestLedger } from './helpers';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createInMemoryNonceStore } from '@agroasys/shared-auth';
@@ -29,6 +30,17 @@ describe('gasless relayer HTTP boundary', () => {
   let server: Server;
   let baseUrl: string;
   let signer: RelayerSigner;
+  let policyNow: Date;
+  let ledger: ReturnType<typeof createTestSigningRequestLedger>;
+
+  const send = (request = buildSigningRequest()) => {
+    const body = JSON.stringify(request);
+    return fetch(`${baseUrl}${signingPath}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders('POST', signingPath, body) },
+      body,
+    });
+  };
 
   beforeEach(async () => {
     signer = {
@@ -52,10 +64,13 @@ describe('gasless relayer HTTP boundary', () => {
         });
       }),
     };
+    policyNow = new Date();
+    ledger = createTestSigningRequestLedger();
     const app = createRelayerApp(config, {
       signer,
       authNonceStore: createInMemoryNonceStore(),
-      requestStore: createInMemoryNonceStore(),
+      signingRequests: ledger,
+      now: () => policyNow,
     });
     await new Promise<void>((resolve) => {
       server = app.listen(0, () => resolve());
@@ -95,7 +110,7 @@ describe('gasless relayer HTTP boundary', () => {
         {
           signer,
           authNonceStore: createInMemoryNonceStore(),
-          requestStore: createInMemoryNonceStore(),
+          signingRequests: createTestSigningRequestLedger(),
         },
       ),
     ).toThrow('at least 32 bytes');
@@ -206,5 +221,93 @@ describe('gasless relayer HTTP boundary', () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({ code: 'INVALID_JSON' });
     expect(signer.signTransaction).not.toHaveBeenCalled();
+  });
+  test('commits the permanent claim before KMS and completion before returning the signed bytes', async () => {
+    const steps: string[] = [];
+    const begin = ledger.begin.bind(ledger);
+    const complete = ledger.complete.bind(ledger);
+    jest.spyOn(ledger, 'begin').mockImplementation(async (input) => {
+      steps.push('claim');
+      return begin(input);
+    });
+    jest.spyOn(ledger, 'complete').mockImplementation(async (id, hash) => {
+      steps.push('complete');
+      await complete(id, hash);
+    });
+    const sign = signer.signTransaction;
+    signer.signTransaction = jest.fn(async (request) => {
+      expect(steps).toEqual(['claim']);
+      steps.push('sign');
+      return sign(request);
+    });
+    expect((await send()).status).toBe(200);
+    expect(steps).toEqual(['claim', 'sign', 'complete']);
+  });
+
+  test('concurrent authenticated duplicates sign once', async () => {
+    const responses = await Promise.all([send(), send()]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(signer.signTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('a ledger outage fails before signing', async () => {
+    jest.spyOn(ledger, 'begin').mockRejectedValue(new Error('database unavailable'));
+    expect((await send()).status).toBe(503);
+    expect(signer.signTransaction).not.toHaveBeenCalled();
+  });
+
+  test('an ambiguous claim commit is never retried through KMS', async () => {
+    const begin = ledger.begin.bind(ledger);
+    jest.spyOn(ledger, 'begin').mockImplementationOnce(async (input) => {
+      await begin(input);
+      throw new Error('connection lost after database commit');
+    });
+    expect((await send()).status).toBe(503);
+    expect((await send()).status).toBe(409);
+    expect(signer.signTransaction).not.toHaveBeenCalled();
+  });
+
+  test('KMS failure leaves the request and EOA nonce permanently unavailable', async () => {
+    jest.spyOn(signer, 'signTransaction').mockRejectedValueOnce(new Error('KMS timeout'));
+    const unknown = jest.spyOn(ledger, 'uncertain');
+    expect((await send()).status).toBe(503);
+    expect(unknown).toHaveBeenCalledWith('signing-request-1');
+    expect((await send()).status).toBe(409);
+    expect((await send(buildSigningRequest({ requestId: 'different-request' }))).status).toBe(409);
+    expect(signer.signTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('completion persistence failure withholds signed bytes and prevents re-signing', async () => {
+    jest
+      .spyOn(ledger, 'complete')
+      .mockRejectedValueOnce(new Error('completion commit unavailable'));
+    const response = await send();
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain('signedTransaction');
+    expect((await send()).status).toBe(409);
+    expect(signer.signTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('losing the success response does not permit signing the request again', async () => {
+    const response = await send();
+    expect(response.status).toBe(200);
+    await response.body?.cancel();
+    expect((await send()).status).toBe(409);
+    const original = buildSigningRequest();
+    const changed = buildSigningRequest({ transaction: { ...original.transaction, nonce: 8 } });
+    expect((await send(changed)).status).toBe(409);
+    expect(signer.signTransaction).toHaveBeenCalledTimes(1);
+  });
+  test('authorization expiry during a delayed claim prevents signing and retains the claim', async () => {
+    const begin = ledger.begin.bind(ledger);
+    jest.spyOn(ledger, 'begin').mockImplementationOnce(async (input) => {
+      const accepted = await begin(input);
+      policyNow = new Date('2101-01-01T00:00:00Z');
+      return accepted;
+    });
+    expect((await send()).status).toBe(403);
+    expect(signer.signTransaction).not.toHaveBeenCalled();
+    policyNow = new Date();
+    expect((await send()).status).toBe(409);
   });
 });

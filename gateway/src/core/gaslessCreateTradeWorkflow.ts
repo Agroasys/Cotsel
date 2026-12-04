@@ -146,6 +146,7 @@ export async function runAcceptedCreateTrade(
   });
 
   return execute(async () => {
+    context.assertBroadcastOpen('create_trade');
     const execution = await context.executor.executeCreateTrade(normalized);
     return projectPersistedGaslessTransaction(execution.txHash, async () => {
       const submitted = await context.settlementService.recordExecutionEvent({

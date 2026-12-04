@@ -42,6 +42,8 @@ test('each database bootstrap step uses the intended identity', () => {
       INDEXER_READER: 'cotsel_indexer_reader',
       RECONCILIATION_MIGRATION: 'cotsel_reconciliation_migrator',
       RECONCILIATION_READER: 'cotsel_reconciliation_reader',
+      RELAYER_MIGRATION: 'cotsel_relayer_migrator',
+      RELAYER_RUNTIME: 'cotsel_relayer_runtime',
       RICARDIAN_MIGRATION: 'cotsel_ricardian_migrator',
       RICARDIAN_RUNTIME: 'cotsel_ricardian_runtime',
       TREASURY_MIGRATION: 'cotsel_treasury_migrator',
@@ -63,6 +65,9 @@ test('each database bootstrap step uses the intended identity', () => {
       'cotsel_ricardian_migrator cotsel_ricardian',
       'master cotsel_treasury',
       'cotsel_treasury_migrator cotsel_treasury',
+      'master postgres',
+      'master cotsel_relayer',
+      'cotsel_relayer_migrator cotsel_relayer',
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

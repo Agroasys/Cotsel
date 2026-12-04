@@ -12,6 +12,7 @@ import type {
 } from './gaslessExecutionTypes';
 import type { ManagedSignerRequestTransaction } from './managedSignerIntentValidation';
 import { createServiceAuthHeaders } from './serviceAuth';
+import { fetchSigner } from './signerHttps';
 
 export type ManagedSignerGaslessConfig = GaslessExecutorConfig;
 
@@ -80,11 +81,15 @@ export function createHttpManagedSignerTransport(
 
   return {
     async getSignerAddress() {
-      const response = await fetch(signerAddressUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/json', ...authHeaders('GET', signerAddressPath) },
-        signal: AbortSignal.timeout(requestTimeoutMs),
-      });
+      const response = await fetchSigner(
+        signerAddressUrl,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json', ...authHeaders('GET', signerAddressPath) },
+          signal: AbortSignal.timeout(requestTimeoutMs),
+        },
+        config.gaslessManagedSignerCaPem,
+      );
       if (!response.ok) {
         throw new GatewayError(
           response.status >= 500 ? 503 : 502,
@@ -106,16 +111,20 @@ export function createHttpManagedSignerTransport(
 
     async signTransaction(request) {
       const body = JSON.stringify(request);
-      const response = await fetch(signerUrl, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'content-type': 'application/json',
-          ...authHeaders('POST', signerPath, body),
+      const response = await fetchSigner(
+        signerUrl,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'content-type': 'application/json',
+            ...authHeaders('POST', signerPath, body),
+          },
+          body,
+          signal: AbortSignal.timeout(requestTimeoutMs),
         },
-        body,
-        signal: AbortSignal.timeout(requestTimeoutMs),
-      });
+        config.gaslessManagedSignerCaPem,
+      );
 
       if (!response.ok) {
         throw new GatewayError(
