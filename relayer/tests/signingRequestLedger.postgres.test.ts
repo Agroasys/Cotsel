@@ -23,6 +23,37 @@ const metadata = (requestId = 'request-645', transactionNonce = 7): SigningReque
 const hash = `0x${'78'.repeat(32)}`;
 
 describe('relayer-owned permanent signing ledger on PostgreSQL 16', () => {
+  test('starts the runtime on a dedicated isolated-cohort ledger without changing service authority', async () => {
+    await withSigningLedgerPostgres(async ({ runtime }) => {
+      const environment = { ...process.env };
+      Object.assign(process.env, {
+        NODE_ENV: 'test',
+        DB_HOST: runtime.options.host,
+        DB_PORT: String(runtime.options.port),
+        DB_NAME: 'cohort_old_relayer',
+        DB_USER: 'relayer_runtime',
+        DB_PASSWORD: 'fixture-runtime',
+        DB_SSL_MODE: 'disable',
+      });
+      let connected;
+      try {
+        connected = await connectSigningDatabase();
+        const { rows } = await connected.query(
+          "SELECT current_database() AS database, current_user AS role, current_setting('app.service_name') AS service",
+        );
+        expect(rows[0]).toEqual({
+          database: 'cohort_old_relayer',
+          role: 'relayer_runtime',
+          service: 'relayer',
+        });
+        await createPostgresSigningRequestLedger(connected).checkReadiness();
+        await expect(connected.query('DELETE FROM relayer_signing_requests')).rejects.toThrow();
+      } finally {
+        await connected?.end();
+        process.env = environment;
+      }
+    }, 'cohort_old_relayer');
+  }, 60000);
   test('atomically claims one request and EOA nonce, retains context and refuses replacements after restart', async () => {
     await withSigningLedgerPostgres(async ({ runtime, connectRuntime, migration }) => {
       // The signer enforces durable commits even if the pool inherits an unsafe default.

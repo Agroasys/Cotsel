@@ -21,6 +21,12 @@ async function fixture() {
   );
 }
 
+test('cohort preparation refuses a relayer database name that runtime cannot start', async () => {
+  const cohorts = await fixture();
+  cohorts[0].configuration.databases.relayer = 'old_gateway';
+  assert.throws(() => createContractCohortDirectory(cohorts), /relayer database/);
+});
+
 test('an ABI-compatible but reordered historical trade enum cannot silently change exposure semantics', () => {
   assertSupportedCohortContract(
     'enum TradeStatus { LOCKED, IN_TRANSIT, ARRIVAL_CONFIRMED, FROZEN, CLOSED }',

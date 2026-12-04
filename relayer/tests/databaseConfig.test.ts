@@ -6,10 +6,13 @@ afterEach(() => {
   process.env = { ...environment };
 });
 
-test('refuses another service database before opening a pool', async () => {
-  process.env.DB_NAME = 'cotsel_gateway';
-  await expect(connectSigningDatabase()).rejects.toThrow('dedicated cotsel_relayer');
-});
+test.each(['cotsel_gateway', 'cohort_old_oracle', 'cohort-relayer', 'a'.repeat(60) + '_relayer'])(
+  'refuses an invalid or foreign-service database before opening a pool: %s',
+  async (database) => {
+    process.env.DB_NAME = database;
+    await expect(connectSigningDatabase()).rejects.toThrow('dedicated database');
+  },
+);
 
 test.each(['production', ' production '])(
   '%s refuses database TLS without certificate verification',
