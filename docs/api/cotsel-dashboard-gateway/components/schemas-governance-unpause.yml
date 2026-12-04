@@ -1,0 +1,50 @@
+components:
+  schemas:
+    GovernanceUnpauseBinding:
+      type: object
+      required: [scope, tradeId, incidentRef]
+      description: Immutable recovery identity included in the signing hash and audit. Approval and cancellation also require the captured proposal nonce.
+      properties:
+        scope:
+          type: string
+          enum: [GLOBAL, CLAIMS, TRADE]
+        tradeId:
+          type: string
+          pattern: '^(0|[1-9][0-9]{0,77})$'
+          description: Exact uint256 decimal identifier. Zero is valid for a trade; GLOBAL and CLAIMS use zero.
+        incidentRef:
+          type: string
+          pattern: '^0x[0-9a-fA-F]{64}$'
+          description: Explicit nonzero bytes32 incident reference.
+        proposalNonce:
+          type: string
+          pattern: '^[1-9][0-9]{0,77}$'
+          description: Monotonic identity read from the same on-chain proposal tuple as its scope and incident.
+    GovernanceUnpauseProposalSignerRequest:
+      allOf:
+        - $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+        - type: object
+          required: [scope, incidentRef]
+          properties:
+            scope:
+              type: string
+              enum: [GLOBAL, CLAIMS, TRADE]
+            tradeId:
+              type: string
+              pattern: '^(0|[1-9][0-9]{0,77})$'
+              default: '0'
+              description: uint256 trade identifier, including zero. Non-trade scopes require zero.
+            incidentRef:
+              type: string
+              pattern: '^0x[0-9a-fA-F]{64}$'
+              description: Required nonzero bytes32 incident reference; zero is rejected.
+    GovernanceClaimsUnpauseSignerRequest:
+      allOf:
+        - $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+        - type: object
+          required: [incidentRef]
+          properties:
+            incidentRef:
+              type: string
+              pattern: '^0x[0-9a-fA-F]{64}$'
+              description: Required nonzero bytes32 reference for the CLAIMS quorum proposal.

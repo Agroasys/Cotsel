@@ -192,6 +192,7 @@ export function createPostgresGovernanceActionStore(pool: Pool): GovernanceActio
             breakGlassReviewedAt: action.audit.breakGlassReviewedAt ?? null,
             breakGlassReviewedBy: action.audit.breakGlassReviewedBy ?? null,
             breakGlassReviewStatus: action.audit.breakGlassReviewStatus ?? null,
+            unpauseBinding: action.audit.unpauseBinding,
             reconciliationEvidence: action.audit.reconciliationEvidence,
             reconciliationFreezeRequest: action.audit.reconciliationFreezeRequest,
             reconciliationEvidenceCheck: action.audit.reconciliationEvidenceCheck,

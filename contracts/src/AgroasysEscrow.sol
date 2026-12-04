@@ -281,6 +281,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         uint256 createdAt;
         address proposer;
         uint256 epoch;
+        uint256 proposalNonce;
     }
 
     // -----------------------------
@@ -336,6 +337,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
 
     // ---- Unpause multi-sig storage ----
     UnpauseProposal public unpauseProposal;
+    uint256 private unpauseProposalNonce;
     mapping(address => bool) public unpauseHasApproved;
     bool public hasActiveUnpauseProposal;
 
@@ -434,6 +436,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     );
     event UnpauseApproved(address indexed approver, uint256 approvalCount, uint256 requiredApprovals);
     event UnpauseProposalCancelled(address indexed cancelledBy);
+    event UnpauseProposalBound(uint256 indexed proposalNonce, bytes32 indexed incidentRef);
 
     // ---- Governance (timelocked) events ----
     event OracleUpdateProposed(
@@ -684,13 +687,15 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
             executed: false,
             createdAt: block.timestamp,
             proposer: msg.sender,
-            epoch: governanceEpoch
+            epoch: governanceEpoch,
+            proposalNonce: ++unpauseProposalNonce
         });
 
         unpauseHasApproved[msg.sender] = true;
         hasActiveUnpauseProposal = true;
 
         emit UnpauseProposed(msg.sender, scope, tradeId, incidentRef, governanceEpoch);
+        emit UnpauseProposalBound(unpauseProposal.proposalNonce, incidentRef);
         emit UnpauseApproved(msg.sender, 1, governanceApprovals());
 
         return true;
@@ -699,10 +704,12 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     /**
      * @notice Approve the unpause proposal.
      */
-    function approveUnpause() external onlyAdmin {
+    function approveUnpause(uint256 expectedProposalNonce) external onlyAdmin {
         if (!(hasActiveUnpauseProposal)) revert EscrowNoActiveProposal();
+        if (unpauseProposal.proposalNonce != expectedProposalNonce) revert EscrowStaleGovernanceProposal();
         if (!(!unpauseProposal.executed)) revert EscrowAlreadyExecuted();
         if (unpauseProposal.epoch != governanceEpoch) revert EscrowStaleGovernanceProposal();
+        if (block.timestamp > unpauseProposal.createdAt + GOVERNANCE_PROPOSAL_TTL) revert EscrowProposalExpired();
         _validatePausedScope(unpauseProposal.scope, unpauseProposal.tradeId);
         if (!(!unpauseHasApproved[msg.sender])) revert EscrowAlreadyApproved();
 
@@ -719,8 +726,9 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     /**
      * @notice Cancel the current unpause proposal.
      */
-    function cancelUnpauseProposal() external onlyAdmin {
+    function cancelUnpauseProposal(uint256 expectedProposalNonce) external onlyAdmin {
         if (!(hasActiveUnpauseProposal)) revert EscrowNoActiveProposal();
+        if (unpauseProposal.proposalNonce != expectedProposalNonce) revert EscrowStaleGovernanceProposal();
         if (!(!unpauseProposal.executed)) revert EscrowAlreadyExecuted();
         bool staleOrExpired = unpauseProposal.epoch != governanceEpoch
             || block.timestamp > unpauseProposal.createdAt + GOVERNANCE_PROPOSAL_TTL;

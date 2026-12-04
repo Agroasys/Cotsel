@@ -158,7 +158,10 @@ describeIntegration('AdminSDK', () => {
         adminSigner1,
       );
       expectValidTxHash(unpauseProposal.txHash);
-      const unpauseApproval = await adminSDK.approveUnpause(adminSigner2);
+      const unpauseApproval = await adminSDK.approveUnpause(
+        (await adminSDK.getUnpauseProposal()).proposalNonce,
+        adminSigner2,
+      );
       expectValidTxHash(unpauseApproval.txHash);
       wasPaused = await adminSDK.isPaused();
     }
@@ -182,13 +185,19 @@ describeIntegration('AdminSDK', () => {
   });
 
   testAdminMutation('should approve unpause', async () => {
-    const result = await adminSDK.approveUnpause(adminSigner2);
+    const result = await adminSDK.approveUnpause(
+      (await adminSDK.getUnpauseProposal()).proposalNonce,
+      adminSigner2,
+    );
 
     expectValidTxHash(result.txHash);
   });
 
   testAdminMutation('should cancel unpause proposal', async () => {
-    const result = await adminSDK.cancelUnpauseProposal(adminSigner1);
+    const result = await adminSDK.cancelUnpauseProposal(
+      (await adminSDK.getUnpauseProposal()).proposalNonce,
+      adminSigner1,
+    );
 
     expectValidTxHash(result.txHash);
   });
@@ -318,7 +327,10 @@ describeIntegration('AdminSDK', () => {
         adminSigner1,
       );
       expectValidTxHash(unpauseResult.txHash);
-      const approval = await adminSDK.approveUnpause(adminSigner2);
+      const approval = await adminSDK.approveUnpause(
+        (await adminSDK.getUnpauseProposal()).proposalNonce,
+        adminSigner2,
+      );
       expectValidTxHash(approval.txHash);
       const isClaimsPausedAfterUnpause = await adminSDK.isClaimsPaused();
       expect(isClaimsPausedAfterUnpause).toBe(false);
@@ -342,7 +354,10 @@ describeIntegration('AdminSDK', () => {
       adminSigner1,
     );
     expectValidTxHash(result.txHash);
-    const approval = await adminSDK.approveUnpause(adminSigner2);
+    const approval = await adminSDK.approveUnpause(
+      (await adminSDK.getUnpauseProposal()).proposalNonce,
+      adminSigner2,
+    );
     expectValidTxHash(approval.txHash);
     const isClaimsPaused = await adminSDK.isClaimsPaused();
     expect(isClaimsPaused).toBe(false);

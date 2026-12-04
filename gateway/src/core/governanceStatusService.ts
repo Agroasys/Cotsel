@@ -25,6 +25,8 @@ export interface GovernanceStatusSnapshot {
 }
 
 export interface UnpauseProposalState {
+  proposalNonce: string | null;
+  expiresAt: string | null;
   hasActiveProposal: boolean;
   approvalCount: number;
   executed: boolean;
@@ -48,6 +50,7 @@ export interface GovernanceProposalState {
 }
 
 interface UnpauseProposal {
+  proposalNonce: bigint;
   scope: bigint;
   tradeId: bigint;
   incidentRef: string;
@@ -108,6 +111,7 @@ type GovernanceContractShape = {
   governanceApprovals(): Promise<bigint>;
   governanceTimelock(): Promise<bigint>;
   requiredApprovals(): Promise<bigint>;
+  GOVERNANCE_PROPOSAL_TTL(): Promise<bigint>;
   hasActiveUnpauseProposal(): Promise<boolean>;
   unpauseHasApproved(account: string): Promise<boolean>;
   unpauseProposal(): Promise<UnpauseProposal>;
@@ -134,9 +138,10 @@ const ESCROW_GOVERNANCE_READ_ABI = [
   'function governanceApprovals() view returns (uint256)',
   'function governanceTimelock() view returns (uint256)',
   'function requiredApprovals() view returns (uint256)',
+  'function GOVERNANCE_PROPOSAL_TTL() view returns (uint256)',
   'function hasActiveUnpauseProposal() view returns (bool)',
   'function unpauseHasApproved(address account) view returns (bool)',
-  'function unpauseProposal() view returns (uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 approvalCount, bool executed, uint256 createdAt, address proposer, uint256 epoch)',
+  'function unpauseProposal() view returns (uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 approvalCount, bool executed, uint256 createdAt, address proposer, uint256 epoch, uint256 proposalNonce)',
   'function oracleUpdateCounter() view returns (uint256)',
   'function oracleUpdateHasApproved(uint256 proposalId, address account) view returns (bool)',
   'function oracleUpdateProposals(uint256 proposalId) view returns (address newOracle, uint256 approvalCount, bool executed, uint256 createdAt, uint256 eta, address proposer, bool emergencyFastTrack)',
@@ -381,13 +386,23 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
 
   async getUnpauseProposalState(): Promise<UnpauseProposalState> {
     try {
-      const [hasActiveProposal, proposal] = await this.runChainRead(
+      const [hasActiveProposal, proposal, ttl] = await this.runChainRead(
         'getUnpauseProposalState',
-        Promise.all([this.contract.hasActiveUnpauseProposal(), this.contract.unpauseProposal()]),
+        Promise.all([
+          this.contract.hasActiveUnpauseProposal(),
+          this.contract.unpauseProposal(),
+          this.contract.GOVERNANCE_PROPOSAL_TTL(),
+        ]),
       );
 
       return {
         hasActiveProposal,
+        proposalNonce: hasActiveProposal ? proposal.proposalNonce.toString() : null,
+        expiresAt: hasActiveProposal
+          ? new Date(
+              toSafeInteger(proposal.createdAt + ttl, 'unpauseProposal.expiresAt') * 1000,
+            ).toISOString()
+          : null,
         approvalCount: hasActiveProposal
           ? toSafeInteger(proposal.approvalCount, 'unpauseProposal.approvalCount')
           : 0,

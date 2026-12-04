@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import type { GovernanceUnpauseBinding } from './governanceUnpauseBinding';
 import type { TransactionFinalityObservation } from '@agroasys/sdk';
 import type {
   EvidenceLink,
@@ -52,6 +53,7 @@ export interface PrepareGovernanceActionInput {
   proposalId?: number | null;
   targetAddress?: string | null;
   tradeId?: string | null;
+  unpauseBinding?: GovernanceUnpauseBinding;
   /** The reconciliation evidence decision this approval was prepared on (R02). */
   reconciliationEvidence?: Record<string, unknown>;
   reconciliationFreezeRequest?: Record<string, unknown>;

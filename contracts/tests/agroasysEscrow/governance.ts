@@ -239,7 +239,7 @@ export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness)
 
       await escrow.connect(admin1).proposeUnpause(1, 0, ethers.id('incident-2026-08-15'));
       expect(await escrow.claimsPaused()).to.be.true;
-      await escrow.connect(admin2).approveUnpause();
+      await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
       expect(await escrow.claimsPaused()).to.be.false;
     });
 
