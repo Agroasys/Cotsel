@@ -18,6 +18,7 @@ export interface SigningLedgerDatabase {
 
 export async function withSigningLedgerPostgres(
   action: (database: SigningLedgerDatabase) => Promise<void>,
+  databaseName = 'cotsel_relayer',
 ): Promise<void> {
   const name = `cotsel-relayer-ledger-${process.pid}-${Date.now()}`;
   docker([
@@ -29,7 +30,7 @@ export async function withSigningLedgerPostgres(
     '-e',
     'POSTGRES_PASSWORD=fixture-password',
     '-e',
-    'POSTGRES_DB=cotsel_relayer',
+    `POSTGRES_DB=${databaseName}`,
     '-p',
     '127.0.0.1::5432',
     image,
@@ -42,7 +43,7 @@ export async function withSigningLedgerPostgres(
     const connection: PoolConfig = {
       host: '127.0.0.1',
       port,
-      database: 'cotsel_relayer',
+      database: databaseName,
       user: 'postgres',
       password: 'fixture-password',
       connectionTimeoutMillis: 1000,
