@@ -31,7 +31,8 @@ test('release-gate database integration jobs retain valid service wiring', () =>
     'Gateway PostgreSQL regressions must not become skipped tests',
   );
   assert.equal(workflow.jobs.oracle.env.RUN_ORACLE_DISPATCH_POSTGRES, 'true');
-  for (const job of ['gateway', 'oracle']) {
+  assert.ok(workflow.jobs.contracts.env.COHORT_TEST_POSTGRES_URL);
+  for (const job of ['gateway', 'oracle', 'contracts']) {
     assert.ok(workflow.jobs[job].services.postgres.image.includes('@sha256:'));
     assert.ok(workflow.jobs[job].services.postgres.ports.includes('5432:5432'));
   }

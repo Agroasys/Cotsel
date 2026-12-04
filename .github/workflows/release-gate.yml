@@ -122,7 +122,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -692,6 +691,7 @@ jobs:
           run_check lint "pnpm --filter ./${WORKSPACE} run --if-present lint"
           run_check typecheck "pnpm --filter ./${WORKSPACE} run --if-present typecheck"
           run_check cohort-indexer-build "pnpm --filter ./indexer run build"
+          run_check cohort-runtime "node --test scripts/tests/contract-cohort-runtime.test.mjs scripts/tests/contract-cohort-materialization.test.mjs scripts/tests/runtime-compose-structure.test.mjs"
           run_check test "pnpm --filter ./${WORKSPACE} run --if-present test"
           run_check foundry "pnpm --filter ./${WORKSPACE} run test:foundry"
           run_check slither "cd ${WORKSPACE} && pnpm run compile && slither . --hardhat-ignore-compile --exclude-dependencies --filter-paths 'node_modules|tests|test|mocks' --fail-high --json ../ci-reports/slither.json"
