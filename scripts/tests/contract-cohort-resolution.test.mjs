@@ -22,6 +22,25 @@ const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).
 const resolve = (fixture, now = NOW) =>
   resolveContractCohortRollbackRecord(fixture.record, { readObject: fixture.readObject, now });
 
+test('the release profile appoints a separate Protocol approver without changing business authority', async () => {
+  const registry = JSON.parse(
+    await readFile(
+      new URL('../../integration/release-authority-profile.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  const profile = registry.profiles.find(
+    (entry) => entry.profileId === 'agroasys-internal-base-sepolia-v1',
+  );
+  assert.equal(profile.promotionPolicy, 'named-two-person');
+  assert.deepEqual(profile.rollbackApprovalRoles, {
+    Protocol: 'czpyioe',
+    Finance: 'astton',
+    Operations: 'astton',
+    Release: 'astton',
+  });
+});
+
 test('historical validation uses exact Git source and refuses forged source contexts', async () => {
   const sourceContext = readCandidateSource(commit);
   const manifest = JSON.parse(
@@ -236,7 +255,17 @@ test('rejects an expired resumption window and an absent Protocol appointment', 
     resolve(fixture, fixture.record.compatibility.windowEndsAt),
     /window is not current/,
   );
-  await assert.rejects(resolve(fixture), /Protocol authority has no recorded appointment/);
+  const unappointed = structuredClone(fixture.profile);
+  delete unappointed.rollbackApprovalRoles.Protocol;
+  await assert.rejects(
+    validateRollbackApprovals(fixture.record, unappointed, {
+      readProof: async () =>
+        assert.fail('An absent authority must fail before reading approval evidence'),
+      earliest: 0,
+      now: new Date(NOW),
+    }),
+    /Protocol authority has no recorded appointment/,
+  );
 });
 
 test('binds approval roles, times, evidence producers and exact decision bytes', async () => {
