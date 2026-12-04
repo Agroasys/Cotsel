@@ -9,6 +9,26 @@ const { createCohortDatabases } = require('./helpers/cohortPostgres.cjs');
 const root = path.resolve(__dirname, '../..');
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const suite = process.env.COHORT_TEST_POSTGRES_URL ? describe : describe.skip;
+if (
+  [
+    'COHORT_ORACLE_CURRENT_IMAGE',
+    'COHORT_ORACLE_COMPATIBLE_IMAGE',
+    'COHORT_GATEWAY_IMAGE',
+    'COHORT_RELAYER_IMAGE',
+  ].some((name) => process.env[name])
+) {
+  assert.ok(
+    process.env.COHORT_TEST_POSTGRES_URL,
+    'Image recovery requires disposable local PostgreSQL; it must not skip',
+  );
+  for (const name of [
+    'COHORT_ORACLE_CURRENT_IMAGE',
+    'COHORT_ORACLE_COMPATIBLE_IMAGE',
+    'COHORT_GATEWAY_IMAGE',
+    'COHORT_RELAYER_IMAGE',
+  ])
+    assert.ok(process.env[name], `${name} is required for image recovery`);
+}
 
 suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', function () {
   this.timeout(120_000);
@@ -283,7 +303,10 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
       const binding = require('./helpers/cohortFundedBinding.cjs')(original);
       assert.equal(oldRoute.contractAddress, binding.escrowAddress);
       let serviced;
-      await require('./helpers/cohortApplicationRecovery.cjs')({
+      const recoveryDriver = process.env.COHORT_ORACLE_CURRENT_IMAGE
+        ? './helpers/cohortImageRecovery.cjs'
+        : './helpers/cohortApplicationRecovery.cjs';
+      const recovery = await require(recoveryDriver)({
         root,
         provider: ethers.provider,
         cohorts: deployments.map(({ manifest, configuration }) => ({ manifest, configuration })),
@@ -317,6 +340,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
           BigInt(serviced.reports[1].exposure.liabilitiesBaseUnits),
       );
       assert.equal(serviced.intakeMayResume, false);
+      const postRecovery = await observe();
       await assert.rejects(
         collectContractCohortExposure(directory, {
           provider: ethers.provider,
@@ -389,6 +413,41 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
         "UPDATE trade SET supplier_second_tranche=supplier_second_tranche+1 WHERE trade_id='1'",
       );
       await assert.rejects(observe(), /differs in supplier_second_tranche/);
+      if (process.env.COHORT_IMAGE_EVIDENCE_PATH) {
+        assert.ok(
+          process.env.COHORT_ORACLE_CURRENT_IMAGE,
+          'Image evidence requires the image driver',
+        );
+        fs.writeFileSync(
+          process.env.COHORT_IMAGE_EVIDENCE_PATH,
+          JSON.stringify(
+            {
+              schemaVersion: 'cotsel.local-cohort-image-recovery.v1',
+              source: execFileSync('git', ['rev-parse', 'HEAD'], {
+                cwd: root,
+                encoding: 'utf8',
+              }).trim(),
+              recordedAt: new Date().toISOString(),
+              recovery,
+              initial,
+              postRecovery,
+              negativeCases: [
+                'wrong database',
+                'wrong ABI',
+                'unexplained token transfer',
+                'expired authentication with unresolved signing',
+                'unsupported migration history',
+                'tampered projection',
+              ],
+              runtimeAcceptance: false,
+              independentHumanAcceptance: false,
+            },
+            null,
+            2,
+          ) + '\n',
+          { flag: 'wx' },
+        );
+      }
     } finally {
       for (const database of databases) await database.close();
     }

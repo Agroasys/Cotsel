@@ -292,6 +292,44 @@ That source retains the seven-migration Oracle history and the cohort routing co
 The proof uses fixture keys and two loopback hostnames for one synthetic chain.
 It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
 
+### Local image rehearsal
+
+The optional image driver uses compiled Oracle modules from two different immutable image IDs.
+It replaces the current Oracle image with the compatibility image while retaining the original migrated database.
+The compiled Gateway and relayer modules read their startup configuration and reject new intake.
+The driver verifies cohort exposure through the real host indexer projection and local contracts.
+Only the test driver is mounted. Application modules and migration files remain inside each image.
+
+1. Start disposable local PostgreSQL and record its loopback connection URL.
+2. Build both reviewed Oracle source revisions with their respective `oracle/Dockerfile` files.
+3. Record the four local image IDs using `docker image inspect`.
+4. Export these test variables:
+
+   ```text
+   COHORT_TEST_POSTGRES_URL=postgresql://<fixture-user>:<fixture-password>@127.0.0.1:<port>/postgres
+   COHORT_ORACLE_CURRENT_IMAGE=sha256:<current-oracle-image-id>
+   COHORT_ORACLE_COMPATIBLE_IMAGE=sha256:<compatibility-oracle-image-id>
+   COHORT_GATEWAY_IMAGE=sha256:<gateway-image-id>
+   COHORT_RELAYER_IMAGE=sha256:<relayer-image-id>
+   COHORT_IMAGE_EVIDENCE_PATH=<new-absolute-evidence-file>
+   ```
+
+5. Run the contract integration test:
+
+   ```bash
+   pnpm --filter ./contracts exec hardhat test tests/CohortRecovery.integration.js
+   ```
+
+6. Retain the output log, image-to-source provenance, evidence JSON, and exact test-source commit.
+
+Missing image variables or PostgreSQL configuration fail the requested image rehearsal instead of skipping it.
+The evidence path must be new; the test refuses to overwrite earlier evidence.
+The host must support `host.docker.internal` and Docker's `host-gateway` mapping.
+Two hostnames reach one synthetic chain; they do not establish independent-provider acceptance.
+Fixture keys, reconciliation guarding, and finality acknowledgement remain test-driver boundaries.
+This rehearsal does not start the complete production HTTP stack or use managed signing custody.
+Intended-image staging, actual reconciliation readers, receiver compatibility, archive custody, and managed failover still require separate exercises.
+
 WP-1 owns this design and its automated contract and configuration tests.
 WP-8 owns the production-like incident and rollback drill.
 WP-11 repeats the relevant path against the exact controlled-pilot release candidate.
