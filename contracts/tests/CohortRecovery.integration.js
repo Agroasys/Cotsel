@@ -280,64 +280,33 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
         tradeId: '1',
       });
       assert.throws(() => directory.routeNewTrade(), /stopped/);
-      // Reload the routing application in rollback order. Original funded identity remains authoritative.
-      const rollback = createContractCohortDirectory(
-        [...deployments]
-          .reverse()
-          .map(({ manifest, configuration }) => ({ manifest, configuration })),
-      );
-      assert.deepEqual(rollback.routeExistingTrade({ ...oldRoute, tradeId: '1' }), oldRoute);
       const binding = require('./helpers/cohortFundedBinding.cjs')(original);
-      await databases[0].pools.oracle.query(
-        `INSERT INTO oracle_triggers(action_key,request_id,idempotency_key,trade_id,trigger_type,status,funded_binding)
-         VALUES('old-cohort-service','old-cohort-service','old-cohort-service','1','RELEASE_STAGE_1','EXECUTING',$1)`,
-        [binding],
-      );
-      const signerScope = `31337:${original.configuration.signers.oracle.toLowerCase()}`;
-      await databases[0].pools.oracle.query(
-        "UPDATE oracle_triggers SET dispatch_started_at=clock_timestamp(),dispatch_signer_scope=$1 WHERE idempotency_key='old-cohort-service'",
-        [signerScope],
-      );
-      const progression = await new ethers.Contract(
-        oldRoute.contractAddress,
-        JSON.parse(abiBytes),
-        original.oracle,
-      ).releaseFundsStage1(1);
-      const progressed = await progression.wait();
-      await databases[0].pools.oracle.query(
-        "UPDATE oracle_triggers SET tx_hash=$1 WHERE idempotency_key='old-cohort-service'",
-        [progressed.hash],
-      );
-      block = await ethers.provider.getBlock('finalized');
-      for (const deployment of deployments)
-        await project(deployment, deployment.database, deployment.escrow, block);
-      const serviced = await observe();
-      assert.equal(
-        serviced.reports[0].exposure.pendingUnknownTransactions,
-        1,
-        'A receipt alone cannot erase the unresolved dispatch authority',
-      );
-      // Controlled local witness claims. Deployed independent witness acceptance remains a separate exercise.
-      const finality = {
-        policy: 'oracle_dispatch_nonce_finality_v1',
-        signerScope,
-        transactionHash: progressed.hash,
-        blockNumber: progressed.blockNumber,
-        blockHash: progressed.blockHash,
-        receiptStatus: 1,
-        witnessIds: ['1'.repeat(64), '2'.repeat(64)],
-        verifiedAt: new Date().toISOString(),
-      };
-      await databases[0].pools.oracle.query(
-        "UPDATE oracle_triggers SET status='CONFIRMED',dispatch_finality_evidence=$1 WHERE idempotency_key='old-cohort-service'",
-        [finality],
-      );
-      assert.equal((await observe()).reports[0].exposure.pendingUnknownTransactions, 0);
-      assert.equal(
-        (await databases[0].pools.indexer.query("SELECT status FROM trade WHERE trade_id='1'"))
-          .rows[0].status,
-        'IN_TRANSIT',
-      );
+      assert.equal(oldRoute.contractAddress, binding.escrowAddress);
+      let serviced;
+      await require('./helpers/cohortApplicationRecovery.cjs')({
+        root,
+        provider: ethers.provider,
+        cohorts: deployments.map(({ manifest, configuration }) => ({ manifest, configuration })),
+        database: databases[0],
+        binding,
+        onProgress: async ({ result, finality }, position) => {
+          block = await ethers.provider.getBlock('finalized');
+          for (const deployment of deployments)
+            await project(deployment, deployment.database, deployment.escrow, block);
+          serviced = await observe();
+          assert.equal(serviced.reports[0].exposure.pendingUnknownTransactions, 1);
+          await databases[0].pools.oracle.query(
+            "UPDATE oracle_triggers SET status='CONFIRMED',dispatch_finality_evidence=$1 WHERE tx_hash=$2",
+            [finality, result.txHash],
+          );
+          assert.equal((await observe()).reports[0].exposure.pendingUnknownTransactions, 0);
+          assert.equal(
+            (await databases[0].pools.indexer.query("SELECT status FROM trade WHERE trade_id='1'"))
+              .rows[0].status,
+            position === 0 ? 'IN_TRANSIT' : 'ARRIVAL_CONFIRMED',
+          );
+        },
+      });
       assert.equal(
         (await databases[1].pools.indexer.query("SELECT status FROM trade WHERE trade_id='1'"))
           .rows[0].status,

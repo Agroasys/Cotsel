@@ -103,6 +103,12 @@ export function validateCohortConfiguration(config, manifest) {
     'Cohort databases',
   );
   Object.values(config.databases).forEach((name) => assert.match(name, /^[a-z][a-z0-9_]{2,62}$/));
+  if (version2)
+    assert.match(
+      config.databases.relayer,
+      /^[a-z][a-z0-9_]*_relayer$/,
+      'Cohort relayer database must use the dedicated runtime naming contract',
+    );
   exactKeys(config.endpoints, ENDPOINTS, 'Cohort endpoints');
   Object.values(config.endpoints).forEach(credentialFreeEndpoint);
   exactKeys(config.signers, ['oracle', 'relayer'], 'Cohort signers');

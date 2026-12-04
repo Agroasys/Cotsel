@@ -284,6 +284,13 @@ Retire it only after the evidence-retention period is approved.
 
 ## Drill ownership
 
+The local `CohortRecovery.integration.js` proof runs the Oracle workflow, SDK and PostgreSQL dispatch records against two contracts.
+It rejects intake through the running discovery application before each progression.
+It restarts the application from compatibility source `ac89b34e6e72e32565b867756e5156f0f09dbf6e` and continues servicing the original funded trade.
+That source retains the seven-migration Oracle history and the cohort routing contract.
+The proof uses fixture keys and two loopback hostnames for one synthetic chain.
+It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
+
 WP-1 owns this design and its automated contract and configuration tests.
 WP-8 owns the production-like incident and rollback drill.
 WP-11 repeats the relevant path against the exact controlled-pilot release candidate.
