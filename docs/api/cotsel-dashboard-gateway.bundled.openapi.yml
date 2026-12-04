@@ -3688,6 +3688,85 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '503':
           $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/create-trade-commands/{commandId}:
+    get:
+      tags:
+        - Operations
+      summary: Inspect a durable create-trade command
+      description: Requires operator-read access. Returns command and current outcome status without the stored authorization payload.
+      operationId: getCreateTradeCommand
+      parameters:
+        - $ref: '#/components/parameters/CreateTradeCommandId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Current command observation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTradeCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/create-trade-commands/{commandId}/redrive:
+    post:
+      tags:
+        - Operations
+      summary: Redrive one safely verified pre-signing dead-letter command
+      description: |
+        Requires operator write access, operations:replay, recent step-up, and an idempotency key. The authenticated actor is recorded by the gateway. Only a dead-letter command with the exact generation and no prior signing or execution evidence is eligible. A command can be redriven once after the gateway revalidates its authorization and handoff and simulates it. This request schedules work; it does not prove execution or settlement.
+      operationId: redriveCreateTradeCommand
+      parameters:
+        - $ref: '#/components/parameters/CreateTradeCommandId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - generation
+                - reason
+                - evidenceReference
+              properties:
+                generation:
+                  type: string
+                  pattern: ^(0|[1-9][0-9]{0,18})$
+                reason:
+                  type: string
+                  pattern: ^[a-zA-Z0-9_-]{1,64}$
+                evidenceReference:
+                  type: string
+                  pattern: ^[a-zA-Z0-9_./:-]{1,128}$
+      responses:
+        '202':
+          description: Redrive recorded; the returned observation can be null if it cannot be read after the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTradeCommandNullableResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
 components:
   securitySchemes:
     sessionBearer:
@@ -3784,6 +3863,13 @@ components:
       schema:
         type: integer
         minimum: 1
+    CreateTradeCommandId:
+      in: path
+      name: commandId
+      required: true
+      schema:
+        type: string
+        format: uuid
   responses:
     BadRequestError:
       description: Request validation failed.
@@ -11460,3 +11546,95 @@ components:
               createdAt:
                 type: string
                 format: date-time
+    CreateTradeCommandObservation:
+      type: object
+      additionalProperties: false
+      required:
+        - commandId
+        - handoffId
+        - requestId
+        - state
+        - generation
+        - attempts
+        - transactionHash
+        - outcomeStatus
+        - currentOutcomeHash
+        - currentOutcomeFailure
+        - failureCode
+        - updatedAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+        handoffId:
+          type: string
+        requestId:
+          type: string
+        state:
+          type: string
+          enum:
+            - pending
+            - leased
+            - signing
+            - unknown
+            - completed
+            - observed
+            - dead_letter
+        generation:
+          type: string
+        attempts:
+          type: integer
+          minimum: 0
+        transactionHash:
+          type:
+            - string
+            - 'null'
+        outcomeStatus:
+          type:
+            - string
+            - 'null'
+        currentOutcomeHash:
+          type:
+            - string
+            - 'null'
+        currentOutcomeFailure:
+          type:
+            - string
+            - 'null'
+        failureCode:
+          type:
+            - string
+            - 'null'
+        updatedAt:
+          type: string
+          format: date-time
+    CreateTradeCommandResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          $ref: '#/components/schemas/CreateTradeCommandObservation'
+        timestamp:
+          type: string
+          format: date-time
+    CreateTradeCommandNullableResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          anyOf:
+            - $ref: '#/components/schemas/CreateTradeCommandObservation'
+            - type: 'null'
+        timestamp:
+          type: string
+          format: date-time
