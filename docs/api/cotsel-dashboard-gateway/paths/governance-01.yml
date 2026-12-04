@@ -135,7 +135,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+              $ref: '#/components/schemas/GovernanceUnpauseProposalSignerRequest'
       responses:
         '200':
           description: Canonical direct-sign payload prepared.
@@ -156,6 +156,7 @@ paths:
       tags:
         - Governance
       summary: Prepare unpause approval for direct admin signing
+      description: Binds the current unexpired proposal nonce, scope, trade and incident. Rechecks its identity before wallet handoff. Trade recovery retains signed reconciliation clearance checks.
       operationId: prepareApproveUnpause
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -187,6 +188,7 @@ paths:
       tags:
         - Governance
       summary: Prepare unpause proposal cancellation for direct admin signing
+      description: Binds cancellation to the current proposal nonce and rechecks identity before handoff. Expired proposals can be cancelled under the contract rules.
       operationId: prepareCancelUnpauseProposal
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -248,7 +250,8 @@ paths:
     post:
       tags:
         - Governance
-      summary: Prepare claim unpause for direct admin signing
+      summary: Prepare a CLAIMS unpause quorum proposal for direct admin signing
+      description: Prepares proposeUnpause(CLAIMS, 0, incidentRef). Claims remain paused until the proposal receives its required quorum.
       operationId: prepareUnpauseClaims
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -259,7 +262,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+              $ref: '#/components/schemas/GovernanceClaimsUnpauseSignerRequest'
       responses:
         '200':
           description: Canonical direct-sign payload prepared.

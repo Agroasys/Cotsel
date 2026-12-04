@@ -412,3 +412,6 @@ components:
     CreateTradeCommandObservation: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandObservation}
     CreateTradeCommandResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandResponse}
     CreateTradeCommandNullableResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandNullableResponse}
+    GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
+    GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
+    GovernanceClaimsUnpauseSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceClaimsUnpauseSignerRequest}

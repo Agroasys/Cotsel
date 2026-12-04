@@ -156,19 +156,31 @@ describe('AdminSDK unit', () => {
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
-    await expect(sdk.approveUnpause(signer)).resolves.toEqual({
+    await expect(sdk.approveUnpause(7n, signer)).resolves.toEqual({
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
-    await expect(sdk.cancelUnpauseProposal(signer)).resolves.toEqual({
+    await expect(sdk.cancelUnpauseProposal(7n, signer)).resolves.toEqual({
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
 
     expect(contractWithSigner.proposeUnpause).toHaveBeenCalledWith(0, 0n, incidentRef);
-    expect(contractWithSigner.approveUnpause).toHaveBeenCalledTimes(1);
-    expect(contractWithSigner.cancelUnpauseProposal).toHaveBeenCalledTimes(1);
+    expect(contractWithSigner.approveUnpause).toHaveBeenCalledWith(7n);
+    expect(contractWithSigner.cancelUnpauseProposal).toHaveBeenCalledWith(7n);
   });
+
+  test.each([0n, -1n, 2n ** 256n])(
+    'rejects invalid recovery identity %s before sending a transaction',
+    async (nonce) => {
+      const { sdk, contractWithSigner } = makeSdkUnit(true);
+      const signer = makeSigner();
+      await expect(sdk.approveUnpause(nonce, signer)).rejects.toThrow(ValidationError);
+      await expect(sdk.cancelUnpauseProposal(nonce, signer)).rejects.toThrow(ValidationError);
+      expect(contractWithSigner.approveUnpause).not.toHaveBeenCalled();
+      expect(contractWithSigner.cancelUnpauseProposal).not.toHaveBeenCalled();
+    },
+  );
 
   test('disableOracleEmergency should call contract and return tx result', async () => {
     const { sdk, contractWithSigner } = makeSdkUnit(true);

@@ -54,6 +54,7 @@ function governanceActionParams(action: GovernanceActionRecord): unknown[] {
     JSON.stringify(action.audit.approvedBy ?? []),
     action.audit.actorAccountId ?? null,
     JSON.stringify({
+      unpauseBinding: action.audit.unpauseBinding,
       reconciliationEvidence: action.audit.reconciliationEvidence,
       reconciliationFreezeRequest: action.audit.reconciliationFreezeRequest,
       reconciliationEvidenceCheck: action.audit.reconciliationEvidenceCheck,
