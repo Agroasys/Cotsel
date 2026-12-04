@@ -21,3 +21,18 @@ test('every runtime Compose source has unambiguous mapping keys', () => {
     );
   }
 });
+
+test('release-gate database integration jobs retain valid service wiring', () => {
+  const workflow = yaml.load(
+    readFileSync(new URL('../../.github/workflows/release-gate.yml', import.meta.url), 'utf8'),
+  );
+  assert.ok(
+    workflow.jobs.gateway.env.SETTLEMENT_ACTIVITY_DATABASE_URL,
+    'Gateway PostgreSQL regressions must not become skipped tests',
+  );
+  assert.equal(workflow.jobs.oracle.env.RUN_ORACLE_DISPATCH_POSTGRES, 'true');
+  for (const job of ['gateway', 'oracle']) {
+    assert.ok(workflow.jobs[job].services.postgres.image.includes('@sha256:'));
+    assert.ok(workflow.jobs[job].services.postgres.ports.includes('5432:5432'));
+  }
+});
