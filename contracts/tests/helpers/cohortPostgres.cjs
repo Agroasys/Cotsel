@@ -38,6 +38,8 @@ async function createCohortDatabases(label) {
         `CREATE ROLE ${role} LOGIN PASSWORD 'local-fixture' NOSUPERUSER NOBYPASSRLS`,
       );
       roles.push(role);
+      await admin.query(`REVOKE ALL ON DATABASE ${database} FROM PUBLIC`);
+      await admin.query(`GRANT CONNECT ON DATABASE ${database} TO ${role}`);
       const location = new URL(url);
       location.pathname = `/${database}`;
       const owner = new Pool({

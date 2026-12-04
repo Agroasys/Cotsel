@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 const QUERIES = {
   indexer: {
     checkpoint: 'SELECT height,hash FROM squid_processor.status WHERE id=0',
+    fundingEvents: `SELECT trade_id,tx_hash,block_number,log_index FROM trade_event
+      WHERE event_name='TradeLocked' ORDER BY trade_id::numeric`,
     trades: `SELECT trade_id,status,buyer,supplier,total_amount_locked::text,logistics_amount::text,
       platform_fees_amount::text,supplier_first_tranche::text,supplier_second_tranche::text,ricardian_hash
       FROM trade ORDER BY trade_id::numeric`,

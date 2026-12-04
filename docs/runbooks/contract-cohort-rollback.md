@@ -152,6 +152,7 @@ The record gives the runtime no dispatch permission.
 
 Use the commands below only with verified archive cache bytes and clean, pinned source checkouts.
 Use an approved incident runtime profile for each cohort. Keep both intake flags true.
+Run materialization on the intended Docker host. The daemon must have access to the private output path.
 Prepare each cohort in a new private output directory:
 
 ```bash
@@ -197,6 +198,9 @@ Normal intake resumption uses the existing protected configuration and accepted 
 Stop mutation workers while collecting a common observation. Preserve each cohort's indexer at that finalized block.
 The collector rejects unequal checkpoints, wrong hashes, changing database state, incomplete inventory, and incorrect financial projections.
 It reads actual token balances and contract liabilities. Supplied exposure totals cannot substitute for those reads.
+`usdcExposureBaseUnits` records claimable funds plus refundable trade amounts. Balance and unexplained amounts remain separate fields.
+The collector verifies each original `TradeLocked` receipt against its recorded contract, even when both cohorts contain identical trade terms.
+Candidate source must preserve the supported trade-state enum order. An unsupported historical layout requires a reviewed collector change.
 It also inspects durable Gateway outcomes, nonce reservations, accepted handoffs, Oracle dispatches, and relayer request claims.
 Only authoritative reconciled outcomes with canonical finalized receipts clear pending transaction observations.
 

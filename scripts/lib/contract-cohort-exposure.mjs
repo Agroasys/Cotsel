@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { Contract, getAddress } from 'ethers';
+import { COHORT_TRADE_STATES as STATUS } from './contract-cohort-protocol.mjs';
 import { sha256Bytes } from './cohort-archive-object.mjs';
 import {
   readContractCohortDatabases,
   cohortObservationDigest,
 } from './contract-cohort-observations.mjs';
 
-const STATUS = ['LOCKED', 'IN_TRANSIT', 'ARRIVAL_CONFIRMED', 'FROZEN', 'CLOSED'];
 const HASH = /^0x[0-9a-f]{64}$/;
 
 async function assertFinalTransaction(provider, hash, block, expected) {
@@ -188,11 +188,42 @@ async function observeCohort(provider, cohort, abiBytes, snapshot, block, maxTra
     count,
     'Indexed trade inventory is incomplete or contains unexpected trades',
   );
+  assert.equal(
+    BigInt(snapshot.indexer.fundingEvents.length),
+    count,
+    'Original trade funding evidence is incomplete or duplicated',
+  );
   let liabilities = BigInt(await escrow.totalClaimableUsdc(options));
   let activeTradeCount = 0;
   for (let id = 0n; id < count; id++) {
     const trade = await escrow.trades(id, options);
     const indexed = snapshot.indexer.trades[Number(id)];
+    const creation = snapshot.indexer.fundingEvents[Number(id)];
+    assert.equal(creation.trade_id, String(id), 'Original funding identity is missing');
+    const receipt = await provider.getTransactionReceipt(creation.tx_hash);
+    assert.ok(
+      receipt &&
+        Number(receipt.status) === 1 &&
+        receipt.blockNumber === Number(creation.block_number) &&
+        receipt.blockNumber <= block.number,
+      'Original funding receipt is unavailable at the observation block',
+    );
+    assert.equal(
+      (await provider.getBlock(receipt.blockNumber))?.hash?.toLowerCase(),
+      receipt.blockHash.toLowerCase(),
+      'Original funding receipt is noncanonical',
+    );
+    const log = receipt.logs.find((entry) => entry.index === Number(creation.log_index));
+    assert.equal(
+      log?.address.toLowerCase(),
+      configuration.contractAddress.toLowerCase(),
+      'Original funding event belongs to another contract cohort',
+    );
+    const event = escrow.interface.parseLog(log);
+    assert.ok(
+      event?.name === 'TradeLocked' && String(event.args[0]) === String(id),
+      'Original funding event does not identify this trade',
+    );
     assert.equal(
       indexed.trade_id,
       String(id),

@@ -20,7 +20,8 @@ async function main() {
       cacheDirectory,
     'Usage: runtime.mjs <materialize|route|serve|observe> <rollback-record.json> <archive-cache> <operation arguments>',
   );
-  const runtime = await loadContractCohortRuntime(json(recordFile), path.resolve(cacheDirectory));
+  const record = json(recordFile);
+  const runtime = await loadContractCohortRuntime(record, path.resolve(cacheDirectory));
   if (operation === 'route') {
     assert.equal(args.length, 3, 'Route requires chain ID, original contract address and trade ID');
     process.stdout.write(
@@ -35,6 +36,11 @@ async function main() {
     return;
   }
   if (operation === 'materialize') {
+    assert.equal(
+      record.resumptionRequested,
+      false,
+      'Runtime preparation cannot authorize intake resumption',
+    );
     assert.equal(
       args.length,
       4,

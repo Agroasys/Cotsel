@@ -3,6 +3,7 @@ import test from 'node:test';
 import { once } from 'node:events';
 import { createContractCohortDirectory } from '../lib/contract-cohort-directory.mjs';
 import { createContractCohortRoutingServer } from '../lib/contract-cohort-routing.mjs';
+import { assertSupportedCohortContract } from '../lib/contract-cohort-protocol.mjs';
 import {
   assertCohortRuntimeBindings,
   assertExistingCohortVolumeLabels,
@@ -19,6 +20,19 @@ async function fixture() {
     })),
   );
 }
+
+test('an ABI-compatible but reordered historical trade enum cannot silently change exposure semantics', () => {
+  assertSupportedCohortContract(
+    'enum TradeStatus { LOCKED, IN_TRANSIT, ARRIVAL_CONFIRMED, FROZEN, CLOSED }',
+  );
+  assert.throws(
+    () =>
+      assertSupportedCohortContract(
+        'enum TradeStatus { LOCKED, IN_TRANSIT, ARRIVAL_CONFIRMED, CLOSED, FROZEN }',
+      ),
+    /unsupported/,
+  );
+});
 
 test('routing requires original chain and contract even when both cohorts contain trade 1', async () => {
   const cohorts = await fixture();

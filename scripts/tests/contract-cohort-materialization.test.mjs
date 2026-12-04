@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, statSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -19,13 +18,15 @@ const docker =
 
 test(
   'materializes actual pinned Compose files privately, preserving credentials and refusing profile or ABI drift',
-  { skip: !docker, timeout: 60_000 },
+  { skip: !docker, timeout: 180_000 },
   async () => {
-    const temporary = mkdtempSync(path.join(tmpdir(), 'cohort-materialization-'));
+    const temporary = mkdtempSync(path.join(root, '.cohort-materialization-'));
     const checkout = path.join(temporary, 'candidate');
     const git = (args) =>
       execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     let added = false;
+    let preparedFile;
+    let containerAttempted = false;
     try {
       git(['worktree', 'add', '--detach', checkout, 'HEAD']);
       added = true;
@@ -75,6 +76,11 @@ test(
       values.set('RELAYER_NEW_TRADE_INTAKE_PAUSED', 'true');
       const secret = 'local-only-$literal-fixture';
       values.set('ORACLE_HMAC_SECRET', secret);
+      values.set('POSTGRES_PASSWORD', secret);
+      values.set('RELAYER_DB_RUNTIME_USER', 'cotsel_relayer_app');
+      values.set('RELAYER_DB_MIGRATION_USER', 'cotsel_relayer_migrator');
+      values.set('RELAYER_DB_RUNTIME_PASSWORD', 'local-runtime-$literal');
+      values.set('RELAYER_DB_MIGRATION_PASSWORD', 'local-migration-$literal');
       const envFile = path.join(temporary, 'incident.env');
       writeFileSync(
         envFile,
@@ -93,6 +99,7 @@ test(
         outputDirectory,
         abiBytes,
       });
+      preparedFile = prepared.composeFile;
       assert.equal(prepared.deploymentPerformed, false);
       assert.equal(statSync(outputDirectory).mode & 0o777, 0o700);
       assert.equal(statSync(prepared.composeFile).mode & 0o777, 0o600);
@@ -119,10 +126,111 @@ test(
       );
       const model = JSON.parse(render.stdout);
       assert.equal(model.services.oracle.environment.ESCROW_ADDRESS, c.contractAddress);
-      assert.equal(model.services.oracle.environment.HMAC_SECRET, secret);
       assert.equal(model.services.gateway.environment.GATEWAY_NEW_TRADE_INTAKE_PAUSED, 'true');
       assert.equal(model.services['relayer-migrate'].environment.DB_NAME, c.databases.relayer);
       assert.ok(Object.values(model.services).every((service) => !service.build && !service.ports));
+      const image = model.services.postgres.image;
+      if (spawnSync('docker', ['image', 'inspect', image], { encoding: 'utf8' }).status !== 0)
+        assert.equal(
+          spawnSync('docker', ['pull', image], { encoding: 'utf8', timeout: 45_000 }).status,
+          0,
+          'Pinned disposable PostgreSQL image is required',
+        );
+      containerAttempted = true;
+      const created = spawnSync(
+        'docker',
+        [
+          'compose',
+          '-f',
+          preparedFile,
+          '--profile',
+          'runtime',
+          'create',
+          '--no-build',
+          '--pull',
+          'never',
+          'postgres',
+        ],
+        { encoding: 'utf8', timeout: 15_000 },
+      );
+      assert.equal(created.status, 0, 'Create the isolated fixture without starting any process');
+      const id = execFileSync('docker', ['compose', '-f', preparedFile, 'ps', '-aq', 'postgres'], {
+        encoding: 'utf8',
+      }).trim();
+      const environment = JSON.parse(
+        execFileSync('docker', ['inspect', id], { encoding: 'utf8' }),
+      )[0].Config.Env;
+      assert.ok(
+        environment.includes(`POSTGRES_PASSWORD=${secret}`),
+        'Prepared credentials must survive Compose interpolation exactly',
+      );
+      const up = spawnSync(
+        'docker',
+        [
+          'compose',
+          '-f',
+          preparedFile,
+          '--profile',
+          'runtime',
+          'up',
+          '-d',
+          '--wait',
+          '--wait-timeout',
+          '30',
+          '--no-deps',
+          '--no-build',
+          '--pull',
+          'never',
+          'postgres',
+        ],
+        { encoding: 'utf8', timeout: 35_000 },
+      );
+      assert.equal(up.status, 0, 'Start only the uniquely named disposable PostgreSQL fixture');
+      for (const service of ['postgres-init', 'postgres-relayer-init']) {
+        const bootstrap = spawnSync(
+          'docker',
+          [
+            'compose',
+            '-f',
+            preparedFile,
+            '--profile',
+            'runtime',
+            '--profile',
+            'signer',
+            'run',
+            '--rm',
+            '--no-deps',
+            '--pull',
+            'never',
+            service,
+          ],
+          { encoding: 'utf8', timeout: 30_000 },
+        );
+        assert.equal(
+          bootstrap.status,
+          0,
+          `Checked-in ${service} bootstrap must remain executable: ${bootstrap.stderr}`,
+        );
+      }
+      const actualDatabases = execFileSync(
+        'docker',
+        [
+          'exec',
+          id,
+          'psql',
+          '-U',
+          model.services.postgres.environment.POSTGRES_USER,
+          '-d',
+          model.services.postgres.environment.POSTGRES_DB,
+          '-Atc',
+          'SELECT datname FROM pg_database',
+        ],
+        { encoding: 'utf8' },
+      )
+        .trim()
+        .split('\n');
+      for (const expected of Object.values(c.databases))
+        assert.ok(actualDatabases.includes(expected), `Isolated bootstrap omitted ${expected}`);
       assert.throws(
         () =>
           materializeContractCohort(cohort, {
@@ -149,6 +257,23 @@ test(
         /approved incident configuration/,
       );
     } finally {
+      if (containerAttempted && preparedFile) {
+        const cleanup = spawnSync(
+          'docker',
+          [
+            'compose',
+            '-f',
+            preparedFile,
+            '--profile',
+            'runtime',
+            'down',
+            '--volumes',
+            '--remove-orphans',
+          ],
+          { encoding: 'utf8', timeout: 15_000 },
+        );
+        assert.equal(cleanup.status, 0, 'Remove only the uniquely named fixture project');
+      }
       if (added) git(['worktree', 'remove', checkout]);
       rmSync(temporary, { recursive: true, force: true });
     }

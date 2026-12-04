@@ -286,7 +286,13 @@ export function materializeContractCohort(
   const bootstrap = path.join(outputDirectory, 'relayer-database.sql');
   writeFileSync(bootstrap, specialized, { flag: 'wx', mode: 0o600 });
   compose.services['postgres-relayer-init'].volumes = [
-    { type: 'bind', source: bootstrap, target: '/bootstrap.sql', read_only: true },
+    {
+      type: 'bind',
+      source: bootstrap,
+      target: '/bootstrap.sql',
+      read_only: true,
+      bind: { create_host_path: false },
+    },
   ];
   writeFileSync(
     path.join(outputDirectory, 'compose.json'),

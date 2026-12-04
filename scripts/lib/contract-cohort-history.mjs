@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { assertSupportedCohortContract } from './contract-cohort-protocol.mjs';
 const require = createRequire(import.meta.url);
 const { assertMigrationHistory } = require('../../shared-db/migrate.js');
 const {
@@ -24,6 +26,9 @@ export function assertCohortCheckout(cohort, checkout) {
   });
   assert.equal(diff.status, 0, 'Candidate checkout cannot be inspected');
   assert.equal(diff.stdout.trim(), '', 'Candidate checkout has uncommitted source changes');
+  assertSupportedCohortContract(
+    readFileSync(path.join(checkout, 'contracts/src/AgroasysEscrow.sol'), 'utf8'),
+  );
 }
 
 export async function assertContractCohortHistories(cohort, checkout, pools) {

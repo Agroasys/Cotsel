@@ -63,7 +63,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
         platformFeesAmount: ethers.parseUnits('1004', 6),
         supplierFirstTranche: ethers.parseUnits('59500', 6),
         supplierSecondTranche: ethers.parseUnits('40000', 6),
-        ricardianHash: ethers.id(`${label}-${id}`),
+        ricardianHash: ethers.id(`shared-business-terms-${id}`),
         nonce,
         deadline,
       };
@@ -272,6 +272,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
         assert.equal(report.exposure.pendingUnknownTransactions, 0);
         assert.equal(report.exposure.asOfBlockHash, initial.asOfBlockHash);
       }
+      await require('./helpers/cohortProjectionIsolation.cjs')(databases, observe);
       const original = deployments[0];
       const oldRoute = directory.routeExistingTrade({
         chainId: 31337,

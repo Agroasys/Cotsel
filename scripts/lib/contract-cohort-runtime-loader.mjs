@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { cachedArchiveReader } from './cohort-archive-object.mjs';
 import { resolveContractCohortRollbackRecord } from './contract-cohort-resolution.mjs';
 import { createContractCohortDirectory } from './contract-cohort-directory.mjs';
@@ -7,11 +6,6 @@ import { createContractCohortDirectory } from './contract-cohort-directory.mjs';
 export async function loadContractCohortRuntime(record, cacheDirectory, now = new Date()) {
   const readObject = cachedArchiveReader(cacheDirectory);
   const evidence = await resolveContractCohortRollbackRecord(record, { readObject, now });
-  assert.equal(
-    record.resumptionRequested,
-    false,
-    'This preparation tool cannot authorize intake resumption',
-  );
   const cohorts = [];
   const abiBytes = {};
   for (const input of Object.values(record.cohorts)) {
