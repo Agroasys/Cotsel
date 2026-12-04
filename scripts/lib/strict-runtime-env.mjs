@@ -7,6 +7,7 @@ import path from 'node:path';
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 // These additive capability dependencies alone may be absent from an older runtime profile.
 const OPTIONAL_EMPTY_RUNTIME_KEYS = new Set([
+  'ORACLE_SIGNING_POLICY_JSON',
   'GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM',
   'GATEWAY_USER_ACTION_RETIREMENT_EVIDENCE_URL',
   'GATEWAY_USER_ACTION_RETIREMENT_OWNING_SERVICE_ID',
