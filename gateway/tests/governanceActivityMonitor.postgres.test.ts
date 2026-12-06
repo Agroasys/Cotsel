@@ -107,7 +107,7 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
           await db.query("SET app.runtime_db_user = 'gateway_runtime'");
           await db.query(
             readFileSync(
-              join(__dirname, '../src/database/schema/022_governance_activity_cursor.sql'),
+              join(__dirname, '../src/database/schema/023_governance_activity_cursor.sql'),
               'utf8',
             ),
           );

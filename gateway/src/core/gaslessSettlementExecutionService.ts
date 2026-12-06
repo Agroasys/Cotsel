@@ -95,6 +95,7 @@ export class GaslessSettlementExecutionService {
       createTradeCommandStore?: CreateTradeCommandStore;
       createTradeRequestWaitMs?: number;
       createTradeDrainTimeoutMs?: number;
+      createTradeSignerReadiness?: () => Promise<void>;
       now?: () => Date;
     },
   ) {
@@ -107,6 +108,7 @@ export class GaslessSettlementExecutionService {
           broadcastPaused: options.broadcastPaused,
           requestWaitMs: options.createTradeRequestWaitMs,
           drainTimeoutMs: options.createTradeDrainTimeoutMs,
+          checkSignerReadiness: options.createTradeSignerReadiness,
         },
       );
     }

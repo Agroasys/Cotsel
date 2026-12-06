@@ -144,10 +144,17 @@
     },
     {
       "version": "202612060022",
+      "name": "create_trade_unstarted_fence",
+      "file": "schema/022_create_trade_unstarted_fence.sql",
+      "sha256": "8b9968a8edc3d2bfdbbe7d2ec198d04be084179bd2b337bedd1a056e599661e1",
+      "schema_sha256": "3c77face0c98bb2db453595f60be30e589b1a628e4eb9289cf159d0112d6a715"
+    },
+    {
+      "version": "202612060023",
       "name": "governance_activity_cursor",
-      "file": "schema/022_governance_activity_cursor.sql",
+      "file": "schema/023_governance_activity_cursor.sql",
       "sha256": "f1160c56b9f9fc6d8b50fa78a72477cdbda41fe945554620c57676b0ac5ca94f",
-      "schema_sha256": "a05c996c5c8d33b51b746513bb32e50d79f522c1833821eb0b1436503065debf"
+      "schema_sha256": "081c44ae1c83fa74eb76566a8854ce70d4f313f2c293a54b789508cfaa364d70"
     }
   ]
 }

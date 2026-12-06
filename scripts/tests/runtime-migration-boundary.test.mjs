@@ -232,6 +232,8 @@ test('service migration manifests pin immutable schema checksums', async () => {
           { version: '202611240019', name: 'settlement_callback_envelope' },
           { version: '202611240020', name: 'reconciliation_freeze_reviews' },
           { version: '202612030021', name: 'durable_create_trade_commands' },
+          { version: '202612060022', name: 'create_trade_unstarted_fence' },
+          { version: '202612060023', name: 'governance_activity_cursor' },
         ],
       );
       assert.match(manifest.migrations[1].schema_sha256, /^[a-f0-9]{64}$/);
