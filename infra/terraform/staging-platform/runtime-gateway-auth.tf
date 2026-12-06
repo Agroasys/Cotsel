@@ -59,7 +59,9 @@ locals {
     { name = "GATEWAY_USDC_ADDRESS", value = var.base_sepolia_usdc_address },
     { name = "NODE_ENV", value = "production" },
     { name = "PORT", value = "3600" },
-    ], local.gasless_policy_environment, local.relayer_kms_enabled ? [
+    ], local.gasless_policy_environment, var.governance_activity_start_block == null ? [] : [
+    { name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring(var.governance_activity_start_block) },
+    ], local.relayer_kms_enabled ? [
     { name = "GATEWAY_GASLESS_KMS_EXPECTED_ADDRESS", value = var.relayer_kms_expected_address },
     { name = "GATEWAY_GASLESS_MANAGED_SIGNER_URL", value = "https://relayer.cotsel-staging.internal:3300" },
   ] : [])

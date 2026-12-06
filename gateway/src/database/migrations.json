@@ -141,6 +141,13 @@
       "file": "schema/021_durable_create_trade_commands.sql",
       "sha256": "d6ec2dd805683d3d407bacbba880b6aae8d9b91c101cd9a31c010957d7869048",
       "schema_sha256": "bafe9f8b949caf0eb05e95701ef0fab19e47e01f3907e9e75647d70c666a2aec"
+    },
+    {
+      "version": "202612060022",
+      "name": "governance_activity_cursor",
+      "file": "schema/022_governance_activity_cursor.sql",
+      "sha256": "f1160c56b9f9fc6d8b50fa78a72477cdbda41fe945554620c57676b0ac5ca94f",
+      "schema_sha256": "a05c996c5c8d33b51b746513bb32e50d79f522c1833821eb0b1436503065debf"
     }
   ]
 }

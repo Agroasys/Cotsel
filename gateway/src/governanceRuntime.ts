@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import type { ContainmentEvidenceService } from './core/containmentEvidence';
 import type { GatewayConfig } from './config/env';
 import type { AuthSessionClient } from './core/authSessionClient';
+import { createGovernanceActivityMonitor } from './core/governanceActivityMonitor';
 import { GovernanceDirectSignMonitor } from './core/governanceDirectSignMonitor';
 import { GovernanceMutationService } from './core/governanceMutationService';
 import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
@@ -30,7 +31,11 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
     governanceTransitionStore,
     verifier,
   );
-  const monitor = new GovernanceDirectSignMonitor(governanceTransitionStore, verifier);
+  const monitor = new GovernanceDirectSignMonitor(governanceTransitionStore, verifier, {
+    scanFinalizedActivity: config.governanceActivityStartBlock
+      ? createGovernanceActivityMonitor(pool, config, config.governanceActivityStartBlock)
+      : undefined,
+  });
   const governanceStatusService = createGovernanceStatusService(config);
 
   return {

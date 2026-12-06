@@ -420,6 +420,9 @@ export function loadConfig(): GatewayConfig {
     rpcQuorum: process.env.GATEWAY_RPC_QUORUM ? envNumber('GATEWAY_RPC_QUORUM') : undefined,
     chainId,
     escrowAddress: effectiveEscrowAddress,
+    governanceActivityStartBlock: optionalEnv('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
+      ? envPositiveInteger('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
+      : undefined,
     usdcAddress: assertAddress(
       'GATEWAY_USDC_ADDRESS',
       runtime.usdcAddress ?? env('GATEWAY_USDC_ADDRESS'),

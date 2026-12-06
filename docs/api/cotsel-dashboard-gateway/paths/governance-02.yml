@@ -3,7 +3,8 @@ paths:
     post:
       tags:
         - Governance
-      summary: Prepare treasury sweep for direct admin signing
+      summary: Reject unbounded treasury sweep preparation
+      description: The legacy method transfers the whole execution-time balance to the current receiver. Preparation requires an approved amount and receiver enforced at execution.
       operationId: prepareClaimTreasury
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -16,12 +17,6 @@ paths:
             schema:
               $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
       responses:
-        '200':
-          description: Canonical direct-sign payload prepared.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GovernanceActionPreparedResponse'
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':

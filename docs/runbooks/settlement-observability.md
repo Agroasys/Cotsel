@@ -179,3 +179,22 @@ For a candidate-bound E-5 or P-4 packet, record:
   identifier from the Agroasys order through the queue and the chain receipt.
 - The indexer lag SLO is still measured by `scripts/runtime-gate.sh`, not by a
   deployed metric.
+
+### Finalized governance activity
+
+Set `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK` for the configured escrow
+using its verified deployment receipt or earlier approved evidence boundary.
+Review the configured chain and contract in each retained runtime. The
+Gateway scans finalized logs and advances its per-chain and per-escrow
+database cursor with the audit writes in one transaction.
+
+The `governance_activity_exception` alarm routes to the existing critical
+incident channel. Find the corresponding `governance.activity_exception`
+audit record. Preserve the chain, escrow, signer, sender nonce, hash, block
+and receipt logs. Resolve unreported actions, mismatched intent and late
+broadcasts with Protocol and Security. Confirm any separately authorized
+incident action in its existing evidence workflow. Keep the recovered
+receipt outside successful Treasury or settlement reconciliation until its
+approved evidence matches. For a scan failure check RPC finality, the
+canonical cursor, and database permissions. A cursor whose block hash is
+no longer canonical requires reviewed recovery and replay.

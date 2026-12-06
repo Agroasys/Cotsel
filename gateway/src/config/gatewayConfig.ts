@@ -27,6 +27,7 @@ export interface GatewayConfig {
   rpcQuorum?: number;
   chainId: number;
   escrowAddress: string;
+  governanceActivityStartBlock?: number;
   usdcAddress: string;
   settlementRuntimeKey?: SettlementRuntimeKey;
   networkName?: string;
