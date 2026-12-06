@@ -8,6 +8,20 @@ import { verifiedProductionDispositions } from './production-dependency-disposit
 
 const locallyPatchedAdvisories = new Map([
   [
+    'GHSA-c6wh-w8c3-cv3g',
+    {
+      moduleName: 'glob',
+      severity: 'moderate',
+      versions: new Set(['5.0.15', '7.1.7', '7.2.3', '8.1.0', '10.5.0', '13.0.6']),
+      vulnerableVersions: '<=14.0.5',
+      patchedVersions: '>=14.0.6',
+      overviewHash: '0df3103b7dcb67980591399e57a75cb52bd2780922674762d8df9473753b8839',
+      upstreamCommit: 'd8b40c210067cbdc29cfb6615e5a750f2106ba86',
+      disposition:
+        'hash-pinned installed ignore implementations predate the affected root-pattern construction',
+    },
+  ],
+  [
     'GHSA-qxr8-q827-836c',
     {
       moduleName: 'glob',
