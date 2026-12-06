@@ -69,6 +69,7 @@ export function createTradeCommandRuntime(
     requestWaitMs?: number;
     pollMs?: number;
     drainTimeoutMs?: number;
+    checkSignerReadiness?: () => Promise<void>;
   } = {},
 ) {
   const pollMs = options.pollMs ?? 1_000;
@@ -78,6 +79,31 @@ export function createTradeCommandRuntime(
   let current: Promise<void> | undefined;
   let stopping = false;
   let status: Awaited<ReturnType<CreateTradeCommandStore['queueStatus']>> | undefined;
+
+  async function deferBeforeSigning(
+    claim: CreateTradeCommandClaim,
+    error: unknown,
+    stage: string,
+    state: 'leased' | 'signing',
+  ): Promise<void> {
+    const reason =
+      error instanceof GatewayError &&
+      error.statusCode >= 400 &&
+      error.statusCode < 500 &&
+      error.details?.reason !== 'command_signing_fence_unavailable'
+        ? 'pre_signing_validation'
+        : 'pre_signing_unavailable';
+    await commands.preSigningFailure(claim, reason, state);
+    Logger.warn('Durable create-trade attempt ended before signing', {
+      commandId: claim.commandId,
+      requestId: claim.input.requestId,
+      chainId: claim.input.chainId,
+      contractAddress: claim.input.contractAddress,
+      reason,
+      stage,
+      ...boundedFailure(error),
+    });
+  }
 
   async function execute(claim: CreateTradeCommandClaim): Promise<void> {
     const context = workflow();
@@ -101,21 +127,41 @@ export function createTradeCommandRuntime(
         normalized,
         { event: accepted, handoff },
         async (perform) => {
+          stage = 'signer_preflight';
+          await options.checkSignerReadiness?.();
           if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
           assertCreateTradeAuthorization(context, normalized);
           stage = 'signing_fence';
           await commands.beginSigning(claim);
           signing = true;
           const lease = maintainCreateTradeSigningLease(commands, claim);
+          let executorStarted = false;
           try {
-            if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
-            assertCreateTradeAuthorization(context, normalized);
-            const result = await perform();
+            const result = await perform(() => {
+              if (stopping)
+                throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
+              assertCreateTradeAuthorization(context, normalized);
+              lease.assertActive();
+              executorStarted = true;
+            });
             lease.assertActive();
             stage = 'completion_recording';
             await commands.complete(claim, result.txHash);
             return result;
           } catch (error) {
+            if (!executorStarted) {
+              try {
+                await deferBeforeSigning(claim, error, stage, 'signing');
+              } catch (recordingError) {
+                Logger.error('Durable create-trade pre-signing failure could not be recorded', {
+                  commandId: claim.commandId,
+                  requestId: claim.input.requestId,
+                  stage,
+                  ...boundedFailure(recordingError),
+                });
+              }
+              throw error;
+            }
             const transactionHash =
               isGaslessTransactionOutcomePendingError(error) ||
               isGaslessTransactionRevertedError(error)
@@ -151,25 +197,7 @@ export function createTradeCommandRuntime(
         },
       );
     } catch (error) {
-      if (!signing) {
-        const reason =
-          error instanceof GatewayError &&
-          error.statusCode >= 400 &&
-          error.statusCode < 500 &&
-          error.details?.reason !== 'command_signing_fence_unavailable'
-            ? 'pre_signing_validation'
-            : 'pre_signing_unavailable';
-        await commands.preSigningFailure(claim, reason);
-        Logger.warn('Durable create-trade attempt ended before signing', {
-          commandId: claim.commandId,
-          requestId: claim.input.requestId,
-          chainId: claim.input.chainId,
-          contractAddress: claim.input.contractAddress,
-          reason,
-          stage,
-          ...boundedFailure(error),
-        });
-      }
+      if (!signing) await deferBeforeSigning(claim, error, stage, 'leased');
     }
   }
 

@@ -193,7 +193,7 @@ Prerequisites:
 3. If state is `signing`, `unknown`, `observed`, or `completed`, do not redrive the command.
 4. For a signing-started command, follow the outcome and nonce recovery procedures above.
 5. If state is `dead_letter`, confirm the reported cause has been corrected.
-6. Confirm the command has no signing, nonce reservation, or transaction outcome evidence.
+6. Confirm there is no unresolved signing attempt, nonce reservation, or transaction outcome evidence.
 7. Set the JSON fields `generation`, `reason`, and `evidenceReference` only.
 8. Use a short reason code and an incident evidence reference. Do not include credentials.
 9. Submit `POST /operations/create-trade-commands/{commandId}/redrive` with the reviewed body and exact generation.
@@ -206,3 +206,7 @@ The atomic scheduling transaction rechecks the generation and prior execution ev
 It permits only one redrive. A `202` response records scheduling; it does not prove signing,
 broadcast, confirmation, or settlement. A conflict or unavailable response requires investigation.
 Do not edit command, attempt, nonce, or outcome records to bypass these checks.
+
+The Gateway can release a live signing fence when a local guard stops the command before it calls the executor.
+The append-only attempt history records `signer_not_invoked` and retains the original fence event.
+Signing-request transport failures and existing `unknown` commands still require observation.

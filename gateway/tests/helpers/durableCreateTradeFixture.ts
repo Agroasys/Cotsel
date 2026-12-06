@@ -49,6 +49,7 @@ export function localQueue(
     simulateCreateTrade?: GaslessSettlementExecutor['simulateCreateTrade'];
     drainTimeoutMs?: number;
     leaseSeconds?: number;
+    checkSignerReadiness?: () => Promise<void>;
   } = {},
 ) {
   const store = createPostgresSettlementStore(pool);
@@ -79,6 +80,7 @@ export function localQueue(
       createTradeCommandStore: commands,
       createTradeRequestWaitMs: requestWaitMs,
       createTradeDrainTimeoutMs: options.drainTimeoutMs,
+      createTradeSignerReadiness: options.checkSignerReadiness,
     },
   );
   return { service, runtime: service.createTradeCommands!, commands, settlement };

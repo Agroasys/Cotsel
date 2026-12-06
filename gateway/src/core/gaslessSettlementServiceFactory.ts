@@ -17,6 +17,7 @@ import {
 } from './gaslessSettlementExecutionService';
 import type { GaslessTransactionOutcomeRecorder } from './gaslessTransactionOutcomeStore';
 import { createPostgresGaslessNonceReservationStore } from './gaslessNonceReservationStore';
+import { createGaslessRelayerServiceProbe } from './gaslessRelayerServiceProbe';
 
 export function createConfiguredGaslessSettlementService(
   config: GatewayConfig,
@@ -87,6 +88,14 @@ export function createConfiguredGaslessSettlementService(
       repeatedFailureAlertThreshold: config.gaslessRepeatedFailureAlertThreshold,
       broadcastLock: createPostgresGaslessRelayerBroadcastLock(pool),
       createTradeCommandStore: createPostgresCreateTradeCommandStore(pool),
+      createTradeSignerReadiness:
+        config.gaslessSignerCustodyMode === 'kms' && config.gaslessManagedSignerUrl
+          ? createGaslessRelayerServiceProbe(
+              config.gaslessManagedSignerUrl,
+              config.downstreamReadTimeoutMs ?? 5_000,
+              config.gaslessManagedSignerCaPem,
+            )
+          : undefined,
     },
   );
 }
