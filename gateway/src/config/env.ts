@@ -16,6 +16,7 @@ import {
   parseAllowlist,
   parseDbSslMode,
   parseUrlList,
+  STEP_UP_STRENGTHS,
 } from './envReaders';
 import { loadGaslessEnvironment } from './gaslessEnvironment';
 import { parseTemplateActivationAllowlist } from '../core/settlementTemplateInput';
@@ -44,16 +45,6 @@ function assertDownstreamServiceAuth(
     `${serviceName} requires a service API key and secret when GATEWAY_ALLOW_INSECURE_DOWNSTREAM_AUTH=false`,
   );
 }
-
-/** Strengths Cotsel auth accepts from the session exchange (auth/src/types.ts). */
-const STEP_UP_STRENGTHS = [
-  'password',
-  'webauthn',
-  'hardware_webauthn',
-  'recovery_code',
-  'auth0_mfa',
-  'unverified',
-];
 
 export function loadConfig(): GatewayConfig {
   const nodeEnv = process.env.NODE_ENV || 'development';

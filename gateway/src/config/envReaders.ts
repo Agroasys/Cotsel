@@ -92,3 +92,13 @@ export function assertPrivateKey(name: string, value: string | undefined): strin
   assert(/^0x[a-fA-F0-9]{64}$/.test(value), `${name} must be a 32-byte hex private key`);
   return value;
 }
+
+/** Strengths Cotsel auth accepts from the session exchange (auth/src/types.ts). */
+export const STEP_UP_STRENGTHS = [
+  'password',
+  'webauthn',
+  'hardware_webauthn',
+  'recovery_code',
+  'auth0_mfa',
+  'unverified',
+];

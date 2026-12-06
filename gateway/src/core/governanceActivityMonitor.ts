@@ -12,6 +12,10 @@ import { verifyObservedGovernanceTransaction } from './governanceDirectSignMonit
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
 import type { GovernancePreparedSigningPayload } from './governanceStore';
 
+export function reportGovernanceScanFailure(message: string, requestId?: string): void {
+  Logger.error(message, { eventType: 'governance.activity_scan_failed', requestId });
+}
+
 const abi = AgroasysEscrow__factory.createInterface();
 const eventNames = [
   'Paused',

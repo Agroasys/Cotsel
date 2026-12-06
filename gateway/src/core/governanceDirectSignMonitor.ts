@@ -1,7 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { Logger } from '../logging/logger';
+import { reportGovernanceScanFailure } from './governanceActivityMonitor';
 import { randomUUID } from 'crypto';
 import {
   canTransitionTransactionFinality,
@@ -62,16 +62,14 @@ export class GovernanceDirectSignMonitor {
   private readonly pendingConfirmationStaleAfterMs: number;
   private readonly monitorLeaseMs: number;
   private readonly workerId: string;
-  private readonly scanFinalizedActivity?: () => Promise<void>;
   private running = false;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly transitionStore: GovernanceTransitionStore,
     private readonly verifier: GovernanceTransactionVerifier,
-    options: Omit<GovernanceDirectSignMonitorOptions, 'verifier'> = {},
+    private readonly options: Omit<GovernanceDirectSignMonitorOptions, 'verifier'> = {},
   ) {
-    this.scanFinalizedActivity = options.scanFinalizedActivity;
     this.now = options.now ?? (() => new Date());
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.pendingVerificationStaleAfterMs =
@@ -83,25 +81,18 @@ export class GovernanceDirectSignMonitor {
   }
 
   start(): void {
-    if (this.timer) {
-      return;
-    }
+    if (this.timer) return;
 
-    const poll = () => {
-      void this.processPendingActions().catch(() => {
-        Logger.error('Governance monitoring poll failed', {
-          eventType: 'governance.activity_scan_failed',
-        });
-      });
-    };
+    const poll = () =>
+      void this.processPendingActions().catch(() =>
+        reportGovernanceScanFailure('Governance monitoring poll failed'),
+      );
     this.timer = setInterval(poll, this.pollIntervalMs);
     poll();
   }
 
   stop(): void {
-    if (!this.timer) {
-      return;
-    }
+    if (!this.timer) return;
 
     clearInterval(this.timer);
     this.timer = null;
@@ -147,12 +138,11 @@ export class GovernanceDirectSignMonitor {
         }
       }
 
-      await this.scanFinalizedActivity?.().catch(() => {
-        Logger.error('Finalized governance scan could not advance', {
-          eventType: 'governance.activity_scan_failed',
-          requestId,
-        });
-      });
+      await this.options
+        .scanFinalizedActivity?.()
+        .catch(() =>
+          reportGovernanceScanFailure('Finalized governance scan could not advance', requestId),
+        );
 
       return {
         requestId,
