@@ -1,9 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { AbstractProvider, Contract } from 'ethers';
-import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
-import { GatewayConfig } from '../config/env';
+import { AbstractProvider } from 'ethers';
 import { diagnosticReason, GatewayError } from '../errors';
 import { Logger } from '../logging/logger';
 import { withTimeout } from './downstreamTimeout';
@@ -25,6 +23,8 @@ export interface GovernanceStatusSnapshot {
 }
 
 export interface UnpauseProposalState {
+  proposalHash?: string | null;
+  clearanceCertificateHash?: string | null;
   proposalNonce: string | null;
   expiresAt: string | null;
   hasActiveProposal: boolean;
@@ -100,7 +100,7 @@ export interface GovernanceMutationPreflightReader extends EscrowGovernanceReade
   ): Promise<boolean>;
 }
 
-type GovernanceContractShape = {
+export type GovernanceContractShape = {
   paused(): Promise<boolean>;
   claimsPaused(): Promise<boolean>;
   oracleActive(): Promise<boolean>;
@@ -115,6 +115,14 @@ type GovernanceContractShape = {
   hasActiveUnpauseProposal(): Promise<boolean>;
   unpauseHasApproved(account: string): Promise<boolean>;
   unpauseProposal(): Promise<UnpauseProposal>;
+  recoverySnapshot?(): Promise<{
+    proposal: UnpauseProposal;
+    hasActive: boolean;
+    proposalHash: string;
+    certificateHash: string;
+  }>;
+  proposalHash?(): Promise<string>;
+  certificateHash?(): Promise<string>;
   oracleUpdateCounter(): Promise<bigint>;
   oracleUpdateHasApproved(id: bigint, account: string): Promise<boolean>;
   oracleUpdateProposals(id: bigint): Promise<OracleUpdateProposal>;
@@ -126,33 +134,6 @@ type GovernanceContractShape = {
   treasuryPayoutAddressUpdateProposalExpiresAt(id: bigint): Promise<bigint>;
   treasuryPayoutAddressUpdateProposalCancelled(id: bigint): Promise<boolean>;
 };
-
-const ESCROW_GOVERNANCE_READ_ABI = [
-  'function paused() view returns (bool)',
-  'function claimsPaused() view returns (bool)',
-  'function oracleActive() view returns (bool)',
-  'function oracleAddress() view returns (address)',
-  'function treasuryAddress() view returns (address)',
-  'function treasuryPayoutAddress() view returns (address)',
-  'function claimableUsdc(address account) view returns (uint256)',
-  'function governanceApprovals() view returns (uint256)',
-  'function governanceTimelock() view returns (uint256)',
-  'function requiredApprovals() view returns (uint256)',
-  'function GOVERNANCE_PROPOSAL_TTL() view returns (uint256)',
-  'function hasActiveUnpauseProposal() view returns (bool)',
-  'function unpauseHasApproved(address account) view returns (bool)',
-  'function unpauseProposal() view returns (uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 approvalCount, bool executed, uint256 createdAt, address proposer, uint256 epoch, uint256 proposalNonce)',
-  'function oracleUpdateCounter() view returns (uint256)',
-  'function oracleUpdateHasApproved(uint256 proposalId, address account) view returns (bool)',
-  'function oracleUpdateProposals(uint256 proposalId) view returns (address newOracle, uint256 approvalCount, bool executed, uint256 createdAt, uint256 eta, address proposer, bool emergencyFastTrack)',
-  'function oracleUpdateProposalExpiresAt(uint256 proposalId) view returns (uint256)',
-  'function oracleUpdateProposalCancelled(uint256 proposalId) view returns (bool)',
-  'function treasuryPayoutAddressUpdateCounter() view returns (uint256)',
-  'function treasuryPayoutAddressUpdateHasApproved(uint256 proposalId, address account) view returns (bool)',
-  'function treasuryPayoutAddressUpdateProposals(uint256 proposalId) view returns (address newPayoutReceiver, uint256 approvalCount, bool executed, uint256 createdAt, uint256 eta, address proposer)',
-  'function treasuryPayoutAddressUpdateProposalExpiresAt(uint256 proposalId) view returns (uint256)',
-  'function treasuryPayoutAddressUpdateProposalCancelled(uint256 proposalId) view returns (bool)',
-] as const;
 
 function toSafeInteger(value: bigint, field: string): number {
   const numeric = Number(value);
@@ -255,6 +236,15 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
     private readonly contract: GovernanceContractShape,
     private readonly expectedChainId: number,
     private readonly rpcReadTimeoutMs: number,
+    private readonly recoveryContract: Pick<
+      GovernanceContractShape,
+      | 'hasActiveUnpauseProposal'
+      | 'unpauseProposal'
+      | 'unpauseHasApproved'
+      | 'proposalHash'
+      | 'certificateHash'
+      | 'recoverySnapshot'
+    > = contract,
   ) {}
 
   async checkReadiness(): Promise<void> {
@@ -305,8 +295,8 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
           this.contract.governanceApprovals(),
           this.contract.governanceTimelock(),
           this.contract.requiredApprovals(),
-          this.contract.hasActiveUnpauseProposal(),
-          this.contract.unpauseProposal(),
+          this.recoveryContract.hasActiveUnpauseProposal(),
+          this.recoveryContract.unpauseProposal(),
           this.contract.oracleUpdateCounter(),
           this.contract.treasuryPayoutAddressUpdateCounter(),
         ] as const),
@@ -386,17 +376,31 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
 
   async getUnpauseProposalState(): Promise<UnpauseProposalState> {
     try {
+      const snapshot = this.recoveryContract.recoverySnapshot
+        ? await this.runChainRead(
+            'getUnpauseProposalState.snapshot',
+            this.recoveryContract.recoverySnapshot(),
+          )
+        : null;
       const [hasActiveProposal, proposal, ttl] = await this.runChainRead(
         'getUnpauseProposalState',
         Promise.all([
-          this.contract.hasActiveUnpauseProposal(),
-          this.contract.unpauseProposal(),
+          snapshot
+            ? Promise.resolve(snapshot.hasActive)
+            : this.recoveryContract.hasActiveUnpauseProposal(),
+          snapshot ? Promise.resolve(snapshot.proposal) : this.recoveryContract.unpauseProposal(),
           this.contract.GOVERNANCE_PROPOSAL_TTL(),
         ]),
       );
 
       return {
         hasActiveProposal,
+        ...(hasActiveProposal && snapshot
+          ? {
+              proposalHash: snapshot.proposalHash,
+              clearanceCertificateHash: snapshot.certificateHash,
+            }
+          : {}),
         proposalNonce: hasActiveProposal ? proposal.proposalNonce.toString() : null,
         expiresAt: hasActiveProposal
           ? new Date(
@@ -527,7 +531,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
     try {
       return await this.runChainRead(
         'hasApprovedUnpause',
-        this.contract.unpauseHasApproved(walletAddress),
+        this.recoveryContract.unpauseHasApproved(walletAddress),
       );
     } catch (error) {
       throw chainReadFailure('Failed to read unpause approval state', error, { walletAddress });
@@ -580,16 +584,4 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
   }
 }
 
-export function createGovernanceStatusService(config: GatewayConfig): GovernanceStatusService {
-  const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
-    chainId: config.chainId,
-    quorum: config.rpcQuorum,
-    stallTimeoutMs: Math.max(250, Math.floor(config.rpcReadTimeoutMs / 2)),
-  });
-  const contract = new Contract(
-    config.escrowAddress,
-    ESCROW_GOVERNANCE_READ_ABI,
-    provider,
-  ) as unknown as GovernanceContractShape;
-  return new GovernanceStatusService(provider, contract, config.chainId, config.rpcReadTimeoutMs);
-}
+export { createGovernanceStatusService } from './governanceStatusFactory';

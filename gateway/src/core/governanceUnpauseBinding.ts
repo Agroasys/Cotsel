@@ -8,6 +8,7 @@ export interface GovernanceUnpauseBinding {
   tradeId: string;
   incidentRef: string;
   proposalNonce?: string;
+  proposalHash?: string;
 }
 
 function uint256(value: unknown, nonzero = false): value is string {
@@ -32,8 +33,12 @@ export function normalizeUnpauseBinding(
     typeof value.incidentRef !== 'string' ||
     !/^0x[0-9a-fA-F]{64}$/.test(value.incidentRef) ||
     /^0x0{64}$/i.test(value.incidentRef) ||
-    (requireNonce && !uint256(value.proposalNonce, true)) ||
-    (!requireNonce && value.proposalNonce !== undefined)
+    (requireNonce &&
+      (!uint256(value.proposalNonce, true) ||
+        typeof value.proposalHash !== 'string' ||
+        !/^0x[0-9a-fA-F]{64}$/.test(value.proposalHash) ||
+        /^0x0{64}$/i.test(value.proposalHash))) ||
+    (!requireNonce && (value.proposalNonce !== undefined || value.proposalHash !== undefined))
   ) {
     throw new GatewayError(
       400,
@@ -45,7 +50,9 @@ export function normalizeUnpauseBinding(
     scope: value.scope!,
     tradeId: value.tradeId,
     incidentRef: value.incidentRef.toLowerCase(),
-    ...(requireNonce ? { proposalNonce: value.proposalNonce } : {}),
+    ...(requireNonce
+      ? { proposalNonce: value.proposalNonce, proposalHash: value.proposalHash?.toLowerCase() }
+      : {}),
   };
 }
 
@@ -77,6 +84,7 @@ export function sameUnpauseBinding(
     a.scope === b.scope &&
     a.tradeId === b.tradeId &&
     a.incidentRef === b.incidentRef &&
-    a.proposalNonce === b.proposalNonce
+    a.proposalNonce === b.proposalNonce &&
+    a.proposalHash === b.proposalHash
   );
 }

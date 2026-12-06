@@ -95,6 +95,9 @@ function createHarness(transaction: GovernanceObservedTransaction | null = null)
   const auditStore = createInMemoryAuditLogStore();
   const writeStore = createPassthroughGovernanceWriteStore(actionStore, auditStore);
   const verifier: GovernanceTransactionVerifier = {
+    resolveRecoveryRegistryAddress: jest.fn(
+      async () => '0x0000000000000000000000000000000000000641',
+    ),
     getTransactionCount: jest.fn(async () => 7),
     simulateTransaction: jest.fn(async () => ({
       chainId: 31337,

@@ -34,6 +34,7 @@ import { createDefaultTransactionVerifier } from './governanceTransactionVerifie
 import { confirmGovernanceBroadcast } from './governanceConfirmation';
 import { GatewayError } from '../errors';
 import { normalizeUnpauseBinding } from './governanceUnpauseBinding';
+import { resolveGovernanceTarget } from './governanceRecoveryTarget';
 import type { GovernanceWriteStore } from './governanceWriteStore';
 import type { GovernanceTransitionStore } from './governanceTransitionStore';
 
@@ -98,6 +99,12 @@ export class GovernanceMutationService {
         targetAddress: input.targetAddress ?? null,
         tradeId: input.tradeId ?? null,
         unpauseBinding: input.unpauseBinding,
+        recoveryRegistryAddress: await resolveGovernanceTarget(
+          this.verifier,
+          this.config.escrowAddress,
+          this.config.chainId,
+          input.contractMethod,
+        ),
         expiresAt,
         auditReference: input.audit.ticketRef,
         nonce,
@@ -265,7 +272,14 @@ export class GovernanceMutationService {
     }
     if (
       storedSigning.chainId !== this.config.chainId ||
-      normalizeAddressOrNull(this.config.escrowAddress) !== storedSigning.contractAddress
+      normalizeAddressOrNull(
+        await resolveGovernanceTarget(
+          this.verifier,
+          this.config.escrowAddress,
+          this.config.chainId,
+          storedSigning.contractMethod,
+        ),
+      ) !== storedSigning.contractAddress
     ) {
       throw new GatewayError(
         409,

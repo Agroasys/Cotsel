@@ -89,6 +89,17 @@ export function registerGovernanceCorePrepareRoutes(
       const { principal, requestContext, idempotencyKey } = getMutationContext(req);
       const audit = validateGovernanceAuditInput(req.body);
       const proposal = await options.governanceReader.getUnpauseProposalState();
+      if (
+        proposal.clearanceCertificateHash &&
+        !/^0x0{64}$/i.test(proposal.clearanceCertificateHash)
+      ) {
+        throw new GatewayError(
+          409,
+          'CONFLICT',
+          'Certificate recovery requires the reviewed complete-incident evidence workflow',
+          { reason: 'clearance_certificate_review_not_enabled' },
+        );
+      }
       const unpauseBinding = bindActiveUnpauseProposal(proposal);
 
       // A trade-scoped unpause is decided from signed reconciliation evidence

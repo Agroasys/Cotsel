@@ -1,11 +1,80 @@
 # ADR 0647: Revocable reconciliation clearance at execution
 
-Status: **Proposed for Protocol and Security review. Not implemented or deployment-approved.**
+Status: **Proposed for Protocol and Security review. A local experimental candidate exists; architecture and release policy remain unapproved.**
 
 Audience: Protocol, Security, contract and Gateway reviewers, Finance, Operations, and Release.
 Scope: The execution boundary for trade-scoped reconciliation recovery under issue #641.
 Prerequisite: Review [ADR 0641](adr-0641-bound-unpause-recovery.md) and the existing signed evidence verifier.
-Outcome: Select a reviewable enforcement design before preparing another contract candidate.
+Outcome: Review the local enforcement candidate before selecting release policy or authorizing deployment.
+
+## Local candidate and open decisions
+
+The owner authorized a local candidate with fixture-only policy values on 4 December 2026.
+That authorization does not approve the architecture, policy, deployment, custody, or intake resumption.
+The published design remains draft PR #1017. No independent design approval was recorded at the checked checkpoint.
+
+The local measurements compare these implementations:
+
+| Implementation                          | Escrow runtime bytes | Recovery module bytes | Result                                          |
+| --------------------------------------- | -------------------: | --------------------: | ----------------------------------------------- |
+| Earlier proposal-binding candidate      |               23,983 |                     — | Within the 24,000-byte repository ceiling       |
+| Direct generation and reassertion probe |               24,467 |                     — | Exceeds the ceiling before certificate handling |
+| Immutable recovery-module candidate     |               23,528 |                 8,584 | Both contracts remain within the ceiling        |
+
+The direct probe does not establish that every possible integrated restructuring would fail.
+It establishes the measured cost of the straightforward minimum extension.
+
+The candidate moves recovery proposals and approvals to `EscrowRecoveryRegistry`.
+The escrow constructs that module and retains its address immutably.
+The module reads current administrator membership, governance epoch, and quorum from its escrow.
+It has no token custody, private key, upgrade entry point, or delegatecall.
+Only that module can invoke the escrow's recovery and recovery-event callbacks.
+Existing financial and recovery events retain the escrow origin used by cohort indexers.
+
+Approval and cancellation require the reviewed nonce and proposal hash.
+The hash commits to version, chain, escrow, module, scope, trade, incident, authority, generation, time, proposer, nonce, and certificate hash.
+An atomic snapshot supplies displayed proposal facts and their hashes together.
+A local reorganization regression recreates one nonce with different facts and rejects the original approval.
+
+The current Gateway rejects certificate approvals through its older single-incident review flow.
+That Gateway path remains disabled. The local candidate supplies a separate read-only, complete-episode review tool for direct-wallet review.
+The SDK exposes direct-wallet candidate methods; their availability does not establish that submitted evidence is correct.
+Administrators must evaluate the evidence covered by the certificate.
+
+The review tool reconstructs the current episode from canonical contract logs at an explicit block and hash.
+It checks signed clearance for every ordered entry, including repeated incidents, against the pinned policy and key ring.
+It rejects missing entries, conflicting signed run identities, stale evidence, and evidence that predates renewed containment.
+It produces an unsigned transaction and preserves the reviewed policy, underlying evidence, certificate, and block identity together.
+It acquires no wallet and sends no transaction. See [the local review procedure](../runbooks/reconciliation-clearance-review.md).
+
+The policy digest commits to the existing risk-rules version, public-key identities, evidence age, and certificate lifetime.
+Test values do not establish release policy. The tool cannot prove that a newer off-chain incident exists or has been registered.
+All submitted incident proofs must satisfy freshness; unavailable historical refresh evidence causes refusal rather than partial recovery.
+
+The release identity now includes the immutable recovery module in its artifact identity set.
+Cohort resolution requires its archived ABI and runtime bytecode, and observation verifies both contract bindings and actual policy at one block.
+Legacy cohorts without a recovery-module interface retain their original identity format.
+
+Release configuration requires these explicit values:
+
+- `DEPLOY_RECOVERY_EVIDENCE_MAX_AGE_SECONDS`
+- `DEPLOY_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS`
+- `DEPLOY_RECOVERY_POLICY_DIGEST`
+
+There are no release defaults. Tests supply their own fixture policy.
+The existing Gateway evidence default of 900 seconds is not approval of a new on-chain policy.
+Deployment evidence must verify the child module's bytecode, escrow binding, policy, and explorer identity.
+
+These decisions remain open:
+
+| Decision              | Required review                                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Architecture          | Protocol and Security review the measured immutable-module candidate and its changed signing destination.                   |
+| Timing                | Protocol and Security select evidence freshness and certificate lifetime from operational evidence.                         |
+| Evidence policy       | Protocol, Security, and Finance define complete incident coverage, trusted keys, canonical bundles, and policy commitments. |
+| Protective submission | Protocol and Operations identify the current administrators, response procedure, and submission timing.                     |
+
+Intended-image compatibility, archive custody, witnessed recovery, and release acceptance remain separate requirements.
 
 ## Current boundary
 
@@ -99,7 +168,7 @@ Require these conditions at proposal creation, each approval, and final executio
 Preserve the proposal boundary in ADR 0641: its exact expiry timestamp remains valid.
 For the proposed certificate, require `block.timestamp < certificateExpiresAt`.
 Require the certificate deadline to precede or equal the proposal deadline.
-Protocol and Security must approve the maximum evidence age and certificate lifetime before implementation.
+Protocol and Security must approve the maximum evidence age and certificate lifetime before release configuration and activation.
 An expired certificate requires a new proposal and fresh review.
 
 An administrator can revoke a pending clearance through a protective transaction.
@@ -138,7 +207,7 @@ Independent monitoring and timely protective submission remain acceptance requir
 
 ## Bytecode and architecture decision
 
-The present candidate's compiled runtime is 23,983 bytes.
+The earlier proposal-binding candidate's compiled runtime is 23,983 bytes.
 The repository test ceiling is 24,000 bytes, leaving 17 bytes.
 No implementation can claim compatibility without measuring the complete compiled candidate.
 Preserve the existing ceiling and all security controls.
@@ -174,7 +243,7 @@ Retain these execution and compatibility cases:
 - Contract size, generated SDK and indexer artifacts, Foundry parity, and consumer compatibility.
 - Unchanged funding authority, accepted trade terms, payout behavior, and original-cohort servicing.
 
-These cases are proposed acceptance criteria, not passing implementation tests.
+These remain acceptance criteria. Local regression results cover a subset; they do not establish operational acceptance.
 
 ## Review and release conditions
 

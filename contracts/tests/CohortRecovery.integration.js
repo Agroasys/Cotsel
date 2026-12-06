@@ -223,6 +223,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
           relayer.address,
           [admin1.address, admin2.address, admin3.address],
           2,
+          [3600, 600, ethers.id('fixture-only-clearance-policy')],
         );
         const deployment = await escrow.deploymentTransaction().wait();
         const database = await createCohortDatabases(String(position));
@@ -247,6 +248,23 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
           deploymentBlock: deployment.blockNumber,
           abiSha256: hash(abiBytes),
           deployedBytecodeSha256: hash(await ethers.provider.getCode(await escrow.getAddress())),
+          recoveryModule: {
+            name: 'EscrowRecoveryRegistry',
+            address: await escrow.recoveryRegistry(),
+            escrowAddress: await escrow.getAddress(),
+            abiSha256: hash(
+              JSON.stringify((await artifacts.readArtifact('EscrowRecoveryRegistry')).abi),
+            ),
+            deployedBytecodeSha256: hash(
+              await ethers.provider.getCode(await escrow.recoveryRegistry()),
+            ),
+            verificationStatus: 'verified',
+            policy: {
+              maxEvidenceAge: 3600,
+              maxCertificateLifetime: 600,
+              verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
+            },
+          },
         };
         const configuration = {
           schemaVersion: 'cotsel.isolated-contract-cohort.v2',

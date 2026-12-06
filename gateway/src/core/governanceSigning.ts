@@ -23,6 +23,7 @@ import {
   type GatewayPrincipal,
 } from '../middleware/auth';
 import { GatewayError } from '../errors';
+import { isRecoveryMethod } from './governanceRecoveryTarget';
 import {
   normalizeUnpauseBinding,
   UNPAUSE_SCOPES,
@@ -33,8 +34,8 @@ const GOVERNANCE_DIRECT_SIGN_ABI = new Interface([
   'function pause()',
   'function pauseTrade(uint256 _tradeId)',
   'function proposeUnpause(uint8 scope, uint256 tradeId, bytes32 incidentRef)',
-  'function approveUnpause(uint256 expectedProposalNonce)',
-  'function cancelUnpauseProposal(uint256 expectedProposalNonce)',
+  'function approveUnpause(uint256 expectedProposalNonce, bytes32 expectedProposalHash)',
+  'function cancelUnpauseProposal(uint256 expectedProposalNonce, bytes32 expectedProposalHash)',
   'function pauseClaims()',
   'function claimTreasury()',
   'function proposeTreasuryPayoutAddressUpdate(address _newPayoutReceiver)',
@@ -156,7 +157,7 @@ function buildGovernanceArgs(input: {
         input.unpauseBinding ?? input.audit?.unpauseBinding,
         true,
       );
-      return [binding.proposalNonce!];
+      return [binding.proposalNonce!, binding.proposalHash!];
     }
     case 'pause':
     case 'pauseClaims':
@@ -240,6 +241,7 @@ function buildPreparedPayloadHash(
             payload.unpauseBinding.tradeId,
             payload.unpauseBinding.incidentRef,
             payload.unpauseBinding.proposalNonce ?? null,
+            payload.unpauseBinding.proposalHash ?? null,
           ],
         ]
       : []),
@@ -258,13 +260,23 @@ export function buildSigningPayloadDraft(
     targetAddress?: string | null;
     tradeId?: string | null;
     unpauseBinding?: GovernanceUnpauseBinding;
+    recoveryRegistryAddress?: string;
     expiresAt: string;
     auditReference: string;
     nonce: number;
   },
   signerWallet: string,
 ): GovernanceSigningPayloadDraft {
-  const contractAddress = getAddress(config.escrowAddress);
+  if (isRecoveryMethod(input.contractMethod) && !input.recoveryRegistryAddress) {
+    throw new GatewayError(
+      503,
+      'UPSTREAM_UNAVAILABLE',
+      'Recovery signing requires the verified immutable module address',
+    );
+  }
+  const contractAddress = getAddress(
+    isRecoveryMethod(input.contractMethod) ? input.recoveryRegistryAddress! : config.escrowAddress,
+  );
   const args = buildGovernanceArgs(input);
   const data = GOVERNANCE_DIRECT_SIGN_ABI.encodeFunctionData(input.contractMethod, args);
   const normalizedSignerWallet = normalizeSignerWallet(signerWallet);

@@ -137,6 +137,9 @@ export async function startGovernanceEvidenceServer(
     : createInMemoryGovernanceActionStore();
   const auditStore = dbPool ? createPostgresAuditLogStore(dbPool) : createInMemoryAuditLogStore();
   const verifier: GovernanceTransactionVerifier = {
+    resolveRecoveryRegistryAddress: jest.fn(
+      async () => '0x0000000000000000000000000000000000000641',
+    ),
     getTransactionCount: jest.fn(async () => 0),
     simulateTransaction: jest.fn(async () => ({
       chainId: 84532,

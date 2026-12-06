@@ -284,6 +284,7 @@ export function buildGovernanceIntentKey(input: {
             input.unpauseBinding.tradeId,
             input.unpauseBinding.incidentRef,
             input.unpauseBinding.proposalNonce ?? null,
+            input.unpauseBinding.proposalHash ?? null,
           ]),
         ]
       : []),
