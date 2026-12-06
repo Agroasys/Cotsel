@@ -3,6 +3,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Interface, makeError } from 'ethers';
 import { Pool } from 'pg';
 import { AgroasysEscrow__factory } from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
@@ -20,6 +21,12 @@ jest.mock('@agroasys/sdk/rpc/failoverProvider', () => ({ createManagedRpcProvide
 const hash = (character: string) => `0x${character.repeat(64)}`;
 const escrow = '0x0000000000000000000000000000000000000011';
 const signer = '0x0000000000000000000000000000000000000022';
+const registry = '0x0000000000000000000000000000000000000033';
+const registryAbi = new Interface([
+  'function escrow() view returns (address)',
+  'function recoveryRegistry() view returns (address)',
+  'event ProtectionAdvanced(uint8 indexed scope, uint256 indexed tradeId, uint256 generation)',
+]);
 const config = { ...baseTestGatewayConfig, chainId: 31337, escrowAddress: escrow };
 const abi = AgroasysEscrow__factory.createInterface();
 const transaction = {
@@ -79,9 +86,12 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
   ).toBe('late_broadcast');
 });
 
-(dockerAvailable ? test : test.skip)(
-  'records one finalized incident across parallel scans and stops on lost canonicality',
-  async () => {
+(dockerAvailable ? test : test.skip).each([
+  { eventSource: escrow, moduleEnabled: false },
+  { eventSource: registry, moduleEnabled: true },
+])(
+  'records one finalized incident from $eventSource and stops on lost canonicality',
+  async ({ eventSource, moduleEnabled }) => {
     await withGovernancePostgres(async (port) => {
       const pool = new Pool({
         host: '127.0.0.1',
@@ -109,11 +119,11 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
           hash: hash('a'),
           timestamp: Date.parse('2026-12-06T12:00:05Z') / 1000,
         };
-        const event = abi.getEvent('Paused');
-        if (!event) throw new Error('Escrow pause event missing');
-        const { data, topics } = abi.encodeEventLog(event, [signer]);
+        const { data, topics } = moduleEnabled
+          ? registryAbi.encodeEventLog('ProtectionAdvanced', [2, 7, 3])
+          : abi.encodeEventLog('Paused', [signer]);
         const log = {
-          address: escrow,
+          address: eventSource,
           ...{ data, topics },
           blockNumber: 10,
           blockHash: hash('a'),
@@ -122,15 +132,41 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
           removed: false,
         };
         const getBlock = jest.fn().mockResolvedValue(block);
-        const getLogs = jest.fn().mockResolvedValue([log]);
+        const getLogs = jest.fn(async ({ address }: { address: string | string[] }) =>
+          [address].flat().includes(eventSource) ? [log] : [],
+        );
+        const call = jest.fn(
+          async ({ to, data }: { to: string; data: string; blockTag: number }) => {
+            if (to === escrow) {
+              if (!moduleEnabled) {
+                throw makeError(
+                  'Legacy escrow does not implement registry getter',
+                  'CALL_EXCEPTION',
+                  {
+                    action: 'call',
+                    data: '0x',
+                    reason: null,
+                    transaction: { to, data },
+                    invocation: null,
+                    revert: null,
+                  },
+                );
+              }
+              return registryAbi.encodeFunctionResult('recoveryRegistry', [registry]);
+            }
+            return registryAbi.encodeFunctionResult('escrow', [escrow]);
+          },
+        );
         jest.mocked(createManagedRpcProvider).mockImplementation(
           () =>
             ({
               getNetwork: async () => ({ chainId: 31337n }),
               getBlock,
               getLogs,
+              call,
               getTransaction: async () => ({
                 ...transaction,
+                to: eventSource,
                 value: 0n,
                 chainId: 31337n,
                 hash: hash('b'),
@@ -145,7 +181,22 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
             }) as unknown as ReturnType<typeof createManagedRpcProvider>,
         );
         const scan = createGovernanceActivityMonitor(pool, config, 10);
+        if (moduleEnabled) {
+          call
+            .mockResolvedValueOnce(registryAbi.encodeFunctionResult('recoveryRegistry', [registry]))
+            .mockResolvedValueOnce(registryAbi.encodeFunctionResult('escrow', [signer]));
+          await expect(scan()).rejects.toThrow('does not belong to the configured escrow');
+          expect(await pool.query('SELECT 1 FROM governance_activity_cursor')).toMatchObject({
+            rowCount: 0,
+          });
+          expect(getLogs).not.toHaveBeenCalled();
+        }
         await Promise.all([scan(), scan()]);
+        expect(call).toHaveBeenCalledWith({
+          to: escrow,
+          data: registryAbi.encodeFunctionData('recoveryRegistry'),
+          blockTag: 10,
+        });
         const rows = await pool.query(
           "SELECT actor_wallet_address, status, metadata FROM audit_log WHERE event_type = 'governance.activity_exception'",
         );
@@ -156,6 +207,7 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
             metadata: expect.objectContaining({
               classification: 'unmatched',
               transactionHash: hash('b'),
+              logs: [expect.objectContaining({ address: eventSource, topics })],
             }),
           }),
         ]);

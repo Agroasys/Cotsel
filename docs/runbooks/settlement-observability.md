@@ -187,6 +187,8 @@ using its verified deployment receipt or earlier approved evidence boundary.
 Review the configured chain and contract in each retained runtime. The
 Gateway scans finalized logs and advances its per-chain and per-escrow
 database cursor with the audit writes in one transaction.
+For a recovery-enabled escrow, the scan also verifies the immutable registry
+binding and captures its finalized containment and clearance events.
 
 The `governance_activity_exception` alarm routes to the existing critical
 incident channel. Find the corresponding `governance.activity_exception`
