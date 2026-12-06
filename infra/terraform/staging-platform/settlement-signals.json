@@ -841,9 +841,36 @@
       "domain": "security",
       "logGroup": "gateway",
       "sourceDirs": ["gateway/src"],
-      "conditions": [{ "field": "eventType", "equals": ["gateway.step_up_required"] }],
-      "alarm": { "severity": "high", "kind": "event", "threshold": 10, "periodSeconds": 300 },
+      "conditions": [
+        {
+          "field": "eventType",
+          "equals": ["gateway.step_up_required"]
+        }
+      ],
+      "alarm": {
+        "severity": "high",
+        "kind": "event",
+        "threshold": 10,
+        "periodSeconds": 300
+      },
       "description": "Privileged mutations refused for a stale or missing step-up; repeated refusals can mean a broken exchange or misuse."
+    },
+    {
+      "id": "governance_activity_exception",
+      "domain": "security",
+      "logGroup": "gateway",
+      "sourceDirs": ["gateway/src"],
+      "conditions": [
+        {
+          "field": "eventType",
+          "equals": ["governance.activity_exception", "governance.activity_scan_failed"]
+        }
+      ],
+      "alarm": {
+        "severity": "critical",
+        "kind": "event"
+      },
+      "description": "A finalized governance action is unmatched, late, inconsistent, or the canonical scan cannot advance."
     }
   ]
 }

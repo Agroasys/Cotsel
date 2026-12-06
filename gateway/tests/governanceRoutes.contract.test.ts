@@ -66,6 +66,7 @@ async function startServer(
   signerAuthorizations: SignerAuthorization[] = [],
   refreshedSignerAuthorizations?: SignerAuthorization[],
   authentication: SessionAuthentication = freshStepUp(),
+  participantWallet: string | null = null,
 ) {
   let resolutionCount = 0;
   const authSessionClient: AuthSessionClient = {
@@ -78,7 +79,7 @@ async function startServer(
       return {
         userId: `uid-${sessionRole}`,
         accountId: `acct-${sessionRole}`,
-        walletAddress: '0x00000000000000000000000000000000000000aa',
+        walletAddress: participantWallet,
         role: sessionRole,
         capabilities: sessionRole === 'admin' ? ['governance:write'] : [],
         signerAuthorizations:
@@ -369,7 +370,7 @@ describe('gateway governance read routes contract', () => {
     }
   });
 
-  test('an exact active register entry returns an action-bound unsigned transaction', async () => {
+  test('a corporate signer prepares an exact action without a participant wallet', async () => {
     const { server, baseUrl } = await startServer('admin', [
       {
         bindingId: 'binding-admin-1',
@@ -416,6 +417,47 @@ describe('gateway governance read routes contract', () => {
           value: '0',
           nonce: 0,
         },
+      });
+    } finally {
+      server.close();
+    }
+  });
+
+  test('rejects unbounded treasury sweep preparation even for an authorized registrar', async () => {
+    const signerWallet = '0x00000000000000000000000000000000000000AA';
+    const { server, baseUrl } = await startServer('admin', [
+      {
+        bindingId: 'binding-admin-1',
+        walletAddress: signerWallet,
+        actionClass: 'governance',
+        environment: 'staging',
+        approvedAt: '2026-09-11T08:00:00.000Z',
+        approvedBy: 'security-owner',
+        ticketRef: 'WP1-641',
+        notes: null,
+      },
+    ]);
+
+    try {
+      const response = await fetch(`${baseUrl}/governance/treasury/sweep/prepare`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer sess-admin',
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'legacy-unbounded-treasury-sweep',
+        },
+        body: JSON.stringify({
+          signerWallet,
+          audit: {
+            reason: 'Attempt unbounded full balance Treasury sweep.',
+            ticketRef: 'TREASURY-439',
+            evidenceLinks: [{ kind: 'ticket', uri: 'https://example.test/TREASURY-439' }],
+          },
+        }),
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: { code: 'CONFLICT', details: { reason: 'TREASURY_SWEEP_INTENT_UNSUPPORTED' } },
       });
     } finally {
       server.close();
