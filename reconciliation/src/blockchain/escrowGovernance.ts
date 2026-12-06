@@ -1,4 +1,8 @@
-import { AgroasysEscrow__factory, createManagedRpcProvider } from '@agroasys/sdk';
+import {
+  AgroasysEscrow__factory,
+  createManagedRpcProvider,
+  resolveRecoveryRegistry,
+} from '@agroasys/sdk';
 import { ethers, type AbstractProvider } from 'ethers';
 import { config } from '../config';
 import { GovernedApprovalError } from '../core/governedApproval';
@@ -47,8 +51,8 @@ export class EscrowGovernanceReader {
   /**
    * Gather everything a candidate approval transaction can be judged on.
    *
-   * The proposal is read back at the transaction's own block: `_executeUnpause`
-   * marks the slot executed without clearing it, so at that height the escrow
+   * The proposal is read back at the transaction's own block: the recovery module
+   * marks the slot executed without clearing it, so at that height its state
    * still states which scope, trade and incident reference the quorum acted on.
    * Reading it at the head instead would see whatever proposal came next.
    */
@@ -87,6 +91,11 @@ export class EscrowGovernanceReader {
     if (!block) {
       throw new GovernedApprovalError(
         `Block ${receipt.blockNumber} carrying ${txHash} could not be read back`,
+      );
+    }
+    if (block.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()) {
+      throw new GovernedApprovalError(
+        `Receipt ${txHash} no longer belongs to the canonical block at ${receipt.blockNumber}`,
       );
     }
 
@@ -132,7 +141,8 @@ export class EscrowGovernanceReader {
   }
 
   private async readProposalAt(blockTag: number): Promise<OnchainUnpauseProposal> {
-    const proposal = await this.contract.unpauseProposal({ blockTag });
+    const recovery = await resolveRecoveryRegistry(this.contract);
+    const proposal = await recovery.unpauseProposal({ blockTag });
 
     return {
       scope: Number(proposal.scope),

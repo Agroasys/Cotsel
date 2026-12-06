@@ -36,6 +36,7 @@ async function approve(baseUrl: string, key: string) {
 const TRADE_PROPOSAL: UnpauseProposalState = {
   hasActiveProposal: true,
   proposalNonce: '1',
+  proposalHash: '0x' + '1'.repeat(64),
   expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   approvalCount: 0,
   executed: false,
@@ -59,6 +60,23 @@ function evidence(situation: Parameters<typeof recoveryBundle>[0]) {
 }
 
 describe('trade-scoped unpause approval is decided from signed reconciliation evidence (R02)', () => {
+  it('refuses certificate approval through the older single-incident evidence flow', async () => {
+    const service = evidence('cleared');
+    const spy = jest.spyOn(service, 'requireRecovery');
+    const { server, baseUrl } = await startServer(
+      { ...TRADE_PROPOSAL, clearanceCertificateHash: '0x' + '2'.repeat(64) },
+      service,
+    );
+    try {
+      const result = await approve(baseUrl, 'certificate-requires-complete-evidence');
+      expect(result.status).toBe(409);
+      expect(result.body.error.details.reason).toBe('clearance_certificate_review_not_enabled');
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      server.close();
+    }
+  });
+
   it('Q2: prepares when the proposal incident has a verified, signed clearance', async () => {
     const { server, baseUrl } = await startServer(TRADE_PROPOSAL, evidence('cleared'));
     try {

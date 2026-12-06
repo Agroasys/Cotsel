@@ -11649,7 +11649,7 @@ components:
         - scope
         - tradeId
         - incidentRef
-      description: Immutable recovery identity included in the signing hash and audit. Approval and cancellation also require the captured proposal nonce.
+      description: Immutable recovery identity included in the signing hash and audit. Approval and cancellation also require the captured proposal nonce and proposal hash.
       properties:
         scope:
           type: string
@@ -11669,6 +11669,10 @@ components:
           type: string
           pattern: ^[1-9][0-9]{0,77}$
           description: Monotonic identity read from the same on-chain proposal tuple as its scope and incident.
+        proposalHash:
+          type: string
+          pattern: ^0x[0-9a-fA-F]{64}$
+          description: Reviewed proposal digest, including its protection generation and clearance certificate. Required for approval and cancellation.
     GovernanceUnpauseProposalSignerRequest:
       allOf:
         - $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'

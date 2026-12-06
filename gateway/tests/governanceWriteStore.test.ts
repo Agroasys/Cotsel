@@ -174,6 +174,7 @@ describe('createPostgresGovernanceWriteStore', () => {
       tradeId: '0',
       incidentRef: `0x${'12'.repeat(32)}`,
       proposalNonce: '9007199254740993',
+      proposalHash: '0x' + '1'.repeat(64),
     };
     action.signing!.unpauseBinding = action.audit.unpauseBinding;
     const readStore = createReadStore();

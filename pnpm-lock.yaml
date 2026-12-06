@@ -208,6 +208,9 @@ importers:
       '@agroasys/sdk':
         specifier: workspace:*
         version: link:../sdk
+      '@agroasys/shared-db':
+        specifier: workspace:*
+        version: link:../shared-db
       '@aws-sdk/client-kms':
         specifier: 3.1177.0
         version: 3.1177.0

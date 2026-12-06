@@ -80,6 +80,11 @@ export function cohortRollbackFixture(edit = () => {}) {
     };
     manifest.contract.abiSha256 = contractEvidence.abi.object.sha256;
     manifest.contract.deployedBytecodeSha256 = contractEvidence.deployedBytecode.object.sha256;
+    edit('contractEvidence', name, {
+      contract: manifest.contract,
+      proofs: contractEvidence,
+      archive: (label, value) => archive(candidateId, label, value),
+    });
     manifest.rollbackTarget =
       name === 'current'
         ? {

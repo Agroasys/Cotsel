@@ -1,117 +1,8 @@
-/**
- * SPDX-License-Identifier: Apache-2.0
- */
-import { AdminSDK } from '../src/modules/adminSDK';
+/** SPDX-License-Identifier: Apache-2.0 */
 import { ethers } from 'ethers';
 import { DisputeStatus } from '../src/types/dispute';
 import { AuthorizationError, ValidationError } from '../src/types/errors';
-
-const UNIT_CONFIG = {
-  rpc: 'http://127.0.0.1:8545',
-  chainId: 31337,
-  escrowAddress: '0x1000000000000000000000000000000000000001',
-  usdcAddress: '0x2000000000000000000000000000000000000002',
-};
-
-const RECEIPT = {
-  hash: `0x${'1'.repeat(64)}`,
-  blockNumber: 123,
-  logs: [],
-};
-
-type MockTx = {
-  wait: jest.Mock;
-};
-
-type MockContractWithSigner = {
-  pause: jest.Mock;
-  proposeUnpause: jest.Mock;
-  approveUnpause: jest.Mock;
-  cancelUnpauseProposal: jest.Mock;
-  disableOracleEmergency: jest.Mock;
-  pauseClaims: jest.Mock;
-  pauseTrade: jest.Mock;
-  proposeDisputeSolution: jest.Mock;
-  approveDisputeSolution: jest.Mock;
-  cancelExpiredDisputeProposal: jest.Mock;
-  proposeOracleUpdate: jest.Mock;
-  approveOracleUpdate: jest.Mock;
-  executeOracleUpdate: jest.Mock;
-  cancelExpiredOracleUpdateProposal: jest.Mock;
-  proposeAdminChange: jest.Mock;
-  approveAdminChange: jest.Mock;
-  executeAdminChange: jest.Mock;
-  cancelAdminChangeProposal: jest.Mock;
-  claimTreasury: jest.Mock;
-  proposeTreasuryPayoutAddressUpdate: jest.Mock;
-  approveTreasuryPayoutAddressUpdate: jest.Mock;
-  executeTreasuryPayoutAddressUpdate: jest.Mock;
-  cancelExpiredTreasuryPayoutAddressUpdateProposal: jest.Mock;
-};
-
-type SignerLike = Pick<ethers.Signer, 'getAddress' | 'provider'>;
-type AdminSdkContract = AdminSDK['contract'];
-type ContractConnector = Pick<AdminSdkContract, 'connect' | 'interface'>;
-
-function makeSigner(address = '0x1111111111111111111111111111111111111111'): ethers.Signer {
-  const provider = {
-    getNetwork: jest.fn().mockResolvedValue({ chainId: 31337n }),
-  };
-  const signer: SignerLike = {
-    getAddress: jest.fn().mockResolvedValue(address),
-    provider: provider as unknown as ethers.Signer['provider'],
-  };
-  return signer as unknown as ethers.Signer;
-}
-
-function makeSdkUnit(isAdmin = true) {
-  const sdk = new AdminSDK(UNIT_CONFIG);
-
-  const contractWithSigner: MockContractWithSigner = {
-    pause: jest.fn(),
-    proposeUnpause: jest.fn(),
-    approveUnpause: jest.fn(),
-    cancelUnpauseProposal: jest.fn(),
-    disableOracleEmergency: jest.fn(),
-    pauseClaims: jest.fn(),
-    pauseTrade: jest.fn(),
-    proposeDisputeSolution: jest.fn(),
-    approveDisputeSolution: jest.fn(),
-    cancelExpiredDisputeProposal: jest.fn(),
-    proposeOracleUpdate: jest.fn(),
-    approveOracleUpdate: jest.fn(),
-    executeOracleUpdate: jest.fn(),
-    cancelExpiredOracleUpdateProposal: jest.fn(),
-    proposeAdminChange: jest.fn(),
-    approveAdminChange: jest.fn(),
-    executeAdminChange: jest.fn(),
-    cancelAdminChangeProposal: jest.fn(),
-    claimTreasury: jest.fn(),
-    proposeTreasuryPayoutAddressUpdate: jest.fn(),
-    approveTreasuryPayoutAddressUpdate: jest.fn(),
-    executeTreasuryPayoutAddressUpdate: jest.fn(),
-    cancelExpiredTreasuryPayoutAddressUpdateProposal: jest.fn(),
-  };
-
-  const connect = jest.fn().mockReturnValue(contractWithSigner);
-  const parseLog = jest.fn().mockReturnValue(undefined);
-  const contract = {
-    connect,
-    interface: { parseLog },
-  } as unknown as ContractConnector;
-  (sdk as unknown as { contract: ContractConnector }).contract = contract;
-  jest.spyOn(sdk, 'isAdmin').mockResolvedValue(isAdmin);
-
-  return { sdk, contractWithSigner, connect, parseLog };
-}
-
-function mockSuccessCall(mock: jest.Mock): MockTx {
-  const tx: MockTx = {
-    wait: jest.fn().mockResolvedValue(RECEIPT),
-  };
-  mock.mockResolvedValue(tx);
-  return tx;
-}
+import { makeSigner, makeSdkUnit, mockSuccessCall, RECEIPT } from './helpers/adminSDKUnitFixture';
 
 describe('AdminSDK unit', () => {
   afterEach(() => {
@@ -156,18 +47,28 @@ describe('AdminSDK unit', () => {
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
-    await expect(sdk.approveUnpause(7n, signer)).resolves.toEqual({
+    await expect(
+      sdk.approveUnpause(7n, ethers.id('fixture-reviewed-proposal'), signer),
+    ).resolves.toEqual({
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
-    await expect(sdk.cancelUnpauseProposal(7n, signer)).resolves.toEqual({
+    await expect(
+      sdk.cancelUnpauseProposal(7n, ethers.id('fixture-reviewed-proposal'), signer),
+    ).resolves.toEqual({
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
 
     expect(contractWithSigner.proposeUnpause).toHaveBeenCalledWith(0, 0n, incidentRef);
-    expect(contractWithSigner.approveUnpause).toHaveBeenCalledWith(7n);
-    expect(contractWithSigner.cancelUnpauseProposal).toHaveBeenCalledWith(7n);
+    expect(contractWithSigner.approveUnpause).toHaveBeenCalledWith(
+      7n,
+      ethers.id('fixture-reviewed-proposal'),
+    );
+    expect(contractWithSigner.cancelUnpauseProposal).toHaveBeenCalledWith(
+      7n,
+      ethers.id('fixture-reviewed-proposal'),
+    );
   });
 
   test.each([0n, -1n, 2n ** 256n])(
@@ -175,8 +76,12 @@ describe('AdminSDK unit', () => {
     async (nonce) => {
       const { sdk, contractWithSigner } = makeSdkUnit(true);
       const signer = makeSigner();
-      await expect(sdk.approveUnpause(nonce, signer)).rejects.toThrow(ValidationError);
-      await expect(sdk.cancelUnpauseProposal(nonce, signer)).rejects.toThrow(ValidationError);
+      await expect(
+        sdk.approveUnpause(nonce, ethers.id('fixture-reviewed-proposal'), signer),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        sdk.cancelUnpauseProposal(nonce, ethers.id('fixture-reviewed-proposal'), signer),
+      ).rejects.toThrow(ValidationError);
       expect(contractWithSigner.approveUnpause).not.toHaveBeenCalled();
       expect(contractWithSigner.cancelUnpauseProposal).not.toHaveBeenCalled();
     },

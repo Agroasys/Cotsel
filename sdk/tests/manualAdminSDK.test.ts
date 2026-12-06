@@ -158,8 +158,10 @@ describeIntegration('AdminSDK', () => {
         adminSigner1,
       );
       expectValidTxHash(unpauseProposal.txHash);
+      const reviewedProposal = await adminSDK.getUnpauseProposal();
       const unpauseApproval = await adminSDK.approveUnpause(
-        (await adminSDK.getUnpauseProposal()).proposalNonce,
+        reviewedProposal.proposalNonce,
+        reviewedProposal.proposalHash,
         adminSigner2,
       );
       expectValidTxHash(unpauseApproval.txHash);
@@ -185,8 +187,10 @@ describeIntegration('AdminSDK', () => {
   });
 
   testAdminMutation('should approve unpause', async () => {
+    const reviewedProposal = await adminSDK.getUnpauseProposal();
     const result = await adminSDK.approveUnpause(
-      (await adminSDK.getUnpauseProposal()).proposalNonce,
+      reviewedProposal.proposalNonce,
+      reviewedProposal.proposalHash,
       adminSigner2,
     );
 
@@ -194,8 +198,10 @@ describeIntegration('AdminSDK', () => {
   });
 
   testAdminMutation('should cancel unpause proposal', async () => {
+    const reviewedProposal = await adminSDK.getUnpauseProposal();
     const result = await adminSDK.cancelUnpauseProposal(
-      (await adminSDK.getUnpauseProposal()).proposalNonce,
+      reviewedProposal.proposalNonce,
+      reviewedProposal.proposalHash,
       adminSigner1,
     );
 
@@ -327,8 +333,10 @@ describeIntegration('AdminSDK', () => {
         adminSigner1,
       );
       expectValidTxHash(unpauseResult.txHash);
+      const reviewedProposal = await adminSDK.getUnpauseProposal();
       const approval = await adminSDK.approveUnpause(
-        (await adminSDK.getUnpauseProposal()).proposalNonce,
+        reviewedProposal.proposalNonce,
+        reviewedProposal.proposalHash,
         adminSigner2,
       );
       expectValidTxHash(approval.txHash);
@@ -354,8 +362,10 @@ describeIntegration('AdminSDK', () => {
       adminSigner1,
     );
     expectValidTxHash(result.txHash);
+    const reviewedProposal = await adminSDK.getUnpauseProposal();
     const approval = await adminSDK.approveUnpause(
-      (await adminSDK.getUnpauseProposal()).proposalNonce,
+      reviewedProposal.proposalNonce,
+      reviewedProposal.proposalHash,
       adminSigner2,
     );
     expectValidTxHash(approval.txHash);

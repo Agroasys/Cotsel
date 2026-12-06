@@ -23,6 +23,24 @@ import type {
   TypedContractMethod,
 } from "../../common";
 
+export declare namespace EscrowRecoveryRegistry {
+  export type PolicyStruct = {
+    maxEvidenceAge: BigNumberish;
+    maxCertificateLifetime: BigNumberish;
+    verificationPolicyDigest: BytesLike;
+  };
+
+  export type PolicyStructOutput = [
+    maxEvidenceAge: bigint,
+    maxCertificateLifetime: bigint,
+    verificationPolicyDigest: string
+  ] & {
+    maxEvidenceAge: bigint;
+    maxCertificateLifetime: bigint;
+    verificationPolicyDigest: string;
+  };
+}
+
 export declare namespace AgroasysEscrow {
   export type UsdcAuthorizationStruct = {
     validAfter: BigNumberish;
@@ -63,11 +81,11 @@ export interface AgroasysEscrowInterface extends Interface {
       | "adminChangeCounter"
       | "adminChangeProposals"
       | "admins"
+      | "applyRecovery"
       | "approveAdminChange"
       | "approveDisputeSolution"
       | "approveOracleUpdate"
       | "approveTreasuryPayoutAddressUpdate"
-      | "approveUnpause"
       | "authorizationNonces"
       | "buyerRefundableAmount"
       | "cancelAdminChangeProposal"
@@ -75,7 +93,7 @@ export interface AgroasysEscrowInterface extends Interface {
       | "cancelExpiredOracleUpdateProposal"
       | "cancelExpiredTreasuryPayoutAddressUpdateProposal"
       | "cancelLockedTradeAfterTimeoutWithAuthorization"
-      | "cancelUnpauseProposal"
+      | "checkRecoveryScope"
       | "claimTreasury"
       | "claimableUsdc"
       | "claimsPaused"
@@ -98,7 +116,6 @@ export interface AgroasysEscrowInterface extends Interface {
       | "governanceApprovals"
       | "governanceEpoch"
       | "governanceTimelock"
-      | "hasActiveUnpauseProposal"
       | "inTransitSince"
       | "inspectionDeadline"
       | "inspectionWindowSeconds"
@@ -121,7 +138,9 @@ export interface AgroasysEscrowInterface extends Interface {
       | "proposeDisputeSolution"
       | "proposeOracleUpdate"
       | "proposeTreasuryPayoutAddressUpdate"
-      | "proposeUnpause"
+      | "recordRecoveryApproval"
+      | "recordRecoveryProposal"
+      | "recoveryRegistry"
       | "refundInTransitAfterTimeoutWithAuthorization"
       | "releaseFundsStage1"
       | "requiredApprovals"
@@ -138,8 +157,6 @@ export interface AgroasysEscrowInterface extends Interface {
       | "treasuryPayoutAddressUpdateProposalCancelled"
       | "treasuryPayoutAddressUpdateProposalExpiresAt"
       | "treasuryPayoutAddressUpdateProposals"
-      | "unpauseHasApproved"
-      | "unpauseProposal"
       | "usdcToken"
   ): FunctionFragment;
 
@@ -238,6 +255,10 @@ export interface AgroasysEscrowInterface extends Interface {
     values: [BigNumberish]
   ): string;
   encodeFunctionData(
+    functionFragment: "applyRecovery",
+    values: [BigNumberish, BigNumberish, boolean, AddressLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "approveAdminChange",
     values: [BigNumberish]
   ): string;
@@ -251,10 +272,6 @@ export interface AgroasysEscrowInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "approveTreasuryPayoutAddressUpdate",
-    values: [BigNumberish]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "approveUnpause",
     values: [BigNumberish]
   ): string;
   encodeFunctionData(
@@ -286,8 +303,8 @@ export interface AgroasysEscrowInterface extends Interface {
     values: [BigNumberish, BigNumberish, BigNumberish, BytesLike]
   ): string;
   encodeFunctionData(
-    functionFragment: "cancelUnpauseProposal",
-    values: [BigNumberish]
+    functionFragment: "checkRecoveryScope",
+    values: [BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "claimTreasury",
@@ -391,10 +408,6 @@ export interface AgroasysEscrowInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
-    functionFragment: "hasActiveUnpauseProposal",
-    values?: undefined
-  ): string;
-  encodeFunctionData(
     functionFragment: "inTransitSince",
     values: [BigNumberish]
   ): string;
@@ -477,8 +490,23 @@ export interface AgroasysEscrowInterface extends Interface {
     values: [AddressLike]
   ): string;
   encodeFunctionData(
-    functionFragment: "proposeUnpause",
-    values: [BigNumberish, BigNumberish, BytesLike]
+    functionFragment: "recordRecoveryApproval",
+    values: [AddressLike, BigNumberish, boolean]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "recordRecoveryProposal",
+    values: [
+      AddressLike,
+      BigNumberish,
+      BigNumberish,
+      BytesLike,
+      BigNumberish,
+      boolean
+    ]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "recoveryRegistry",
+    values?: undefined
   ): string;
   encodeFunctionData(
     functionFragment: "refundInTransitAfterTimeoutWithAuthorization",
@@ -544,14 +572,6 @@ export interface AgroasysEscrowInterface extends Interface {
     functionFragment: "treasuryPayoutAddressUpdateProposals",
     values: [BigNumberish]
   ): string;
-  encodeFunctionData(
-    functionFragment: "unpauseHasApproved",
-    values: [AddressLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "unpauseProposal",
-    values?: undefined
-  ): string;
   encodeFunctionData(functionFragment: "usdcToken", values?: undefined): string;
 
   decodeFunctionResult(
@@ -589,6 +609,10 @@ export interface AgroasysEscrowInterface extends Interface {
   ): Result;
   decodeFunctionResult(functionFragment: "admins", data: BytesLike): Result;
   decodeFunctionResult(
+    functionFragment: "applyRecovery",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "approveAdminChange",
     data: BytesLike
   ): Result;
@@ -602,10 +626,6 @@ export interface AgroasysEscrowInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "approveTreasuryPayoutAddressUpdate",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "approveUnpause",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -637,7 +657,7 @@ export interface AgroasysEscrowInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "cancelUnpauseProposal",
+    functionFragment: "checkRecoveryScope",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -729,10 +749,6 @@ export interface AgroasysEscrowInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "hasActiveUnpauseProposal",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
     functionFragment: "inTransitSince",
     data: BytesLike
   ): Result;
@@ -806,7 +822,15 @@ export interface AgroasysEscrowInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "proposeUnpause",
+    functionFragment: "recordRecoveryApproval",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "recordRecoveryProposal",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "recoveryRegistry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -868,14 +892,6 @@ export interface AgroasysEscrowInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "treasuryPayoutAddressUpdateProposals",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "unpauseHasApproved",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "unpauseProposal",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "usdcToken", data: BytesLike): Result;
@@ -2006,6 +2022,17 @@ export interface AgroasysEscrow extends BaseContract {
 
   admins: TypedContractMethod<[arg0: BigNumberish], [string], "view">;
 
+  applyRecovery: TypedContractMethod<
+    [
+      scope: BigNumberish,
+      tradeId: BigNumberish,
+      protective: boolean,
+      actor: AddressLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   approveAdminChange: TypedContractMethod<
     [proposalId: BigNumberish],
     [void],
@@ -2026,12 +2053,6 @@ export interface AgroasysEscrow extends BaseContract {
 
   approveTreasuryPayoutAddressUpdate: TypedContractMethod<
     [_proposalId: BigNumberish],
-    [void],
-    "nonpayable"
-  >;
-
-  approveUnpause: TypedContractMethod<
-    [expectedProposalNonce: BigNumberish],
     [void],
     "nonpayable"
   >;
@@ -2083,10 +2104,10 @@ export interface AgroasysEscrow extends BaseContract {
     "nonpayable"
   >;
 
-  cancelUnpauseProposal: TypedContractMethod<
-    [expectedProposalNonce: BigNumberish],
+  checkRecoveryScope: TypedContractMethod<
+    [scope: BigNumberish, tradeId: BigNumberish],
     [void],
-    "nonpayable"
+    "view"
   >;
 
   claimTreasury: TypedContractMethod<[], [void], "nonpayable">;
@@ -2218,8 +2239,6 @@ export interface AgroasysEscrow extends BaseContract {
 
   governanceTimelock: TypedContractMethod<[], [bigint], "view">;
 
-  hasActiveUnpauseProposal: TypedContractMethod<[], [boolean], "view">;
-
   inTransitSince: TypedContractMethod<[arg0: BigNumberish], [bigint], "view">;
 
   inspectionDeadline: TypedContractMethod<
@@ -2337,11 +2356,26 @@ export interface AgroasysEscrow extends BaseContract {
     "nonpayable"
   >;
 
-  proposeUnpause: TypedContractMethod<
-    [scope: BigNumberish, tradeId: BigNumberish, incidentRef: BytesLike],
-    [boolean],
+  recordRecoveryApproval: TypedContractMethod<
+    [actor: AddressLike, count: BigNumberish, cancelled: boolean],
+    [void],
     "nonpayable"
   >;
+
+  recordRecoveryProposal: TypedContractMethod<
+    [
+      actor: AddressLike,
+      scope: BigNumberish,
+      tradeId: BigNumberish,
+      incidentRef: BytesLike,
+      nonce: BigNumberish,
+      replaced: boolean
+    ],
+    [void],
+    "nonpayable"
+  >;
+
+  recoveryRegistry: TypedContractMethod<[], [string], "view">;
 
   refundInTransitAfterTimeoutWithAuthorization: TypedContractMethod<
     [
@@ -2454,40 +2488,6 @@ export interface AgroasysEscrow extends BaseContract {
     "view"
   >;
 
-  unpauseHasApproved: TypedContractMethod<
-    [arg0: AddressLike],
-    [boolean],
-    "view"
-  >;
-
-  unpauseProposal: TypedContractMethod<
-    [],
-    [
-      [
-        bigint,
-        bigint,
-        string,
-        bigint,
-        boolean,
-        bigint,
-        string,
-        bigint,
-        bigint
-      ] & {
-        scope: bigint;
-        tradeId: bigint;
-        incidentRef: string;
-        approvalCount: bigint;
-        executed: boolean;
-        createdAt: bigint;
-        proposer: string;
-        epoch: bigint;
-        proposalNonce: bigint;
-      }
-    ],
-    "view"
-  >;
-
   usdcToken: TypedContractMethod<[], [string], "view">;
 
   getFunction<T extends ContractMethod = ContractMethod>(
@@ -2553,6 +2553,18 @@ export interface AgroasysEscrow extends BaseContract {
     nameOrSignature: "admins"
   ): TypedContractMethod<[arg0: BigNumberish], [string], "view">;
   getFunction(
+    nameOrSignature: "applyRecovery"
+  ): TypedContractMethod<
+    [
+      scope: BigNumberish,
+      tradeId: BigNumberish,
+      protective: boolean,
+      actor: AddressLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "approveAdminChange"
   ): TypedContractMethod<[proposalId: BigNumberish], [void], "nonpayable">;
   getFunction(
@@ -2564,13 +2576,6 @@ export interface AgroasysEscrow extends BaseContract {
   getFunction(
     nameOrSignature: "approveTreasuryPayoutAddressUpdate"
   ): TypedContractMethod<[_proposalId: BigNumberish], [void], "nonpayable">;
-  getFunction(
-    nameOrSignature: "approveUnpause"
-  ): TypedContractMethod<
-    [expectedProposalNonce: BigNumberish],
-    [void],
-    "nonpayable"
-  >;
   getFunction(
     nameOrSignature: "authorizationNonces"
   ): TypedContractMethod<[arg0: AddressLike], [bigint], "view">;
@@ -2602,11 +2607,11 @@ export interface AgroasysEscrow extends BaseContract {
     "nonpayable"
   >;
   getFunction(
-    nameOrSignature: "cancelUnpauseProposal"
+    nameOrSignature: "checkRecoveryScope"
   ): TypedContractMethod<
-    [expectedProposalNonce: BigNumberish],
+    [scope: BigNumberish, tradeId: BigNumberish],
     [void],
-    "nonpayable"
+    "view"
   >;
   getFunction(
     nameOrSignature: "claimTreasury"
@@ -2732,9 +2737,6 @@ export interface AgroasysEscrow extends BaseContract {
     nameOrSignature: "governanceTimelock"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
-    nameOrSignature: "hasActiveUnpauseProposal"
-  ): TypedContractMethod<[], [boolean], "view">;
-  getFunction(
     nameOrSignature: "inTransitSince"
   ): TypedContractMethod<[arg0: BigNumberish], [bigint], "view">;
   getFunction(
@@ -2846,12 +2848,29 @@ export interface AgroasysEscrow extends BaseContract {
     "nonpayable"
   >;
   getFunction(
-    nameOrSignature: "proposeUnpause"
+    nameOrSignature: "recordRecoveryApproval"
   ): TypedContractMethod<
-    [scope: BigNumberish, tradeId: BigNumberish, incidentRef: BytesLike],
-    [boolean],
+    [actor: AddressLike, count: BigNumberish, cancelled: boolean],
+    [void],
     "nonpayable"
   >;
+  getFunction(
+    nameOrSignature: "recordRecoveryProposal"
+  ): TypedContractMethod<
+    [
+      actor: AddressLike,
+      scope: BigNumberish,
+      tradeId: BigNumberish,
+      incidentRef: BytesLike,
+      nonce: BigNumberish,
+      replaced: boolean
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "recoveryRegistry"
+  ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "refundInTransitAfterTimeoutWithAuthorization"
   ): TypedContractMethod<
@@ -2955,38 +2974,6 @@ export interface AgroasysEscrow extends BaseContract {
         eta: bigint;
         proposer: string;
         epoch: bigint;
-      }
-    ],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "unpauseHasApproved"
-  ): TypedContractMethod<[arg0: AddressLike], [boolean], "view">;
-  getFunction(
-    nameOrSignature: "unpauseProposal"
-  ): TypedContractMethod<
-    [],
-    [
-      [
-        bigint,
-        bigint,
-        string,
-        bigint,
-        boolean,
-        bigint,
-        string,
-        bigint,
-        bigint
-      ] & {
-        scope: bigint;
-        tradeId: bigint;
-        incidentRef: string;
-        approvalCount: bigint;
-        executed: boolean;
-        createdAt: bigint;
-        proposer: string;
-        epoch: bigint;
-        proposalNonce: bigint;
       }
     ],
     "view"

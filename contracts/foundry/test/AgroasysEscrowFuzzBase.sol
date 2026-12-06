@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.28;
+import {EscrowRecoveryRegistry} from "../src/EscrowRecoveryRegistry.sol";
 
 // NOTE(issue-150):
 // Pull-over-push claim migration is currently release-gated in Hardhat tests.
@@ -12,6 +13,7 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 
 abstract contract AgroasysEscrowFuzzBase is Test {
     AgroasysEscrow public escrow;
+    EscrowRecoveryRegistry internal recovery;
     MockUSDC public usdc;
 
     bytes32 private constant EIP712_DOMAIN_TYPEHASH =
@@ -53,7 +55,8 @@ abstract contract AgroasysEscrowFuzzBase is Test {
         admins[1] = admin2;
         admins[2] = admin3;
 
-        escrow = new AgroasysEscrow(address(usdc), oracle, treasury, relayer, admins, 2);
+        escrow = new AgroasysEscrow(address(usdc), oracle, treasury, relayer, admins, 2, EscrowRecoveryRegistry.Policy(3600, 600, keccak256("fixture-only-policy")));
+        recovery = escrow.recoveryRegistry();
     }
 
     // helper function

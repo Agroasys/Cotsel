@@ -1,26 +1,80 @@
 # ADR 0647: Revocable reconciliation clearance at execution
 
-Status: **Release requirement selected. Independent implementation review and production acceptance are pending.**
+Status: **On-chain revocation is a release requirement. The immutable-module implementation and release policy are pending independent Protocol and Security review.**
 
 Audience: Protocol, Security, contract and Gateway reviewers, Finance, Operations, and Release.
 Scope: The execution boundary for trade-scoped reconciliation recovery under issue #641.
 Prerequisite: Review [ADR 0641](adr-0641-bound-unpause-recovery.md) and the existing signed evidence verifier.
-Outcome: Enforce applicable on-chain containment against outstanding recovery approvals at execution.
+Outcome: Review the local enforcement candidate before selecting release policy or authorizing deployment.
 
-## Decision
+## Local candidate and open decisions
 
-**Require on-chain revocation for trade-scoped reconciliation recovery.**
-If applicable containment executes first on the canonical chain, the escrow must reject approvals for the previous protection generation.
-This rule applies within a block and across blocks.
-The trade remains restricted. Lifting the restriction must never restore an invalidated approval.
+The owner authorized a local candidate with fixture-only policy values on 4 December 2026.
+That authorization does not approve the architecture, policy, deployment, custody, or intake resumption.
+PR #1017 carries the review candidate. Release activation requires the decisions and acceptance evidence below.
 
-Execution must satisfy current protocol authority and protection rules.
-An administrator's signature establishes what they approved. The contract checks whether that approval still authorizes recovery.
-Recording or reasserting containment and advancing the affected protection generation must occur in one atomic transaction.
+The local measurements compare these implementations:
 
-Production activation of the affected reconciliation-recovery path depends on this requirement.
-Unrelated engineering, review, and controlled testnet exercises can proceed.
-The release-scope decision does not grant independent design approval or deployment authority.
+| Implementation                          | Escrow runtime bytes | Recovery module bytes | Result                                          |
+| --------------------------------------- | -------------------: | --------------------: | ----------------------------------------------- |
+| Earlier proposal-binding candidate      |               23,983 |                     — | Within the 24,000-byte repository ceiling       |
+| Direct generation and reassertion probe |               24,467 |                     — | Exceeds the ceiling before certificate handling |
+| Immutable recovery-module candidate     |               23,528 |                 8,584 | Both contracts remain within the ceiling        |
+
+The direct probe does not establish that every possible integrated restructuring would fail.
+It establishes the measured cost of the straightforward minimum extension.
+
+The candidate moves recovery proposals and approvals to `EscrowRecoveryRegistry`.
+The escrow constructs that module and retains its address immutably.
+The module reads current administrator membership, governance epoch, and quorum from its escrow.
+It has no token custody, private key, upgrade entry point, or delegatecall.
+Only that module can invoke the escrow's recovery and recovery-event callbacks.
+Existing financial and recovery events retain the escrow origin used by cohort indexers.
+
+Approval and cancellation require the reviewed nonce and proposal hash.
+The hash commits to version, chain, escrow, module, scope, trade, incident, authority, generation, time, proposer, nonce, and certificate hash.
+An atomic snapshot supplies displayed proposal facts and their hashes together.
+A local reorganization regression recreates one nonce with different facts and rejects the original approval.
+
+The current Gateway rejects certificate approvals through its older single-incident review flow.
+That Gateway path remains disabled. The local candidate supplies a separate read-only, complete-episode review tool for direct-wallet review.
+The SDK exposes direct-wallet candidate methods; their availability does not establish that submitted evidence is correct.
+Administrators must evaluate the evidence covered by the certificate.
+
+The review tool reconstructs the current episode from canonical contract logs at an explicit block and hash.
+It checks signed clearance for every ordered entry, including repeated incidents, against the pinned policy and key ring.
+It rejects missing entries, conflicting signed run identities, stale evidence, and evidence that predates renewed containment.
+It produces an unsigned transaction and preserves the reviewed policy, underlying evidence, certificate, and block identity together.
+It acquires no wallet and sends no transaction. See [the local review procedure](../runbooks/reconciliation-clearance-review.md).
+
+The policy digest commits to the existing risk-rules version, public-key identities, evidence age, and certificate lifetime.
+Test values do not establish release policy. The tool cannot prove that a newer off-chain incident exists or has been registered.
+All submitted incident proofs must satisfy freshness; unavailable historical refresh evidence causes refusal rather than partial recovery.
+
+The release identity now includes the immutable recovery module in its artifact identity set.
+Cohort resolution requires its archived ABI and runtime bytecode, and observation verifies both contract bindings and actual policy at one block.
+Legacy cohorts without a recovery-module interface retain their original identity format.
+
+Release configuration requires these explicit values:
+
+- `DEPLOY_RECOVERY_EVIDENCE_MAX_AGE_SECONDS`
+- `DEPLOY_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS`
+- `DEPLOY_RECOVERY_POLICY_DIGEST`
+
+There are no release defaults. Tests supply their own fixture policy.
+The existing Gateway evidence default of 900 seconds is not approval of a new on-chain policy.
+Deployment evidence must verify the child module's bytecode, escrow binding, policy, and explorer identity.
+
+These decisions remain open:
+
+| Decision              | Required review                                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Architecture          | Protocol and Security review the measured immutable-module candidate and its changed signing destination.                   |
+| Timing                | Protocol and Security select evidence freshness and certificate lifetime from operational evidence.                         |
+| Evidence policy       | Protocol, Security, and Finance define complete incident coverage, trusted keys, canonical bundles, and policy commitments. |
+| Protective submission | Protocol and Operations identify the current administrators, response procedure, and submission timing.                     |
+
+Intended-image compatibility, archive custody, witnessed recovery, and release acceptance remain separate requirements.
 
 ## Current boundary
 
@@ -55,11 +109,6 @@ Use a monotonically increasing protection generation for each recoverable scope 
 Never reset or reuse a generation after recovery.
 Each successful protective transition advances the affected generation and invalidates earlier recovery approvals.
 Protective action must also succeed when the relevant restriction already exists.
-
-Identify the funded trade by chain ID, escrow contract address, and trade ID.
-Apply trade-specific containment only to the affected trade and recovery scope.
-Preserve tenant checks at the existing service boundaries. The escrow scope does not add an on-chain tenant identifier.
-Changes to global authority retain their existing, explicitly defined effects.
 
 For each trade, retain a reconciliation restriction independently from the generic trade-pause flag.
 An administrator's reconciliation-containment transaction sets both restrictions atomically.
@@ -119,16 +168,13 @@ Require these conditions at proposal creation, each approval, and final executio
 Preserve the proposal boundary in ADR 0641: its exact expiry timestamp remains valid.
 For the proposed certificate, require `block.timestamp < certificateExpiresAt`.
 Require the certificate deadline to precede or equal the proposal deadline.
-Protocol and Security must approve the maximum evidence age and certificate lifetime before implementation.
+Protocol and Security must approve the maximum evidence age and certificate lifetime before release configuration and activation.
 An expired certificate requires a new proposal and fresh review.
 
 An administrator can revoke a pending clearance through a protective transaction.
 Revocation advances the generation, preserves the reconciliation restriction, and sets the relevant trade pause.
 Revocation succeeds even when the trade is already paused or the proposal has expired.
 One administrator can protect funds; one administrator cannot recover funds.
-Protective authority grants no additional recovery or fund-release privilege.
-Review repeated use of that authority through the incident record and existing administrator replacement process.
-The operations procedure must name an owner for disputed or prolonged restrictions.
 
 An unrelated pause still uses normal recovery governance when no reconciliation restriction exists.
 Its recovery proposal also binds the applicable protection generation.
@@ -158,51 +204,50 @@ Recontainment cannot reverse a financial effect that already executed.
 Evidence collection must record transaction ordering, block identity, and the accepted finality policy.
 After a reorganization, operators must reconcile the canonical state before relying on a previous receipt.
 Independent monitoring and timely protective submission remain acceptance requirements.
-The response procedure must define monitoring, escalation, and a measured time from detection to canonical containment.
-Protocol and Security must assess whether that window requires an execution delay or other enforced restriction.
 
 ## Bytecode and architecture decision
 
-The published proposal-binding candidate has a compiled escrow runtime of 23,983 bytes.
-The repository test ceiling is 24,000 bytes.
-Preserve that ceiling and measure the complete compiled candidate before acceptance.
+The earlier proposal-binding candidate's compiled runtime is 23,983 bytes.
+The repository test ceiling is 24,000 bytes, leaving 17 bytes.
+No implementation can claim compatibility without measuring the complete compiled candidate.
+Preserve the existing ceiling and all security controls.
 
-The local candidate uses an immutable escrow-bound recovery module.
-The escrow constructs the module and fixes its address at deployment.
-The module reads administrator membership, governance epoch, and quorum from the escrow.
-It holds no funds and has no upgrade entry point.
-Review the module's privileged callback boundary, escrow binding, availability, and changed wallet destination.
-The enforcement requirement also permits an integrated design that fits and preserves the same guarantees.
+The preferred logical design keeps enforcement with the escrow state.
+Its implementation is conditional on measured bytecode capacity and review of any required restructuring.
+Do not remove checks, weaken recovery, or raise the ceiling to fit the design.
 
-Local measurements for the complete experimental candidate are 23,528 bytes for escrow and 8,584 bytes for the module.
-Those measurements apply to source `589dc1da` and fixture policy only.
-Review the full implementation and deployment identities before approving an architecture or activating recovery.
+A separate immutable clearance registry is an alternative if the integrated design cannot fit safely.
+That alternative adds a trusted contract boundary, governance-epoch synchronization, and registry liveness requirements.
+It also requires reviewed deployment ordering and exact escrow-to-registry identity binding.
+No registry architecture, address, or deployment is approved by this proposal.
 
-Gateway evidence checks remain required for review and preparation.
-The contract must also enforce the current generation and restriction at execution for production reconciliation recovery.
+Retaining only Gateway checks preserves the current boundary but cannot enforce later on-chain revocation.
+That alternative requires an explicit Protocol and Security disposition before recovery activation.
 
-## Mandatory acceptance criteria
+## Required verification before a new candidate
 
-Record evidence for each criterion against the exact implementation and release candidate.
+Retain these execution and compatibility cases:
 
-- [ ] An approval prepared before renewed containment fails when containment executes first. An already-paused trade can be protected again.
-- [ ] Recording containment advances the affected generation and records the incident commitment atomically.
-- [ ] Lifting containment leaves earlier approvals invalid. Test cancellation, replacement, and a later recovery cycle.
-- [ ] Fresh approvals require current quorum, a valid proposal, complete incident coverage, and an unexpired, unconsumed clearance. Test both expiry boundaries, repeated incidents, and incomplete evidence.
-- [ ] Trade-specific containment leaves unrelated trades and cohorts unaffected. Test overlapping trade IDs across contracts, trade ID zero, and tenant access checks in the affected services.
-- [ ] Both transaction orderings are tested, including within the same block. When containment executes first, recovery fails without clearing the restriction.
-- [ ] Reject replay, repeated execution, stale proposal identity, and mismatched domain, scope, trade, episode, or evidence and policy digests.
-- [ ] Every recovery execution path enforces the invariant. Verify membership and threshold changes, removed administrators, lost-key replacement, and the separation between protective authority and recovery quorum. Ordinary GLOBAL and CLAIMS recovery leaves trade containment intact.
-- [ ] Verify the Gateway, direct-wallet review, Dashboard, SDK, indexer, and reconciliation readers against the selected ABI and deployment identities. Assess relayer and signing-service compatibility, including refusal to grant automated financial signers recovery authority.
-- [ ] Identify existing approvals and every supported contract and protocol version. Reject incompatible signing and routing. Keep existing funds and trades bound to their original contract cohort.
-- [ ] Pass contract invariants, fuzz tests, negative integration tests, generated binding and Foundry parity checks, and bytecode limits. Verify that funding authority, accepted trade terms, and payout behavior are unchanged.
-- [ ] Document and rehearse the ordering window, delayed submission, and canonical-state recovery after a reorganization. Record the observed block identity, order, finality policy, detection time, and containment time.
+- Approval before, at, and after proposal and certificate expiry.
+- Revocation between preparation and final approval, including an already-paused trade.
+- Both transaction orderings for final approval and revocation.
+- Repeated containment, concurrent incidents, and incomplete incident coverage.
+- Proposal replacement, cancellation, certificate replacement, and consumed-certificate replay.
+- Wrong chain, contract, scope, trade, episode, evidence digest, and verification-policy digest.
+- Membership and threshold changes, removed administrators, and lost-key replacement.
+- Unilateral recovery refusal and immediate single-administrator protection.
+- Ordinary pause recovery without reconciliation containment.
+- GLOBAL or CLAIMS recovery while another trade remains reconciliation-contained.
+- Trade ID zero, actual Gateway-generated calldata, and displayed wallet signing details.
+- Canonical-state recovery after a reorganization and delayed protective submission.
+- Contract size, generated SDK and indexer artifacts, Foundry parity, and consumer compatibility.
+- Unchanged funding authority, accepted trade terms, payout behavior, and original-cohort servicing.
 
-Keep the checklist open until reviewers accept the evidence for the selected release.
+These remain acceptance criteria. Local regression results cover a subset; they do not establish operational acceptance.
 
 ## Review and release conditions
 
-Protocol and Security must review implementation architecture, certificate timing, evidence policy, and protective-submission authority.
+Protocol and Security must decide certificate timing, evidence policy, protective-submission authority, and the bytecode architecture.
 Finance and Operations must review the ordering risk and incident-response procedure.
 Independent source review must cover the selected implementation and all affected consumers.
 
