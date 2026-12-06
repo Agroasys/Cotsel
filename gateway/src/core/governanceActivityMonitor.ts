@@ -3,6 +3,7 @@
  */
 import { AgroasysEscrow__factory } from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
+import { EventFragment, Interface, isError, ZeroAddress } from 'ethers';
 import type { Pool } from 'pg';
 import type { GatewayConfig } from '../config/env';
 import { Logger } from '../logging/logger';
@@ -43,11 +44,59 @@ const eventNames = [
   'DisputeFinalized',
   'DisputeProposalExpiredCancelled',
 ] as const;
-const topics = eventNames.map((name) => {
-  const event = abi.getEvent(name);
-  if (!event) throw new Error(`Missing privileged activity event in the escrow ABI: ${name}`);
-  return event.topicHash;
-});
+const escrowTopics = new Set(
+  eventNames.map((name) => {
+    const event = abi.getEvent(name);
+    if (!event) throw new Error(`Missing privileged activity event in the escrow ABI: ${name}`);
+    return event.topicHash;
+  }),
+);
+const registryAbi = new Interface([
+  'function recoveryRegistry() view returns (address)',
+  'function escrow() view returns (address)',
+  'event ProtectionAdvanced(uint8 indexed scope, uint256 indexed tradeId, uint256 generation)',
+  'event ReconciliationContained(uint256 indexed tradeId, bytes32 indexed incidentRef, uint256 episode, uint256 generation, bytes32 incidentCommitment)',
+  'event ReconciliationClearanceBound(uint256 indexed proposalNonce, bytes32 indexed certificateHash)',
+]);
+const registryTopics = new Set(
+  registryAbi.fragments.filter(EventFragment.isFragment).map((event) => event.topicHash),
+);
+
+async function findRecoveryRegistry(
+  provider: ReturnType<typeof createManagedRpcProvider>,
+  address: string,
+  blockTag: number,
+): Promise<string | null> {
+  let result: string;
+  try {
+    result = await provider.call({
+      to: address,
+      data: registryAbi.encodeFunctionData('recoveryRegistry'),
+      blockTag,
+    });
+  } catch (error) {
+    // Escrows without the registry getter revert without return data.
+    if (isError(error, 'CALL_EXCEPTION') && error.data === '0x') return null;
+    throw error;
+  }
+  if (result === '0x') return null;
+
+  const registry: string = registryAbi.decodeFunctionResult('recoveryRegistry', result)[0];
+  const registryAddress = registry.toLowerCase();
+  if (registryAddress === ZeroAddress || registryAddress === address) {
+    throw new Error('Configured escrow returned an invalid recovery registry address');
+  }
+  const ownerResult = await provider.call({
+    to: registryAddress,
+    data: registryAbi.encodeFunctionData('escrow'),
+    blockTag,
+  });
+  const owner: string = registryAbi.decodeFunctionResult('escrow', ownerResult)[0];
+  if (owner.toLowerCase() !== address) {
+    throw new Error('Recovery registry does not belong to the configured escrow');
+  }
+  return registryAddress;
+}
 
 type RecordedAction = {
   actionId: string;
@@ -123,16 +172,25 @@ export function createGovernanceActivityMonitor(
     const fromBlock = previous + 1;
     if (fromBlock > finalized.number) return;
     const toBlock = Math.min(finalized.number, fromBlock + 499);
-    const [endBlock, logs] = await Promise.all([
+    const [endBlock, registry] = await Promise.all([
       provider.getBlock(toBlock),
-      provider.getLogs({ address, topics: [topics], fromBlock, toBlock }),
+      findRecoveryRegistry(provider, address, toBlock),
     ]);
     if (!endBlock?.hash) throw new Error('Finalized governance range block is unavailable');
 
+    const logs = await provider.getLogs({
+      address: registry ? [address, registry] : address,
+      topics: [registry ? [...escrowTopics, ...registryTopics] : [...escrowTopics]],
+      fromBlock,
+      toBlock,
+    });
     const byTransaction = new Map<string, typeof logs>();
     for (const log of logs) {
+      const source = log.address.toLowerCase();
+      const sourceTopics =
+        source === address ? escrowTopics : source === registry ? registryTopics : undefined;
       if (
-        log.address.toLowerCase() !== address ||
+        !sourceTopics?.has(log.topics[0]) ||
         log.removed ||
         log.blockNumber < fromBlock ||
         log.blockNumber > toBlock
@@ -176,7 +234,7 @@ export function createGovernanceActivityMonitor(
             !receipt.logs.some(
               (entry) =>
                 entry.index === event.index &&
-                entry.address.toLowerCase() === address &&
+                entry.address.toLowerCase() === event.address.toLowerCase() &&
                 entry.data === event.data &&
                 entry.topics.join(',') === event.topics.join(','),
             ),
@@ -223,11 +281,13 @@ export function createGovernanceActivityMonitor(
           classification,
           chainId,
           escrowAddress: address,
+          transactionTarget: transaction.to?.toLowerCase() ?? null,
           transactionHash: hash,
           nonce: transaction.nonce,
           blockHash,
           blockNumber: block.number,
           logs: events.map((event) => ({
+            address: event.address.toLowerCase(),
             index: event.index,
             topics: event.topics,
             data: event.data,
