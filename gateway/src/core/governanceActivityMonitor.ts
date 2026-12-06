@@ -170,7 +170,10 @@ export function createGovernanceActivityMonitor(
     }
 
     const fromBlock = previous + 1;
-    if (fromBlock > finalized.number) return;
+    if (fromBlock > finalized.number) {
+      if (!cursor) throw new Error('Governance scan start block has not reached finality');
+      return;
+    }
     const toBlock = Math.min(finalized.number, fromBlock + 499);
     const [endBlock, registry] = await Promise.all([
       provider.getBlock(toBlock),

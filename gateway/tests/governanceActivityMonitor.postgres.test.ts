@@ -210,6 +210,10 @@ test('reports missing finalized scan configuration for an active escrow', async 
               }),
             }) as unknown as ReturnType<typeof createManagedRpcProvider>,
         );
+        await expect(createGovernanceActivityMonitor(pool, config, 11)()).rejects.toThrow(
+          'start block has not reached finality',
+        );
+        expect(getLogs).not.toHaveBeenCalled();
         const scan = createGovernanceActivityMonitor(pool, config, 10);
         if (moduleEnabled) {
           call
