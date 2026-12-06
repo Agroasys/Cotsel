@@ -4,6 +4,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
+import { exactTreasurySweepAvailable } from '../core/treasuryExactSweep';
 import { TreasuryReadReader } from '../core/treasuryReadService';
 import {
   TreasuryWorkflowAuditInput,
@@ -618,6 +619,63 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
           },
         );
 
+        res.status(200).json(successResponse(result));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/treasury/sweep-batches/:batchId/execution-capability',
+    requireTreasuryCapability('treasury:execute_match'),
+    async (req, res, next) => {
+      try {
+        parsePositiveInt(req.params.batchId, 'batchId');
+        const available = await exactTreasurySweepAvailable(options.config);
+        res.status(200).json(successResponse({ available }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/treasury/sweep-batches/:batchId/prepare-execution',
+    ...requireTreasuryExecuteMatch,
+    async (req, res, next) => {
+      try {
+        const body = parseObject(req.body, 'body') as TreasuryAuditPayload;
+        const binding = assertAuthorizedTreasurySigner(
+          req,
+          'treasury_execute',
+          'Preparing exact Treasury sweep',
+        );
+        if (!options.treasuryWorkflowService.prepareExactSweep) {
+          throw new GatewayError(
+            409,
+            'CONFLICT',
+            'Exact Treasury sweep preparation is unavailable',
+          );
+        }
+        const result = await options.treasuryWorkflowService.prepareExactSweep(
+          parsePositiveInt(req.params.batchId, 'batchId'),
+          options.config,
+          {
+            requestContext: req.requestContext,
+            route: req.originalUrl || req.path,
+            method: req.method,
+            sessionReference: req.gatewayPrincipal!.sessionReference,
+            session: req.gatewayPrincipal!.session,
+            signerPolicy: {
+              required: true,
+              result: 'authorized',
+              actionClass: 'treasury_execute',
+              binding,
+            },
+            audit: parseAudit(body.audit),
+          },
+        );
         res.status(200).json(successResponse(result));
       } catch (error) {
         next(error);

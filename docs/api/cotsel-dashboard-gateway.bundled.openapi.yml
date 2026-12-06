@@ -2638,6 +2638,75 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+  /treasury/sweep-batches/{batchId}/execution-capability:
+    get:
+      tags:
+        - Treasury
+      summary: Check whether the configured cohort supports exact sweeps
+      operationId: getTreasurySweepExecutionCapability
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: Whether exact sweep preparation is available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    required:
+                      - available
+                    properties:
+                      available:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /treasury/sweep-batches/{batchId}/prepare-execution:
+    post:
+      tags:
+        - Treasury
+      summary: Prepare an exact sweep for an independently approved Treasury batch
+      description: |
+        Requires recent strong authentication and an active treasury_execute signer binding.
+        Returns a simulated transaction on the configured exact-sweep cohort.
+        The immutable protocol verifies the Treasury caller, current receiver, eligible
+        balance, amount, expiry and single use of the batch reference.
+      operationId: prepareExactTreasurySweep
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: Exact unsigned Treasury sweep.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryExactSweepResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Batch, execution rail or cohort does not permit an exact sweep.
   /treasury/sweep-batches/{batchId}/match-execution:
     post:
       tags:
@@ -2647,6 +2716,7 @@ paths:
         Matches an approved treasury sweep batch to indexed `TreasuryClaimed` evidence using the
         provided transaction hash. The batch only transitions to `EXECUTED` when the indexed claim
         evidence matches the expected payout receiver and allocated amount for the batch.
+        Exact-cohort receipts also carry the approved batch reference.
         Requires an approved `treasury_execute` operator signer binding in the active gateway
         environment.
       operationId: matchTreasurySweepBatchExecution
@@ -9843,6 +9913,44 @@ components:
           type: string
         audit:
           $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
+    TreasuryExactSweepResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: object
+          required:
+            - batchId
+            - batchReference
+            - amountRaw
+            - payoutReceiver
+            - tokenAddress
+            - expiresAt
+            - txRequest
+          properties:
+            batchId:
+              type: integer
+              minimum: 1
+            batchReference:
+              type: string
+              pattern: ^0x[0-9a-f]{64}$
+            amountRaw:
+              type: string
+              pattern: ^[1-9][0-9]*$
+            payoutReceiver:
+              type: string
+            tokenAddress:
+              type: string
+            expiresAt:
+              type: string
+              format: date-time
+            txRequest:
+              $ref: '#/components/schemas/GovernancePreparedTransactionRequest'
     TreasurySweepBatchExecutionSignerRequest:
       type: object
       required:

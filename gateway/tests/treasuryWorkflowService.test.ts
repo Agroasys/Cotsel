@@ -83,7 +83,7 @@ describe('TreasuryWorkflowService', () => {
     expect((orchestrator.fetch as jest.Mock).mock.calls[0][1].body).toEqual(
       expect.objectContaining({
         ...input,
-        createdBy: 'uid-admin|0x00000000000000000000000000000000000000aa',
+        createdBy: 'uid-admin',
         metadata: expect.objectContaining({
           gatewayActorKey: 'account:acct-admin',
           gatewayUserId: 'uid-admin',
@@ -305,7 +305,7 @@ describe('TreasuryWorkflowService', () => {
         accountingPeriodId: 8,
         assetSymbol: 'USDC',
         expectedTotalRaw: '250000000',
-        createdBy: 'uid-admin|0x00000000000000000000000000000000000000bb',
+        createdBy: 'uid-admin',
         metadata: expect.objectContaining({
           gatewayTreasuryCapabilitiesRaw: [...capabilities],
         }),

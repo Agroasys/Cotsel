@@ -95,6 +95,7 @@ export interface AgroasysEscrowInterface extends Interface {
       | "cancelLockedTradeAfterTimeoutWithAuthorization"
       | "checkRecoveryScope"
       | "claimTreasury"
+      | "claimTreasuryExact"
       | "claimableUsdc"
       | "claimsPaused"
       | "confirmInspectionAvailable"
@@ -157,6 +158,7 @@ export interface AgroasysEscrowInterface extends Interface {
       | "treasuryPayoutAddressUpdateProposalCancelled"
       | "treasuryPayoutAddressUpdateProposalExpiresAt"
       | "treasuryPayoutAddressUpdateProposals"
+      | "treasurySweepExecuted"
       | "usdcToken"
   ): FunctionFragment;
 
@@ -207,6 +209,7 @@ export interface AgroasysEscrowInterface extends Interface {
       | "TreasuryPayoutAddressUpdateProposalExpiredCancelled"
       | "TreasuryPayoutAddressUpdateProposed"
       | "TreasuryPayoutAddressUpdated"
+      | "TreasurySweepExecuted"
       | "UnpauseApproved"
       | "UnpauseProposalBound"
       | "UnpauseProposalCancelled"
@@ -309,6 +312,10 @@ export interface AgroasysEscrowInterface extends Interface {
   encodeFunctionData(
     functionFragment: "claimTreasury",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "claimTreasuryExact",
+    values: [BytesLike, BigNumberish, AddressLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "claimableUsdc",
@@ -572,6 +579,10 @@ export interface AgroasysEscrowInterface extends Interface {
     functionFragment: "treasuryPayoutAddressUpdateProposals",
     values: [BigNumberish]
   ): string;
+  encodeFunctionData(
+    functionFragment: "treasurySweepExecuted",
+    values: [BytesLike]
+  ): string;
   encodeFunctionData(functionFragment: "usdcToken", values?: undefined): string;
 
   decodeFunctionResult(
@@ -662,6 +673,10 @@ export interface AgroasysEscrowInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "claimTreasury",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "claimTreasuryExact",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -892,6 +907,10 @@ export interface AgroasysEscrowInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "treasuryPayoutAddressUpdateProposals",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "treasurySweepExecuted",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "usdcToken", data: BytesLike): Result;
@@ -1841,6 +1860,18 @@ export namespace TreasuryPayoutAddressUpdatedEvent {
   export type LogDescription = TypedLogDescription<Event>;
 }
 
+export namespace TreasurySweepExecutedEvent {
+  export type InputTuple = [batchReference: BytesLike];
+  export type OutputTuple = [batchReference: string];
+  export interface OutputObject {
+    batchReference: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
 export namespace UnpauseApprovedEvent {
   export type InputTuple = [
     approver: AddressLike,
@@ -2111,6 +2142,17 @@ export interface AgroasysEscrow extends BaseContract {
   >;
 
   claimTreasury: TypedContractMethod<[], [void], "nonpayable">;
+
+  claimTreasuryExact: TypedContractMethod<
+    [
+      batchReference: BytesLike,
+      amount: BigNumberish,
+      expectedReceiver: AddressLike,
+      deadline: BigNumberish
+    ],
+    [void],
+    "nonpayable"
+  >;
 
   claimableUsdc: TypedContractMethod<[arg0: AddressLike], [bigint], "view">;
 
@@ -2488,6 +2530,12 @@ export interface AgroasysEscrow extends BaseContract {
     "view"
   >;
 
+  treasurySweepExecuted: TypedContractMethod<
+    [arg0: BytesLike],
+    [boolean],
+    "view"
+  >;
+
   usdcToken: TypedContractMethod<[], [string], "view">;
 
   getFunction<T extends ContractMethod = ContractMethod>(
@@ -2616,6 +2664,18 @@ export interface AgroasysEscrow extends BaseContract {
   getFunction(
     nameOrSignature: "claimTreasury"
   ): TypedContractMethod<[], [void], "nonpayable">;
+  getFunction(
+    nameOrSignature: "claimTreasuryExact"
+  ): TypedContractMethod<
+    [
+      batchReference: BytesLike,
+      amount: BigNumberish,
+      expectedReceiver: AddressLike,
+      deadline: BigNumberish
+    ],
+    [void],
+    "nonpayable"
+  >;
   getFunction(
     nameOrSignature: "claimableUsdc"
   ): TypedContractMethod<[arg0: AddressLike], [bigint], "view">;
@@ -2979,6 +3039,9 @@ export interface AgroasysEscrow extends BaseContract {
     "view"
   >;
   getFunction(
+    nameOrSignature: "treasurySweepExecuted"
+  ): TypedContractMethod<[arg0: BytesLike], [boolean], "view">;
+  getFunction(
     nameOrSignature: "usdcToken"
   ): TypedContractMethod<[], [string], "view">;
 
@@ -3296,6 +3359,13 @@ export interface AgroasysEscrow extends BaseContract {
     TreasuryPayoutAddressUpdatedEvent.InputTuple,
     TreasuryPayoutAddressUpdatedEvent.OutputTuple,
     TreasuryPayoutAddressUpdatedEvent.OutputObject
+  >;
+  getEvent(
+    key: "TreasurySweepExecuted"
+  ): TypedContractEvent<
+    TreasurySweepExecutedEvent.InputTuple,
+    TreasurySweepExecutedEvent.OutputTuple,
+    TreasurySweepExecutedEvent.OutputObject
   >;
   getEvent(
     key: "UnpauseApproved"
@@ -3827,6 +3897,17 @@ export interface AgroasysEscrow extends BaseContract {
       TreasuryPayoutAddressUpdatedEvent.InputTuple,
       TreasuryPayoutAddressUpdatedEvent.OutputTuple,
       TreasuryPayoutAddressUpdatedEvent.OutputObject
+    >;
+
+    "TreasurySweepExecuted(bytes32)": TypedContractEvent<
+      TreasurySweepExecutedEvent.InputTuple,
+      TreasurySweepExecutedEvent.OutputTuple,
+      TreasurySweepExecutedEvent.OutputObject
+    >;
+    TreasurySweepExecuted: TypedContractEvent<
+      TreasurySweepExecutedEvent.InputTuple,
+      TreasurySweepExecutedEvent.OutputTuple,
+      TreasurySweepExecutedEvent.OutputObject
     >;
 
     "UnpauseApproved(address,uint256,uint256)": TypedContractEvent<

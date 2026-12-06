@@ -277,6 +277,11 @@ export function createRouter(
     controller.approveSweepBatch.bind(controller),
   );
   router.post(
+    '/internal/sweep-batches/:batchId/authorize-exact-execution',
+    ...internalMutationMiddlewares,
+    controller.authorizeExactSweep.bind(controller),
+  );
+  router.post(
     '/internal/sweep-batches/:batchId/match-execution',
     ...internalMutationMiddlewares,
     controller.markSweepBatchExecuted.bind(controller),

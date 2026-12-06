@@ -17,6 +17,7 @@ import { normalizeLogAddress, type SettlementLog } from './chainCanonicality';
 
 const escrowInterface = AgroasysEscrow__factory.createInterface();
 const treasuryClaimedEvent = escrowInterface.getEvent('TreasuryClaimed');
+const treasurySweepEvent = escrowInterface.getEvent('TreasurySweepExecuted');
 
 export const TREASURY_CLAIMED_TOPIC = treasuryClaimedEvent.topicHash.toLowerCase();
 
@@ -28,7 +29,8 @@ export interface TreasuryClaimFields {
 }
 
 export type TreasuryClaimLogVerdict =
-  { matched: true; claim: TreasuryClaimFields } | { matched: false; detail: string };
+  | { matched: true; claim: TreasuryClaimFields; exactBatch?: true }
+  | { matched: false; detail: string };
 
 /** Decoded with the escrow ABI; anything that is not this event is null. */
 export function decodeTreasuryClaimedLog(log: SettlementLog): TreasuryClaimFields | null {
@@ -77,6 +79,7 @@ export function verifyTreasuryClaimLog(params: {
   tokenAddress: string;
   treasuryIdentity: string;
   expected: TreasuryClaimFields;
+  expectedBatchReference?: string;
 }): TreasuryClaimLogVerdict {
   if (!params.logs) {
     return {
@@ -155,5 +158,26 @@ export function verifyTreasuryClaimLog(params: {
       detail:
         'Treasury sweep token movement differs from its governed receiver and exact claim amount',
     };
+  const exactMarkers = params.logs.filter(
+    (log) =>
+      normalizeLogAddress(log.address) === emitter &&
+      log.topics?.[0]?.toLowerCase() === treasurySweepEvent.topicHash.toLowerCase(),
+  );
+  if (exactMarkers.length) {
+    const [marker] = exactMarkers;
+    if (
+      exactMarkers.length !== 1 ||
+      marker.topics?.length !== 2 ||
+      marker.topics[1].toLowerCase() !== params.expectedBatchReference ||
+      marker.data !== '0x' ||
+      !sameAddress(observed.triggeredBy, params.treasuryIdentity)
+    ) {
+      return {
+        matched: false,
+        detail: 'Exact sweep receipt differs from the approved batch or Treasury signer',
+      };
+    }
+    return { matched: true, claim: observed, exactBatch: true };
+  }
   return { matched: true, claim: observed };
 }

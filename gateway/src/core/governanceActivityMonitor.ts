@@ -10,6 +10,7 @@ import { Logger } from '../logging/logger';
 import { appendAuditLogEntry, type AuditLogEntry } from './auditLogStore';
 import { verifyObservedGovernanceTransaction } from './governanceDirectSignMonitoring';
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
+import { classifyExactSweepActivity } from './treasuryPreparationEvidence';
 import type { GovernancePreparedSigningPayload } from './governanceStore';
 
 const abi = AgroasysEscrow__factory.createInterface();
@@ -39,6 +40,7 @@ const eventNames = [
   'TreasuryPayoutAddressUpdated',
   'TreasuryPayoutAddressUpdateProposalExpiredCancelled',
   'TreasuryClaimed',
+  'TreasurySweepExecuted',
   'DisputeSolutionProposed',
   'DisputeApproved',
   'DisputeFinalized',
@@ -254,19 +256,24 @@ export function createGovernanceActivityMonitor(
       )
         continue;
       const action = recorded.rows[0];
-      const classification = classifyFinalizedGovernanceActivity(
-        action,
-        {
-          chainId,
-          from: transaction.from,
-          to: transaction.to,
-          nonce: transaction.nonce,
-          data: transaction.data,
-          value: transaction.value.toString(),
-          blockNumber: block.number,
-        },
-        block.timestamp,
+      const observed = {
+        chainId,
+        from: transaction.from,
+        to: transaction.to,
+        nonce: transaction.nonce,
+        data: transaction.data,
+        value: transaction.value.toString(),
+        blockNumber: block.number,
+      };
+      const exactMarker = events.find(
+        (event) =>
+          event.address.toLowerCase() === address &&
+          event.topics[0] === abi.getEvent('TreasurySweepExecuted')?.topicHash,
       );
+      const batchReference = exactMarker?.topics[1]?.toLowerCase();
+      const classification = batchReference
+        ? await classifyExactSweepActivity(pool, batchReference, observed, block.timestamp)
+        : classifyFinalizedGovernanceActivity(action, observed, block.timestamp);
       if (classification === 'matched') continue;
 
       exceptions.push({
@@ -274,8 +281,8 @@ export function createGovernanceActivityMonitor(
         route: '/governance/actions',
         method: 'OBSERVE',
         requestId: `governance-activity:${chainId}:${address}:${hash}`,
-        actionId: action?.actionId,
-        actorWalletAddress: transaction.from.toLowerCase(),
+        actionId: action?.actionId ?? batchReference,
+        actorWalletAddress: transaction.from?.toLowerCase(),
         status: 'exception',
         metadata: {
           classification,

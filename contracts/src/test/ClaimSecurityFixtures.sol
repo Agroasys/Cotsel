@@ -9,7 +9,7 @@ interface ITokenTransferHook {
 }
 
 interface ITreasuryClaimEscrow {
-    function claimTreasury() external;
+    function claimTreasuryExact(bytes32 batchReference, uint256 amount, address expectedReceiver, uint256 deadline) external;
 }
 
 contract HookedMockUSDC is ERC20 {
@@ -106,14 +106,10 @@ contract ClaimHookReceiver is ITokenTransferHook {
         forceRevert = _forceRevert;
     }
 
-    function triggerTreasuryClaim() external {
-        escrow.claimTreasury();
-    }
-
     function onTokenTransferHook() external {
         if (attackEnabled && !reentryAttempted) {
             reentryAttempted = true;
-            try escrow.claimTreasury() {}
+            try escrow.claimTreasuryExact(keccak256("test-reentry"), 1, address(this), block.timestamp + 1) {}
             catch (bytes memory reason) {
                 lastError = reason;
             }

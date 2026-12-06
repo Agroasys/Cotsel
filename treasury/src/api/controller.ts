@@ -80,6 +80,7 @@ import {
   upsertFiatDepositReference,
   upsertTreasuryPartnerHandoff,
 } from '../database/queries';
+import { readApprovedSweepExecution } from '../database/queries/sweepBatchTransitions';
 import { TreasuryPartnerHandoffConflictError } from '../core/treasuryPartnerHandoff';
 import {
   AccountingPeriodStatus,
@@ -784,6 +785,33 @@ export class TreasuryController {
     }
   }
 
+  async authorizeExactSweep(
+    req: Request<{ batchId: string }, Record<string, never>, UpdateSweepBatchStatusBody>,
+    res: Response,
+  ): Promise<void> {
+    try {
+      const batchId = parseBatchId(req.params.batchId);
+      const body = requireObject<UpdateSweepBatchStatusBody>(req.body, 'body');
+      const actor = actorFor(req, body.actor);
+      const detail = await getSweepBatchDetail(batchId);
+      if (!detail) throw new HttpError(404, 'NotFound', 'Sweep batch not found');
+      await this.sweepGate.assertBatch(detail, 'PAYOUT');
+      const preparation = await readApprovedSweepExecution(batchId, actor);
+      res.status(200).json(success(preparation));
+    } catch (error: unknown) {
+      if (isCallerSafeError(error)) {
+        sendMappedError(
+          req,
+          res,
+          new HttpError(409, 'SweepPreparationBlocked', error.message),
+          'Failed to authorize exact sweep',
+        );
+        return;
+      }
+      sendMappedError(req, res, error, 'Failed to authorize exact sweep');
+    }
+  }
+
   async markSweepBatchExecuted(
     req: Request<{ batchId: string }, Record<string, never>, UpdateSweepBatchStatusBody>,
     res: Response,
@@ -808,6 +836,7 @@ export class TreasuryController {
         batch = await this.sweepExecutionMatcher.matchApprovedBatch({
           batchId,
           txHash: matchedSweepTxHash,
+          exactPreparation: optionalRecord(body.exactPreparation, 'exactPreparation'),
           actor: actorFor(req, body.actor),
           metadata: optionalRecord(body.metadata, 'metadata'),
         });

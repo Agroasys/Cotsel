@@ -36,6 +36,7 @@ export type FinalizedTransactionVerdict =
       finalized: true;
       finalizedBlockNumber: number;
       blockHash: string;
+      blockTimestamp?: number;
       escrowAddress: string;
       tokenAddress: string;
       treasuryIdentity: string;
@@ -150,6 +151,7 @@ export class FinalizedTransactionVerifier {
               toUtf8Bytes(
                 JSON.stringify([
                   receipt.blockHash.toLowerCase(),
+                  block.timestamp,
                   treasuryIdentity,
                   tokenAddress,
                   receipt.logs.map((log) => [
@@ -165,6 +167,7 @@ export class FinalizedTransactionVerifier {
               finalizedBlockNumber: head.number,
               finalizedHeadHash: head.hash.toLowerCase(),
               blockHash: receipt.blockHash.toLowerCase(),
+              blockTimestamp: block.timestamp,
               treasuryIdentity,
               tokenAddress,
               logs: receipt.logs,
@@ -187,6 +190,7 @@ export class FinalizedTransactionVerifier {
         finalized: true,
         finalizedBlockNumber: Math.min(first.finalizedBlockNumber, second.finalizedBlockNumber),
         blockHash: first.blockHash,
+        blockTimestamp: first.blockTimestamp,
         escrowAddress: getAddress(rail.escrowAddress).toLowerCase(),
         tokenAddress: first.tokenAddress,
         treasuryIdentity: first.treasuryIdentity,

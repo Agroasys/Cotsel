@@ -1,0 +1,147 @@
+/** SPDX-License-Identifier: Apache-2.0 */
+import {
+  AgroasysEscrow__factory,
+  createManagedRpcProvider,
+  treasurySweepBatchReference,
+} from '@agroasys/sdk';
+import { buildExactTreasurySweep } from '../src/core/treasuryExactSweep';
+import { classifyExactSweepActivity } from '../src/core/treasuryPreparationEvidence';
+import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
+import { baseTestGatewayConfig } from './support/testConfig';
+
+jest.mock('@agroasys/sdk', () => ({
+  ...jest.requireActual('@agroasys/sdk'),
+  createManagedRpcProvider: jest.fn(),
+}));
+
+const abi = AgroasysEscrow__factory.createInterface();
+const signer = '0x0000000000000000000000000000000000000021';
+const receiver = '0x0000000000000000000000000000000000000022';
+const hash = `0x${'ab'.repeat(32)}`;
+const now = 1_800_000_000;
+const block = { number: 25, hash, timestamp: now - 10 };
+const config = {
+  ...baseTestGatewayConfig,
+  stepUpAcceptedStrengths: ['hardware_webauthn'],
+  stepUpMaxAgeSeconds: 300,
+};
+const batch = {
+  batchId: 3,
+  batchKey: 'approved-3',
+  amountRaw: '42',
+  payoutReceiver: receiver,
+  escrowAddress: config.escrowAddress,
+};
+const context = {
+  session: {
+    expiresAt: now + 3600,
+    authentication: { authTime: now - 60, strength: 'hardware_webauthn' },
+  },
+  signerPolicy: { binding: { walletAddress: signer } },
+} as TreasuryWorkflowMutationContext;
+
+function providerFor(
+  options: { legacy?: boolean; alreadyExecuted?: boolean; payoutReceiver?: string } = {},
+) {
+  const provider = {
+    getNetwork: async () => ({ chainId: BigInt(config.chainId) }),
+    getBlock: async () => block,
+    getTransactionCount: async () => 4,
+    call: jest.fn(async ({ data }: { data: string }) => {
+      if (data.startsWith(abi.getFunction('treasurySweepExecuted').selector)) {
+        return options.legacy
+          ? '0x'
+          : abi.encodeFunctionResult('treasurySweepExecuted', [options.alreadyExecuted ?? false]);
+      }
+      if (data === abi.getFunction('usdcToken').selector)
+        return abi.encodeFunctionResult('usdcToken', [config.usdcAddress]);
+      if (data === abi.getFunction('treasuryAddress').selector)
+        return abi.encodeFunctionResult('treasuryAddress', [signer]);
+      if (data === abi.getFunction('treasuryPayoutAddress').selector)
+        return abi.encodeFunctionResult('treasuryPayoutAddress', [
+          options.payoutReceiver ?? receiver,
+        ]);
+      return '0x';
+    }),
+  };
+  jest.mocked(createManagedRpcProvider).mockReturnValue(provider as never);
+  return provider;
+}
+
+beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(now * 1000));
+afterEach(() => jest.restoreAllMocks());
+
+test('encodes and simulates the exact approved batch on the approved rail with bounded expiry', async () => {
+  const provider = providerFor();
+  const deadline = now + 240;
+  const data = abi.encodeFunctionData('claimTreasuryExact', [
+    treasurySweepBatchReference(3, 'approved-3'),
+    42,
+    receiver,
+    deadline,
+  ]);
+  const preparation = await buildExactTreasurySweep(config, 3, batch, context);
+  expect(preparation).toMatchObject({
+    batchId: 3,
+    amountRaw: '42',
+    payoutReceiver: receiver,
+    expiresAt: new Date(deadline * 1000).toISOString(),
+    txRequest: {
+      chainId: config.chainId,
+      from: signer,
+      to: config.escrowAddress,
+      data,
+      value: '0',
+      nonce: 4,
+    },
+  });
+  expect(provider.call).toHaveBeenLastCalledWith({
+    from: signer,
+    to: config.escrowAddress,
+    data,
+    blockTag: block.number,
+  });
+});
+
+test.each([
+  [{ legacy: true }, 'unavailable on this escrow cohort'],
+  [{ alreadyExecuted: true }, 'already executed on chain'],
+  [{ payoutReceiver: signer }, 'does not match the approved on-chain rail'],
+])('refuses an unavailable or unsafe execution rail', async (options, reason) => {
+  providerFor(options);
+  await expect(buildExactTreasurySweep(config, 3, batch, context)).rejects.toThrow(reason);
+});
+
+test('recognizes only a later canonical transaction whose fields match the recorded Treasury handoff', async () => {
+  providerFor();
+  const prepared = await buildExactTreasurySweep(config, 3, batch, context);
+  const query = jest.fn().mockResolvedValue({ rows: [{ preparation: prepared }] });
+  const request = prepared.txRequest;
+  const observed = { ...request, blockNumber: block.number + 1 };
+  await expect(
+    classifyExactSweepActivity({ query } as never, prepared.batchReference, observed, now),
+  ).resolves.toBe('matched');
+  await expect(
+    classifyExactSweepActivity(
+      { query } as never,
+      prepared.batchReference,
+      { ...observed, nonce: observed.nonce + 1 },
+      now,
+    ),
+  ).resolves.toBe('intent_mismatch');
+  await expect(
+    classifyExactSweepActivity(
+      { query } as never,
+      prepared.batchReference,
+      { ...observed, blockNumber: block.number },
+      now,
+    ),
+  ).resolves.toBe('intent_mismatch');
+  await expect(
+    classifyExactSweepActivity({ query } as never, prepared.batchReference, observed, now + 240),
+  ).resolves.toBe('late_broadcast');
+  query.mockResolvedValue({ rows: [] });
+  await expect(
+    classifyExactSweepActivity({ query } as never, prepared.batchReference, observed, now),
+  ).resolves.toBe('unmatched');
+});

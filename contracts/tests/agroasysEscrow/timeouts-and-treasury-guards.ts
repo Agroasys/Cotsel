@@ -268,7 +268,16 @@ export function registerTimeoutAndTreasuryGuardTests(
       );
       const treasuryClaimable = await escrow.claimableUsdc(treasury.address);
       const treasuryBefore = await usdc.balanceOf(treasury.address);
-      await expect(escrow.connect(treasury).claimTreasury())
+      await expect(
+        escrow
+          .connect(treasury)
+          .claimTreasuryExact(
+            ethers.id('claim-isolation'),
+            treasuryClaimable,
+            treasury.address,
+            (await time.latest()) + 600,
+          ),
+      )
         .to.emit(escrow, 'TreasuryClaimed')
         .withArgs(treasury.address, treasury.address, treasuryClaimable, treasury.address);
       expect(await usdc.balanceOf(treasury.address)).to.equal(treasuryBefore + treasuryClaimable);
@@ -312,49 +321,82 @@ export function registerTimeoutAndTreasuryGuardTests(
         rotateTreasuryPayoutReceiver,
       } = getHarness());
     });
-    it('Should allow treasury/admin destination-locked treasury sweep', async function () {
-      const { tradeId, logisticsAmount, platformFeesAmount } = await createDefaultTrade(
-        ethers.id('treasury-sweep-destination-locked'),
-      );
-      await escrow.connect(oracle).releaseFundsStage1(tradeId);
-
+    it('collects the exact approved batch after additional settlement accruals', async function () {
+      const first = await createDefaultTrade(ethers.id('exact-sweep-first-trade'));
+      await escrow.connect(oracle).releaseFundsStage1(first.tradeId);
       await rotateTreasuryPayoutReceiver(operator2.address);
+      const amount = first.logisticsAmount + first.platformFeesAmount;
+      const batchReference = ethers.id('approved-treasury-batch');
+      const deadline = (await time.latest()) + 600;
 
-      const expectedTreasuryClaimable = logisticsAmount + platformFeesAmount;
-      const callerBefore = await usdc.balanceOf(admin1.address);
-      const receiverBefore = await usdc.balanceOf(operator2.address);
-      const supplierClaimableBefore = await escrow.claimableUsdc(supplier.address);
-      const buyerClaimableBefore = await escrow.claimableUsdc(buyer.address);
+      const later = await createDefaultTrade(ethers.id('exact-sweep-later-trade'));
+      await escrow.connect(oracle).releaseFundsStage1(later.tradeId);
+      const laterAccrual = later.logisticsAmount + later.platformFeesAmount;
+      const receiverBalance = await usdc.balanceOf(operator2.address);
 
-      await expect(escrow.connect(admin1).claimTreasury())
-        .to.emit(escrow, 'TreasuryClaimed')
-        .withArgs(treasury.address, operator2.address, expectedTreasuryClaimable, admin1.address);
+      await expect(
+        escrow
+          .connect(treasury)
+          .claimTreasuryExact(batchReference, amount, operator2.address, deadline),
+      )
+        .to.emit(escrow, 'TreasurySweepExecuted')
+        .withArgs(batchReference)
+        .and.to.emit(escrow, 'TreasuryClaimed')
+        .withArgs(treasury.address, operator2.address, amount, treasury.address);
+      expect(await usdc.balanceOf(operator2.address)).to.equal(receiverBalance + amount);
+      expect(await escrow.claimableUsdc(treasury.address)).to.equal(laterAccrual);
+      expect(await escrow.totalClaimableUsdc()).to.equal(laterAccrual);
 
-      expect(await usdc.balanceOf(admin1.address)).to.equal(callerBefore);
-      expect(await usdc.balanceOf(operator2.address)).to.equal(
-        receiverBefore + expectedTreasuryClaimable,
-      );
-      expect(await escrow.claimableUsdc(treasury.address)).to.equal(0);
-      expect(await escrow.claimableUsdc(supplier.address)).to.equal(supplierClaimableBefore);
-      expect(await escrow.claimableUsdc(supplier.address)).to.equal(0);
-      expect(await escrow.claimableUsdc(buyer.address)).to.equal(buyerClaimableBefore);
+      await expect(
+        escrow
+          .connect(treasury)
+          .claimTreasuryExact(batchReference, amount, operator2.address, deadline),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowTreasuryBatchAlreadyExecuted');
     });
 
-    it('Should reject treasury sweep from non treasury/admin callers', async function () {
-      const { tradeId } = await createDefaultTrade(ethers.id('treasury-sweep-access-control'));
-      await escrow.connect(oracle).releaseFundsStage1(tradeId);
-
-      await expect(escrow.connect(buyer).claimTreasury()).to.be.revertedWithCustomError(
-        escrow,
-        'EscrowOnlyTreasuryOrAdmin',
-      );
-    });
-
-    it('Should reject treasury sweep when no treasury claimable exists', async function () {
+    it('disables the unbounded legacy selector even for the treasury identity', async function () {
       await expect(escrow.connect(treasury).claimTreasury()).to.be.revertedWithCustomError(
         escrow,
-        'EscrowNothingTreasuryClaimable',
+        'EscrowLegacyTreasurySweepDisabled',
       );
+    });
+
+    it('rejects an administrator or the payout receiver as a sweep caller', async function () {
+      await rotateTreasuryPayoutReceiver(operator2.address);
+      const deadline = (await time.latest()) + 600;
+      for (const signer of [admin1, buyer, operator2]) {
+        await expect(
+          escrow
+            .connect(signer)
+            .claimTreasuryExact(ethers.id('wrong-treasury-caller'), 1, operator2.address, deadline),
+        ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyTreasury');
+      }
+    });
+
+    it('rejects a stale receiver, expired approval and amounts above the eligible balance', async function () {
+      const { tradeId, logisticsAmount, platformFeesAmount } = await createDefaultTrade();
+      await escrow.connect(oracle).releaseFundsStage1(tradeId);
+      const amount = logisticsAmount + platformFeesAmount;
+      await rotateTreasuryPayoutReceiver(operator2.address);
+      const reference = ethers.id('stale-sweep');
+      const now = await time.latest();
+      const claim = escrow.connect(treasury).claimTreasuryExact;
+      await expect(
+        claim(reference, amount, treasury.address, now + 600),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidTreasuryPayoutReceiver');
+      await expect(claim(reference, amount, operator2.address, now)).to.be.revertedWithCustomError(
+        escrow,
+        'EscrowTreasurySweepExpired',
+      );
+      await expect(
+        claim(reference, amount + 1n, operator2.address, now + 600),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidTreasurySweepAmount');
+      await expect(claim(reference, 0, operator2.address, now + 600)).to.be.revertedWithCustomError(
+        escrow,
+        'EscrowInvalidTreasurySweepAmount',
+      );
+      expect(await escrow.treasurySweepExecuted(reference)).to.be.false;
+      expect(await escrow.claimableUsdc(treasury.address)).to.equal(amount);
     });
 
     it('Should allow treasury sweep during global pause when claims are not paused', async function () {
@@ -364,7 +406,16 @@ export function registerTimeoutAndTreasuryGuardTests(
       await escrow.connect(oracle).releaseFundsStage1(tradeId);
 
       await escrow.connect(admin1).pause();
-      await expect(escrow.connect(treasury).claimTreasury())
+      await expect(
+        escrow
+          .connect(treasury)
+          .claimTreasuryExact(
+            ethers.id('global-pause'),
+            logisticsAmount + platformFeesAmount,
+            treasury.address,
+            (await time.latest()) + 600,
+          ),
+      )
         .to.emit(escrow, 'TreasuryClaimed')
         .withArgs(
           treasury.address,
@@ -379,10 +430,16 @@ export function registerTimeoutAndTreasuryGuardTests(
       await escrow.connect(oracle).releaseFundsStage1(tradeId);
 
       await escrow.connect(admin1).pauseClaims();
-      await expect(escrow.connect(treasury).claimTreasury()).to.be.revertedWithCustomError(
-        escrow,
-        'EscrowClaimsPaused',
-      );
+      await expect(
+        escrow
+          .connect(treasury)
+          .claimTreasuryExact(
+            ethers.id('claims-paused'),
+            1,
+            treasury.address,
+            (await time.latest()) + 600,
+          ),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowClaimsPaused');
     });
   });
 }

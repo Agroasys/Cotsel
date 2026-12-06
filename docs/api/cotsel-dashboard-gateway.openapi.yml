@@ -108,6 +108,8 @@ paths:
   /treasury/sweep-batches/{batchId}/entries: {$ref: './cotsel-dashboard-gateway/paths/treasury-01.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1entries'}
   /treasury/sweep-batches/{batchId}/request-approval: {$ref: './cotsel-dashboard-gateway/paths/treasury-01.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1request-approval'}
   /treasury/sweep-batches/{batchId}/approve: {$ref: './cotsel-dashboard-gateway/paths/treasury-01.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1approve'}
+  /treasury/sweep-batches/{batchId}/execution-capability: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1execution-capability'}
+  /treasury/sweep-batches/{batchId}/prepare-execution: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1prepare-execution'}
   /treasury/sweep-batches/{batchId}/match-execution: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1match-execution'}
   /treasury/sweep-batches/{batchId}/external-handoff: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1external-handoff'}
   /treasury/sweep-batches/{batchId}/partner-handoff: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1partner-handoff'}
@@ -372,6 +374,7 @@ components:
     TreasuryRevenueRealization: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-03.yml#/components/schemas/TreasuryRevenueRealization}
     TreasuryRevenueRealizationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-03.yml#/components/schemas/TreasuryRevenueRealizationResponse}
     TreasurySignerAuditOnlyRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-03.yml#/components/schemas/TreasurySignerAuditOnlyRequest}
+    TreasuryExactSweepResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasuryExactSweepResponse}
     TreasurySweepBatchExecutionSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasurySweepBatchExecutionSignerRequest}
     TreasuryPartnerHandoffSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasuryPartnerHandoffSignerRequest}
     TreasuryEntryRealizationSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasuryEntryRealizationSignerRequest}

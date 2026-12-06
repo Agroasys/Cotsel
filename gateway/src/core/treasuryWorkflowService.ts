@@ -10,6 +10,10 @@ import {
   resolveTreasuryCapabilities,
   type AuthorizedSignerBinding,
 } from '../middleware/auth';
+import type { Pool } from 'pg';
+import { readExactTreasuryExecutionEvidence } from './treasuryPreparationEvidence';
+import type { GatewayConfig } from '../config/gatewayConfig';
+import { buildExactTreasurySweep } from './treasuryExactSweep';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 
 interface TreasuryEnvelope<T> {
@@ -134,6 +138,11 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
     context: TreasuryWorkflowMutationContext,
   ): Promise<unknown>;
   approveSweepBatch(batchId: number, context: TreasuryWorkflowMutationContext): Promise<unknown>;
+  prepareExactSweep?(
+    batchId: number,
+    config: GatewayConfig,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown>;
   markSweepBatchExecuted(
     batchId: number,
     input: {
@@ -166,15 +175,7 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
 }
 
 function describeActor(session: AuthSession): string {
-  const parts = [session.userId];
-  if (session.walletAddress) {
-    parts.push(session.walletAddress.toLowerCase());
-  }
-  if (session.email) {
-    parts.push(session.email);
-  }
-
-  return parts.join('|');
+  return session.userId;
 }
 
 function isAuthorizedSignerBinding(
@@ -254,6 +255,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
   constructor(
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly auditLogStore: AuditLogStore,
+    private readonly exactSweepEvidence?: { pool: Pool; config: GatewayConfig },
   ) {}
 
   async listAccountingPeriods(query: {
@@ -544,6 +546,53 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     );
   }
 
+  async prepareExactSweep(
+    batchId: number,
+    config: GatewayConfig,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    const response = await this.orchestrator.fetch('treasury', {
+      method: 'POST',
+      path: `/api/treasury/v1/internal/sweep-batches/${batchId}/authorize-exact-execution`,
+      body: { actor: describeActor(context.session) },
+      readOnly: false,
+      authenticated: true,
+      requestContext: context.requestContext,
+      operation: 'treasury:authorizeExactExecution',
+    });
+    const authorization = assertRecord(
+      await parseTreasuryResponse(response, 'Failed to authorize Treasury sweep'),
+      'Invalid Treasury sweep authorization response',
+    );
+    const { simulationBlockNumber, ...prepared } = await buildExactTreasurySweep(
+      config,
+      batchId,
+      authorization,
+      context,
+    );
+    await this.auditLogStore.append({
+      eventType: 'treasury.sweep_batch.execution_prepared',
+      route: context.route,
+      method: context.method,
+      requestId: context.requestContext?.requestId ?? 'unknown',
+      correlationId: context.requestContext?.correlationId,
+      actionId: prepared.batchReference,
+      actorId: resolveGatewayActorKey(context.session),
+      actorUserId: context.session.userId,
+      actorWalletAddress: prepared.txRequest.from.toLowerCase(),
+      actorRole: context.session.role,
+      status: 'success',
+      metadata: {
+        ticketRef: context.audit.ticketRef,
+        reason: context.audit.reason,
+        evidenceReferences: context.audit.evidenceReferences ?? [],
+        signerBindingId: context.signerPolicy?.binding?.bindingId,
+        preparation: { ...prepared, simulationBlockNumber },
+      },
+    });
+    return prepared;
+  }
+
   async markSweepBatchExecuted(
     batchId: number,
     input: {
@@ -551,11 +600,19 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     },
     context: TreasuryWorkflowMutationContext,
   ): Promise<unknown> {
+    const exactPreparation = this.exactSweepEvidence
+      ? await readExactTreasuryExecutionEvidence(
+          this.exactSweepEvidence.pool,
+          this.exactSweepEvidence.config,
+          input.matchedSweepTxHash,
+        )
+      : undefined;
     return this.mutate(
       `/api/treasury/v1/internal/sweep-batches/${batchId}/match-execution`,
       'treasury.sweep_batch.execution_matched',
       {
         ...input,
+        ...(exactPreparation ? { exactPreparation } : {}),
         actor: describeActor(context.session),
         metadata: this.buildTreasuryMetadata(context),
       },
