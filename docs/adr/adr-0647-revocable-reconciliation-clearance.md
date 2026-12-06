@@ -72,7 +72,8 @@ These decisions remain open:
 | Architecture          | Protocol and Security review the measured immutable-module candidate and its changed signing destination.                   |
 | Timing                | Protocol and Security select evidence freshness and certificate lifetime from operational evidence.                         |
 | Evidence policy       | Protocol, Security, and Finance define complete incident coverage, trusted keys, canonical bundles, and policy commitments. |
-| Protective submission | Protocol and Operations identify the current administrators, response procedure, and submission timing.                     |
+| Protective submission | Protocol and Operations identify the current administrators and approve the measured detection-to-containment target.       |
+| Execution delay       | Protocol and Security decide whether to require a delay based on the measured ordering risk before release acceptance.      |
 
 Intended-image compatibility, archive custody, witnessed recovery, and release acceptance remain separate requirements.
 
@@ -176,6 +177,12 @@ Revocation advances the generation, preserves the reconciliation restriction, an
 Revocation succeeds even when the trade is already paused or the proposal has expired.
 One administrator can protect funds; one administrator cannot recover funds.
 
+The Incident Commander owns escalation when repeated revocations block recovery.
+Record each revocation and its evidence in the incident record.
+Apply the existing [critical incident acknowledgement target](../runbooks/monitoring-alerting-baseline.md#severity-routing-and-escalation-policy).
+Escalate suspected misuse to Protocol and Security for review under the existing administrator replacement process.
+Keep the affected trade contained while reviewers investigate.
+
 An unrelated pause still uses normal recovery governance when no reconciliation restriction exists.
 Its recovery proposal also binds the applicable protection generation.
 Removing GLOBAL or CLAIMS pause must not remove any trade's pause or reconciliation restriction.
@@ -190,7 +197,7 @@ Existing unrelated GLOBAL and CLAIMS recovery remains available under normal gov
 
 The contract can enforce revocation only after the revocation transaction executes on-chain.
 It cannot observe a database change, an unsubmitted incident, or a transaction waiting in the mempool.
-The deployment policy must define the authority and response time for submitting containment and revocation.
+The deployment policy must define who submits containment and revocation and the target time from detection to canonical containment.
 Do not give the existing financial relayer administrator authority to automate this step.
 
 | Execution order                                   | Required result                                                       |
@@ -240,6 +247,7 @@ Retain these execution and compatibility cases:
 - GLOBAL or CLAIMS recovery while another trade remains reconciliation-contained.
 - Trade ID zero, actual Gateway-generated calldata, and displayed wallet signing details.
 - Canonical-state recovery after a reorganization and delayed protective submission.
+- Measured time from incident detection to canonical containment in a witnessed rehearsal. Record detection, submission, inclusion, and the accepted finality milestone. Require Protocol and Operations to approve the measured response against the documented target before release acceptance.
 - Contract size, generated SDK and indexer artifacts, Foundry parity, and consumer compatibility.
 - Unchanged funding authority, accepted trade terms, payout behavior, and original-cohort servicing.
 
