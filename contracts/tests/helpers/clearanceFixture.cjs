@@ -2,11 +2,13 @@
 const { ethers } = require('hardhat');
 // Fixture values only. Deployment configuration must supply separately reviewed policy.
 const policy = [3600, 600, ethers.id('fixture-only-clearance-policy')];
-async function fixture({ fund = false, customPolicy = policy } = {}) {
+async function fixture({ fund = false, customPolicy = policy, artifact } = {}) {
   const [deployer, oracle, treasury, relayer, first, second, third, buyer, supplier, outsider] =
     await ethers.getSigners();
   const token = await (await ethers.getContractFactory('MockUSDC')).deploy();
-  const factory = await ethers.getContractFactory('AgroasysEscrow');
+  const factory = artifact
+    ? new ethers.ContractFactory(artifact.abi, artifact.bytecode, deployer)
+    : await ethers.getContractFactory('AgroasysEscrow');
   const args = [
     await token.getAddress(),
     oracle.address,
