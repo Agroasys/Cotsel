@@ -112,17 +112,6 @@ variable "escrow_abi_fingerprint" {
   }
 }
 
-variable "governance_activity_start_block" {
-  description = "Verified starting block for finalized governance activity on the configured escrow."
-  type        = number
-  default     = null
-
-  validation {
-    condition     = var.governance_activity_start_block == null ? true : var.governance_activity_start_block > 0 && floor(var.governance_activity_start_block) == var.governance_activity_start_block
-    error_message = "The governance activity start block must be a positive whole block height."
-  }
-}
-
 variable "base_sepolia_escrow_address" {
   description = "Reviewed Base Sepolia escrow deployment consumed by the staging runtime."
   type        = string

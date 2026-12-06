@@ -12,6 +12,8 @@ import {
   createGovernanceActivityMonitor,
 } from '../src/core/governanceActivityMonitor';
 import { buildSigningPayloadDraft, finalizeSigningPayload } from '../src/core/governanceSigning';
+import { GovernanceDirectSignMonitor } from '../src/core/governanceDirectSignMonitor';
+import { createGovernanceRuntime } from '../src/governanceRuntime';
 import { Logger } from '../src/logging/logger';
 import { dockerAvailable, withGovernancePostgres } from './helpers/governancePostgresHarness';
 import { baseTestGatewayConfig } from './support/testConfig';
@@ -84,6 +86,34 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
       observedAt,
     ),
   ).toBe('late_broadcast');
+});
+
+test('reports missing finalized scan configuration for an active escrow', async () => {
+  const pool = new Pool();
+  const startMonitor = jest
+    .spyOn(GovernanceDirectSignMonitor.prototype, 'start')
+    .mockImplementation(() => undefined);
+  const notify = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
+  try {
+    createGovernanceRuntime(config, pool).start();
+    expect(notify).toHaveBeenCalledWith(
+      expect.stringContaining('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK'),
+      {
+        eventType: 'governance.activity_scan_failed',
+        chainId: config.chainId,
+        escrowAddress: escrow,
+      },
+    );
+    notify.mockClear();
+
+    createGovernanceRuntime({ ...config, governanceActivityStartBlock: 10 }, pool).start();
+    createGovernanceRuntime(baseTestGatewayConfig, pool).start();
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    notify.mockRestore();
+    startMonitor.mockRestore();
+    await pool.end();
+  }
 });
 
 (dockerAvailable ? test : test.skip).each([

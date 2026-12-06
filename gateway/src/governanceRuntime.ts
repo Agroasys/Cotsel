@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { Pool } from 'pg';
+import { ZeroAddress } from 'ethers';
 import type { ContainmentEvidenceService } from './core/containmentEvidence';
 import type { GatewayConfig } from './config/env';
 import type { AuthSessionClient } from './core/authSessionClient';
@@ -17,6 +18,7 @@ import type { IdempotencyStore } from './core/idempotencyStore';
 import { createGovernanceRouter } from './routes/governance';
 import { createPostgresAuditLogStore } from './core/auditLogStore';
 import { createPostgresFreezeReviewStore } from './core/freezeReviewStore';
+import { Logger } from './logging/logger';
 
 export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
   const governanceActionStore = createPostgresGovernanceActionStore(pool);
@@ -31,10 +33,11 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
     governanceTransitionStore,
     verifier,
   );
+  const scanFinalizedActivity = config.governanceActivityStartBlock
+    ? createGovernanceActivityMonitor(pool, config, config.governanceActivityStartBlock)
+    : undefined;
   const monitor = new GovernanceDirectSignMonitor(governanceTransitionStore, verifier, {
-    scanFinalizedActivity: config.governanceActivityStartBlock
-      ? createGovernanceActivityMonitor(pool, config, config.governanceActivityStartBlock)
-      : undefined,
+    scanFinalizedActivity,
   });
   const governanceStatusService = createGovernanceStatusService(config);
 
@@ -56,7 +59,16 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
         containmentEvidence,
         freezeReviewStore: createPostgresFreezeReviewStore(pool),
       }),
-    start: () => monitor.start(),
+    start: () => {
+      if (!scanFinalizedActivity && config.escrowAddress !== ZeroAddress) {
+        Logger.error('Finalized governance scan requires GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK', {
+          eventType: 'governance.activity_scan_failed',
+          chainId: config.chainId,
+          escrowAddress: config.escrowAddress,
+        });
+      }
+      monitor.start();
+    },
     stop: () => monitor.stop(),
   };
 }

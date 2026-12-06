@@ -182,11 +182,13 @@ For a candidate-bound E-5 or P-4 packet, record:
 
 ### Finalized governance activity
 
-Set `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK` for the configured escrow
-using its verified deployment receipt or earlier approved evidence boundary.
-Review the configured chain and contract in each retained runtime. The
-Gateway scans finalized logs and advances its per-chain and per-escrow
-database cursor with the audit writes in one transaction.
+The staging plan uses the reviewed escrow deployment block for the Gateway
+and indexer. For other runtimes, set `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`
+from the deployment receipt or an earlier approved evidence boundary.
+Review the configured chain and contract in each retained runtime.
+The Gateway reports a scan failure if the escrow has no scan start block.
+The Gateway advances its per-chain and per-escrow cursor with the audit
+writes in one transaction.
 For a recovery-enabled escrow, the scan also verifies the immutable registry
 binding and captures its finalized containment and clearance events.
 
@@ -197,6 +199,6 @@ and receipt logs. Resolve unreported actions, mismatched intent and late
 broadcasts with Protocol and Security. Confirm any separately authorized
 incident action in its existing evidence workflow. Keep the recovered
 receipt outside successful Treasury or settlement reconciliation until its
-approved evidence matches. For a scan failure check RPC finality, the
-canonical cursor, and database permissions. A cursor whose block hash is
+approved evidence matches. For a scan failure, check the start block, RPC
+finality, cursor, and database permissions. A cursor whose block hash is
 no longer canonical requires reviewed recovery and replay.
