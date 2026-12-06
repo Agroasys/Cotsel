@@ -57,6 +57,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
     const abiBytes = Buffer.from(
       JSON.stringify((await artifacts.readArtifact('AgroasysEscrow')).abi),
     );
+    const originalContract = require('./helpers/originalCohortArtifact.cjs')(root);
     const signatureFields = [
       ['buyer', 'address'],
       ['supplier', 'address'],
@@ -214,17 +215,22 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
         [oracleA, relayerA],
         [oracleB, relayerB],
       ].entries()) {
-        const escrow = await (
-          await ethers.getContractFactory('AgroasysEscrow', deployer)
-        ).deploy(
-          await token.getAddress(),
-          oracle.address,
-          treasury.address,
-          relayer.address,
-          [admin1.address, admin2.address, admin3.address],
-          2,
-          [3600, 600, ethers.id('fixture-only-clearance-policy')],
+        const legacy = position === 0 && originalContract;
+        const factory = legacy
+          ? new ethers.ContractFactory(legacy.artifact.abi, legacy.artifact.bytecode, deployer)
+          : await ethers.getContractFactory('AgroasysEscrow', deployer);
+        const escrow = await factory.deploy(
+          ...[
+            await token.getAddress(),
+            oracle.address,
+            treasury.address,
+            relayer.address,
+            [admin1.address, admin2.address, admin3.address],
+            2,
+            ...(!legacy ? [[3600, 600, ethers.id('fixture-only-clearance-policy')]] : []),
+          ],
         );
+        const cohortAbiBytes = legacy ? Buffer.from(JSON.stringify(legacy.artifact.abi)) : abiBytes;
         const deployment = await escrow.deploymentTransaction().wait();
         const database = await createCohortDatabases(String(position));
         databases.push(database);
@@ -246,25 +252,29 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
           ...manifest.contract,
           address: await escrow.getAddress(),
           deploymentBlock: deployment.blockNumber,
-          abiSha256: hash(abiBytes),
+          abiSha256: hash(cohortAbiBytes),
           deployedBytecodeSha256: hash(await ethers.provider.getCode(await escrow.getAddress())),
-          recoveryModule: {
-            name: 'EscrowRecoveryRegistry',
-            address: await escrow.recoveryRegistry(),
-            escrowAddress: await escrow.getAddress(),
-            abiSha256: hash(
-              JSON.stringify((await artifacts.readArtifact('EscrowRecoveryRegistry')).abi),
-            ),
-            deployedBytecodeSha256: hash(
-              await ethers.provider.getCode(await escrow.recoveryRegistry()),
-            ),
-            verificationStatus: 'verified',
-            policy: {
-              maxEvidenceAge: 3600,
-              maxCertificateLifetime: 600,
-              verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
-            },
-          },
+          ...(!legacy
+            ? {
+                recoveryModule: {
+                  name: 'EscrowRecoveryRegistry',
+                  address: await escrow.recoveryRegistry(),
+                  escrowAddress: await escrow.getAddress(),
+                  abiSha256: hash(
+                    JSON.stringify((await artifacts.readArtifact('EscrowRecoveryRegistry')).abi),
+                  ),
+                  deployedBytecodeSha256: hash(
+                    await ethers.provider.getCode(await escrow.recoveryRegistry()),
+                  ),
+                  verificationStatus: 'verified',
+                  policy: {
+                    maxEvidenceAge: 3600,
+                    maxCertificateLifetime: 600,
+                    verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
+                  },
+                },
+              }
+            : {}),
         };
         const configuration = {
           schemaVersion: 'cotsel.isolated-contract-cohort.v2',
@@ -284,7 +294,15 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
           ),
           signers: { oracle: oracle.address, relayer: relayer.address },
         };
-        deployments.push({ manifest, configuration, escrow, oracle, database, funding });
+        deployments.push({
+          manifest,
+          configuration,
+          escrow,
+          oracle,
+          database,
+          funding,
+          abiBytes: cohortAbiBytes,
+        });
       }
       const directory = createContractCohortDirectory(
         deployments.map(({ manifest, configuration }) => ({ manifest, configuration })),
@@ -292,7 +310,9 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
       const connections = Object.fromEntries(
         directory.cohorts.map((c, i) => [c.key, databases[i].pools]),
       );
-      const abis = Object.fromEntries(directory.cohorts.map((c) => [c.key, abiBytes]));
+      const abis = Object.fromEntries(
+        directory.cohorts.map((c, index) => [c.key, deployments[index].abiBytes]),
+      );
       const observe = () =>
         collectContractCohortExposure(directory, {
           provider: ethers.provider,
@@ -446,6 +466,13 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
                 encoding: 'utf8',
               }).trim(),
               recordedAt: new Date().toISOString(),
+              originalContract: originalContract
+                ? {
+                    sourceCommit: originalContract.sourceCommit,
+                    artifactSha256: originalContract.artifactSha256,
+                    compilerVersion: originalContract.compilerVersion,
+                  }
+                : null,
               recovery,
               initial,
               postRecovery,
