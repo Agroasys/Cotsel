@@ -72,7 +72,6 @@ export interface OnchainUnpauseProposal {
   scope: number;
   tradeId: string;
   incidentRef: string;
-  approvalCount: number;
   executed: boolean;
 }
 
@@ -91,8 +90,8 @@ export interface GovernedUnpauseFacts {
   finalityBlockNumber: number;
   unpausedLogs: UnpauseLog[];
   approvalLogs: ApprovalLog[];
-  /** The escrow's proposal slot read at `blockNumber`, i.e. just after execution. */
-  proposal: OnchainUnpauseProposal;
+  /** The proposal active when the recovery executed, or null if there is no eligible receipt. */
+  proposal: OnchainUnpauseProposal | null;
 }
 
 export interface ContainmentUnderRelease {
@@ -157,6 +156,12 @@ export function evaluateGovernedUnpause(
   }
 
   const { proposal } = facts;
+  if (!proposal) {
+    throw new GovernedApprovalError(
+      `Transaction ${facts.txHash} has no verifiable recovery proposal`,
+    );
+  }
+
   if (proposal.scope !== PAUSE_SCOPE_TRADE) {
     throw new GovernedApprovalError(
       `The proposal executed by ${facts.txHash} has scope ${proposal.scope}, not a per-trade ` +
@@ -189,9 +194,9 @@ export function evaluateGovernedUnpause(
   const approvals = facts.approvalLogs.filter((log) =>
     sameAddress(log.address, facts.escrowAddress),
   );
-  // The contract emits one approval per approver and executes on the last, so
-  // the final log is the one that carries the counts the unpause ran under.
-  const finalApproval = approvals[approvals.length - 1];
+  // The registry records the quorum approval immediately after the escrow
+  // applies the recovery. A later approval in a wrapped call is separate.
+  const finalApproval = approvals.find((log) => log.logIndex === unpaused.logIndex + 1);
   if (!finalApproval) {
     throw new GovernedApprovalError(
       `Transaction ${facts.txHash} records no UnpauseApproved; the quorum it executed under cannot ` +
