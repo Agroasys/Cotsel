@@ -15,6 +15,7 @@ const dashboard = read(join(platform, 'observability-dashboard.tf'));
 const runbook = read(join(repo, 'docs/runbooks/settlement-observability.md'));
 const naming = read(join(platform, 'naming.tf'));
 const treasuryRuntime = read(join(platform, 'runtime-treasury-ricardian.tf'));
+const gatewayRuntime = read(join(platform, 'runtime-gateway-auth.tf'));
 const { classifyTelemetryField } = createRequire(import.meta.url)(join(repo, 'shared-telemetry'));
 
 const DOMAINS = new Set([
@@ -135,6 +136,19 @@ test('every matched literal is still emitted by the service source', () => {
       }
     }
   }
+});
+
+test('staging supplies the reviewed escrow deployment block to the governance monitor', () => {
+  assert.match(
+    gatewayRuntime,
+    /name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring\(var\.base_sepolia_contract_start_block\)/u,
+  );
+  const alarm = catalog.signals.find((signal) => signal.id === 'governance_activity_exception');
+  assert.ok(
+    alarm.conditions.some((condition) =>
+      condition.equals.includes('governance.activity_scan_failed'),
+    ),
+  );
 });
 
 test('alarm definitions are routable and bounded', () => {

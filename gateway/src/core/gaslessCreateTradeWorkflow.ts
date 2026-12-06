@@ -116,7 +116,7 @@ export async function runAcceptedCreateTrade(
   normalized: GaslessCreateTradeExecutionInput,
   accepted: CreateTradeAcceptance,
   execute: (
-    project: () => Promise<GaslessCreateTradeExecutionResult>,
+    project: (beforeExecutor?: () => void) => Promise<GaslessCreateTradeExecutionResult>,
   ) => Promise<GaslessCreateTradeExecutionResult>,
   observeStage?: (stage: CreateTradeWorkflowStage) => void,
 ): Promise<GaslessCreateTradeExecutionResult> {
@@ -157,9 +157,10 @@ export async function runAcceptedCreateTrade(
     sourceApiKeyId: normalized.sourceApiKeyId,
   });
 
-  return execute(async () => {
+  return execute(async (beforeExecutor) => {
     observeStage?.('execution');
-    context.assertBroadcastOpen('create_trade');
+    if (beforeExecutor) beforeExecutor();
+    else context.assertBroadcastOpen('create_trade');
     const execution = await context.executor.executeCreateTrade(normalized);
     return projectPersistedGaslessTransaction(execution.txHash, async () => {
       observeStage?.('submitted_projection');

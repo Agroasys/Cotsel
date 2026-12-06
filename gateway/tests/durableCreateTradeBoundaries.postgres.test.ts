@@ -8,8 +8,9 @@ import {
 import { createPostgresSettlementStore } from '../src/core/settlementStore';
 import { SettlementService } from '../src/core/settlementService';
 import { config } from './helpers/gaslessManagedSignerFixtures';
-import { makeDurableTrade } from './helpers/durableCreateTradeFixture';
+import { makeDurableTrade, recordLocalTransaction } from './helpers/durableCreateTradeFixture';
 import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
+import { createPostgresGaslessNonceReservationStore } from '../src/core/gaslessNonceReservationStore';
 
 async function accept(pool: Pool, label: string) {
   const input = await makeDurableTrade(pool, label);
@@ -171,6 +172,62 @@ suite('durable create-trade queue boundaries', () => {
       await database.close();
     }
   }, 30_000);
+
+  test.each(['unknown', 'expired', 'missing lease', 'nonce reservation', 'transaction outcome'])(
+    'cannot release a signing fence with %s',
+    async (condition) => {
+      const database = await createUserActionEnginePostgres();
+      try {
+        const pool = database.runtime!;
+        const item = await accept(pool, 'fenced-release');
+        await item.admit();
+        const commands = createPostgresCreateTradeCommandStore(pool);
+        const claim = (await commands.claim())!;
+        await commands.beginSigning(claim);
+
+        if (condition === 'unknown') await commands.unknown(claim);
+        if (condition === 'expired' || condition === 'missing lease') {
+          await pool.query(
+            'UPDATE gasless_create_trade_commands SET lease_expires_at=$2 WHERE command_id=$1',
+            [claim.commandId, condition === 'expired' ? new Date(0) : null],
+          );
+        }
+        if (condition === 'nonce reservation') {
+          const nonces = createPostgresGaslessNonceReservationStore(pool);
+          await nonces.reserve({
+            chainId: item.input.chainId,
+            signerAddress: '0x0000000000000000000000000000000000000998',
+            transactionNonce: 0,
+            requestId: `0x${'23'.repeat(32)}`,
+            applicationRequestId: item.input.requestId,
+            resourceType: 'settlement_handoff',
+            resourceId: item.input.handoffId,
+            operation: 'create_trade',
+            intentHash: `0x${'34'.repeat(32)}`,
+          });
+        }
+        if (condition === 'transaction outcome') await recordLocalTransaction(pool, item.input);
+
+        await expect(
+          commands.preSigningFailure(claim, 'pre_signing_unavailable', 'signing'),
+        ).rejects.toThrow();
+        await expect(
+          pool.query(
+            `UPDATE gasless_create_trade_commands SET state='pending', signing_started_at=NULL,
+               lease_token=NULL, lease_expires_at=NULL, failure_code='pre_signing_unavailable'
+           WHERE command_id=$1`,
+            [claim.commandId],
+          ),
+        ).rejects.toThrow('create_trade_signing_fence_irreversible');
+        expect(await commands.inspect(claim.commandId)).toMatchObject({
+          state: condition === 'unknown' ? 'unknown' : 'signing',
+        });
+      } finally {
+        await database.close();
+      }
+    },
+    30_000,
+  );
 
   test('competing commands cannot enter signing together after releasing their claim transactions', async () => {
     const database = await createUserActionEnginePostgres();

@@ -340,23 +340,31 @@ export function createPostgresCreateTradeCommandStore(
     async preSigningFailure(
       claim: CreateTradeCommandClaim,
       reason: 'pre_signing_validation' | 'pre_signing_unavailable',
+      state: 'leased' | 'signing' = 'leased',
     ): Promise<void> {
       await transaction(async (client) => {
         const result = await client.query<{ state: 'pending' | 'dead_letter' }>(
-          `UPDATE gasless_create_trade_commands
+          `UPDATE gasless_create_trade_commands c
            SET state=CASE WHEN $4='pre_signing_validation' OR attempt_count >= $5
                  THEN 'dead_letter' ELSE 'pending' END,
-             lease_token=NULL, lease_expires_at=NULL, failure_code=$4,
+             lease_token=NULL, lease_expires_at=NULL, signing_started_at=NULL, failure_code=$4,
              available_at=clock_timestamp()+(attempt_count*interval '5 seconds'),
              updated_at=clock_timestamp()
-           WHERE command_id=$1 AND lease_token=$2 AND generation=$3 AND state='leased'
+           WHERE command_id=$1 AND lease_token=$2 AND generation=$3 AND state=$6
              AND lease_expires_at>clock_timestamp()
+             AND (state='leased' OR (transaction_hash IS NULL AND NOT (${PRIOR_EXECUTION})))
            RETURNING state`,
-          [claim.commandId, claim.token, claim.generation, reason, maximumAttempts],
+          [claim.commandId, claim.token, claim.generation, reason, maximumAttempts, state],
         );
         if (!result.rows[0]) deny('command_lease_changed');
         const event = result.rows[0].state === 'pending' ? 'retry_scheduled' : 'dead_letter';
-        await recordAttempt(client, claim.commandId, event, claim.generation, reason);
+        await recordAttempt(
+          client,
+          claim.commandId,
+          event,
+          claim.generation,
+          state === 'signing' ? 'signer_not_invoked' : reason,
+        );
       });
     },
 

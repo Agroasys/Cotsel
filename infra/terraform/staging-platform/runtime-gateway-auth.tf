@@ -33,6 +33,7 @@ locals {
     { name = "GATEWAY_EXPLORER_BASE_URL", value = local.base_sepolia_explorer_url },
     { name = "GATEWAY_GASLESS_EXECUTION_ENABLED", value = tostring(var.gasless_execution_enabled) },
     { name = "GATEWAY_GASLESS_SIGNER_CUSTODY_MODE", value = "kms" },
+    { name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring(var.base_sepolia_contract_start_block) },
     { name = "GATEWAY_INDEXER_GRAPHQL_URL", value = "http://indexer-graphql.cotsel-staging.internal:4350/graphql" },
     { name = "GATEWAY_ORACLE_BASE_URL", value = "http://oracle.cotsel-staging.internal:3001" },
     { name = "GATEWAY_RATE_LIMIT_ENABLED", value = "true" },
@@ -59,9 +60,7 @@ locals {
     { name = "GATEWAY_USDC_ADDRESS", value = var.base_sepolia_usdc_address },
     { name = "NODE_ENV", value = "production" },
     { name = "PORT", value = "3600" },
-    ], local.gasless_policy_environment, var.governance_activity_start_block == null ? [] : [
-    { name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring(var.governance_activity_start_block) },
-    ], local.relayer_kms_enabled ? [
+    ], local.gasless_policy_environment, local.relayer_kms_enabled ? [
     { name = "GATEWAY_GASLESS_KMS_EXPECTED_ADDRESS", value = var.relayer_kms_expected_address },
     { name = "GATEWAY_GASLESS_MANAGED_SIGNER_URL", value = "https://relayer.cotsel-staging.internal:3300" },
   ] : [])
