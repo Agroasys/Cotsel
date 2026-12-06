@@ -335,8 +335,8 @@
     },
     {
       "component": "gateway",
-      "headIdentity": "202612030021_durable_create_trade_commands",
-      "checksumSha256": "b1211c2e7124233eddbf018c6342ee9395e4f393d0f660744f683627f9b0db2a"
+      "headIdentity": "202612060022_create_trade_unstarted_fence",
+      "checksumSha256": "2b505c852444e98d37cc21bbeff262a22ed0695b044c2fb05a32c6f9f5963d47"
     },
     {
       "component": "indexer",
