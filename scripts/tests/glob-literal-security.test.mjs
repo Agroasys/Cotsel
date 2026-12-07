@@ -1,9 +1,45 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { installedPackagePath } from '../installed-dependency-paths.mjs';
+
+// These implementations compile the caller's ignore pattern before checking a
+// filesystem path. The affected root-prefix construction first shipped in v14.
+for (const [version, file, sha256] of [
+  ['5.0.15', 'common.js', '715693b002f5b5c1d85a184573a79fbbbe911774635c4addfdfc90b271851c08'],
+  ['7.1.7', 'common.js', 'b10c90b528b8275db37b47a394a589614017263f16cb7b50c01824ff4ef5536d'],
+  ['7.2.3', 'common.js', 'b867e089ab5d4ab19a83e5b34da3dd7f4018fdf255fcacc681aab87d41dc77e8'],
+  ['8.1.0', 'common.js', '4e80ee51c70adafa394aa6b6f4d98e0695d5ed1ca0cf4e21050b12c9fc7dad51'],
+  [
+    '10.5.0',
+    'dist/commonjs/ignore.js',
+    '793e155177f3b9600432ea3d0978c32ce0c9981c702fff77d587333fc731cfbb',
+  ],
+  [
+    '10.5.0',
+    'dist/esm/ignore.js',
+    'e0c4fd1231423017907978530f4af1b04bbb3152f4206d869bd8ccc3c68264e2',
+  ],
+  [
+    '13.0.6',
+    'dist/commonjs/ignore.js',
+    'aa243fa672eea1bb56218851e31fc69f0f9af4b715c310644540ad923b702a83',
+  ],
+  [
+    '13.0.6',
+    'dist/esm/ignore.js',
+    '80b17fb0a70eab4ee40a0008657de1aaaf9dae2247a2d79489bd7e7befda708d',
+  ],
+]) {
+  test(`glob ${version} has reviewed ignore source at ${file}`, () => {
+    const source = readFileSync(path.join(installedPackagePath('glob', version), file));
+    assert.equal(createHash('sha256').update(source).digest('hex'), sha256);
+  });
+}
 
 for (const version of ['9.0.9', '10.2.5', '10.2.6']) {
   for (const format of ['commonjs', 'esm']) {
@@ -65,7 +101,7 @@ test('ESLint runs the reviewed cross-spawn release and can execute a normal chil
   const require = createRequire(import.meta.url);
   const eslint = createRequire(require.resolve('eslint'));
   const spawn = eslint('cross-spawn');
-  assert.equal(eslint('cross-spawn/package.json').version, '7.1.0');
+  assert.equal(eslint('cross-spawn/package.json').version, '7.1.1');
   const child = spawn.sync(
     process.execPath,
     ['-e', 'process.stdout.write(process.argv[1])', 'quoted space & literal'],

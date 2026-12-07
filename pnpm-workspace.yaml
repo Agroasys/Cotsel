@@ -19,8 +19,8 @@ packages:
 linkWorkspacePackages: true
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  # GHSA-ghv9-86vm-4v8m fixes Windows batch argument escaping. Pin the reviewed security release.
-  - cross-spawn@7.1.0
+  # Exact security release for GHSA-3924-r96c-gp9w. Remove after 2026-12-07 19:39 UTC.
+  - minimatch@11.0.10
   # Security fix GHSA-j3cq-92fq-qg5f; the Gateway dev dependency pins 8.7.2.
   - express-rate-limit@8.7.2
   # Security fix for GHSA-7q85-xj36-vmfc. Keep the exception version-specific.
@@ -66,8 +66,9 @@ minimumReleaseAgeExclude:
   # Security fix for GHSA-mrwp-f3q8-3g9p, pinned below while within the release-age window.
   - follow-redirects
 overrides:
-  # Retire when ESLint and its consumers resolve the fixed release directly.
-  cross-spawn@>=7 <7.1.0: 7.1.0
+  # Reviewed fixes for GHSA-w3gc-668g-rf8f and GHSA-3924-r96c-gp9w.
+  cross-spawn@>=7 <7.1.1: 7.1.1
+  minimatch@>=11.0.6 <=11.0.9: 11.0.10
   # GHSA-7mx3-vvmw-hjmv affects every earlier GraphQL Tools utils major (PR #865);
   # GHSA-c4qx-w738-7hr3 affects 10.10.1 through 12.0.1.
   '@babel/core@<=7.29.0': 7.29.6
