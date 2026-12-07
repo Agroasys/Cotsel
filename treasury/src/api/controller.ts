@@ -22,7 +22,7 @@ import {
   parseExportRequest,
 } from '../core/ledgerExport';
 import { loadLedgerExportPage } from '../core/ledgerExportService';
-import { actorFor, optionalActorFor } from './actorBinding';
+import { actorFor, optionalActorFor, requireGatewayPreparationCaller } from './actorBinding';
 import { sendMappedError, sendTreasuryInternalFailure } from './errorMapping';
 import { realizeEntryWithFinalizedSweep } from './revenueRealizationCommand';
 import { SweepBatchGate } from './sweepBatchGate';
@@ -831,12 +831,14 @@ export class TreasuryController {
         );
       }
 
+      const exactPreparation = optionalRecord(body.exactPreparation, 'exactPreparation');
+      if (exactPreparation) requireGatewayPreparationCaller(req);
       let batch;
       try {
         batch = await this.sweepExecutionMatcher.matchApprovedBatch({
           batchId,
           txHash: matchedSweepTxHash,
-          exactPreparation: optionalRecord(body.exactPreparation, 'exactPreparation'),
+          exactPreparation,
           actor: actorFor(req, body.actor),
           metadata: optionalRecord(body.metadata, 'metadata'),
         });

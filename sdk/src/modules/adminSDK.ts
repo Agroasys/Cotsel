@@ -141,6 +141,7 @@ export class AdminSDK extends AdminRecoverySDK {
     }
   }
 
+  /** Legacy escrow cohorts only. Successor sweeps use the approved Treasury batch workflow. */
   async claimTreasury(triggerSigner: ethers.Signer): Promise<GovernanceResult> {
     await this.assertSignerCompatibility(triggerSigner);
 

@@ -2671,6 +2671,8 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '503':
+          description: The execution rail could not be verified.
   /treasury/sweep-batches/{batchId}/prepare-execution:
     post:
       tags:
@@ -2678,6 +2680,7 @@ paths:
       summary: Prepare an exact sweep for an independently approved Treasury batch
       description: |
         Requires recent strong authentication and an active treasury_execute signer binding.
+        The audit requires at least one evidence reference.
         Returns a simulated transaction on the configured exact-sweep cohort.
         The immutable protocol verifies the Treasury caller, current receiver, eligible
         balance, amount, expiry and single use of the batch reference.
@@ -2707,6 +2710,68 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '409':
           description: Batch, execution rail or cohort does not permit an exact sweep.
+  /treasury/sweep-batches/{batchId}/resolve-execution:
+    post:
+      tags:
+        - Treasury
+      summary: Verify an unresolved exact sweep at a finalized block
+      description: Requires Treasury execution capability and recent strong authentication. Records the verification in the Gateway audit log.
+      operationId: resolveExactTreasurySweep
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - batchReference
+              properties:
+                batchReference:
+                  type: string
+                  pattern: ^0x[0-9a-fA-F]{64}$
+      responses:
+        '200':
+          description: Finalized execution outcome and canonical block identity.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                properties:
+                  success:
+                    const: true
+                  data:
+                    type: object
+                    required:
+                      - status
+                      - blockNumber
+                      - blockHash
+                    properties:
+                      status:
+                        enum:
+                          - pending
+                          - executed
+                          - expired_unexecuted
+                      blockNumber:
+                        type: integer
+                        minimum: 0
+                      blockHash:
+                        type: string
+                        pattern: ^0x[0-9a-fA-F]{64}$
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Matching preparation evidence is missing or inconsistent.
+        '503':
+          description: Finalized verification is unavailable.
   /treasury/sweep-batches/{batchId}/match-execution:
     post:
       tags:

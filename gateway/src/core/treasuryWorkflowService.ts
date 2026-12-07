@@ -5,26 +5,21 @@ import type { AuditLogStore } from './auditLogStore';
 import type { AuthSession, SignerActionClass, SignerAuthorization } from './authSessionClient';
 import { GatewayError } from '../errors';
 import type { RequestContext } from '../middleware/requestContext';
-import {
-  resolveGatewayActorKey,
-  resolveTreasuryCapabilities,
-  type AuthorizedSignerBinding,
-} from '../middleware/auth';
+import { resolveGatewayActorKey, type AuthorizedSignerBinding } from '../middleware/auth';
 import type { Pool } from 'pg';
-import { readExactTreasuryExecutionEvidence } from './treasuryPreparationEvidence';
+import {
+  readExactSweepResolution,
+  readExactTreasuryExecutionEvidence,
+} from './treasuryPreparationEvidence';
 import type { GatewayConfig } from '../config/gatewayConfig';
 import { buildExactTreasurySweep } from './treasuryExactSweep';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 
-interface TreasuryEnvelope<T> {
-  success?: boolean;
-  data?: T;
-  error?: {
-    code?: string;
-    message?: string;
-    details?: Record<string, unknown>;
-  };
-}
+import {
+  assertRecord,
+  buildTreasuryMetadata,
+  parseTreasuryResponse,
+} from './treasuryWorkflowSupport';
 
 export interface TreasuryWorkflowAuditInput {
   reason: string;
@@ -143,6 +138,11 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
     config: GatewayConfig,
     context: TreasuryWorkflowMutationContext,
   ): Promise<unknown>;
+  resolveExactSweep?(
+    batchId: number,
+    batchReference: string,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown>;
   markSweepBatchExecuted(
     batchId: number,
     input: {
@@ -176,79 +176,6 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
 
 function describeActor(session: AuthSession): string {
   return session.userId;
-}
-
-function isAuthorizedSignerBinding(
-  binding: SignerAuthorization | AuthorizedSignerBinding | undefined,
-): binding is AuthorizedSignerBinding {
-  return Boolean(binding && 'policy' in binding);
-}
-
-function breakGlassEvidence(session: AuthSession) {
-  return {
-    active: session.breakGlass?.active ?? false,
-    reason: session.breakGlass?.reason ?? null,
-    expiresAt: session.breakGlass?.expiresAt ?? null,
-    reviewedAt: session.breakGlass?.reviewedAt ?? null,
-    reviewedBy: session.breakGlass?.reviewedBy ?? null,
-    reviewStatus: session.breakGlass?.reviewStatus ?? null,
-  };
-}
-
-function assertRecord(value: unknown, message: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new GatewayError(502, 'UPSTREAM_UNAVAILABLE', message);
-  }
-
-  return value as Record<string, unknown>;
-}
-
-async function parseTreasuryResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
-  const text = await response.text();
-  let payload: TreasuryEnvelope<T> | null = null;
-
-  if (text.trim()) {
-    try {
-      payload = JSON.parse(text) as TreasuryEnvelope<T>;
-    } catch {
-      payload = null;
-    }
-  }
-
-  if (response.status === 404) {
-    throw new GatewayError(404, 'NOT_FOUND', fallbackMessage);
-  }
-
-  if (response.status === 409) {
-    throw new GatewayError(409, 'CONFLICT', fallbackMessage, {
-      upstream: 'treasury',
-    });
-  }
-
-  if (response.status >= 400) {
-    throw new GatewayError(
-      response.status === 400 ? 400 : 502,
-      response.status === 400 ? 'VALIDATION_ERROR' : 'UPSTREAM_UNAVAILABLE',
-      fallbackMessage,
-      {
-        upstream: 'treasury',
-        upstreamStatus: response.status,
-      },
-    );
-  }
-
-  if (!payload?.success) {
-    throw new GatewayError(502, 'UPSTREAM_UNAVAILABLE', fallbackMessage, { upstream: 'treasury' });
-  }
-
-  if (!Object.prototype.hasOwnProperty.call(payload, 'data')) {
-    throw new GatewayError(502, 'UPSTREAM_UNAVAILABLE', fallbackMessage, {
-      upstream: 'treasury',
-      reason: 'invalid_payload',
-    });
-  }
-
-  return payload.data as T;
 }
 
 export class TreasuryWorkflowService implements TreasuryWorkflowClient {
@@ -437,7 +364,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         ...input,
         createdBy: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -453,7 +380,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         actor: describeActor(context.session),
         closeReason: context.audit.reason,
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -469,7 +396,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         actor: describeActor(context.session),
         closeReason: context.audit.reason,
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -491,7 +418,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         ...input,
         createdBy: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -525,7 +452,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       'treasury.sweep_batch.approval_requested',
       {
         actor: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -540,7 +467,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       'treasury.sweep_batch.approved',
       {
         actor: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -593,6 +520,37 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     return prepared;
   }
 
+  async resolveExactSweep(
+    batchId: number,
+    batchReference: string,
+    context: TreasuryWorkflowMutationContext,
+  ) {
+    if (!this.exactSweepEvidence) {
+      throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Exact sweep recovery is unavailable');
+    }
+    const { pool, config } = this.exactSweepEvidence;
+    const result = await readExactSweepResolution(pool, config, batchId, batchReference);
+    await this.auditLogStore.append({
+      eventType: 'treasury.sweep_batch.execution_resolution_checked',
+      route: context.route,
+      method: context.method,
+      requestId: context.requestContext?.requestId ?? 'unknown',
+      correlationId: context.requestContext?.correlationId,
+      actionId: batchReference,
+      actorId: resolveGatewayActorKey(context.session),
+      actorUserId: context.session.userId,
+      actorRole: context.session.role,
+      status: 'success',
+      metadata: {
+        batchId,
+        chainId: config.chainId,
+        escrowAddress: config.escrowAddress,
+        ...result,
+      },
+    });
+    return result;
+  }
+
   async markSweepBatchExecuted(
     batchId: number,
     input: {
@@ -614,7 +572,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
         ...input,
         ...(exactPreparation ? { exactPreparation } : {}),
         actor: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -637,7 +595,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         ...input,
         metadata: {
-          ...this.buildTreasuryMetadata(context),
+          ...buildTreasuryMetadata(context),
           ...(input.metadata ?? {}),
         },
       },
@@ -654,7 +612,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       'treasury.sweep_batch.closed',
       {
         actor: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
@@ -676,56 +634,10 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         ...input,
         actor: describeActor(context.session),
-        metadata: this.buildTreasuryMetadata(context),
+        metadata: buildTreasuryMetadata(context),
       },
       context,
     );
-  }
-
-  private buildTreasuryMetadata(context: TreasuryWorkflowMutationContext): Record<string, unknown> {
-    const effectiveTreasuryCapabilities = resolveTreasuryCapabilities(context.session);
-    const signerPolicy = context.signerPolicy ?? {
-      required: false,
-      result: 'not_required' as const,
-    };
-    const authorizedBinding = isAuthorizedSignerBinding(signerPolicy.binding)
-      ? signerPolicy.binding
-      : null;
-    const breakGlass = breakGlassEvidence(context.session);
-    return {
-      gatewayActorKey: resolveGatewayActorKey(context.session),
-      gatewayUserId: context.session.userId,
-      gatewayWalletAddress: context.session.walletAddress,
-      gatewayRole: context.session.role,
-      gatewayTreasuryCapabilitiesRaw: context.session.capabilities ?? null,
-      gatewayTreasuryCapabilitiesEffective: effectiveTreasuryCapabilities,
-      requestId: context.requestContext?.requestId ?? null,
-      correlationId: context.requestContext?.correlationId ?? null,
-      signerPolicyRequired: signerPolicy.required,
-      signerPolicyResult: signerPolicy.result,
-      signerPolicyActionClass: signerPolicy.actionClass ?? null,
-      signerPolicyEnvironment:
-        authorizedBinding?.policy.environment ?? signerPolicy.binding?.environment ?? null,
-      signerPolicyReason: authorizedBinding?.policy.reason ?? null,
-      signerBindingId: signerPolicy.binding?.bindingId ?? null,
-      signerBindingEnvironment: signerPolicy.binding?.environment ?? null,
-      signerBindingWallet: signerPolicy.binding?.walletAddress ?? null,
-      signerActualWallet: signerPolicy.binding?.walletAddress ?? null,
-      operatorSessionReference: context.sessionReference,
-      operatorAccountId: context.session.accountId ?? null,
-      operatorUserId: context.session.userId,
-      operatorWalletAddress: context.session.walletAddress ?? null,
-      breakGlassActive: breakGlass.active,
-      breakGlassReason: breakGlass.reason,
-      breakGlassExpiresAt: breakGlass.expiresAt,
-      breakGlassReviewedAt: breakGlass.reviewedAt,
-      breakGlassReviewedBy: breakGlass.reviewedBy,
-      breakGlassReviewStatus: breakGlass.reviewStatus,
-      auditReason: context.audit.reason,
-      auditTicketRef: context.audit.ticketRef,
-      auditEvidenceReferences: context.audit.evidenceReferences ?? [],
-      ...(context.audit.metadata ?? {}),
-    };
   }
 
   private async mutate(
@@ -752,7 +664,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       data,
       `Treasury operation ${eventType} returned an invalid data payload`,
     );
-    const complianceMetadata = this.buildTreasuryMetadata(context);
+    const complianceMetadata = buildTreasuryMetadata(context);
 
     await this.auditLogStore.append({
       eventType,

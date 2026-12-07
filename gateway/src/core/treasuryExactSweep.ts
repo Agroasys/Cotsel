@@ -4,7 +4,7 @@ import {
   createManagedRpcProvider,
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
-import { getAddress, Interface, isAddress, MaxUint256 } from 'ethers';
+import { getAddress, Interface, isAddress, isError, MaxUint256 } from 'ethers';
 import { resolveStepUpPolicy, type GatewayConfig } from '../config/gatewayConfig';
 import { GatewayError } from '../errors';
 import { evaluateStepUp } from '../middleware/stepUp';
@@ -28,12 +28,17 @@ export async function exactTreasurySweepAvailable(config: GatewayConfig): Promis
         data: abi.encodeFunctionData('treasurySweepExecuted', ['0x' + '0'.repeat(64)]),
       }),
     ]);
-    return (
-      network.chainId === BigInt(config.chainId) &&
-      abi.decodeFunctionResult('treasurySweepExecuted', result)[0] === false
+    if (network.chainId !== BigInt(config.chainId)) throw new Error('Unexpected execution chain');
+    if (result === '0x') return false;
+    if (abi.decodeFunctionResult('treasurySweepExecuted', result)[0] === false) return true;
+    throw new Error('Unexpected exact sweep capability response');
+  } catch (error) {
+    if (isError(error, 'CALL_EXCEPTION') && error.data === '0x') return false;
+    throw new GatewayError(
+      503,
+      'UPSTREAM_UNAVAILABLE',
+      'The exact sweep capability could not be verified',
     );
-  } catch {
-    return false;
   }
 }
 

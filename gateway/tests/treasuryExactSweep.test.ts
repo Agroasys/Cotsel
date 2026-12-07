@@ -5,7 +5,10 @@ import {
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
 import { buildExactTreasurySweep } from '../src/core/treasuryExactSweep';
-import { classifyExactSweepActivity } from '../src/core/treasuryPreparationEvidence';
+import {
+  classifyExactSweepActivity,
+  readExactSweepResolution,
+} from '../src/core/treasuryPreparationEvidence';
 import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
 import { baseTestGatewayConfig } from './support/testConfig';
 
@@ -145,3 +148,33 @@ test('recognizes only a later canonical transaction whose fields match the recor
     classifyExactSweepActivity({ query } as never, prepared.batchReference, observed, now),
   ).resolves.toBe('unmatched');
 });
+
+test.each([
+  [false, now - 9, 'pending'],
+  [false, now - 10, 'expired_unexecuted'],
+  [true, now - 20, 'executed'],
+] as const)(
+  'uses the finalized replay guard and all applicable deadlines',
+  async (alreadyExecuted, expiry, status) => {
+    const provider = providerFor({ alreadyExecuted });
+    const reference = treasurySweepBatchReference(3, 'approved-3');
+    const query = jest.fn().mockResolvedValue({
+      rows: [
+        { expires_at: new Date((now - 20) * 1000).toISOString() },
+        { expires_at: new Date(expiry * 1000).toISOString() },
+      ],
+    });
+    await expect(
+      readExactSweepResolution({ query } as never, config, 3, reference),
+    ).resolves.toEqual({
+      status,
+      blockNumber: block.number,
+      blockHash: block.hash,
+    });
+    expect(provider.call).toHaveBeenCalledWith({
+      to: config.escrowAddress,
+      data: abi.encodeFunctionData('treasurySweepExecuted', [reference]),
+      blockTag: block.number,
+    });
+  },
+);
