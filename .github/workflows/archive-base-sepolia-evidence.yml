@@ -66,7 +66,7 @@ jobs:
           }
 
       - name: Assume the archive writer role
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ env.WRITER_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -102,7 +102,7 @@ jobs:
           }
 
       - name: Assume the archive writer role
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ env.WRITER_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -249,7 +249,7 @@ jobs:
           printf 'writer_actor=%s\nwriter_created=%s\n' "$ACTOR" "$CREATED" >> "$GITHUB_OUTPUT"
 
       - name: Assume the independent evidence-reader role
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ env.READER_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
