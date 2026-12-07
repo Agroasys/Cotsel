@@ -197,11 +197,24 @@ export function createGovernanceActivityMonitor(
       return;
     }
     const toBlock = Math.min(finalized.number, fromBlock + 499);
+    // The cohort configuration says which registry to expect, so an empty RPC answer cannot
+    // silently drop registry monitoring.
+    const expectedRegistry = config.governanceRecoveryRegistry;
+    if (expectedRegistry === undefined) {
+      throw new Error(
+        "Finalized governance scan requires GATEWAY_GOVERNANCE_RECOVERY_REGISTRY ('none' for an escrow without a recovery registry)",
+      );
+    }
     const [endBlock, registry] = await Promise.all([
       provider.getBlock(toBlock),
       findRecoveryRegistry(provider, address, toBlock),
     ]);
     if (!endBlock?.hash) throw new Error('Finalized governance range block is unavailable');
+    if (registry !== expectedRegistry) {
+      throw new Error(
+        'The escrow recovery registry on chain does not match GATEWAY_GOVERNANCE_RECOVERY_REGISTRY',
+      );
+    }
 
     const logs = await provider.getLogs({
       address: registry ? [address, registry] : address,

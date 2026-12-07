@@ -28,6 +28,11 @@ export interface GatewayConfig {
   chainId: number;
   escrowAddress: string;
   governanceActivityStartBlock?: number;
+  /**
+   * The escrow's recovery registry from the cohort configuration: its lowercase address,
+   * null for an escrow without one, undefined when not configured.
+   */
+  governanceRecoveryRegistry?: string | null;
   usdcAddress: string;
   settlementRuntimeKey?: SettlementRuntimeKey;
   networkName?: string;

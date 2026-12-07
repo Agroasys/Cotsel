@@ -186,7 +186,11 @@ The staging plan uses the reviewed escrow deployment block for the Gateway
 and indexer. For other runtimes, set `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`
 from the deployment receipt or an earlier approved evidence boundary.
 Review the configured chain and contract in each retained runtime.
-The Gateway reports a scan failure if the escrow has no scan start block.
+Set `GATEWAY_GOVERNANCE_RECOVERY_REGISTRY` from the cohort configuration:
+the recovery registry address, or `none` for an escrow without one. The
+staging plan sets it from `base_sepolia_recovery_registry` (default `none`).
+The Gateway reports a scan failure if the escrow has no scan start block, if
+the registry setting is missing, or if the registry on chain is different.
 The Gateway advances its per-chain and per-escrow cursor with the audit
 writes in one transaction.
 For a recovery-enabled escrow, the scan also verifies the immutable registry
@@ -220,31 +224,46 @@ A cursor whose block hash is no longer canonical stops the scan with
 blocks. Before you start, get the approval of Security for the cursor
 change.
 
-1. Keep the alarm open until you complete step 9.
-2. Record the current cursor row for the chain and escrow.
-3. Find the highest canonical finalized block at or below the cursor block.
-4. Record the hash of that block from two independent RPC providers.
-5. Make sure that the two hashes are the same.
-6. Set `last_block` and `last_block_hash` to that block in one statement
-   that also checks the old values.
-7. Restart the Gateway governance scanner.
-8. Make sure that the scan advances past the old cursor block.
-9. Compare the new audit records with the old records for the replayed
-   range. A replay writes a second record for a transaction that the scan
-   recorded before, with the same `request_id`
-   (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close a
-   repeated `request_id` as a replay. Investigate a new `request_id` as a
-   new incident.
+The scan resumes at the block after the cursor. Rewind the cursor to a block
+that is on both the old chain and the new chain (a common ancestor), so the
+scan replays every replaced block. Do not set the cursor to the replacement
+block at the old height: the scan would skip that block.
 
-Use this statement for step 6. Replace the values in angle brackets.
+1. Keep the alarm open until you complete step 12.
+2. Record the current cursor row for the chain and escrow (`<old_block>`,
+   `<old_hash>`).
+3. Find the first block that the reorganization replaced. Start at the cursor
+   block. Go back one block at a time. For each block, compare the canonical
+   hash with the hash in the Gateway audit records or an archive RPC
+   response from before the reorganization.
+4. If you cannot find the first replaced block, use the cursor block minus the
+   chain finality depth minus 100 blocks.
+5. Select the block immediately before the block from step 3 or step 4. This is
+   `<ancestor_block>`.
+6. Record the hash of `<ancestor_block>` from two independent RPC providers.
+7. Make sure that the two hashes are the same. This is `<ancestor_hash>`.
+8. Make sure that `<ancestor_block>` is finalized.
+9. Set the cursor with the statement below. The statement also checks the old
+   values.
+10. Restart the Gateway governance scanner.
+11. Make sure that the scan advances past `<old_block>`.
+12. Compare the new audit records for the replayed range with the old records.
+    A replay writes a second record for a transaction that the scan recorded
+    before, with the same `request_id`
+    (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close a
+    repeated `request_id` as a replay. Investigate a new `request_id` as a new
+    incident.
+
+Use this statement for step 9. Replace the values in angle brackets.
 
 ```sql
 UPDATE governance_activity_cursor
-SET last_block = <canonical_block>, last_block_hash = '<canonical_hash>'
+SET last_block = <ancestor_block>, last_block_hash = '<ancestor_hash>'
 WHERE chain_id = <chain_id>
   AND escrow_address = '<escrow_address>'
   AND last_block = <old_block>
-  AND last_block_hash = '<old_hash>';
+  AND last_block_hash = '<old_hash>'
+  AND <ancestor_block> < <old_block>;
 ```
 
 If the statement updates zero rows, stop. The cursor changed after step 2.
