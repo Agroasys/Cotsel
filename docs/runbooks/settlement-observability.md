@@ -200,5 +200,51 @@ broadcasts with Protocol and Security. Confirm any separately authorized
 incident action in its existing evidence workflow. Keep the recovered
 receipt outside successful Treasury or settlement reconciliation until its
 approved evidence matches. For a scan failure, check the start block, RPC
-finality, cursor, and database permissions. A cursor whose block hash is
-no longer canonical requires reviewed recovery and replay.
+finality, cursor, and database permissions.
+
+Dispute proposals and approvals are signed through the admin SDK. The
+Gateway does not record them as governance actions yet (#1030). An
+unrecorded transaction that emits only dispute events writes a
+`governance.dispute_activity_unrecorded` audit record and a warning log.
+It does not raise the critical alarm. Compare each record with the dispute
+case and its approvers. Treat a dispute action without a case as an
+incident.
+
+The Gateway writes the audit record and the cursor in one transaction. It
+writes the log line only after the transaction commits.
+
+#### Recover a non-canonical governance cursor
+
+A cursor whose block hash is no longer canonical stops the scan with
+`Finalized governance cursor lost canonicality`. The scan does not skip
+blocks. Before you start, get the approval of Security for the cursor
+change.
+
+1. Keep the alarm open until you complete step 9.
+2. Record the current cursor row for the chain and escrow.
+3. Find the highest canonical finalized block at or below the cursor block.
+4. Record the hash of that block from two independent RPC providers.
+5. Make sure that the two hashes are the same.
+6. Set `last_block` and `last_block_hash` to that block in one statement
+   that also checks the old values.
+7. Restart the Gateway governance scanner.
+8. Make sure that the scan advances past the old cursor block.
+9. Compare the new audit records with the old records for the replayed
+   range. A replay writes a second record for a transaction that the scan
+   recorded before, with the same `request_id`
+   (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close a
+   repeated `request_id` as a replay. Investigate a new `request_id` as a
+   new incident.
+
+Use this statement for step 6. Replace the values in angle brackets.
+
+```sql
+UPDATE governance_activity_cursor
+SET last_block = <canonical_block>, last_block_hash = '<canonical_hash>'
+WHERE chain_id = <chain_id>
+  AND escrow_address = '<escrow_address>'
+  AND last_block = <old_block>
+  AND last_block_hash = '<old_hash>';
+```
+
+If the statement updates zero rows, stop. The cursor changed after step 2.

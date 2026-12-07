@@ -48,6 +48,19 @@ const eventNames = [
   'DisputeFinalized',
   'DisputeProposalExpiredCancelled',
 ] as const;
+/**
+ * Dispute actions are signed through the admin SDK and are not yet recorded as gateway
+ * governance actions (#1030). Until they are, an unrecorded transaction whose
+ * events are all dispute events is kept in the audit log as unrecorded dispute activity,
+ * not raised as a critical unmatched-activity incident.
+ */
+const disputeEventNames = [
+  'DisputeSolutionProposed',
+  'DisputeApproved',
+  'DisputeFinalized',
+  'DisputeProposalExpiredCancelled',
+] as const;
+const disputeTopics = new Set(disputeEventNames.map((name) => abi.getEvent(name).topicHash));
 const escrowTopics = new Set(
   eventNames.map((name) => {
     const event = abi.getEvent(name);
@@ -79,8 +92,13 @@ async function findRecoveryRegistry(
       blockTag,
     });
   } catch (error) {
-    // Escrows without the registry getter revert without return data.
-    if (isError(error, 'CALL_EXCEPTION') && error.data === '0x') return null;
+    // Escrows without the registry getter revert without return data. Providers report
+    // that as '0x', null or no data at all.
+    if (
+      isError(error, 'CALL_EXCEPTION') &&
+      (error.data === null || error.data === undefined || error.data === '0x')
+    )
+      return null;
     throw error;
   }
   if (result === '0x') return null;
@@ -275,9 +293,14 @@ export function createGovernanceActivityMonitor(
         block.timestamp,
       );
       if (classification === 'matched') continue;
+      const unrecordedDispute =
+        classification === 'unmatched' &&
+        events.every((event) => disputeTopics.has(event.topics[0]));
 
       exceptions.push({
-        eventType: 'governance.activity_exception',
+        eventType: unrecordedDispute
+          ? 'governance.dispute_activity_unrecorded'
+          : 'governance.activity_exception',
         route: '/governance/actions',
         method: 'OBSERVE',
         requestId: `governance-activity:${chainId}:${address}:${hash}`,
@@ -329,19 +352,28 @@ export function createGovernanceActivityMonitor(
       if (updated.rowCount === 1) {
         for (const entry of exceptions) {
           await appendAuditLogEntry(client, entry);
-          Logger.error('Finalized governance activity requires investigation', {
-            eventType: entry.eventType,
-            requestId: entry.requestId,
-            classification: entry.metadata?.classification,
-          });
         }
       }
       await client.query('COMMIT');
+      if (updated.rowCount !== 1) return;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     } finally {
       client.release();
+    }
+    // Report only what is committed, so an alarm always has its audit record.
+    for (const entry of exceptions) {
+      const report = {
+        eventType: entry.eventType,
+        requestId: entry.requestId,
+        classification: entry.metadata?.classification,
+      };
+      if (entry.eventType === 'governance.dispute_activity_unrecorded') {
+        Logger.warn('Finalized dispute activity has no recorded gateway action', report);
+      } else {
+        Logger.error('Finalized governance activity requires investigation', report);
+      }
     }
   };
 }
