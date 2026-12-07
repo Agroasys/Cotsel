@@ -232,9 +232,8 @@ Keep the old cohort available until it has no active trades, funds, liabilities,
 
 Request resumption with `resumptionRequested` only after the review evidence exists.
 Use the current reviewed authorization profile for Protocol, Finance, Operations, and Release.
-The profile appoints `czpyioe` for Protocol and `astton` for Finance, Operations, and Release.
-The appointment does not approve a particular recovery decision.
-Require exact-candidate review and independent evidence review before relying on these approvals.
+The profile currently records Finance, Operations, and Release.
+A reviewed Protocol appointment is still required.
 Each decided approval binds to the same `decisionSha256`.
 Each decided approval names its producer and has independent review.
 Compute that digest with `rollbackDecisionDigest(record, profile)` from `scripts/lib/contract-cohort-approvals.mjs`.

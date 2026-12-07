@@ -1,17 +1,17 @@
 # ADR 0647: Revocable reconciliation clearance at execution
 
-Status: **On-chain revocation is a release requirement. The immutable-module implementation and release policy are pending independent Protocol and Security review.**
+Status: Proposed
 
 Audience: Protocol, Security, contract and Gateway reviewers, Finance, Operations, and Release.
 Scope: The execution boundary for trade-scoped reconciliation recovery under issue #641.
 Prerequisite: Review [ADR 0641](adr-0641-bound-unpause-recovery.md) and the existing signed evidence verifier.
 Outcome: Review the local enforcement candidate before selecting release policy or authorizing deployment.
 
-## Local candidate and open decisions
+## Candidate and open decisions
 
-The owner authorized a local candidate with fixture-only policy values on 4 December 2026.
-That authorization does not approve the architecture, policy, deployment, custody, or intake resumption.
-PR #1017 carries the review candidate. Release activation requires the decisions and acceptance evidence below.
+On-chain revocation is a release requirement. The candidate below uses fixture-only policy values.
+Protocol and Security must review the immutable-module design and the release policy.
+Release activation requires the decisions and acceptance evidence below.
 
 The local measurements compare these implementations:
 
@@ -20,6 +20,10 @@ The local measurements compare these implementations:
 | Earlier proposal-binding candidate      |               23,983 |                     — | Within the 24,000-byte repository ceiling       |
 | Direct generation and reassertion probe |               24,467 |                     — | Exceeds the ceiling before certificate handling |
 | Immutable recovery-module candidate     |               23,528 |                 8,584 | Both contracts remain within the ceiling        |
+
+The escrow constructor creates the module, so the escrow creation code embeds the module.
+The candidate's escrow creation code is 34,193 bytes and the module creation code is 9,118 bytes.
+Both are within the EIP-3860 limit of 49,152 bytes. `contracts/tests/agroasysEscrow/deployment.ts` enforces both limits.
 
 The direct probe does not establish that every possible integrated restructuring would fail.
 It establishes the measured cost of the straightforward minimum extension.
