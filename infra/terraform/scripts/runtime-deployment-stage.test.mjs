@@ -416,6 +416,7 @@ if(process.argv.includes('show'))process.stdout.write('{}');
       BASE_SEPOLIA_CONTRACT_START_BLOCK: '123',
       BASE_SEPOLIA_USDC_ADDRESS: 'reviewed-usdc',
       BASE_SEPOLIA_ESCROW_CODEHASH: 'reviewed-codehash',
+      BASE_SEPOLIA_RECOVERY_REGISTRY: 'none',
       ESCROW_ABI_FINGERPRINT: 'reviewed-abi',
     };
     const helper = new URL('./plan-runtime-deployment-stage.sh', import.meta.url).pathname;

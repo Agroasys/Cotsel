@@ -12,7 +12,8 @@ if [ "${DEMO_MODE:-false}" = true ]; then
     --deployment contracts/reports/deploy/base-sepolia/demo-deployment.json \
     --address "$BASE_SEPOLIA_ESCROW_ADDRESS" \
     --start-block "$BASE_SEPOLIA_CONTRACT_START_BLOCK" \
-    --usdc "$BASE_SEPOLIA_USDC_ADDRESS"
+    --usdc "$BASE_SEPOLIA_USDC_ADDRESS" \
+    --recovery-registry "$BASE_SEPOLIA_RECOVERY_REGISTRY"
   node scripts/verify-base-sepolia-demo-rpc.mjs \
     integration/base-sepolia-demo-contract.json \
     contracts/reports/deploy/base-sepolia/demo-deployment.json \
@@ -24,7 +25,8 @@ elif [ "${DEMO_MODE:-false}" = false ]; then
     --deployment contracts/reports/deploy/base-sepolia/agroasysescrow-deploy.json \
     --address "$BASE_SEPOLIA_ESCROW_ADDRESS" \
     --start-block "$BASE_SEPOLIA_CONTRACT_START_BLOCK" \
-    --usdc "$BASE_SEPOLIA_USDC_ADDRESS"
+    --usdc "$BASE_SEPOLIA_USDC_ADDRESS" \
+    --recovery-registry "$BASE_SEPOLIA_RECOVERY_REGISTRY"
 else
   echo 'COTSEL_STAGING_TEST_ONLY_DEMO must be true or false.' >&2
   exit 1

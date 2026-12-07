@@ -18,6 +18,7 @@ if [[ $ROOT == staging-platform ]]; then
     -var="base_sepolia_contract_start_block=$BASE_SEPOLIA_CONTRACT_START_BLOCK"
     -var="base_sepolia_usdc_address=$BASE_SEPOLIA_USDC_ADDRESS"
     -var="base_sepolia_escrow_codehash=$BASE_SEPOLIA_ESCROW_CODEHASH"
+    -var="base_sepolia_recovery_registry=$BASE_SEPOLIA_RECOVERY_REGISTRY"
     -var="escrow_abi_fingerprint=$ESCROW_ABI_FINGERPRINT"
   )
 fi

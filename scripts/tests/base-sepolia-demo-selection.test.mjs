@@ -146,6 +146,7 @@ function dispatchDemo(mode, tag = 'a'.repeat(40)) {
       BASE_SEPOLIA_USDC_ADDRESS: originalManifest.usdcAddress,
       BASE_SEPOLIA_ESCROW_CODEHASH: originalManifest.runtimeCodehash,
       ESCROW_ABI_FINGERPRINT: originalManifest.indexerAbiFingerprint,
+      BASE_SEPOLIA_RECOVERY_REGISTRY: 'none',
     };
     const result = spawnSync('bash', ['scripts/validate-base-sepolia-selection.sh'], {
       env,
@@ -167,6 +168,7 @@ test('the workflow requires explicit demo mode and the exact main image', () => 
   const regular = dispatchDemo('false');
   assert.equal(regular.status, 0);
   assert.match(regular.calls, /base-sepolia-staging-contract\.json/);
+  assert.match(regular.calls, /--recovery-registry none/);
   assert.doesNotMatch(regular.calls, /demo-contract\.json/);
   const demo = dispatchDemo('true');
   assert.equal(demo.status, 0, demo.stderr);

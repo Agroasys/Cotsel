@@ -126,9 +126,8 @@ variable "base_sepolia_escrow_address" {
 }
 
 variable "base_sepolia_recovery_registry" {
-  description = "Recovery registry of the staging escrow: its address, or none for an escrow without one. The governance scan refuses an on-chain registry that differs. Set it when staging moves to a successor escrow."
+  description = "Recovery registry of the deployed staging escrow cohort: its address, or none for an escrow without one. The governance scan refuses an on-chain registry that differs."
   type        = string
-  default     = "none"
 
   validation {
     condition = (
