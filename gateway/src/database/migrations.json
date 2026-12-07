@@ -153,8 +153,8 @@
       "version": "202612060023",
       "name": "governance_activity_cursor",
       "file": "schema/023_governance_activity_cursor.sql",
-      "sha256": "f1160c56b9f9fc6d8b50fa78a72477cdbda41fe945554620c57676b0ac5ca94f",
-      "schema_sha256": "081c44ae1c83fa74eb76566a8854ce70d4f313f2c293a54b789508cfaa364d70"
+      "sha256": "81bd7a05bc1cfda640c0a85ec36a35fb322f5b099b3078eb5d9971f7d3c32fd5",
+      "schema_sha256": "5d257f01f4907c064be4e8ef5c7d897f2fb51340ea57f46c07d45a43657060cf"
     }
   ]
 }

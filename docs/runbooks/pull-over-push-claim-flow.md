@@ -47,7 +47,7 @@ After an uncertain submission, use **Check finalized outcome**. Keep the batch
 on hold while the outcome is pending. Match the existing hash if the batch
 executed. Escalate unmatched chain activity through the incident workflow.
 Prepare again only after the Gateway records an expired and unexecuted result.
-See [ADR-0412 exact sweep](../adr/adr-0412-exact-treasury-sweep-proposal.md).
+See [ADR 0648 exact sweep](../adr/adr-0648-exact-treasury-sweep.md).
 
 Supplier payout lifecycle:
 

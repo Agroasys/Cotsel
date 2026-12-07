@@ -117,11 +117,37 @@ test('reports missing finalized scan configuration for an active escrow', async 
 });
 
 (dockerAvailable ? test : test.skip).each([
-  { eventSource: escrow, moduleEnabled: false },
-  { eventSource: registry, moduleEnabled: true },
+  {
+    eventSource: escrow,
+    moduleEnabled: false,
+    event: 'Paused',
+    revertData: '0x' as string | null,
+    eventType: 'governance.activity_exception',
+  },
+  {
+    eventSource: escrow,
+    moduleEnabled: false,
+    event: 'Paused',
+    revertData: null,
+    eventType: 'governance.activity_exception',
+  },
+  {
+    eventSource: registry,
+    moduleEnabled: true,
+    event: 'ProtectionAdvanced',
+    revertData: '0x',
+    eventType: 'governance.activity_exception',
+  },
+  {
+    eventSource: escrow,
+    moduleEnabled: false,
+    event: 'DisputeApproved',
+    revertData: '0x',
+    eventType: 'governance.dispute_activity_unrecorded',
+  },
 ])(
-  'records one finalized incident from $eventSource and stops on lost canonicality',
-  async ({ eventSource, moduleEnabled }) => {
+  'records one finalized $event incident from $eventSource (revert data $revertData) and stops on lost canonicality',
+  async ({ eventSource, moduleEnabled, event, revertData, eventType }) => {
     await withGovernancePostgres(async (port) => {
       const pool = new Pool({
         host: '127.0.0.1',
@@ -131,6 +157,9 @@ test('reports missing finalized scan configuration for an active escrow', async 
         database: 'gateway_test',
       });
       const notify = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
+      const warn = jest.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+      const reported = eventType === 'governance.activity_exception' ? notify : warn;
+      const quiet = reported === notify ? warn : notify;
       try {
         const db = await pool.connect();
         try {
@@ -151,7 +180,9 @@ test('reports missing finalized scan configuration for an active escrow', async 
         };
         const { data, topics } = moduleEnabled
           ? registryAbi.encodeEventLog('ProtectionAdvanced', [2, 7, 3])
-          : abi.encodeEventLog('Paused', [signer]);
+          : event === 'DisputeApproved'
+            ? abi.encodeEventLog('DisputeApproved', [7, signer, 1, 2])
+            : abi.encodeEventLog('Paused', [signer]);
         const log = {
           address: eventSource,
           ...{ data, topics },
@@ -174,7 +205,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
                   'CALL_EXCEPTION',
                   {
                     action: 'call',
-                    data: '0x',
+                    data: revertData,
                     reason: null,
                     transaction: { to, data },
                     invocation: null,
@@ -232,7 +263,8 @@ test('reports missing finalized scan configuration for an active escrow', async 
           blockTag: 10,
         });
         const rows = await pool.query(
-          "SELECT actor_wallet_address, status, metadata FROM audit_log WHERE event_type = 'governance.activity_exception'",
+          'SELECT actor_wallet_address, status, metadata FROM audit_log WHERE event_type = $1',
+          [eventType],
         );
         expect(rows.rows).toEqual([
           expect.objectContaining({
@@ -245,9 +277,10 @@ test('reports missing finalized scan configuration for an active escrow', async 
             }),
           }),
         ]);
-        expect(notify).toHaveBeenCalledTimes(1);
+        expect(reported).toHaveBeenCalledTimes(1);
+        expect(quiet).not.toHaveBeenCalled();
         await scan();
-        expect(notify).toHaveBeenCalledTimes(1);
+        expect(reported).toHaveBeenCalledTimes(1);
 
         block.hash = hash('c');
         await expect(scan()).rejects.toThrow('lost canonicality');
@@ -256,6 +289,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
         ).toEqual([{ last_block_hash: hash('a') }]);
       } finally {
         notify.mockRestore();
+        warn.mockRestore();
         await pool.end();
       }
     });

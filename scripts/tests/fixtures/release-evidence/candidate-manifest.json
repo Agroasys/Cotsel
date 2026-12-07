@@ -336,7 +336,7 @@
     {
       "component": "gateway",
       "headIdentity": "202612060023_governance_activity_cursor",
-      "checksumSha256": "78864f9276bb6ae701a0bd9dad8fbdfeab3574bcea8400a43d1d686c50ba3538"
+      "checksumSha256": "0dd62e6edc65b1d660ce9550a29742ee7d23a3e2718b77079fd1ad9a4476a344"
     },
     {
       "component": "indexer",
