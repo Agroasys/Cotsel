@@ -54,7 +54,7 @@ jobs:
           version: 10.34.4
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22.23.2
           cache: pnpm
@@ -66,7 +66,7 @@ jobs:
         run: pnpm --dir contracts exec hardhat test tests/kmsSignerAddressDerivation.ts
 
       - name: Assume the read-only signer-audit role
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ env.SIGNER_AUDIT_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
