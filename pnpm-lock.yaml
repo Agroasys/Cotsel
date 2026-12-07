@@ -671,8 +671,8 @@ importers:
         specifier: ^6.17.0
         version: 6.17.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
       ox:
-        specifier: ^1.8.21
-        version: 1.8.21(typescript@6.0.3)
+        specifier: ^1.9.1
+        version: 1.9.1(typescript@6.0.3)
     devDependencies:
       '@types/jest':
         specifier: ^30.0.0
@@ -8861,10 +8861,10 @@ packages:
       typescript:
         optional: true
 
-  ox@1.8.21:
+  ox@1.9.1:
     resolution:
       {
-        integrity: sha512-mPbCARuTYfNHPMynzFMekICzp5AJUnz6j8Db1qpv90Pi/Prt02FRvFR2sOlMzG7v4qWB12KqI750gRoyZnWG6g==,
+        integrity: sha512-2BEH77h+zFXyqQD8kvuPkYL34SZvy/Ol4EtClR3Q8A4KMw355xPXp6u3UQ8xhlb3NH8PTdKf0MllJCYGei6yuw==,
       }
     peerDependencies:
       typescript: '>=5.4.0'
@@ -17478,7 +17478,7 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  ox@1.8.21(typescript@6.0.3):
+  ox@1.9.1(typescript@6.0.3):
     dependencies:
       '@adraffy/ens-normalize.ts': 1.0.1
       '@noble/ciphers': 2.4.0
