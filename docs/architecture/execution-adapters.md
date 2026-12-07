@@ -58,8 +58,14 @@ broadcast-identity recovery in #644.
 | `composed_partner`   | `non_custodial`, `composed_partner`                       |
 | `licensed_custodial` | `non_custodial`, `composed_partner`, `licensed_custodial` |
 
-Agroasys runs `non_custodial`: embedded wallets, the AWS KMS oracle signer and
-direct USDC funding.
+The Agroasys reference deployment uses `non_custodial` with MetaMask Embedded
+Wallets for participants, dedicated AWS KMS signing for Oracle and relayer
+operations, and direct USDC funding. Approved corporate operators use MetaMask
+Extension with registered Trezor devices through Cotsel Dash. Tenant API clients
+select the approved execution providers for their deployment through the
+existing configuration and custody policy. Corporate wallet selection is
+independent of the Wallet, Signing, Funding, Payout, Ramp and Chain adapter
+contracts.
 
 The firewall rejects a call with `CustodyFirewallError` when:
 
