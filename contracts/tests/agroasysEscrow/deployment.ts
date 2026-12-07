@@ -19,13 +19,19 @@ export function registerDeploymentTests(getHarness: () => AgroasysEscrowHarness)
     beforeEach(function () {
       ({ escrow, usdc, treasury, oracle, relayer, admin1, admin2, admin3 } = getHarness());
     });
-    it('Keeps deployed bytecode within the EVM contract-size limit @skip-on-coverage', async function () {
-      const artifact = await artifacts.readArtifact('AgroasysEscrow');
-      const deployedBytecodeBytes = (artifact.deployedBytecode.length - 2) / 2;
+    // EIP-170 limits runtime code to 24,576 bytes; the repository keeps a 24,000-byte
+    // margin. EIP-3860 limits creation code to 49,152 bytes. The escrow constructor
+    // creates EscrowRecoveryRegistry, so its creation code embeds the registry.
+    for (const name of ['AgroasysEscrow', 'EscrowRecoveryRegistry']) {
+      it(`Keeps ${name} runtime and creation code within EVM size limits @skip-on-coverage`, async function () {
+        const artifact = await artifacts.readArtifact(name);
+        const runtimeBytes = (artifact.deployedBytecode.length - 2) / 2;
+        const creationBytes = (artifact.bytecode.length - 2) / 2;
 
-      expect(deployedBytecodeBytes).to.be.at.most(24_576);
-      expect(deployedBytecodeBytes).to.be.at.most(24_000);
-    });
+        expect(runtimeBytes).to.be.at.most(24_000);
+        expect(creationBytes).to.be.at.most(49_152);
+      });
+    }
 
     it('Should set correct initial values', async function () {
       expect(await escrow.oracleAddress()).to.equal(oracle.address);
