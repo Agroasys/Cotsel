@@ -172,6 +172,32 @@ test('recognizes only a later canonical transaction whose fields match the recor
   ).resolves.toBe('unmatched');
 });
 
+test('treats a different-amount sweep of an approved reference by another caller as an intent mismatch', async () => {
+  providerFor();
+  const prepared = await buildExactTreasurySweep(config, 3, batch, context);
+  const query = jest.fn().mockResolvedValue({ rows: [{ preparation: prepared }] });
+  const [batchReference, amount, expectedReceiver, deadline] = abi.decodeFunctionData(
+    'claimTreasuryExact',
+    prepared.txRequest.data,
+  );
+  const frontRun = {
+    ...prepared.txRequest,
+    from: '0x0000000000000000000000000000000000000099',
+    nonce: 0,
+    data: abi.encodeFunctionData('claimTreasuryExact', [
+      batchReference,
+      1n,
+      expectedReceiver,
+      deadline,
+    ]),
+    blockNumber: block.number + 1,
+  };
+  expect(amount).not.toBe(1n);
+  await expect(
+    classifyExactSweepActivity({ query } as never, prepared.batchReference, frontRun, now),
+  ).resolves.toBe('intent_mismatch');
+});
+
 test.each([
   [false, now - 9, 'pending'],
   [false, now - 10, 'expired_unexecuted'],

@@ -83,7 +83,6 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     error EscrowNotEnoughApprovals();
     error EscrowMaximumAdminsReached();
     error EscrowNotPaused();
-    error EscrowLegacyTreasurySweepDisabled();
     error EscrowInvalidTreasurySweepAmount();
     error EscrowTreasurySweepExpired();
     error EscrowInvalidTreasuryBatch();
@@ -92,7 +91,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     error EscrowOnlyOracle();
     error EscrowOnlyOracleOrAdmin();
     error EscrowOnlyRelayerOrAdmin();
-    error EscrowOnlyTreasury();
+    error EscrowOnlyTreasuryOrAdmin();
     error EscrowOracleDisabled();
     error EscrowPaused();
     error EscrowProposalCancelled();
@@ -583,8 +582,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         _;
     }
 
-    modifier onlyTreasury() {
-        if (msg.sender != treasuryAddress) revert EscrowOnlyTreasury();
+    modifier onlyTreasuryOrAdmin() {
+        if (!(msg.sender == treasuryAddress || isAdmin[msg.sender])) revert EscrowOnlyTreasuryOrAdmin();
         _;
     }
 
@@ -1119,16 +1118,13 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         return _buyerRefundablePrincipalAmount(trade);
     }
 
-    /// @notice The unbounded legacy selector is disabled on this cohort.
-    function claimTreasury() external onlyTreasury {
-        revert EscrowLegacyTreasurySweepDisabled();
-    }
-
     /// @notice Collect an exact amount for one Treasury batch before its deadline.
     /// @dev Additional accrual remains claimable. The immutable token and the current receiver fix the transfer rail.
+    /// An administrator may also call it, so that fees stay collectable if the Treasury key is lost.
+    /// This cohort has no unbounded claimTreasury() selector.
     function claimTreasuryExact(bytes32 batchReference, uint256 amount, address expectedReceiver, uint256 deadline)
         external
-        onlyTreasury
+        onlyTreasuryOrAdmin
         whenClaimsNotPaused
         nonReentrant
     {

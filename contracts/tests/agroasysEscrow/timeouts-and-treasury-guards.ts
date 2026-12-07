@@ -354,22 +354,52 @@ export function registerTimeoutAndTreasuryGuardTests(
       ).to.be.revertedWithCustomError(escrow, 'EscrowTreasuryBatchAlreadyExecuted');
     });
 
-    it('disables the unbounded legacy selector even for the treasury identity', async function () {
-      await expect(escrow.connect(treasury).claimTreasury()).to.be.revertedWithCustomError(
-        escrow,
-        'EscrowLegacyTreasurySweepDisabled',
-      );
+    it('has no unbounded legacy selector', async function () {
+      expect(escrow.interface.getFunction('claimTreasury', [])).to.equal(null);
+      const selector = ethers.id('claimTreasury()').slice(0, 10);
+      await expect(treasury.sendTransaction({ to: await escrow.getAddress(), data: selector })).to
+        .be.reverted;
     });
 
-    it('rejects an administrator or the payout receiver as a sweep caller', async function () {
+    it('lets an administrator collect an exact batch with the same checks', async function () {
+      const { tradeId, logisticsAmount, platformFeesAmount } = await createDefaultTrade(
+        ethers.id('exact-sweep-admin-trade'),
+      );
+      await escrow.connect(oracle).releaseFundsStage1(tradeId);
+      await rotateTreasuryPayoutReceiver(operator2.address);
+      const amount = logisticsAmount + platformFeesAmount;
+      const batchReference = ethers.id('admin-collected-batch');
+      const deadline = (await time.latest()) + 600;
+
+      await expect(
+        escrow.connect(admin1).claimTreasuryExact(batchReference, amount, admin1.address, deadline),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidTreasuryPayoutReceiver');
+      await expect(
+        escrow
+          .connect(admin1)
+          .claimTreasuryExact(batchReference, amount + 1n, operator2.address, deadline),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidTreasurySweepAmount');
+      await expect(
+        escrow
+          .connect(admin1)
+          .claimTreasuryExact(batchReference, amount, operator2.address, deadline),
+      )
+        .to.emit(escrow, 'TreasuryClaimed')
+        .withArgs(treasury.address, operator2.address, amount, admin1.address);
+      await expect(
+        escrow.connect(treasury).claimTreasuryExact(batchReference, 1, operator2.address, deadline),
+      ).to.be.revertedWithCustomError(escrow, 'EscrowTreasuryBatchAlreadyExecuted');
+    });
+
+    it('rejects a caller that is neither the treasury identity nor an administrator', async function () {
       await rotateTreasuryPayoutReceiver(operator2.address);
       const deadline = (await time.latest()) + 600;
-      for (const signer of [admin1, buyer, operator2]) {
+      for (const signer of [buyer, operator2]) {
         await expect(
           escrow
             .connect(signer)
             .claimTreasuryExact(ethers.id('wrong-treasury-caller'), 1, operator2.address, deadline),
-        ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyTreasury');
+        ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyTreasuryOrAdmin');
       }
     });
 

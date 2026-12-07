@@ -199,7 +199,7 @@ describe('AgroasysEscrow - Claim Security', function () {
 
     const selector = lastError.slice(0, 10);
     const reentrancySelector = ethers.id('ReentrancyGuardReentrantCall()').slice(0, 10);
-    const authorizationSelector = ethers.id('EscrowOnlyTreasury()').slice(0, 10);
+    const authorizationSelector = ethers.id('EscrowOnlyTreasuryOrAdmin()').slice(0, 10);
 
     expect([authorizationSelector, reentrancySelector]).to.include(selector);
 

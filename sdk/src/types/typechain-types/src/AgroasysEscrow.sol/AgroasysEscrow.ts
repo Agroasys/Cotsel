@@ -94,7 +94,6 @@ export interface AgroasysEscrowInterface extends Interface {
       | "cancelExpiredTreasuryPayoutAddressUpdateProposal"
       | "cancelLockedTradeAfterTimeoutWithAuthorization"
       | "checkRecoveryScope"
-      | "claimTreasury"
       | "claimTreasuryExact"
       | "claimableUsdc"
       | "claimsPaused"
@@ -308,10 +307,6 @@ export interface AgroasysEscrowInterface extends Interface {
   encodeFunctionData(
     functionFragment: "checkRecoveryScope",
     values: [BigNumberish, BigNumberish]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "claimTreasury",
-    values?: undefined
   ): string;
   encodeFunctionData(
     functionFragment: "claimTreasuryExact",
@@ -669,10 +664,6 @@ export interface AgroasysEscrowInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "checkRecoveryScope",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "claimTreasury",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -2141,8 +2132,6 @@ export interface AgroasysEscrow extends BaseContract {
     "view"
   >;
 
-  claimTreasury: TypedContractMethod<[], [void], "nonpayable">;
-
   claimTreasuryExact: TypedContractMethod<
     [
       batchReference: BytesLike,
@@ -2661,9 +2650,6 @@ export interface AgroasysEscrow extends BaseContract {
     [void],
     "view"
   >;
-  getFunction(
-    nameOrSignature: "claimTreasury"
-  ): TypedContractMethod<[], [void], "nonpayable">;
   getFunction(
     nameOrSignature: "claimTreasuryExact"
   ): TypedContractMethod<
