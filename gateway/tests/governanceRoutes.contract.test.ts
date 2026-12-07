@@ -207,6 +207,17 @@ async function startServer(
   };
 }
 
+const corporateSigner: SignerAuthorization = {
+  bindingId: 'binding-admin-1',
+  walletAddress: '0x00000000000000000000000000000000000000AA',
+  actionClass: 'governance',
+  environment: 'staging',
+  approvedAt: '2026-09-11T08:00:00.000Z',
+  approvedBy: 'security-owner',
+  ticketRef: 'WP1-641',
+  notes: null,
+};
+
 describe('gateway governance read routes contract', () => {
   const spec = loadOpenApiSpec();
   const validateStatus = createSchemaValidator(
@@ -374,18 +385,7 @@ describe('gateway governance read routes contract', () => {
   });
 
   test('a corporate signer prepares an exact action without a participant wallet', async () => {
-    const { server, baseUrl } = await startServer('admin', [
-      {
-        bindingId: 'binding-admin-1',
-        walletAddress: '0x00000000000000000000000000000000000000AA',
-        actionClass: 'governance',
-        environment: 'staging',
-        approvedAt: '2026-09-11T08:00:00.000Z',
-        approvedBy: 'security-owner',
-        ticketRef: 'WP1-641',
-        notes: null,
-      },
-    ]);
+    const { server, baseUrl } = await startServer('admin', [corporateSigner]);
     try {
       const response = await fetch(`${baseUrl}/governance/pause/prepare`, {
         method: 'POST',
@@ -427,19 +427,8 @@ describe('gateway governance read routes contract', () => {
   });
 
   test('rejects unbounded treasury sweep preparation even for an authorized registrar', async () => {
-    const signerWallet = '0x00000000000000000000000000000000000000AA';
-    const { server, baseUrl } = await startServer('admin', [
-      {
-        bindingId: 'binding-admin-1',
-        walletAddress: signerWallet,
-        actionClass: 'governance',
-        environment: 'staging',
-        approvedAt: '2026-09-11T08:00:00.000Z',
-        approvedBy: 'security-owner',
-        ticketRef: 'WP1-641',
-        notes: null,
-      },
-    ]);
+    const signerWallet = corporateSigner.walletAddress;
+    const { server, baseUrl } = await startServer('admin', [corporateSigner]);
 
     try {
       const response = await fetch(`${baseUrl}/governance/treasury/sweep/prepare`, {

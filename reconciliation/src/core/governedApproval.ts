@@ -73,6 +73,7 @@ export interface OnchainUnpauseProposal {
   tradeId: string;
   incidentRef: string;
   executed: boolean;
+  legacyApprovalOrder?: true;
 }
 
 /** Everything read back from the chain about one candidate approval transaction. */
@@ -194,9 +195,10 @@ export function evaluateGovernedUnpause(
   const approvals = facts.approvalLogs.filter((log) =>
     sameAddress(log.address, facts.escrowAddress),
   );
-  // The registry records the quorum approval immediately after the escrow
-  // applies the recovery. A later approval in a wrapped call is separate.
-  const finalApproval = approvals.find((log) => log.logIndex === unpaused.logIndex + 1);
+  // The authenticated legacy call emits approval before recovery. The registry
+  // emits it after recovery. A nonadjacent approval is a different action.
+  const approvalIndex = unpaused.logIndex + (proposal.legacyApprovalOrder ? -1 : 1);
+  const finalApproval = approvals.find((log) => log.logIndex === approvalIndex);
   if (!finalApproval) {
     throw new GovernedApprovalError(
       `Transaction ${facts.txHash} records no UnpauseApproved; the quorum it executed under cannot ` +
