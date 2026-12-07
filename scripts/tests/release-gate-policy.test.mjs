@@ -245,7 +245,7 @@ test('shared package changes select every transitive consumer through the full s
   }
 });
 
-test('the three-part compatibility stack runs PR checks while publication remains main-only', () => {
+test('stacked PRs run the release checks while publication remains main-only', () => {
   for (const name of ['release-gate', 'release-images']) {
     const workflow = fs.readFileSync(
       new URL(`../../.github/workflows/${name}.yml`, import.meta.url),
@@ -254,7 +254,7 @@ test('the three-part compatibility stack runs PR checks while publication remain
     const triggers = workflow.slice(workflow.indexOf('on:'), workflow.indexOf('permissions:'));
     assert.match(
       triggers,
-      /pull_request:\n {4}branches:\n {6}- main\n {6}- codex\/revision2-cotsel-foundations\n {6}- codex\/revision2-cotsel-lifecycle\n/u,
+      /pull_request:\n(?: {4}#.*\n)* {4}branches:\n {6}- main\n {6}- 'integration\/\*\*'\n {6}- 'design\/\*\*'\n {6}- 'remediation\/\*\*'\n/u,
     );
     assert.match(triggers, /push:\n {4}branches:\n {6}- main\n/u);
     assert.doesNotMatch(triggers, /pull_request_target|branches:\n {6}- ['"]?\*|workflow_run/u);
