@@ -4,13 +4,17 @@ import {
   createManagedRpcProvider,
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
-import { buildExactTreasurySweep } from '../src/core/treasuryExactSweep';
+import {
+  buildExactTreasurySweep,
+  exactTreasurySweepAvailable,
+} from '../src/core/treasuryExactSweep';
 import {
   classifyExactSweepActivity,
   readExactSweepResolution,
 } from '../src/core/treasuryPreparationEvidence';
 import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
 import { baseTestGatewayConfig } from './support/testConfig';
+import { parseAudit } from '../src/routes/treasuryRequest';
 
 jest.mock('@agroasys/sdk', () => ({
   ...jest.requireActual('@agroasys/sdk'),
@@ -73,6 +77,25 @@ function providerFor(
 
 beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(now * 1000));
 afterEach(() => jest.restoreAllMocks());
+
+test('requires evidence for an exact sweep without changing other Treasury audit inputs', () => {
+  const audit = { reason: 'Approved Treasury batch transfer', ticketRef: 'FIN-300' };
+  expect(() => parseAudit(audit, true)).toThrow('An audit evidence reference is required');
+  expect(parseAudit(audit)).toMatchObject(audit);
+  expect(
+    parseAudit({ ...audit, evidenceReferences: [' incident://FIN-300 '] }, true),
+  ).toMatchObject({ evidenceReferences: ['incident://FIN-300'] });
+});
+
+test('reports RPC failure separately from legacy sweep capability', async () => {
+  providerFor({ legacy: true });
+  await expect(exactTreasurySweepAvailable(config)).resolves.toBe(false);
+  const unavailable = providerFor();
+  unavailable.call.mockRejectedValueOnce(new Error('RPC unavailable'));
+  await expect(exactTreasurySweepAvailable(config)).rejects.toMatchObject({
+    code: 'UPSTREAM_UNAVAILABLE',
+  });
+});
 
 test('encodes and simulates the exact approved batch on the approved rail with bounded expiry', async () => {
   const provider = providerFor();
