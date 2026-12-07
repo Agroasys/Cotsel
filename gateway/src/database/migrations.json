@@ -141,6 +141,13 @@
       "file": "schema/021_durable_create_trade_commands.sql",
       "sha256": "d6ec2dd805683d3d407bacbba880b6aae8d9b91c101cd9a31c010957d7869048",
       "schema_sha256": "bafe9f8b949caf0eb05e95701ef0fab19e47e01f3907e9e75647d70c666a2aec"
+    },
+    {
+      "version": "202612060022",
+      "name": "create_trade_unstarted_fence",
+      "file": "schema/022_create_trade_unstarted_fence.sql",
+      "sha256": "8b9968a8edc3d2bfdbbe7d2ec198d04be084179bd2b337bedd1a056e599661e1",
+      "schema_sha256": "3c77face0c98bb2db453595f60be30e589b1a628e4eb9289cf159d0112d6a715"
     }
   ]
 }

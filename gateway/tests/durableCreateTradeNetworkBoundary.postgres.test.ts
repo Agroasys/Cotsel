@@ -6,9 +6,106 @@ import {
   recordLocalTransaction,
 } from './helpers/durableCreateTradeFixture';
 import { GASLESS_RELAYER_BROADCAST_LOCK_KEY } from '../src/core/gaslessRelayerBroadcastLock';
+import { GatewayError } from '../src/errors';
 
 const suite = process.env.SETTLEMENT_ACTIVITY_DATABASE_URL ? describe : describe.skip;
 suite('durable command external-call boundary', () => {
+  test('a local pause after the fence leaves no ambiguous signing work', async () => {
+    const database = await createUserActionEnginePostgres();
+    const pool = database.runtime!;
+    const send = jest.fn(async () => {
+      throw new Error('Unexpected signing');
+    });
+    const { commands, runtime, service } = localQueue(pool, send);
+    const guard = service as unknown as { assertBroadcastOpen(action: string): void };
+    let paused = false;
+    jest.spyOn(guard, 'assertBroadcastOpen').mockImplementation(() => {
+      if (paused) {
+        throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Broadcast paused', {
+          reason: 'operator_kill_switch',
+        });
+      }
+    });
+    const beginSigning = commands.beginSigning.bind(commands);
+    jest.spyOn(commands, 'beginSigning').mockImplementation(async (claim) => {
+      await beginSigning(claim);
+      paused = true;
+    });
+    try {
+      await expect(service.executeCreateTrade(await makeDurableTrade(pool))).rejects.toMatchObject({
+        details: { reason: 'command_wait_elapsed' },
+      });
+      await runtime.runOnce();
+      expect(send).not.toHaveBeenCalled();
+      expect(await commands.queueStatus()).toMatchObject({ pending: 1, untracked: false });
+      const attempts = await pool.query(
+        'SELECT event_type, reason, generation FROM gasless_create_trade_attempts ORDER BY event_id',
+      );
+      expect(attempts.rows.slice(-2)).toEqual([
+        { event_type: 'signing', reason: null, generation: '1' },
+        { event_type: 'retry_scheduled', reason: 'signer_not_invoked', generation: '1' },
+      ]);
+      paused = false;
+      await expect(
+        service.executeCreateTrade(await makeDurableTrade(pool, 'b')),
+      ).rejects.toMatchObject({ details: { reason: 'command_wait_elapsed' } });
+      expect(await commands.claim()).toMatchObject({ input: { requestId: 'gasless-b' } });
+    } finally {
+      await runtime.stop();
+      await database.close();
+      jest.restoreAllMocks();
+    }
+  }, 30_000);
+
+  test.each(['readiness probe', 'signing request'])(
+    '%s refusal respects the signing boundary',
+    async (stage) => {
+      const database = await createUserActionEnginePostgres();
+      const pool = database.runtime!;
+      const refusal = Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' });
+      const send = jest.fn(async () => {
+        throw refusal;
+      });
+      const beforeSigning = stage === 'readiness probe';
+      const { commands, runtime, service } = localQueue(pool, send, 10, {
+        checkSignerReadiness: async () => {
+          if (beforeSigning) throw refusal;
+        },
+      });
+      try {
+        const input = await makeDurableTrade(pool);
+        await expect(service.executeCreateTrade(input)).rejects.toMatchObject({
+          details: { reason: 'command_wait_elapsed' },
+        });
+        await runtime.runOnce();
+        expect(send).toHaveBeenCalledTimes(beforeSigning ? 0 : 1);
+        const attempts = await pool.query(
+          'SELECT event_type FROM gasless_create_trade_attempts ORDER BY event_id',
+        );
+        expect(attempts.rows.map(({ event_type }) => event_type)).toEqual(
+          beforeSigning
+            ? ['accepted', 'claimed', 'retry_scheduled']
+            : ['accepted', 'claimed', 'signing', 'unknown'],
+        );
+        expect(await commands.queueStatus()).toMatchObject({
+          pending: beforeSigning ? 1 : 0,
+          untracked: !beforeSigning,
+        });
+        if (!beforeSigning) {
+          await runtime.runOnce();
+          await expect(service.executeCreateTrade(input)).rejects.toMatchObject({
+            details: { reason: 'signing_outcome_unknown' },
+          });
+          expect(send).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        await runtime.stop();
+        await database.close();
+      }
+    },
+    30_000,
+  );
+
   test('redrive releases database locks and connections during external simulation', async () => {
     const database = await createUserActionEnginePostgres();
     const pool = database.runtime!;

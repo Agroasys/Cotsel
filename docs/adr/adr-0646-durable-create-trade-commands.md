@@ -17,9 +17,13 @@ Use one immutable command per handoff and bind retries to its exact payload and 
 Keep existing HTTP success fields. A bounded wait can return an unavailable response while durable ownership remains.
 
 Workers claim pre-signing work using expiring leases and increasing generations.
-Commit an irreversible signing fence before calling the executor.
+Check managed relayer readiness before taking the signing fence.
+Commit the signing fence before calling the executor.
 A replacement worker can reclaim expired pre-signing work only.
-After that fence, recover existing nonce and transaction evidence; never execute the command again automatically.
+The live owner may release the fence only if a local check stopped execution before it invoked the executor.
+The database rejects release if the lease expired or nonce or transaction evidence exists.
+Retain the fence event and append a `signer_not_invoked` reason to the attempt history.
+Once the executor has been invoked, recover existing nonce and transaction evidence without attempting another signature.
 Renew the signing lease through short fenced database updates while external calls are pending.
 Hold no database transaction, connection, or advisory lock across signer or RPC calls.
 On lease expiry, mark the command observation-only; reject the former owner's completion and renewal.
