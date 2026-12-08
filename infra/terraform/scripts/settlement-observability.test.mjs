@@ -143,6 +143,10 @@ test('staging supplies the reviewed escrow deployment block to the governance mo
     gatewayRuntime,
     /name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring\(var\.base_sepolia_contract_start_block\)/u,
   );
+  assert.match(
+    gatewayRuntime,
+    /name = "GATEWAY_GOVERNANCE_RECOVERY_REGISTRY", value = var\.base_sepolia_recovery_registry/u,
+  );
   const alarm = catalog.signals.find((signal) => signal.id === 'governance_activity_exception');
   assert.ok(
     alarm.conditions.some((condition) =>

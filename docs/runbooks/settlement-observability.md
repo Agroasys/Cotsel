@@ -186,7 +186,13 @@ The staging plan uses the reviewed escrow deployment block for the Gateway
 and indexer. For other runtimes, set `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`
 from the deployment receipt or an earlier approved evidence boundary.
 Review the configured chain and contract in each retained runtime.
-The Gateway reports a scan failure if the escrow has no scan start block.
+Set `GATEWAY_GOVERNANCE_RECOVERY_REGISTRY` from the cohort configuration:
+the recovery registry address, or `none` for an escrow without one. A staging
+plan requires the `base_sepolia_recovery_registry` input. The plan stops unless
+the input is the `recoveryRegistry` of the accepted Base Sepolia manifest, or
+`none` when the manifest has no registry.
+The Gateway reports a scan failure if the escrow has no scan start block, if
+the registry setting is missing, or if the registry on chain is different.
 The Gateway advances its per-chain and per-escrow cursor with the audit
 writes in one transaction.
 For a recovery-enabled escrow, the scan also verifies the immutable registry
@@ -215,36 +221,74 @@ writes the log line only after the transaction commits.
 
 #### Recover a non-canonical governance cursor
 
-A cursor whose block hash is no longer canonical stops the scan with
-`Finalized governance cursor lost canonicality`. The scan does not skip
-blocks. Before you start, get the approval of Security for the cursor
-change.
+The scan stops when the cursor's block hash is no longer canonical.
+Use this procedure when `governance.activity_scan_failed` has reason
+`CURSOR_NON_CANONICAL`. Get Security approval before changing the cursor.
+For any other reason, investigate the scan failure before changing the cursor.
 
-1. Keep the alarm open until you complete step 9.
-2. Record the current cursor row for the chain and escrow.
-3. Find the highest canonical finalized block at or below the cursor block.
-4. Record the hash of that block from two independent RPC providers.
-5. Make sure that the two hashes are the same.
-6. Set `last_block` and `last_block_hash` to that block in one statement
-   that also checks the old values.
-7. Restart the Gateway governance scanner.
-8. Make sure that the scan advances past the old cursor block.
-9. Compare the new audit records with the old records for the replayed
-   range. A replay writes a second record for a transaction that the scan
-   recorded before, with the same `request_id`
-   (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close a
-   repeated `request_id` as a replay. Investigate a new `request_id` as a
-   new incident.
+The scan resumes at the block after the cursor. Rewind the cursor to a checkpoint: a block
+that is on both the old chain and the new chain. Two RPC providers that agree on the current
+chain do not prove that a block was also on the old chain. Use only these checkpoints:
 
-Use this statement for step 6. Replace the values in angle brackets.
+- A block from a Gateway governance audit record for this chain and escrow, written before
+  the incident (`metadata.blockNumber` and `metadata.blockHash`), whose hash is still
+  canonical.
+- The reviewed deployment boundary, `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`. The scan replays
+  the full history of the escrow from that block.
+
+Do not estimate a rewind point from the finality depth or a block count.
+
+1. Keep the alarm open until you complete step 14.
+2. Record the current cursor row for the chain and escrow (`<old_block>`, `<old_hash>`).
+3. List the governance audit records for this chain and escrow with a block number below
+   `<old_block>`, from the highest block number down.
+4. For each record, read the canonical block at `metadata.blockNumber` from two independent
+   RPC providers.
+5. Select the first record whose `metadata.blockHash` is the same as both canonical hashes.
+   This is the checkpoint, `<checkpoint_block>` and `<checkpoint_hash>`.
+6. Make sure that `<checkpoint_block>` is finalized.
+7. If you found a checkpoint, set the cursor with the first statement below. It also checks
+   the old values.
+8. If no record gives a checkpoint, use the deployment boundary. Read the canonical block at
+   `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK` from two independent RPC providers.
+9. Make sure that its hash is the block hash in the reviewed deployment receipt of the
+   escrow. If it is different, stop and escalate to Protocol and Security: the configured
+   escrow is not on the canonical chain.
+10. Remove the cursor with the second statement below. The scan then starts again at the
+    deployment boundary.
+11. Restart the Gateway governance scanner.
+12. Make sure that the scan advances past `<old_block>`.
+13. Compare each new audit record for the replayed range with the earlier record that has the
+    same `request_id` (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close the
+    new record as a replay only if all of these are the same:
+    - The classification.
+    - The transaction receipt status.
+    - The logs (address, topics and data, in order).
+14. Record a different block number or block hash for a replay in the incident: the
+    reorganization included the transaction again in another block. Investigate a new
+    `request_id`, or a record with a different classification, receipt status or logs, as a
+    new incident.
+
+Use this statement for step 7. Replace the values in angle brackets.
 
 ```sql
 UPDATE governance_activity_cursor
-SET last_block = <canonical_block>, last_block_hash = '<canonical_hash>'
+SET last_block = <checkpoint_block>, last_block_hash = '<checkpoint_hash>'
+WHERE chain_id = <chain_id>
+  AND escrow_address = '<escrow_address>'
+  AND last_block = <old_block>
+  AND last_block_hash = '<old_hash>'
+  AND <checkpoint_block> < <old_block>;
+```
+
+Use this statement for step 10.
+
+```sql
+DELETE FROM governance_activity_cursor
 WHERE chain_id = <chain_id>
   AND escrow_address = '<escrow_address>'
   AND last_block = <old_block>
   AND last_block_hash = '<old_hash>';
 ```
 
-If the statement updates zero rows, stop. The cursor changed after step 2.
+If a statement changes zero rows, stop. The cursor changed after step 2.

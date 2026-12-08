@@ -88,6 +88,49 @@ test('classifies exact intent, unknown hash, mismatched sender and late canonica
   ).toBe('late_broadcast');
 });
 
+describe('the expected recovery registry', () => {
+  const cursorless = { query: async () => ({ rows: [] }) } as unknown as Pool;
+  const scanWith = (onChain: string | null, expected: string | null | undefined) => {
+    const getLogs = jest.fn(async () => []);
+    jest.mocked(createManagedRpcProvider).mockImplementation(
+      () =>
+        ({
+          getNetwork: async () => ({ chainId: 31337n }),
+          getBlock: async () => ({ number: 10, hash: hash('a'), timestamp: 1 }),
+          getLogs,
+          call: jest.fn(async ({ to }: { to: string }) => {
+            if (to !== escrow) return registryAbi.encodeFunctionResult('escrow', [escrow]);
+            return onChain === null
+              ? '0x'
+              : registryAbi.encodeFunctionResult('recoveryRegistry', [onChain]);
+          }),
+        }) as unknown as ReturnType<typeof createManagedRpcProvider>,
+    );
+    const scan = createGovernanceActivityMonitor(
+      cursorless,
+      { ...config, governanceRecoveryRegistry: expected },
+      10,
+    );
+    return { scan, getLogs };
+  };
+
+  test.each([
+    ['an empty RPC answer for a successor escrow', null, registry, 'does not match'],
+    ['a registry on an escrow configured without one', registry, null, 'does not match'],
+    [
+      'a different registry',
+      '0x0000000000000000000000000000000000000044',
+      registry,
+      'does not match',
+    ],
+    ['no configured registry', null, undefined, 'GATEWAY_GOVERNANCE_RECOVERY_REGISTRY'],
+  ])('refuses %s before reading logs', async (_case, onChain, expected, message) => {
+    const { scan, getLogs } = scanWith(onChain, expected);
+    await expect(scan()).rejects.toThrow(message);
+    expect(getLogs).not.toHaveBeenCalled();
+  });
+});
+
 test('reports missing finalized scan configuration for an active escrow', async () => {
   const pool = new Pool();
   const startMonitor = jest
@@ -241,11 +284,12 @@ test('reports missing finalized scan configuration for an active escrow', async 
               }),
             }) as unknown as ReturnType<typeof createManagedRpcProvider>,
         );
-        await expect(createGovernanceActivityMonitor(pool, config, 11)()).rejects.toThrow(
+        const cohort = { ...config, governanceRecoveryRegistry: moduleEnabled ? registry : null };
+        await expect(createGovernanceActivityMonitor(pool, cohort, 11)()).rejects.toThrow(
           'start block has not reached finality',
         );
         expect(getLogs).not.toHaveBeenCalled();
-        const scan = createGovernanceActivityMonitor(pool, config, 10);
+        const scan = createGovernanceActivityMonitor(pool, cohort, 10);
         if (moduleEnabled) {
           call
             .mockResolvedValueOnce(registryAbi.encodeFunctionResult('recoveryRegistry', [registry]))
@@ -283,7 +327,10 @@ test('reports missing finalized scan configuration for an active escrow', async 
         expect(reported).toHaveBeenCalledTimes(1);
 
         block.hash = hash('c');
-        await expect(scan()).rejects.toThrow('lost canonicality');
+        await expect(scan()).rejects.toMatchObject({
+          reason: 'CURSOR_NON_CANONICAL',
+          message: expect.stringContaining('lost canonicality'),
+        });
         expect(
           (await pool.query('SELECT last_block_hash FROM governance_activity_cursor')).rows,
         ).toEqual([{ last_block_hash: hash('a') }]);

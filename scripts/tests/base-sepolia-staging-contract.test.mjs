@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { validateBaseSepoliaSelection } from '../validate-base-sepolia-staging-contract.mjs';
+import {
+  requireRecoveryRegistry,
+  validateBaseSepoliaSelection,
+} from '../validate-base-sepolia-staging-contract.mjs';
 
 const manifest = JSON.parse(readFileSync('integration/base-sepolia-staging-contract.json', 'utf8'));
 const deployment = JSON.parse(
@@ -122,4 +125,26 @@ test('rejects compiler, bytecode, and role drift', () => {
       }),
     );
   }
+});
+
+test('requires the recovery registry of the accepted cohort', () => {
+  const demo = JSON.parse(readFileSync('integration/base-sepolia-demo-contract.json', 'utf8'));
+  const registry = '0x00000000000000000000000000000000000000c3';
+  for (const accepted of [manifest, demo]) {
+    assert.equal(requireRecoveryRegistry(accepted, 'none'), 'none');
+    assert.throws(
+      () => requireRecoveryRegistry(accepted, registry),
+      /requested recovery registry does not match/,
+    );
+    assert.throws(() => requireRecoveryRegistry(accepted, undefined), /--recovery-registry/);
+  }
+  const successor = { ...manifest, recoveryRegistry: registry };
+  assert.equal(
+    requireRecoveryRegistry(successor, registry.toUpperCase().replace('0X', '0x')),
+    registry,
+  );
+  assert.throws(
+    () => requireRecoveryRegistry(successor, 'none'),
+    /requested recovery registry does not match/,
+  );
 });

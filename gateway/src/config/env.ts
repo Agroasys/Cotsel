@@ -414,6 +414,7 @@ export function loadConfig(): GatewayConfig {
     governanceActivityStartBlock: optionalEnv('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
       ? envPositiveInteger('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
       : undefined,
+    governanceRecoveryRegistry: readGovernanceRecoveryRegistry(),
     usdcAddress: assertAddress(
       'GATEWAY_USDC_ADDRESS',
       runtime.usdcAddress ?? env('GATEWAY_USDC_ADDRESS'),
@@ -491,4 +492,12 @@ export function loadConfig(): GatewayConfig {
     buildTime,
     nodeEnv,
   };
+}
+
+/** `none` for an escrow without a recovery registry, otherwise the registry address. */
+function readGovernanceRecoveryRegistry(): string | null | undefined {
+  const value = optionalEnv('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY');
+  if (value === undefined) return undefined;
+  if (value === 'none') return null;
+  return assertAddress('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY', value).toLowerCase();
 }

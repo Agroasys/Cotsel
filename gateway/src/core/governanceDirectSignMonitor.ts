@@ -140,8 +140,12 @@ export class GovernanceDirectSignMonitor {
 
       await this.options
         .scanFinalizedActivity?.()
-        .catch(() =>
-          reportGovernanceScanFailure('Finalized governance scan could not advance', requestId),
+        .catch((error: unknown) =>
+          reportGovernanceScanFailure(
+            'Finalized governance scan could not advance',
+            requestId,
+            error,
+          ),
         );
 
       return {

@@ -4,6 +4,8 @@
 import { getAddress } from 'ethers';
 import { createInMemoryAuditLogStore } from '../src/core/auditLogStore';
 import { GovernanceDirectSignMonitor } from '../src/core/governanceDirectSignMonitor';
+import { GovernanceScanError } from '../src/core/governanceActivityMonitor';
+import { Logger } from '../src/logging/logger';
 import type { TransactionFinalityObservation } from '@agroasys/sdk';
 import type {
   GovernanceObservedTransaction,
@@ -174,6 +176,33 @@ function createVerifier(
 }
 
 describe('GovernanceDirectSignMonitor', () => {
+  test.each([
+    [new GovernanceScanError('CURSOR_NON_CANONICAL', 'diagnostic text'), 'CURSOR_NON_CANONICAL'],
+    [new Error('unexpected RPC diagnostic text'), 'SCAN_FAILED'],
+  ])('reports a safe scan failure reason (%s)', async (error, reason) => {
+    const log = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
+    try {
+      const monitor = createMonitor(
+        createInMemoryGovernanceActionStore(),
+        createInMemoryAuditLogStore(),
+        createVerifier(),
+        {
+          scanFinalizedActivity: async () => {
+            throw error;
+          },
+        },
+      );
+      const { requestId } = await monitor.processPendingActions();
+      expect(log).toHaveBeenCalledWith('Finalized governance scan could not advance', {
+        eventType: 'governance.activity_scan_failed',
+        requestId,
+        reason,
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   test('verifies a previously unobserved tx and moves it into pending confirmation monitoring', async () => {
     const store = createInMemoryGovernanceActionStore([buildAction()]);
     const auditLogStore = createInMemoryAuditLogStore();
