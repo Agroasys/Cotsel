@@ -252,10 +252,12 @@ test('stacked PRs run release and Terraform checks without widening publication'
   ];
   const branches = (workflow, event) => {
     const match = workflow.match(
-      new RegExp(`^  ${event}:\\n    branches:\\n((?:      - [^\\n]+\\n)+)`, 'm'),
+      new RegExp(`^  ${event}:\\n(?: {4}#.*\\n)*    branches:\\n((?:      - [^\\n]+\\n)+)`, 'm'),
     );
     assert.ok(match, `${event} branch filter must exist`);
-    return [...match[1].matchAll(/^ {6}- (.+)$/gm)].map((entry) => entry[1]);
+    return [...match[1].matchAll(/^ {6}- (.+)$/gm)].map((entry) =>
+      entry[1].replace(/^['"]|['"]$/g, ''),
+    );
   };
   for (const name of ['release-gate', 'release-images']) {
     const workflow = fs.readFileSync(
@@ -265,8 +267,9 @@ test('stacked PRs run release and Terraform checks without widening publication'
     const triggers = workflow.slice(workflow.indexOf('on:'), workflow.indexOf('permissions:'));
     assert.deepEqual(branches(triggers, 'pull_request'), [
       'main',
-      'codex/revision2-cotsel-foundations',
-      'codex/revision2-cotsel-lifecycle',
+      'integration/**',
+      'design/**',
+      'remediation/**',
       ...repairBases,
     ]);
     assert.deepEqual(branches(triggers, 'push'), ['main']);
