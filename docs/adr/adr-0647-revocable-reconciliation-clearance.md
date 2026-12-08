@@ -58,6 +58,9 @@ All submitted incident proofs must satisfy freshness; unavailable historical ref
 The release identity now includes the immutable recovery module in its artifact identity set.
 Cohort resolution requires its archived ABI and runtime bytecode, and observation verifies both contract bindings and actual policy at one block.
 Legacy cohorts without a recovery-module interface retain their original identity format.
+Use their recorded compatibility release for unpause operations. See
+[Service original-cohort recovery](../runbooks/contract-cohort-rollback.md#service-original-cohort-recovery).
+The successor Gateway and SDK require the immutable registry for recovery.
 
 Release configuration requires these explicit values:
 
@@ -253,7 +256,9 @@ Retain these execution and compatibility cases:
 - Canonical-state recovery after a reorganization and delayed protective submission.
 - Measured time from incident detection to canonical containment in a witnessed rehearsal. Record detection, submission, inclusion, and the accepted finality milestone. Require Protocol and Operations to approve the measured response against the documented target before release acceptance.
 - Contract size, generated SDK and indexer artifacts, Foundry parity, and consumer compatibility.
-- Unchanged funding authority, accepted trade terms, payout behavior, and original-cohort servicing.
+- Unchanged funding authority, accepted trade terms, and payout behavior.
+- A paused original cohort can propose, approve, and cancel an unpause using its accepted compatibility release.
+  Verify that those actions use the original chain and contract.
 
 These remain acceptance criteria. Local regression results cover a subset; they do not establish operational acceptance.
 
