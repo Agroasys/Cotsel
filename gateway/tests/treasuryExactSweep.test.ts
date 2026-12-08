@@ -48,10 +48,15 @@ const context = {
 } as TreasuryWorkflowMutationContext;
 
 function providerFor(
-  options: { legacy?: boolean; alreadyExecuted?: boolean; payoutReceiver?: string } = {},
+  options: {
+    legacy?: boolean;
+    alreadyExecuted?: boolean;
+    payoutReceiver?: string;
+    chainId?: bigint;
+  } = {},
 ) {
   const provider = {
-    getNetwork: async () => ({ chainId: BigInt(config.chainId) }),
+    getNetwork: async () => ({ chainId: options.chainId ?? BigInt(config.chainId) }),
     getBlock: async () => block,
     getTransactionCount: async () => 4,
     call: jest.fn(async ({ data }: { data: string }) => {
@@ -92,6 +97,34 @@ test('reports RPC failure separately from legacy sweep capability', async () => 
   await expect(exactTreasurySweepAvailable(config)).resolves.toBe(false);
   const unavailable = providerFor();
   unavailable.call.mockRejectedValueOnce(new Error('RPC unavailable'));
+  await expect(exactTreasurySweepAvailable(config)).rejects.toMatchObject({
+    code: 'UPSTREAM_UNAVAILABLE',
+  });
+});
+
+test.each(['0x', null, undefined])(
+  'accepts an empty getter revert on a legacy cohort (%s)',
+  async (data) => {
+    const provider = providerFor();
+    provider.call.mockRejectedValueOnce(
+      Object.assign(new Error('missing getter'), {
+        code: 'CALL_EXCEPTION',
+        ...(data === undefined ? {} : { data }),
+      }),
+    );
+    await expect(exactTreasurySweepAvailable(config)).resolves.toBe(false);
+  },
+);
+
+test('does not treat a wrong chain or a nonempty revert as a legacy cohort', async () => {
+  const wrongChain = providerFor({ chainId: 1n });
+  wrongChain.call.mockRejectedValueOnce({ code: 'CALL_EXCEPTION', data: '0x' });
+  await expect(exactTreasurySweepAvailable(config)).rejects.toMatchObject({
+    code: 'UPSTREAM_UNAVAILABLE',
+  });
+  expect(wrongChain.call).not.toHaveBeenCalled();
+
+  providerFor().call.mockRejectedValueOnce({ code: 'CALL_EXCEPTION', data: '0x1234' });
   await expect(exactTreasurySweepAvailable(config)).rejects.toMatchObject({
     code: 'UPSTREAM_UNAVAILABLE',
   });

@@ -21,19 +21,29 @@ export async function exactTreasurySweepAvailable(config: GatewayConfig): Promis
     quorum: config.rpcQuorum,
   });
   try {
-    const [network, result] = await Promise.all([
-      provider.getNetwork(),
-      provider.call({
+    const network = await provider.getNetwork();
+    if (network.chainId !== BigInt(config.chainId)) throw new Error('Unexpected execution chain');
+
+    let result: string;
+    try {
+      result = await provider.call({
         to: config.escrowAddress,
         data: abi.encodeFunctionData('treasurySweepExecuted', ['0x' + '0'.repeat(64)]),
-      }),
-    ]);
-    if (network.chainId !== BigInt(config.chainId)) throw new Error('Unexpected execution chain');
+      });
+    } catch (error) {
+      // Older escrows lack this getter. Providers report an empty revert in several forms.
+      if (
+        isError(error, 'CALL_EXCEPTION') &&
+        (error.data === null || error.data === undefined || error.data === '0x')
+      ) {
+        return false;
+      }
+      throw error;
+    }
     if (result === '0x') return false;
     if (abi.decodeFunctionResult('treasurySweepExecuted', result)[0] === false) return true;
     throw new Error('Unexpected exact sweep capability response');
-  } catch (error) {
-    if (isError(error, 'CALL_EXCEPTION') && error.data === '0x') return false;
+  } catch {
     throw new GatewayError(
       503,
       'UPSTREAM_UNAVAILABLE',
