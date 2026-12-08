@@ -2,10 +2,13 @@ name: Release Images
 
 on:
   pull_request:
+    # Stacked PRs target integration, design or remediation branches. They run the
+    # same checks as a PR into main. Publication stays main-only.
     branches:
       - main
-      - codex/revision2-cotsel-foundations
-      - codex/revision2-cotsel-lifecycle
+      - 'integration/**'
+      - 'design/**'
+      - 'remediation/**'
       - repair/signer-request-lifetime-645-20261203
       - repair/cohort-rollback-643-20261203
   push:
@@ -75,7 +78,7 @@ jobs:
 
       - name: Assume the Cotsel image-publish role
         if: github.ref == 'refs/heads/main'
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ env.PUSH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -172,7 +175,7 @@ jobs:
 
       - name: Assume the Cotsel image-publish role
         if: steps.kind.outputs.publish == 'true'
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ env.PUSH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
