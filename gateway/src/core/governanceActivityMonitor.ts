@@ -12,8 +12,33 @@ import { verifyObservedGovernanceTransaction } from './governanceDirectSignMonit
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
 import type { GovernancePreparedSigningPayload } from './governanceStore';
 
-export function reportGovernanceScanFailure(message: string, requestId?: string): void {
-  Logger.error(message, { eventType: 'governance.activity_scan_failed', requestId });
+type GovernanceScanFailureReason =
+  | 'START_BLOCK_NOT_FINALIZED'
+  | 'CHAIN_OR_FINALITY_UNVERIFIED'
+  | 'CURSOR_NON_CANONICAL'
+  | 'REGISTRY_CONFIGURATION_MISSING'
+  | 'REGISTRY_MISMATCH'
+  | 'FINALIZED_RANGE_UNVERIFIED';
+
+export class GovernanceScanError extends Error {
+  constructor(
+    readonly reason: GovernanceScanFailureReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function reportGovernanceScanFailure(
+  message: string,
+  requestId?: string,
+  error?: unknown,
+): void {
+  Logger.error(message, {
+    eventType: 'governance.activity_scan_failed',
+    requestId,
+    reason: error instanceof GovernanceScanError ? error.reason : 'SCAN_FAILED',
+  });
 }
 
 const abi = AgroasysEscrow__factory.createInterface();
@@ -106,7 +131,10 @@ async function findRecoveryRegistry(
   const registry: string = registryAbi.decodeFunctionResult('recoveryRegistry', result)[0];
   const registryAddress = registry.toLowerCase();
   if (registryAddress === ZeroAddress || registryAddress === address) {
-    throw new Error('Configured escrow returned an invalid recovery registry address');
+    throw new GovernanceScanError(
+      'REGISTRY_MISMATCH',
+      'Configured escrow returned an invalid recovery registry address',
+    );
   }
   const ownerResult = await provider.call({
     to: registryAddress,
@@ -115,7 +143,10 @@ async function findRecoveryRegistry(
   });
   const owner: string = registryAbi.decodeFunctionResult('escrow', ownerResult)[0];
   if (owner.toLowerCase() !== address) {
-    throw new Error('Recovery registry does not belong to the configured escrow');
+    throw new GovernanceScanError(
+      'REGISTRY_MISMATCH',
+      'Recovery registry does not belong to the configured escrow',
+    );
   }
   return registryAddress;
 }
@@ -178,7 +209,8 @@ export function createGovernanceActivityMonitor(
       cursor ? provider.getBlock(previous) : null,
     ]);
     if (Number(network.chainId) !== chainId || !finalized?.hash) {
-      throw new Error(
+      throw new GovernanceScanError(
+        'CHAIN_OR_FINALITY_UNVERIFIED',
         'Finalized governance scan requires the configured chain and an RPC finalized block',
       );
     }
@@ -186,14 +218,19 @@ export function createGovernanceActivityMonitor(
       cursor &&
       (anchor?.hash?.toLowerCase() !== cursor.last_block_hash || finalized.number < previous)
     ) {
-      throw new Error(
+      throw new GovernanceScanError(
+        'CURSOR_NON_CANONICAL',
         'Finalized governance cursor lost canonicality; investigate before advancing',
       );
     }
 
     const fromBlock = previous + 1;
     if (fromBlock > finalized.number) {
-      if (!cursor) throw new Error('Governance scan start block has not reached finality');
+      if (!cursor)
+        throw new GovernanceScanError(
+          'START_BLOCK_NOT_FINALIZED',
+          'Governance scan start block has not reached finality',
+        );
       return;
     }
     const toBlock = Math.min(finalized.number, fromBlock + 499);
@@ -201,7 +238,8 @@ export function createGovernanceActivityMonitor(
     // silently drop registry monitoring.
     const expectedRegistry = config.governanceRecoveryRegistry;
     if (expectedRegistry === undefined) {
-      throw new Error(
+      throw new GovernanceScanError(
+        'REGISTRY_CONFIGURATION_MISSING',
         "Finalized governance scan requires GATEWAY_GOVERNANCE_RECOVERY_REGISTRY ('none' for an escrow without a recovery registry)",
       );
     }
@@ -209,9 +247,14 @@ export function createGovernanceActivityMonitor(
       provider.getBlock(toBlock),
       findRecoveryRegistry(provider, address, toBlock),
     ]);
-    if (!endBlock?.hash) throw new Error('Finalized governance range block is unavailable');
+    if (!endBlock?.hash)
+      throw new GovernanceScanError(
+        'FINALIZED_RANGE_UNVERIFIED',
+        'Finalized governance range block is unavailable',
+      );
     if (registry !== expectedRegistry) {
-      throw new Error(
+      throw new GovernanceScanError(
+        'REGISTRY_MISMATCH',
         'The escrow recovery registry on chain does not match GATEWAY_GOVERNANCE_RECOVERY_REGISTRY',
       );
     }
@@ -341,7 +384,10 @@ export function createGovernanceActivityMonitor(
 
     const canonicalEnd = await provider.getBlock(toBlock);
     if (canonicalEnd?.hash?.toLowerCase() !== endBlock.hash.toLowerCase()) {
-      throw new Error('Finalized governance range changed while being scanned');
+      throw new GovernanceScanError(
+        'FINALIZED_RANGE_UNVERIFIED',
+        'Finalized governance range changed while being scanned',
+      );
     }
 
     const client = await pool.connect();

@@ -221,10 +221,10 @@ writes the log line only after the transaction commits.
 
 #### Recover a non-canonical governance cursor
 
-A cursor whose block hash is no longer canonical stops the scan with
-`Finalized governance cursor lost canonicality`. The scan does not skip
-blocks. Before you start, get the approval of Security for the cursor
-change.
+The scan stops when the cursor's block hash is no longer canonical.
+Use this procedure when `governance.activity_scan_failed` has reason
+`CURSOR_NON_CANONICAL`. Get Security approval before changing the cursor.
+For any other reason, investigate the scan failure before changing the cursor.
 
 The scan resumes at the block after the cursor. Rewind the cursor to a checkpoint: a block
 that is on both the old chain and the new chain. Two RPC providers that agree on the current

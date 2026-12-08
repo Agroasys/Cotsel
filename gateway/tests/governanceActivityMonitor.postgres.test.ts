@@ -327,7 +327,10 @@ test('reports missing finalized scan configuration for an active escrow', async 
         expect(reported).toHaveBeenCalledTimes(1);
 
         block.hash = hash('c');
-        await expect(scan()).rejects.toThrow('lost canonicality');
+        await expect(scan()).rejects.toMatchObject({
+          reason: 'CURSOR_NON_CANONICAL',
+          message: expect.stringContaining('lost canonicality'),
+        });
         expect(
           (await pool.query('SELECT last_block_hash FROM governance_activity_cursor')).rows,
         ).toEqual([{ last_block_hash: hash('a') }]);
