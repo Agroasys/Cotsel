@@ -117,6 +117,12 @@ test('the WP-1 role-separation route preserves the binding custody policy', () =
   assert.match(body, /Admin 1-3 \| Three independently generated and held hardware wallets/);
   assert.match(body, /Treasury \| No managed signer until/);
   assert.match(body, /Deployer \| Separate hardware-controlled deployment wallet/);
+  assert.match(
+    body,
+    /complete authorized individual corporate provisioning while another device is outstanding/,
+  );
+  assert.match(body, /Do not infer Treasury or Deployer custody from an administrator assignment/);
+  assert.match(body, /Expiry leaves valid corporate asset and custody records in place/);
   assert.match(body, /Reject every managed signer role whose name starts with admin-/);
 });
 

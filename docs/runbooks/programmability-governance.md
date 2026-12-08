@@ -33,7 +33,7 @@ Only the following automation categories are in scope for current Cotsel operati
    - destination-locked treasury sweep support
    - treasury execution-evidence progression and payout preparation steps that remain subject to operator approval
 4. Gateway control-plane automation
-   - queued governance actions
+   - human-signed governance preparation, verification, and monitoring under [ADR-0411](../adr/adr-0411-human-governance-direct-wallet-signing.md)
    - read-model aggregation and operator-facing health/reporting surfaces
 
 Out of scope by default:

@@ -10,7 +10,11 @@ contract address. Existing trades and balances remain on the previous contract.
 
 ## Preconditions
 
+- The reviewed Base Sepolia custody record covers three administrator accounts
+  and the independently classified treasury and deployment accounts.
 - The approved hardware-controlled deployer address is funded on Base Sepolia.
+- Use the complete role matrix before deployment. An individual device can be
+  provisioned under separate custody authorization.
 - The backend bootstrap created the signer-audit role used for KMS public-key checks.
 - The protected staging environment contains the managed RPC and Basescan secrets.
 - Repository variables contain the independently reviewed role addresses.
@@ -125,18 +129,11 @@ Review its commit, chain, nonce, predicted address, constructor roles, data hash
 limit before signing. Do not copy a seed phrase or private key into a shell, environment,
 CI secret, browser, or chat.
 
-The approved custodian can use a compatible Ledger, Trezor, or browser-wallet flow. For
-example, Foundry can send the exact prepared data through an attached hardware wallet:
-
-```bash
-cast send --ledger --rpc-url "$BASE_SEPOLIA_RPC_URL" \
-  --from "$DEPLOYER_ADDRESS" \
-  --create "$(jq -r '.transaction.data' contracts/reports/deploy/base-sepolia/agroasysescrow-deployment-request.json)"
-```
-
-Confirm the device displays the approved network and deployer account. Record the returned
-transaction hash. Do not continue if the pending nonce or predicted contract address changed;
-prepare and review a new request.
+Use the approved hardware transport for this deployment. Prove that it can
+submit the exact contract-creation payload. Review the device-displayed
+deployment account, chain, predicted address, and prepared payload evidence.
+Stop if critical intent cannot be verified. Record the transaction hash.
+If the pending nonce or predicted contract address changes, prepare a new request.
 
 ## Local verification
 
