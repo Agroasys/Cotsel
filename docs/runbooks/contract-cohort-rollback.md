@@ -193,6 +193,19 @@ It rejects trade-number-only lookup and financial request forwarding. It keeps `
 Send eligible authorized actions directly to the original cohort's recorded service origin.
 Normal intake resumption uses the existing protected configuration and accepted decision, outside this incident discovery listener.
 
+### Service original-cohort recovery
+
+Use the accepted compatibility release recorded for an escrow that predates the recovery registry.
+The successor Gateway and SDK require the immutable registry for unpause operations.
+
+1. Verify the original chain ID and escrow address against the accepted cohort manifest.
+2. Verify that the compatibility release supports the original contract's unpause interface.
+3. Follow the [emergency disable and unpause procedure](emergency-disable-unpause.md) for that release.
+4. Record the proposal, quorum and final receipt against the original cohort.
+
+Keep the affected scope paused if the accepted compatibility release is unavailable.
+Escalate to the Incident Commander and Protocol.
+
 ### Collect observed financial reports
 
 Stop mutation workers while collecting a common observation. Preserve each cohort's indexer at that finalized block.
