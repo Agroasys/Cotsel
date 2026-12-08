@@ -2,10 +2,13 @@ name: CI Release Gate
 
 on:
   pull_request:
+    # Stacked PRs target integration, design or remediation branches. They run the
+    # same checks as a PR into main. Publication stays main-only.
     branches:
       - main
-      - codex/revision2-cotsel-foundations
-      - codex/revision2-cotsel-lifecycle
+      - 'integration/**'
+      - 'design/**'
+      - 'remediation/**'
   push:
     branches:
       - main
