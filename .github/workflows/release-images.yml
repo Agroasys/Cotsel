@@ -58,8 +58,14 @@ jobs:
           git diff --no-renames --name-only -z "$PR_BASE_SHA" "$PR_HEAD_SHA" -- |
             node scripts/release-image-build-scope.mjs >> "$GITHUB_OUTPUT"
 
+      - name: Setup Node.js for inventory validation
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.2'
       - name: Validate the authoritative release inventory
-        run: node --test scripts/tests/release-candidate-inventory.test.mjs
+        run: |
+          corepack pnpm --filter @agroasys/cotsel install --frozen-lockfile --ignore-scripts
+          node --test scripts/tests/release-candidate-inventory.test.mjs
 
       - name: Install the pinned Syft tool once for this run
         if: steps.scope.outputs.build_required == 'true'
