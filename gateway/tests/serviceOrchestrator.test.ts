@@ -76,7 +76,7 @@ describe('service orchestrator', () => {
     expect(secondHeaders['x-agroasys-signature']).not.toBe(firstHeaders['x-agroasys-signature']);
   });
 
-  test('applies legacy oracle auth contract without forwarding user bearer auth', async () => {
+  test('sends both Oracle signatures without forwarding user bearer auth', async () => {
     const fetchMock = jest
       .fn()
       .mockResolvedValue({ ok: true, status: 200, text: async () => '' } as Response);
@@ -117,6 +117,7 @@ describe('service orchestrator', () => {
     expect(headers.Authorization).toBe('Bearer oracle-api-key');
     expect(headers['X-Timestamp']).toBeDefined();
     expect(headers['X-Signature']).toBeDefined();
+    expect(headers['X-Oracle-Signature-V2']).toMatch(/^[0-9a-f]{64}$/);
     expect(headers['X-Nonce']).toBeDefined();
   });
 

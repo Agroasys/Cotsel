@@ -8,6 +8,19 @@ const HUMAN_PRINCIPAL_ID_REGEX = /^[a-z0-9][a-z0-9:._@/-]{0,127}$/;
 const NONCE_MAX_LENGTH = 255;
 const SHARED_HMAC_KEY_ID = '__shared_hmac__';
 
+function signOracleRequest({ secret, token, method, target, timestamp, nonce, body }) {
+  const canonical = JSON.stringify([
+    'cotsel-oracle-v2',
+    method.toUpperCase(),
+    target,
+    timestamp,
+    nonce,
+    bodyHash(body),
+    bodyHash(token),
+  ]);
+  return crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+}
+
 function bodyHash(rawBody) {
   return crypto
     .createHash('sha256')
@@ -340,6 +353,7 @@ function createServiceAuthMiddleware(options) {
 }
 
 module.exports = {
+  signOracleRequest,
   buildServiceAuthCanonicalString,
   createServiceAuthMiddleware,
   parseServiceApiKeys,
