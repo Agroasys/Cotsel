@@ -416,6 +416,8 @@ export function loadConfig(): GatewayConfig {
       ? envPositiveInteger('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
       : undefined,
     governanceRecoveryRegistry: readGovernanceRecoveryRegistry(),
+    governanceAlertLogGroup: optionalEnv('GATEWAY_GOVERNANCE_ALERT_LOG_GROUP'),
+    governanceAlertLogStream: optionalEnv('GATEWAY_GOVERNANCE_ALERT_LOG_STREAM'),
     usdcAddress: assertAddress(
       'GATEWAY_USDC_ADDRESS',
       runtime.usdcAddress ?? env('GATEWAY_USDC_ADDRESS'),

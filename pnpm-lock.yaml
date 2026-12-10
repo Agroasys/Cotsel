@@ -297,6 +297,9 @@ importers:
       '@agroasys/shared-telemetry':
         specifier: workspace:*
         version: link:../shared-telemetry
+      '@aws-sdk/client-cloudwatch-logs':
+        specifier: 3.1180.0
+        version: 3.1180.0
       cors:
         specifier: ^2.8.6
         version: 2.8.6
@@ -920,6 +923,13 @@ packages:
       {
         integrity: sha512-xCcXpoz52rI4ksJSdOCxeOCn2DLocxwHf9dVT/Q90Pte1LX+LY+91SFtJF3KXVHH8kEin+g1KKCQPKBjZJfWNA==,
       }
+
+  '@aws-sdk/client-cloudwatch-logs@3.1180.0':
+    resolution:
+      {
+        integrity: sha512-5w/ODdGoisI1rT7r1uIA77sK9RqaxdgeWUzc64fyyxTbANn81uGcbqaJvVOz0+da1pwBAc9Sx4Dqm0DeCx2l2g==,
+      }
+    engines: { node: '>=20.0.0' }
 
   '@aws-sdk/client-kms@3.1180.0':
     resolution:
@@ -11360,6 +11370,17 @@ snapshots:
   '@apollographql/graphql-playground-html@1.6.29':
     dependencies:
       xss: 1.0.17
+
+  '@aws-sdk/client-cloudwatch-logs@3.1180.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.2
+      '@aws-sdk/credential-provider-node': 3.972.99
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.1
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
 
   '@aws-sdk/client-kms@3.1180.0':
     dependencies:

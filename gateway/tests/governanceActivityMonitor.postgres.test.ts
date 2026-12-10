@@ -12,6 +12,7 @@ import {
   createGovernanceActivityMonitor,
 } from '../src/core/governanceActivityMonitor';
 import { buildSigningPayloadDraft, finalizeSigningPayload } from '../src/core/governanceSigning';
+import { deliverGovernanceAlerts } from '../src/core/governanceAlertDelivery';
 import { GovernanceDirectSignMonitor } from '../src/core/governanceDirectSignMonitor';
 import { createGovernanceRuntime } from '../src/governanceRuntime';
 import { Logger } from '../src/logging/logger';
@@ -150,6 +151,11 @@ test('reports missing finalized scan configuration for an active escrow', async 
     notify.mockClear();
 
     createGovernanceRuntime({ ...config, governanceActivityStartBlock: 10 }, pool).start();
+    expect(notify).toHaveBeenCalledWith(
+      'Governance alert delivery requires its CloudWatch log group and stream',
+      expect.objectContaining({ eventType: 'governance.activity_scan_failed' }),
+    );
+    notify.mockClear();
     createGovernanceRuntime(baseTestGatewayConfig, pool).start();
     expect(notify).not.toHaveBeenCalled();
   } finally {
@@ -199,20 +205,30 @@ test('reports missing finalized scan configuration for an active escrow', async 
         password: 'postgres',
         database: 'gateway_test',
       });
+      const runtimeConfig = {
+        host: '127.0.0.1',
+        port,
+        user: 'gateway_runtime',
+        password: 'gateway-runtime-test',
+        database: 'gateway_test',
+        options: '-c app.service_name=gateway',
+      };
+      const runtime = new Pool(runtimeConfig);
       const notify = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
       const warn = jest.spyOn(Logger, 'warn').mockImplementation(() => undefined);
-      const reported = eventType === 'governance.activity_exception' ? notify : warn;
-      const quiet = reported === notify ? warn : notify;
+      const isCritical = eventType === 'governance.activity_exception';
       try {
         const db = await pool.connect();
         try {
           await db.query("SET app.runtime_db_user = 'gateway_runtime'");
-          await db.query(
-            readFileSync(
-              join(__dirname, '../src/database/schema/023_governance_activity_cursor.sql'),
-              'utf8',
-            ),
-          );
+          for (const migration of [
+            '023_governance_activity_cursor.sql',
+            '024_governance_alert_outbox.sql',
+          ]) {
+            await db.query(
+              readFileSync(join(__dirname, '../src/database/schema', migration), 'utf8'),
+            );
+          }
         } finally {
           db.release();
         }
@@ -289,7 +305,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
           'start block has not reached finality',
         );
         expect(getLogs).not.toHaveBeenCalled();
-        const scan = createGovernanceActivityMonitor(pool, cohort, 10);
+        const scan = createGovernanceActivityMonitor(runtime, cohort, 10);
         if (moduleEnabled) {
           call
             .mockResolvedValueOnce(registryAbi.encodeFunctionResult('recoveryRegistry', [registry]))
@@ -322,10 +338,53 @@ test('reports missing finalized scan configuration for an active escrow', async 
             }),
           }),
         ]);
-        expect(reported).toHaveBeenCalledTimes(1);
-        expect(quiet).not.toHaveBeenCalled();
+        const queued = await pool.query(
+          'SELECT request_id, classification FROM governance_alert_outbox',
+        );
+        expect(queued.rows).toEqual(
+          eventType === 'governance.activity_exception'
+            ? [
+                {
+                  request_id: `governance-activity:31337:${escrow}:${hash('b')}`,
+                  classification: 'unmatched',
+                },
+              ]
+            : [],
+        );
+        expect(notify).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(isCritical ? 0 : 1);
         await scan();
-        expect(reported).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledTimes(isCritical ? 0 : 1);
+
+        const unavailable = jest.fn(async () => {
+          throw new Error('alert transport unavailable');
+        });
+        if (isCritical) {
+          await expect(deliverGovernanceAlerts(runtime, unavailable)).rejects.toThrow(
+            'alert transport unavailable',
+          );
+          expect(unavailable).toHaveBeenCalledTimes(1);
+          expect(await pool.query('SELECT 1 FROM governance_alert_outbox')).toMatchObject({
+            rowCount: 1,
+          });
+        }
+        await pool.query(
+          "UPDATE governance_alert_outbox SET retry_after = clock_timestamp() - interval '1 second'",
+        );
+        const afterRestart = jest.fn(async () => undefined);
+        const restarted = new Pool(runtimeConfig);
+        try {
+          await Promise.all([
+            deliverGovernanceAlerts(restarted, afterRestart),
+            deliverGovernanceAlerts(restarted, afterRestart),
+          ]);
+        } finally {
+          await restarted.end();
+        }
+        expect(afterRestart).toHaveBeenCalledTimes(isCritical ? 1 : 0);
+        expect(await pool.query('SELECT 1 FROM governance_alert_outbox')).toMatchObject({
+          rowCount: 0,
+        });
 
         block.hash = hash('c');
         await expect(scan()).rejects.toMatchObject({
@@ -338,7 +397,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
       } finally {
         notify.mockRestore();
         warn.mockRestore();
-        await pool.end();
+        await Promise.all([runtime.end(), pool.end()]);
       }
     });
   },

@@ -283,7 +283,9 @@ export function createGovernanceActivityMonitor(
       byTransaction.set(txHash, matching);
     }
 
-    const exceptions: AuditLogEntry[] = [];
+    const exceptions: (AuditLogEntry & {
+      metadata: Record<string, unknown> & { blockHash: string; classification: string };
+    })[] = [];
     for (const [hash, events] of byTransaction) {
       const position = events[0];
       if (!position) continue;
@@ -412,6 +414,13 @@ export function createGovernanceActivityMonitor(
       if (updated.rowCount === 1) {
         for (const entry of exceptions) {
           await appendAuditLogEntry(client, entry);
+          if (entry.eventType === 'governance.activity_exception') {
+            await client.query(
+              `INSERT INTO governance_alert_outbox (request_id, block_hash, classification)
+               VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+              [entry.requestId, entry.metadata.blockHash, entry.metadata.classification],
+            );
+          }
         }
       }
       await client.query('COMMIT');
@@ -424,15 +433,12 @@ export function createGovernanceActivityMonitor(
     }
     // Report only what is committed, so an alarm always has its audit record.
     for (const entry of exceptions) {
-      const report = {
-        eventType: entry.eventType,
-        requestId: entry.requestId,
-        classification: entry.metadata?.classification,
-      };
       if (entry.eventType === 'governance.dispute_activity_unrecorded') {
-        Logger.warn('Finalized dispute activity has no recorded gateway action', report);
-      } else {
-        Logger.error('Finalized governance activity requires investigation', report);
+        Logger.warn('Finalized dispute activity has no recorded gateway action', {
+          eventType: entry.eventType,
+          requestId: entry.requestId,
+          classification: entry.metadata.classification,
+        });
       }
     }
   };

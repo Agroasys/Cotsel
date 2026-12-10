@@ -49,6 +49,8 @@ locals {
     { name = "GATEWAY_EXPLORER_BASE_URL", value = local.base_sepolia_explorer_url },
     { name = "GATEWAY_GASLESS_EXECUTION_ENABLED", value = tostring(var.gasless_execution_enabled) },
     { name = "GATEWAY_GASLESS_SIGNER_CUSTODY_MODE", value = "kms" },
+    { name = "GATEWAY_GOVERNANCE_ALERT_LOG_GROUP", value = aws_cloudwatch_log_group.service["gateway"].name },
+    { name = "GATEWAY_GOVERNANCE_ALERT_LOG_STREAM", value = aws_cloudwatch_log_stream.gateway_governance_alerts.name },
     { name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring(var.base_sepolia_contract_start_block) },
     { name = "GATEWAY_GOVERNANCE_RECOVERY_REGISTRY", value = var.base_sepolia_recovery_registry },
     { name = "GATEWAY_INDEXER_GRAPHQL_URL", value = "http://indexer-graphql.cotsel-staging.internal:4350/graphql" },
