@@ -1,3 +1,19 @@
+variable "base_sepolia_recovery_registry" {
+  description = "Recovery registry of the deployed staging escrow cohort: its address, or none for an escrow without one. The governance scan refuses an on-chain registry that differs."
+  type        = string
+
+  validation {
+    condition = (
+      var.base_sepolia_recovery_registry == "none" ||
+      (
+        can(regex("^0x[0-9a-fA-F]{40}$", var.base_sepolia_recovery_registry)) &&
+        lower(var.base_sepolia_recovery_registry) != "0x0000000000000000000000000000000000000000"
+      )
+    )
+    error_message = "base_sepolia_recovery_registry must be none or a non-zero EVM address."
+  }
+}
+
 locals {
   dashboard_cors_allowed_origins = join(",", concat(
     ["https://agroasys.com", "https://app.agroasys.com"],

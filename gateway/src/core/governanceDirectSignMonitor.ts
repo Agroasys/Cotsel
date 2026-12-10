@@ -93,7 +93,6 @@ export class GovernanceDirectSignMonitor {
 
   stop(): void {
     if (!this.timer) return;
-
     clearInterval(this.timer);
     this.timer = null;
   }
@@ -138,15 +137,13 @@ export class GovernanceDirectSignMonitor {
         }
       }
 
-      await this.options
-        .scanFinalizedActivity?.()
-        .catch((error: unknown) =>
-          reportGovernanceScanFailure(
-            'Finalized governance scan could not advance',
-            requestId,
-            error,
-          ),
+      await this.options.scanFinalizedActivity?.().catch((error: unknown) => {
+        reportGovernanceScanFailure(
+          'Finalized governance scan could not advance',
+          requestId,
+          error,
         );
+      });
 
       return {
         requestId,
