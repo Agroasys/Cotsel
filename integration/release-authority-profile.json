@@ -11,6 +11,7 @@
         "Operations reviewer": "astton"
       },
       "rollbackApprovalRoles": {
+        "Protocol": "czpyioe",
         "Finance": "astton",
         "Operations": "astton",
         "Release": "astton"

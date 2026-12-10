@@ -180,7 +180,7 @@
       "delivery": "Release and platform engineers",
       "acceptance": "Security authority",
       "custodyPolicy": {
-        "quorum": "The contract requires two approvals from three independent administrator hardware wallets.",
+        "quorum": "The approved baseline requires two approvals from three independent administrator hardware wallets. Verify the complete role matrix for activation. Each custodian can complete authorized individual corporate provisioning while another device is outstanding.",
         "roles": [
           {
             "role": "Oracle",
@@ -212,6 +212,8 @@
           "Do not create or import an administrator, treasury, or deployer key in AWS KMS.",
           "Do not grant a backend workload permission to sign administrator governance actions.",
           "Do not reuse one seed, recovery phrase, wallet, IAM role, or signer endpoint across independent roles.",
+          "Do not infer Treasury or Deployer custody from an administrator assignment.",
+          "Do not reuse an expired staging authorization. Expiry leaves valid corporate asset and custody records in place.",
           "Do not assign the deployer any Oracle, relayer, treasury, administrator, or other runtime role.",
           "Do not enable treasury signing until its custody classification, automation need, permissions, and acceptance authority are recorded."
         ],

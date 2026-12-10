@@ -27,8 +27,10 @@ Keep governance mutations disabled until all of these conditions are true:
 - two different registered administrators complete a witnessed rehearsal; and
 - the release owner and security reviewer accept the evidence.
 
-Source availability alone does not authorize a staging, pilot, or mainnet
-governance transaction.
+A rehearsal needs authorization for the exact chain, contract, actions, and
+evidence window. General governance access remains disabled until acceptance.
+Individual corporate device provisioning can proceed under its own authorization
+while deployment or activation remains blocked.
 
 Before applying gateway migration `007`, inventory every existing governance
 action with a non-null prepared payload. The migration must stop if any payload
@@ -80,13 +82,44 @@ Automation-governance source of truth:
 
 ## Authority separation
 
-The five manual custody authorities are separate:
+The administrator number identifies a governance role. Verify each person's
+identity in the authoritative corporate access record.
 
-- administrator 1, administrator 2, and administrator 3 each use a different
-  hardware wallet and named custodian;
-- treasury uses a fourth hardware wallet and has no KMS permission; and
-- the deployer uses a fifth hardware wallet and is retired and unfunded after
-  deployment evidence is complete.
+The restricted custody record names the person who holds each role and records
+device status. Do not record names, devices or status in this runbook.
+
+The custody reviewer must not hold an administrator signing role.
+
+Assign a different company Trezor and independent recovery material to each
+administrator. Keep a stable production governance account per administrator.
+Use a separate stable staging governance account when hardware-backed staging
+requires one. Use ephemeral test accounts for development and CI.
+
+An outstanding administrator device blocks activation that requires the complete
+matrix. It leaves authorized individual provisioning and ordinary engineering work
+available.
+
+Treasury uses a separate hardware wallet under the current policy. Treasury
+signing requires a separate classification and approval. The deployer uses a
+separate hardware wallet and has no runtime role. Retire or restrict its
+operational access and reconcile unused gas after deployment verification.
+A shared-device exception requires a separate approved custody decision.
+
+## Corporate device and account lifecycle
+
+Use the [corporate custody assessment and procedure](../readiness/corporate-hardware-wallet-custody.md)
+for setup, evidence, recovery and rotation. Use
+[Cotsel #642](https://github.com/Agroasys/Cotsel/issues/642) for approval status.
+
+Keep the company asset, custodian, backup, account, role, signer binding,
+on-chain permission, transaction authority and release acceptance distinct.
+Expiry of a staging permission ends the approved activity. Keep valid asset
+and account evidence unless a relevant change invalidates it.
+
+Record asset assignment and device evidence in the restricted corporate record.
+Use the Auth signer register for application-level bindings. Keep secrets,
+unnecessary extended public keys, serial numbers and physical locations out
+of the application register and public repositories.
 
 Oracle and gasless relayer use two different non-exportable KMS keys and task
 roles. They are not administrator, treasury, or deployer authorities. The
@@ -100,8 +133,9 @@ ticket, and active or revoked state. Wildcard environments are forbidden.
 
 1. Verify the address on the hardware-device display with the named custodian.
 2. Verify the account is an active durable administrator profile.
-3. Record custody and recovery evidence in the approval ticket. Do not record a
-   seed phrase, private key, PIN, device serial number, or location.
+3. Add the restricted custody evidence reference to the approval ticket.
+   Record only the result of backup verification. Keep recovery material,
+   private keys, PINs, passphrases, serial numbers and locations out of the ticket.
 4. Propose the binding through `POST /api/auth/v1/admin/signers/propose` using
    an admin-control credential bound to the proposer's canonical human identity.
    Record the returned evidence digest.
@@ -183,15 +217,21 @@ claim that the expired preparation invalidated the blockchain transaction.
 
 For loss, compromise, offboarding, or address mismatch:
 
-1. Disable gateway mutations.
-2. Revoke the signer-register binding.
-3. Preserve the last confirmed address, action, and transaction evidence.
-4. Follow the approved hardware-wallet recovery procedure with the custody and
-   security authorities. Do not enter recovery material into a workstation,
-   Cotsel, AWS, GitHub, or an incident ticket.
-5. Register a replacement only after the on-chain administrator change has a
-   separately reviewed and supported procedure.
-6. Repeat the two-admin rehearsal before re-enabling mutations.
+1. Suspend affected organizational access and gateway mutations.
+2. Revoke the affected signer-register binding.
+3. Preserve the last confirmed address, action and transaction evidence.
+4. Check the affected account's remaining on-chain authority.
+5. Assess device loss separately from backup compromise. Use official on-device
+   recovery only with an intact recovery boundary and approved procedure.
+6. For compromise or custodian departure, use a new independent signing
+   identity. Have two unaffected administrators approve the supported rotation.
+7. Verify that the former address no longer holds the relevant on-chain
+   authority. Update the corporate custody inventory and the Auth binding.
+8. Rehearse the affected controls before re-enabling mutations.
+
+Application revocation leaves the on-chain role in place until a contract
+change removes it. Escalate if the supported rotation path or quorum is
+unavailable. Preserve evidence and maintain containment while it is resolved.
 
 ## Evidence and audit minimums
 
