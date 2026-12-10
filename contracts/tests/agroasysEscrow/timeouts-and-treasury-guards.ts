@@ -355,7 +355,7 @@ export function registerTimeoutAndTreasuryGuardTests(
     });
 
     it('has no unbounded legacy selector', async function () {
-      expect(escrow.interface.getFunction('claimTreasury', [])).to.equal(null);
+      expect(escrow.interface.hasFunction('claimTreasury()')).to.equal(false);
       const selector = ethers.id('claimTreasury()').slice(0, 10);
       await expect(treasury.sendTransaction({ to: await escrow.getAddress(), data: selector })).to
         .be.reverted;

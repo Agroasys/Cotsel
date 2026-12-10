@@ -154,9 +154,6 @@ function createVerifier(
   overrides: Partial<GovernanceTransactionVerifier> = {},
 ): GovernanceTransactionVerifier {
   return {
-    resolveRecoveryRegistryAddress: jest.fn(
-      async () => '0x0000000000000000000000000000000000000641',
-    ),
     getTransactionCount: jest.fn(async () => 7),
     simulateTransaction: jest.fn(async () => buildSigningPayload().simulation),
     getTransaction: jest.fn(async () => null),
