@@ -16,6 +16,20 @@ physical approval occurs on the hardware device. This clarification does not
 change the chosen direct-sign architecture; it makes its production custody
 boundary explicit.
 
+## Corporate signing interface — 2026-12-06
+
+Cotsel Dash uses MetaMask Extension connected to a registered Trezor Safe 3.
+Provider discovery identifies the extension candidate. The corporate custody
+record, independent address check and witnessed rehearsal establish key
+custody. Cotsel Gateway retains exact preparation, policy and independent
+chain verification. The Trezor retains the key and requires physical approval.
+
+This interface choice applies to internal corporate signing. Tenant
+settlement APIs and execution adapter contracts remain provider-independent.
+Agroasys uses MetaMask Embedded Wallets for participants. Dedicated Oracle
+and relayer AWS KMS keys remain scoped to their workload duties.
+See the [corporate custody procedure](../readiness/corporate-hardware-wallet-custody.md).
+
 ## Implementation status — 2026-09-12
 
 The repository implements the gateway portion of this decision:
@@ -85,24 +99,28 @@ neither may sign or replay a governance action.
 
 Every governance action is signed directly by the admin wallet.
 
-| Action                                  | Contract method                                    |
-| --------------------------------------- | -------------------------------------------------- |
-| Protocol pause                          | `pause`                                            |
-| Scoped unpause proposal                 | `proposeUnpause`                                   |
-| Unpause approval                        | `approveUnpause`                                   |
-| Unpause proposal cancel                 | `cancelUnpauseProposal`                            |
-| Claims pause                            | `pauseClaims`                                      |
-| Claims recovery proposal                | `proposeUnpause` with claims scope                 |
-| Treasury sweep                          | `claimTreasury`                                    |
-| Treasury payout receiver proposal       | `proposeTreasuryPayoutAddressUpdate`               |
-| Treasury payout receiver approval       | `approveTreasuryPayoutAddressUpdate`               |
-| Treasury payout receiver execute        | `executeTreasuryPayoutAddressUpdate`               |
-| Treasury payout receiver cancel expired | `cancelExpiredTreasuryPayoutAddressUpdateProposal` |
-| Oracle disable emergency                | `disableOracleEmergency`                           |
-| Oracle update proposal                  | `proposeOracleUpdate`                              |
-| Oracle update approval                  | `approveOracleUpdate`                              |
-| Oracle update execute                   | `executeOracleUpdate`                              |
-| Oracle update cancel expired            | `cancelExpiredOracleUpdateProposal`                |
+| Action                                  | Contract method                                      |
+| --------------------------------------- | ---------------------------------------------------- |
+| Protocol pause                          | `pause`                                              |
+| Scoped unpause proposal                 | `proposeUnpause`                                     |
+| Unpause approval                        | `approveUnpause`                                     |
+| Unpause proposal cancel                 | `cancelUnpauseProposal`                              |
+| Claims pause                            | `pauseClaims`                                        |
+| Claims recovery                         | Scoped `proposeUnpause` followed by `approveUnpause` |
+| Treasury sweep                          | `claimTreasury`                                      |
+| Treasury payout receiver proposal       | `proposeTreasuryPayoutAddressUpdate`                 |
+| Treasury payout receiver approval       | `approveTreasuryPayoutAddressUpdate`                 |
+| Treasury payout receiver execute        | `executeTreasuryPayoutAddressUpdate`                 |
+| Treasury payout receiver cancel expired | `cancelExpiredTreasuryPayoutAddressUpdateProposal`   |
+| Oracle disable emergency                | `disableOracleEmergency`                             |
+| Oracle update proposal                  | `proposeOracleUpdate`                                |
+| Oracle update approval                  | `approveOracleUpdate`                                |
+| Oracle update execute                   | `executeOracleUpdate`                                |
+| Oracle update cancel expired            | `cancelExpiredOracleUpdateProposal`                  |
+
+The scoped recovery contract requires the scope, trade ID where applicable,
+and incident reference. See [#641](https://github.com/Agroasys/Cotsel/issues/641)
+for gateway and Dash alignment and deployed proof.
 
 Administrator, threshold, and relayer membership changes are not exposed by
 the current gateway prepare contract. They remain unsupported direct contract
