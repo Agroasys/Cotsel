@@ -302,8 +302,8 @@ The target professional model is:
 - signer authorization is environment-scoped
 - governance is the first complete reference implementation
 - treasury and other sensitive operator actions are classified deliberately as either session-only or signer-required
-- `MetaMask` and `Rabby` become the preferred operator signing path
-- hardware-wallet-backed operator usage must work naturally through that path
+- MetaMask Extension is the approved corporate signing interface. Connect the registered Trezor account through the official hardware wallet flow.
+- Verify physical custody and supported device behavior using the [corporate hardware wallet custody runbook](../readiness/corporate-hardware-wallet-custody.md).
 - transitional/legacy operator signing paths must not remain a competing trust model once the hardened path is complete
 - audit evidence must show operator identity, signer wallet, policy decision, action class, environment, and execution artifact
 
