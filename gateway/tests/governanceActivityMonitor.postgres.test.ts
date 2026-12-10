@@ -317,6 +317,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
             metadata: expect.objectContaining({
               classification: 'unmatched',
               transactionHash: hash('b'),
+              receiptStatus: 1,
               logs: [expect.objectContaining({ address: eventSource, topics })],
             }),
           }),

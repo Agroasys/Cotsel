@@ -369,6 +369,7 @@ export function createGovernanceActivityMonitor(
           escrowAddress: address,
           transactionTarget: transaction.to?.toLowerCase() ?? null,
           transactionHash: hash,
+          receiptStatus: receipt.status,
           nonce: transaction.nonce,
           blockHash,
           blockNumber: block.number,

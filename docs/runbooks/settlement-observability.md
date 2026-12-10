@@ -226,6 +226,11 @@ Use this procedure when `governance.activity_scan_failed` has reason
 `CURSOR_NON_CANONICAL`. Get Security approval before changing the cursor.
 For any other reason, investigate the scan failure before changing the cursor.
 
+Ask the database owner to approve the maintenance session and verify its permissions.
+The Gateway runtime role has no `DELETE` permission on the cursor table.
+Use an authorized maintenance identity with permission for the selected statement.
+Set `app.service_name` to `gateway` within the maintenance transaction so the row policy applies.
+
 The scan resumes at the block after the cursor. Rewind the cursor to a checkpoint: a block
 that is on both the old chain and the new chain. Two RPC providers that agree on the current
 chain do not prove that a block was also on the old chain. Use only these checkpoints:
@@ -238,7 +243,7 @@ chain do not prove that a block was also on the old chain. Use only these checkp
 
 Do not estimate a rewind point from the finality depth or a block count.
 
-1. Keep the alarm open until you complete step 14.
+1. Keep the alarm open until you complete step 15.
 2. Record the current cursor row for the chain and escrow (`<old_block>`, `<old_hash>`).
 3. List the governance audit records for this chain and escrow with a block number below
    `<old_block>`, from the highest block number down.
@@ -262,12 +267,14 @@ Do not estimate a rewind point from the finality depth or a block count.
     same `request_id` (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close the
     new record as a replay only if all of these are the same:
     - The classification.
-    - The transaction receipt status.
+    - The transaction receipt status in `metadata.receiptStatus`.
     - The logs (address, topics and data, in order).
 14. Record a different block number or block hash for a replay in the incident: the
     reorganization included the transaction again in another block. Investigate a new
     `request_id`, or a record with a different classification, receipt status or logs, as a
     new incident.
+15. Compare earlier audit records in the replayed range with the new canonical receipts.
+    Keep any absent or changed transaction open for Protocol and Security review.
 
 Use this statement for step 7. Replace the values in angle brackets.
 
