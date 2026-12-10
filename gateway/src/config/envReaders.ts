@@ -102,3 +102,11 @@ export const STEP_UP_STRENGTHS = [
   'auth0_mfa',
   'unverified',
 ];
+
+/** `none` for an escrow without a recovery registry, otherwise the registry address. */
+export function readGovernanceRecoveryRegistry(): string | null | undefined {
+  const value = optionalEnv('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY');
+  if (value === undefined) return undefined;
+  if (value === 'none') return null;
+  return assertAddress('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY', value).toLowerCase();
+}

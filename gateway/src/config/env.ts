@@ -16,6 +16,7 @@ import {
   parseAllowlist,
   parseDbSslMode,
   parseUrlList,
+  readGovernanceRecoveryRegistry,
   STEP_UP_STRENGTHS,
 } from './envReaders';
 import { loadGaslessEnvironment } from './gaslessEnvironment';
@@ -492,12 +493,4 @@ export function loadConfig(): GatewayConfig {
     buildTime,
     nodeEnv,
   };
-}
-
-/** `none` for an escrow without a recovery registry, otherwise the registry address. */
-function readGovernanceRecoveryRegistry(): string | null | undefined {
-  const value = optionalEnv('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY');
-  if (value === undefined) return undefined;
-  if (value === 'none') return null;
-  return assertAddress('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY', value).toLowerCase();
 }
