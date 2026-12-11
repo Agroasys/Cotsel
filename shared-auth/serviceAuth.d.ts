@@ -43,6 +43,15 @@ export interface RawBodyRequest extends Request {
 
 export function buildServiceAuthCanonicalString(parts: CanonicalRequestParts): string;
 export function signServiceAuthCanonicalString(secret: string, canonicalString: string): string;
+export function signOracleRequest(input: {
+  secret: string;
+  token: string;
+  method: string;
+  target: string;
+  timestamp: string;
+  nonce: string;
+  body: string | Buffer;
+}): string;
 export function parseServiceApiKeys(raw: string | undefined): ServiceApiKey[];
 export function createServiceAuthMiddleware(
   options: ServiceAuthMiddlewareOptions,

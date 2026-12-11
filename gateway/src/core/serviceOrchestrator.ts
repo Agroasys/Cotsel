@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import crypto from 'crypto';
+import { signOracleRequest } from '@agroasys/shared-auth/serviceAuth';
 import type { RequestContext } from '../middleware/requestContext';
 import { diagnosticReason, GatewayError } from '../errors';
 import { createServiceAuthHeaders } from './serviceAuth';
@@ -112,8 +113,10 @@ function toSharedAuthHeaders(
   return { ...headers };
 }
 
-function createOracleLegacyAuthHeaders(
+function createOracleAuthHeaders(
   auth: DownstreamServiceAuthContract,
+  method: string,
+  url: URL,
   body: string | Buffer,
 ): Record<string, string> {
   if (!auth.apiKey || !auth.apiSecret) {
@@ -129,20 +132,26 @@ function createOracleLegacyAuthHeaders(
   }
 
   const timestamp = Date.now().toString();
-  const bodyValue = typeof body === 'string' ? body : body.toString('utf8');
   const signature = crypto
     .createHmac('sha256', auth.apiSecret)
-    .update(timestamp + bodyValue)
+    .update(timestamp)
+    .update(body)
     .digest('hex');
-  const nonce = crypto
-    .createHash('sha256')
-    .update([timestamp, bodyValue, signature].join(':'))
-    .digest('hex');
+  const nonce = crypto.randomBytes(16).toString('hex');
 
   return {
     Authorization: `Bearer ${auth.apiKey}`,
     'X-Timestamp': timestamp,
     'X-Signature': signature,
+    'X-Oracle-Signature-V2': signOracleRequest({
+      secret: auth.apiSecret,
+      token: auth.apiKey,
+      method,
+      target: url.pathname + url.search,
+      timestamp,
+      nonce,
+      body,
+    }),
     'X-Nonce': nonce,
   };
 }
@@ -157,7 +166,8 @@ function createAuthenticatedHeaders(
   }
 
   if (service.auth.mode === 'oracle_legacy_hmac') {
-    return createOracleLegacyAuthHeaders(service.auth, bodyForSigning);
+    const url = new URL(buildUrl(service.baseUrl!, input.path ?? '', input.query));
+    return createOracleAuthHeaders(service.auth, input.method, url, bodyForSigning);
   }
 
   if (!service.auth.apiSecret) {
@@ -243,6 +253,7 @@ export async function executeHttpRequestWithPolicy(input: ExecuteRequestInput): 
     try {
       const response = await fetch(buildUrl(input.service.baseUrl, input.path ?? '', input.query), {
         method: input.method,
+        redirect: 'error',
         headers,
         body: requestBody,
         signal: controller.signal,
