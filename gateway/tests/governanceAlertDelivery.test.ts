@@ -19,5 +19,6 @@ test('treats a partial CloudWatch acceptance as undelivered', async () => {
   expect(JSON.parse(command.input.logEvents![0].message!)).toMatchObject({
     service: 'gateway',
     eventType: 'governance.activity_exception',
+    outcome: 'unmatched',
   });
 });

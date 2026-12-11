@@ -437,7 +437,7 @@ export function createGovernanceActivityMonitor(
         Logger.warn('Finalized dispute activity has no recorded gateway action', {
           eventType: entry.eventType,
           requestId: entry.requestId,
-          classification: entry.metadata.classification,
+          outcome: entry.metadata.classification,
         });
       }
     }

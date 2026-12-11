@@ -35,7 +35,7 @@ export function cloudWatchGovernanceAlerts(
             eventType: 'governance.activity_exception',
             message: 'Finalized governance activity requires investigation',
             requestId: request_id,
-            classification,
+            outcome: classification,
           }),
         })),
       }),
