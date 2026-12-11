@@ -10,9 +10,10 @@ import type { Pool } from 'pg';
 import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
+  type EmergencyApprovalResolution,
 } from './treasuryPreparationEvidence';
 import type { GatewayConfig } from '../config/gatewayConfig';
-import { buildExactTreasurySweep } from './treasuryExactSweep';
+import { buildExactTreasurySweep, type EmergencySweepAction } from './treasuryExactSweep';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 
 import {
@@ -137,11 +138,13 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
     batchId: number,
     config: GatewayConfig,
     context: TreasuryWorkflowMutationContext,
+    emergencyAction?: EmergencySweepAction,
   ): Promise<unknown>;
   resolveExactSweep?(
     batchId: number,
     batchReference: string,
     context: TreasuryWorkflowMutationContext,
+    approval?: EmergencyApprovalResolution,
   ): Promise<unknown>;
   markSweepBatchExecuted(
     batchId: number,
@@ -477,6 +480,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     batchId: number,
     config: GatewayConfig,
     context: TreasuryWorkflowMutationContext,
+    emergencyAction?: EmergencySweepAction,
   ): Promise<unknown> {
     const response = await this.orchestrator.fetch('treasury', {
       method: 'POST',
@@ -496,9 +500,13 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       batchId,
       authorization,
       context,
+      emergencyAction,
     );
     await this.auditLogStore.append({
-      eventType: 'treasury.sweep_batch.execution_prepared',
+      eventType:
+        emergencyAction === 'approve'
+          ? 'treasury.sweep_batch.emergency_approval_prepared'
+          : 'treasury.sweep_batch.execution_prepared',
       route: context.route,
       method: context.method,
       requestId: context.requestContext?.requestId ?? 'unknown',
@@ -514,7 +522,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
         reason: context.audit.reason,
         evidenceReferences: context.audit.evidenceReferences ?? [],
         signerBindingId: context.signerPolicy?.binding?.bindingId,
-        preparation: { ...prepared, simulationBlockNumber },
+        preparation: { ...prepared, escrowAddress: config.escrowAddress, simulationBlockNumber },
       },
     });
     return prepared;
@@ -524,12 +532,13 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     batchId: number,
     batchReference: string,
     context: TreasuryWorkflowMutationContext,
+    approval?: EmergencyApprovalResolution,
   ) {
     if (!this.exactSweepEvidence) {
       throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Exact sweep recovery is unavailable');
     }
     const { pool, config } = this.exactSweepEvidence;
-    const result = await readExactSweepResolution(pool, config, batchId, batchReference);
+    const result = await readExactSweepResolution(pool, config, batchId, batchReference, approval);
     await this.auditLogStore.append({
       eventType: 'treasury.sweep_batch.execution_resolution_checked',
       route: context.route,

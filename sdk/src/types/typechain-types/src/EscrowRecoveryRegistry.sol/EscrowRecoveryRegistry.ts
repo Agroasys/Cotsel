@@ -40,6 +40,28 @@ export declare namespace EscrowRecoveryRegistry {
     verificationPolicyDigest: string;
   };
 
+  export type EmergencyTreasurySweepStruct = {
+    batchReference: BytesLike;
+    amount: BigNumberish;
+    receiver: AddressLike;
+    deadline: BigNumberish;
+    epoch: BigNumberish;
+  };
+
+  export type EmergencyTreasurySweepStructOutput = [
+    batchReference: string,
+    amount: bigint,
+    receiver: string,
+    deadline: bigint,
+    epoch: bigint
+  ] & {
+    batchReference: string;
+    amount: bigint;
+    receiver: string;
+    deadline: bigint;
+    epoch: bigint;
+  };
+
   export type ClearanceCertificateStruct = {
     chainId: BigNumberish;
     escrowAddress: AddressLike;
@@ -145,12 +167,16 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
     nameOrSignature:
       | "CERTIFICATE_DOMAIN"
       | "INCIDENT_DOMAIN"
+      | "approveEmergencyTreasurySweep"
       | "approveUnpause"
       | "cancelUnpauseProposal"
       | "certificateHash"
       | "clearanceCertificate"
       | "containReconciliation"
+      | "emergencyTreasuryApprovals"
+      | "emergencyTreasuryHasApproved"
       | "escrow"
+      | "executeEmergencyTreasurySweep"
       | "hasActiveUnpauseProposal"
       | "maxCertificateLifetime"
       | "maxEvidenceAge"
@@ -170,6 +196,8 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
 
   getEvent(
     nameOrSignatureOrTopic:
+      | "EmergencyTreasurySweepApproved"
+      | "EmergencyTreasurySweepExecuted"
       | "ProtectionAdvanced"
       | "ReconciliationClearanceBound"
       | "ReconciliationContained"
@@ -186,6 +214,10 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "INCIDENT_DOMAIN",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "approveEmergencyTreasurySweep",
+    values: [EscrowRecoveryRegistry.EmergencyTreasurySweepStruct]
   ): string;
   encodeFunctionData(
     functionFragment: "approveUnpause",
@@ -207,7 +239,19 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
     functionFragment: "containReconciliation",
     values: [BigNumberish, BytesLike]
   ): string;
+  encodeFunctionData(
+    functionFragment: "emergencyTreasuryApprovals",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "emergencyTreasuryHasApproved",
+    values: [BytesLike, AddressLike]
+  ): string;
   encodeFunctionData(functionFragment: "escrow", values?: undefined): string;
+  encodeFunctionData(
+    functionFragment: "executeEmergencyTreasurySweep",
+    values: [EscrowRecoveryRegistry.EmergencyTreasurySweepStruct]
+  ): string;
   encodeFunctionData(
     functionFragment: "hasActiveUnpauseProposal",
     values?: undefined
@@ -278,6 +322,10 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "approveEmergencyTreasurySweep",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "approveUnpause",
     data: BytesLike
   ): Result;
@@ -297,7 +345,19 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
     functionFragment: "containReconciliation",
     data: BytesLike
   ): Result;
+  decodeFunctionResult(
+    functionFragment: "emergencyTreasuryApprovals",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "emergencyTreasuryHasApproved",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(functionFragment: "escrow", data: BytesLike): Result;
+  decodeFunctionResult(
+    functionFragment: "executeEmergencyTreasurySweep",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "hasActiveUnpauseProposal",
     data: BytesLike
@@ -352,6 +412,47 @@ export interface EscrowRecoveryRegistryInterface extends Interface {
     functionFragment: "verificationPolicyDigest",
     data: BytesLike
   ): Result;
+}
+
+export namespace EmergencyTreasurySweepApprovedEvent {
+  export type InputTuple = [
+    batchReference: BytesLike,
+    intentHash: BytesLike,
+    administrator: AddressLike,
+    approvalCount: BigNumberish
+  ];
+  export type OutputTuple = [
+    batchReference: string,
+    intentHash: string,
+    administrator: string,
+    approvalCount: bigint
+  ];
+  export interface OutputObject {
+    batchReference: string;
+    intentHash: string;
+    administrator: string;
+    approvalCount: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace EmergencyTreasurySweepExecutedEvent {
+  export type InputTuple = [
+    batchReference: BytesLike,
+    administrator: AddressLike
+  ];
+  export type OutputTuple = [batchReference: string, administrator: string];
+  export interface OutputObject {
+    batchReference: string;
+    administrator: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
 }
 
 export namespace ProtectionAdvancedEvent {
@@ -545,6 +646,12 @@ export interface EscrowRecoveryRegistry extends BaseContract {
 
   INCIDENT_DOMAIN: TypedContractMethod<[], [string], "view">;
 
+  approveEmergencyTreasurySweep: TypedContractMethod<
+    [sweep: EscrowRecoveryRegistry.EmergencyTreasurySweepStruct],
+    [void],
+    "nonpayable"
+  >;
+
   approveUnpause: TypedContractMethod<
     [expectedNonce: BigNumberish, expectedHash: BytesLike],
     [
@@ -578,7 +685,32 @@ export interface EscrowRecoveryRegistry extends BaseContract {
     "nonpayable"
   >;
 
+  emergencyTreasuryApprovals: TypedContractMethod<
+    [arg0: BytesLike],
+    [
+      [string, bigint, bigint, bigint] & {
+        intentHash: string;
+        deadline: bigint;
+        epoch: bigint;
+        approvalCount: bigint;
+      }
+    ],
+    "view"
+  >;
+
+  emergencyTreasuryHasApproved: TypedContractMethod<
+    [arg0: BytesLike, arg1: AddressLike],
+    [boolean],
+    "view"
+  >;
+
   escrow: TypedContractMethod<[], [string], "view">;
+
+  executeEmergencyTreasurySweep: TypedContractMethod<
+    [sweep: EscrowRecoveryRegistry.EmergencyTreasurySweepStruct],
+    [void],
+    "nonpayable"
+  >;
 
   hasActiveUnpauseProposal: TypedContractMethod<[], [boolean], "view">;
 
@@ -664,6 +796,13 @@ export interface EscrowRecoveryRegistry extends BaseContract {
     nameOrSignature: "INCIDENT_DOMAIN"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
+    nameOrSignature: "approveEmergencyTreasurySweep"
+  ): TypedContractMethod<
+    [sweep: EscrowRecoveryRegistry.EmergencyTreasurySweepStruct],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "approveUnpause"
   ): TypedContractMethod<
     [expectedNonce: BigNumberish, expectedHash: BytesLike],
@@ -702,8 +841,36 @@ export interface EscrowRecoveryRegistry extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "emergencyTreasuryApprovals"
+  ): TypedContractMethod<
+    [arg0: BytesLike],
+    [
+      [string, bigint, bigint, bigint] & {
+        intentHash: string;
+        deadline: bigint;
+        epoch: bigint;
+        approvalCount: bigint;
+      }
+    ],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "emergencyTreasuryHasApproved"
+  ): TypedContractMethod<
+    [arg0: BytesLike, arg1: AddressLike],
+    [boolean],
+    "view"
+  >;
+  getFunction(
     nameOrSignature: "escrow"
   ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "executeEmergencyTreasurySweep"
+  ): TypedContractMethod<
+    [sweep: EscrowRecoveryRegistry.EmergencyTreasurySweepStruct],
+    [void],
+    "nonpayable"
+  >;
   getFunction(
     nameOrSignature: "hasActiveUnpauseProposal"
   ): TypedContractMethod<[], [boolean], "view">;
@@ -790,6 +957,20 @@ export interface EscrowRecoveryRegistry extends BaseContract {
   ): TypedContractMethod<[], [string], "view">;
 
   getEvent(
+    key: "EmergencyTreasurySweepApproved"
+  ): TypedContractEvent<
+    EmergencyTreasurySweepApprovedEvent.InputTuple,
+    EmergencyTreasurySweepApprovedEvent.OutputTuple,
+    EmergencyTreasurySweepApprovedEvent.OutputObject
+  >;
+  getEvent(
+    key: "EmergencyTreasurySweepExecuted"
+  ): TypedContractEvent<
+    EmergencyTreasurySweepExecutedEvent.InputTuple,
+    EmergencyTreasurySweepExecutedEvent.OutputTuple,
+    EmergencyTreasurySweepExecutedEvent.OutputObject
+  >;
+  getEvent(
     key: "ProtectionAdvanced"
   ): TypedContractEvent<
     ProtectionAdvancedEvent.InputTuple,
@@ -840,6 +1021,28 @@ export interface EscrowRecoveryRegistry extends BaseContract {
   >;
 
   filters: {
+    "EmergencyTreasurySweepApproved(bytes32,bytes32,address,uint256)": TypedContractEvent<
+      EmergencyTreasurySweepApprovedEvent.InputTuple,
+      EmergencyTreasurySweepApprovedEvent.OutputTuple,
+      EmergencyTreasurySweepApprovedEvent.OutputObject
+    >;
+    EmergencyTreasurySweepApproved: TypedContractEvent<
+      EmergencyTreasurySweepApprovedEvent.InputTuple,
+      EmergencyTreasurySweepApprovedEvent.OutputTuple,
+      EmergencyTreasurySweepApprovedEvent.OutputObject
+    >;
+
+    "EmergencyTreasurySweepExecuted(bytes32,address)": TypedContractEvent<
+      EmergencyTreasurySweepExecutedEvent.InputTuple,
+      EmergencyTreasurySweepExecutedEvent.OutputTuple,
+      EmergencyTreasurySweepExecutedEvent.OutputObject
+    >;
+    EmergencyTreasurySweepExecuted: TypedContractEvent<
+      EmergencyTreasurySweepExecutedEvent.InputTuple,
+      EmergencyTreasurySweepExecutedEvent.OutputTuple,
+      EmergencyTreasurySweepExecutedEvent.OutputObject
+    >;
+
     "ProtectionAdvanced(uint8,uint256,uint256)": TypedContractEvent<
       ProtectionAdvancedEvent.InputTuple,
       ProtectionAdvancedEvent.OutputTuple,

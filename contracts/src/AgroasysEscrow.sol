@@ -582,8 +582,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         _;
     }
 
-    modifier onlyTreasuryOrAdmin() {
-        if (!(msg.sender == treasuryAddress || isAdmin[msg.sender])) revert EscrowOnlyTreasuryOrAdmin();
+    modifier onlyTreasuryOrRecoveryRegistry() {
+        if (msg.sender != treasuryAddress && msg.sender != address(recoveryRegistry)) revert EscrowOnlyTreasuryOrAdmin();
         _;
     }
 
@@ -1120,11 +1120,11 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
 
     /// @notice Collect an exact amount for one Treasury batch before its deadline.
     /// @dev Additional accrual remains claimable. The immutable token and the current receiver fix the transfer rail.
-    /// An administrator may also call it, so that fees stay collectable if the Treasury key is lost.
+    /// The immutable recovery registry may call it after independent emergency approvals.
     /// This cohort has no unbounded claimTreasury() selector.
     function claimTreasuryExact(bytes32 batchReference, uint256 amount, address expectedReceiver, uint256 deadline)
         external
-        onlyTreasuryOrAdmin
+        onlyTreasuryOrRecoveryRegistry
         whenClaimsNotPaused
         nonReentrant
     {

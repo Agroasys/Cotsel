@@ -28,6 +28,18 @@ components:
             expiresAt:
               type: string
               format: date-time
+            emergency:
+              type: object
+              required: [action, epoch, intentHash]
+              properties:
+                action:
+                  enum: [approve, execute]
+                epoch:
+                  type: string
+                  pattern: '^[0-9]+$'
+                intentHash:
+                  type: string
+                  pattern: '^0x[0-9a-f]{64}$'
             txRequest:
               $ref: '#/components/schemas/GovernancePreparedTransactionRequest'
     TreasurySweepBatchExecutionSignerRequest:

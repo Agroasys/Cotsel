@@ -180,12 +180,31 @@ export class SweepExecutionMatcherService {
       params.batchId,
       detail.batch.batch_key,
     );
+    const exactPreparation = previouslyExecuted
+      ? (detail.batch.metadata.exactSweepPreparation as Record<string, unknown> | undefined)
+      : params.exactPreparation;
+    const emergency = exactPreparation?.emergencyExecution;
+    let emergencyExecution: { registry: string; administrator: string } | undefined;
+    if (emergency !== undefined) {
+      if (
+        typeof emergency !== 'object' ||
+        emergency === null ||
+        !('registry' in emergency) ||
+        typeof emergency.registry !== 'string' ||
+        !('administrator' in emergency) ||
+        typeof emergency.administrator !== 'string'
+      ) {
+        throw new CallerSafeError('Emergency Treasury preparation has invalid execution evidence');
+      }
+      emergencyExecution = { registry: emergency.registry, administrator: emergency.administrator };
+    }
     const claimLog = verifyTreasuryClaimLog({
       logs: claimVerdict.logs,
       emitter,
       tokenAddress: claimVerdict.tokenAddress,
       treasuryIdentity: claimVerdict.treasuryIdentity,
       expectedBatchReference,
+      emergencyExecution,
       expected: {
         treasuryIdentity: observedClaimEvent.treasuryIdentity,
         payoutReceiver: observedClaimEvent.payoutReceiver,
@@ -199,9 +218,6 @@ export class SweepExecutionMatcherService {
       );
     }
 
-    const exactPreparation = previouslyExecuted
-      ? (detail.batch.metadata.exactSweepPreparation as Record<string, unknown> | undefined)
-      : params.exactPreparation;
     if (claimLog.exactBatch) {
       if (
         !exactPreparation ||

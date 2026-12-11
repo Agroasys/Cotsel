@@ -1,5 +1,9 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import { AgroasysEscrow__factory, createManagedRpcProvider } from '@agroasys/sdk';
+import {
+  AgroasysEscrow__factory,
+  EscrowRecoveryRegistry__factory,
+  createManagedRpcProvider,
+} from '@agroasys/sdk';
 import type { Pool } from 'pg';
 import type { GatewayConfig } from '../config/gatewayConfig';
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
@@ -44,21 +48,38 @@ export async function classifyExactSweepActivity(
 
 const abi = AgroasysEscrow__factory.createInterface();
 const claimSelector = abi.getFunction('claimTreasuryExact').selector;
+const registryAbi = EscrowRecoveryRegistry__factory.createInterface();
+const emergencySelector = registryAbi.getFunction('executeEmergencyTreasurySweep').selector;
+
+export type EmergencyApprovalResolution = { intentHash: string; signerWallet: string };
 
 export async function readExactSweepResolution(
   pool: Pool,
   config: GatewayConfig,
   batchId: number,
   batchReference: string,
+  approval?: EmergencyApprovalResolution,
 ) {
   const result = await pool.query<{ expires_at: string }>(
     `SELECT metadata->'preparation'->>'expiresAt' AS expires_at
      FROM audit_log
-     WHERE event_type = 'treasury.sweep_batch.execution_prepared' AND action_id = $1
+     WHERE event_type = $5 AND action_id = $1
        AND status = 'success' AND metadata->'preparation'->>'batchId' = $2
        AND metadata->'preparation'->'txRequest'->>'chainId' = $3
-       AND lower(metadata->'preparation'->'txRequest'->>'to') = $4`,
-    [batchReference, String(batchId), String(config.chainId), config.escrowAddress.toLowerCase()],
+       AND lower(COALESCE(metadata->'preparation'->>'escrowAddress', metadata->'preparation'->'txRequest'->>'to')) = $4
+       AND ($6::text IS NULL OR (metadata->'preparation'->'emergency'->>'intentHash' = $6
+         AND lower(metadata->'preparation'->'txRequest'->>'from') = $7))`,
+    [
+      batchReference,
+      String(batchId),
+      String(config.chainId),
+      config.escrowAddress.toLowerCase(),
+      approval
+        ? 'treasury.sweep_batch.emergency_approval_prepared'
+        : 'treasury.sweep_batch.execution_prepared',
+      approval?.intentHash.toLowerCase() ?? null,
+      approval?.signerWallet.toLowerCase() ?? null,
+    ],
   );
   if (!result.rows.length) {
     throw new GatewayError(409, 'CONFLICT', 'The Gateway has no matching sweep preparation');
@@ -93,6 +114,25 @@ export async function readExactSweepResolution(
     data,
     blockTag: finalized.number,
   });
+  const [executed] = abi.decodeFunctionResult('treasurySweepExecuted', resultData);
+  let approved = false;
+  if (approval && !executed) {
+    const registryData = await provider.call({
+      to: config.escrowAddress,
+      data: abi.encodeFunctionData('recoveryRegistry'),
+      blockTag: finalized.number,
+    });
+    const [registry] = abi.decodeFunctionResult('recoveryRegistry', registryData);
+    const result = await provider.call({
+      to: registry,
+      data: registryAbi.encodeFunctionData('emergencyTreasuryHasApproved', [
+        approval.intentHash,
+        approval.signerWallet,
+      ]),
+      blockTag: finalized.number,
+    });
+    [approved] = registryAbi.decodeFunctionResult('emergencyTreasuryHasApproved', result);
+  }
   const canonical = await provider.getBlock(finalized.number);
   if (canonical?.hash !== finalized.hash) {
     throw new GatewayError(
@@ -101,12 +141,13 @@ export async function readExactSweepResolution(
       'The finalized Treasury block changed during verification',
     );
   }
-  const [executed] = abi.decodeFunctionResult('treasurySweepExecuted', resultData);
   const status = executed
     ? 'executed'
-    : deadlines.every((deadline) => finalized.timestamp * 1000 >= deadline)
-      ? 'expired_unexecuted'
-      : 'pending';
+    : approved
+      ? 'approved'
+      : deadlines.every((deadline) => finalized.timestamp * 1000 >= deadline)
+        ? 'expired_unexecuted'
+        : 'pending';
   return { status, blockNumber: finalized.number, blockHash: finalized.hash } as const;
 }
 
@@ -124,8 +165,7 @@ export async function readExactTreasuryExecutionEvidence(
   const transaction = await provider.getTransaction(hash).catch(() => null);
   if (
     !transaction ||
-    !transaction.data.startsWith(claimSelector) ||
-    transaction.to?.toLowerCase() !== config.escrowAddress.toLowerCase() ||
+    !transaction.to ||
     transaction.chainId !== BigInt(config.chainId) ||
     transaction.blockNumber === null ||
     !transaction.blockHash
@@ -135,7 +175,33 @@ export async function readExactTreasuryExecutionEvidence(
   if (!block?.hash || block.hash.toLowerCase() !== transaction.blockHash.toLowerCase()) {
     return undefined;
   }
-  const batchReference: string = abi.decodeFunctionData('claimTreasuryExact', transaction.data)[0];
+  let batchReference: string;
+  let emergencyExecution: { registry: string; administrator: string } | undefined;
+  if (
+    transaction.data.startsWith(claimSelector) &&
+    transaction.to.toLowerCase() === config.escrowAddress.toLowerCase()
+  ) {
+    [batchReference] = abi.decodeFunctionData('claimTreasuryExact', transaction.data);
+  } else if (transaction.data.startsWith(emergencySelector)) {
+    const result = await provider.call({
+      to: config.escrowAddress,
+      data: abi.encodeFunctionData('recoveryRegistry'),
+      blockTag: transaction.blockNumber,
+    });
+    const [registry] = abi.decodeFunctionResult('recoveryRegistry', result);
+    if (transaction.to.toLowerCase() !== registry.toLowerCase()) return undefined;
+    const [sweep] = registryAbi.decodeFunctionData(
+      'executeEmergencyTreasurySweep',
+      transaction.data,
+    );
+    batchReference = sweep.batchReference;
+    emergencyExecution = {
+      registry: registry.toLowerCase(),
+      administrator: transaction.from.toLowerCase(),
+    };
+  } else {
+    return undefined;
+  }
   const classification = await classifyExactSweepActivity(
     pool,
     batchReference,
@@ -155,5 +221,6 @@ export async function readExactTreasuryExecutionEvidence(
     batchReference,
     transactionHash: transaction.hash.toLowerCase(),
     blockHash: block.hash.toLowerCase(),
+    ...(emergencyExecution ? { emergencyExecution } : {}),
   };
 }

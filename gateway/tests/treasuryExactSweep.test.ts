@@ -1,9 +1,11 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import {
   AgroasysEscrow__factory,
+  EscrowRecoveryRegistry__factory,
   createManagedRpcProvider,
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
+import { AbiCoder, Interface, keccak256 } from 'ethers';
 import {
   buildExactTreasurySweep,
   exactTreasurySweepAvailable,
@@ -11,6 +13,7 @@ import {
 import {
   classifyExactSweepActivity,
   readExactSweepResolution,
+  readExactTreasuryExecutionEvidence,
 } from '../src/core/treasuryPreparationEvidence';
 import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
 import { baseTestGatewayConfig } from './support/testConfig';
@@ -22,6 +25,7 @@ jest.mock('@agroasys/sdk', () => ({
 }));
 
 const abi = AgroasysEscrow__factory.createInterface();
+const registryAbi: Interface = EscrowRecoveryRegistry__factory.createInterface();
 const signer = '0x0000000000000000000000000000000000000021';
 const receiver = '0x0000000000000000000000000000000000000022';
 const hash = `0x${'ab'.repeat(32)}`;
@@ -82,6 +86,109 @@ function providerFor(
 
 beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(now * 1000));
 afterEach(() => jest.restoreAllMocks());
+
+test('binds emergency execution to the live exact approval', async () => {
+  const registry = '0x0000000000000000000000000000000000000023';
+  const batchReference = treasurySweepBatchReference(batch.batchId, batch.batchKey);
+  const deadline = now + 100;
+  const sweep = [batchReference, batch.amountRaw, receiver, deadline, 2];
+  const intentHash = keccak256(
+    AbiCoder.defaultAbiCoder().encode(['tuple(bytes32,uint256,address,uint256,uint256)'], [sweep]),
+  );
+  const emergencyContext: TreasuryWorkflowMutationContext = {
+    ...context,
+    signerPolicy: { ...context.signerPolicy!, actionClass: 'governance' },
+  };
+  const provider = providerFor();
+  const baseCall = provider.call.getMockImplementation()!;
+  provider.call.mockImplementation(async ({ data }) => {
+    if (data === abi.getFunction('recoveryRegistry').selector)
+      return abi.encodeFunctionResult('recoveryRegistry', [registry]);
+    if (data === abi.getFunction('governanceEpoch').selector)
+      return abi.encodeFunctionResult('governanceEpoch', [2]);
+    if (data.startsWith(registryAbi.getFunction('emergencyTreasuryApprovals')!.selector))
+      return registryAbi.encodeFunctionResult('emergencyTreasuryApprovals', [
+        intentHash,
+        deadline,
+        2,
+        1,
+      ]);
+    return baseCall({ data });
+  });
+  await expect(
+    buildExactTreasurySweep(config, batch.batchId, batch, emergencyContext, 'execute'),
+  ).resolves.toMatchObject({
+    emergency: { action: 'execute', epoch: '2', intentHash },
+    txRequest: {
+      to: registry,
+      data: registryAbi.encodeFunctionData('executeEmergencyTreasurySweep', [sweep]),
+    },
+  });
+  await expect(
+    buildExactTreasurySweep(
+      config,
+      batch.batchId,
+      { ...batch, amountRaw: '43' },
+      emergencyContext,
+      'execute',
+    ),
+  ).rejects.toThrow('Emergency approval differs from the Finance-approved batch');
+  await expect(
+    buildExactTreasurySweep(config, batch.batchId, batch, context, 'execute'),
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+});
+
+test('binds emergency matching to the actual escrow registry and prepared administrator', async () => {
+  const registry = '0x0000000000000000000000000000000000000023';
+  const reference = treasurySweepBatchReference(batch.batchId, batch.batchKey);
+  const data = registryAbi.encodeFunctionData('executeEmergencyTreasurySweep', [
+    [reference, batch.amountRaw, receiver, now + 100, 2],
+  ]);
+  const transaction = {
+    hash,
+    from: signer,
+    to: registry,
+    data,
+    chainId: BigInt(config.chainId),
+    value: 0n,
+    nonce: 4,
+    blockHash: block.hash,
+    blockNumber: block.number,
+  };
+  const provider = providerFor();
+  Object.assign(provider, { getTransaction: jest.fn().mockResolvedValue(transaction) });
+  provider.call.mockResolvedValue(abi.encodeFunctionResult('recoveryRegistry', [registry]));
+  const query = jest.fn().mockResolvedValue({
+    rows: [
+      {
+        preparation: {
+          simulationBlockNumber: block.number - 1,
+          expiresAt: new Date((now + 100) * 1000).toISOString(),
+          txRequest: {
+            from: signer,
+            to: registry,
+            data,
+            chainId: config.chainId,
+            value: '0',
+            nonce: 4,
+          },
+        },
+      },
+    ],
+  });
+  await expect(
+    readExactTreasuryExecutionEvidence({ query } as never, config, hash),
+  ).resolves.toEqual({
+    batchReference: reference,
+    transactionHash: hash,
+    blockHash: block.hash,
+    emergencyExecution: { registry, administrator: signer },
+  });
+  transaction.to = receiver;
+  await expect(
+    readExactTreasuryExecutionEvidence({ query } as never, config, hash),
+  ).resolves.toBeUndefined();
+});
 
 test('requires evidence for an exact sweep without changing other Treasury audit inputs', () => {
   const audit = { reason: 'Approved Treasury batch transfer', ticketRef: 'FIN-300' };

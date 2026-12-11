@@ -5,6 +5,7 @@ import { expect } from 'chai';
 import { ethers } from 'hardhat';
 import { time } from '@nomicfoundation/hardhat-network-helpers';
 import type { AgroasysEscrowHarness } from '../AgroasysEscrow';
+import { registerEmergencyTreasurySweepTests } from './emergency-treasury-sweep';
 
 export function registerTimeoutAndTreasuryGuardTests(
   getHarness: () => AgroasysEscrowHarness,
@@ -361,35 +362,7 @@ export function registerTimeoutAndTreasuryGuardTests(
         .be.reverted;
     });
 
-    it('lets an administrator collect an exact batch with the same checks', async function () {
-      const { tradeId, logisticsAmount, platformFeesAmount } = await createDefaultTrade(
-        ethers.id('exact-sweep-admin-trade'),
-      );
-      await escrow.connect(oracle).releaseFundsStage1(tradeId);
-      await rotateTreasuryPayoutReceiver(operator2.address);
-      const amount = logisticsAmount + platformFeesAmount;
-      const batchReference = ethers.id('admin-collected-batch');
-      const deadline = (await time.latest()) + 600;
-
-      await expect(
-        escrow.connect(admin1).claimTreasuryExact(batchReference, amount, admin1.address, deadline),
-      ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidTreasuryPayoutReceiver');
-      await expect(
-        escrow
-          .connect(admin1)
-          .claimTreasuryExact(batchReference, amount + 1n, operator2.address, deadline),
-      ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidTreasurySweepAmount');
-      await expect(
-        escrow
-          .connect(admin1)
-          .claimTreasuryExact(batchReference, amount, operator2.address, deadline),
-      )
-        .to.emit(escrow, 'TreasuryClaimed')
-        .withArgs(treasury.address, operator2.address, amount, admin1.address);
-      await expect(
-        escrow.connect(treasury).claimTreasuryExact(batchReference, 1, operator2.address, deadline),
-      ).to.be.revertedWithCustomError(escrow, 'EscrowTreasuryBatchAlreadyExecuted');
-    });
+    registerEmergencyTreasurySweepTests(getHarness);
 
     it('rejects a caller that is neither the treasury identity nor an administrator', async function () {
       await rotateTreasuryPayoutReceiver(operator2.address);

@@ -1,17 +1,20 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import {
   AgroasysEscrow__factory,
+  EscrowRecoveryRegistry__factory,
   createManagedRpcProvider,
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
-import { getAddress, Interface, isAddress, isError, MaxUint256 } from 'ethers';
+import { AbiCoder, getAddress, Interface, isAddress, isError, keccak256, MaxUint256 } from 'ethers';
 import { resolveStepUpPolicy, type GatewayConfig } from '../config/gatewayConfig';
 import { GatewayError } from '../errors';
 import { evaluateStepUp } from '../middleware/stepUp';
 import type { TreasuryWorkflowMutationContext } from './treasuryWorkflowService';
 
 const abi = new Interface(AgroasysEscrow__factory.abi);
+const registryAbi: Interface = EscrowRecoveryRegistry__factory.createInterface();
 const ttlSeconds = 300;
+export type EmergencySweepAction = 'approve' | 'execute';
 
 export async function exactTreasurySweepAvailable(config: GatewayConfig): Promise<boolean> {
   if (!isAddress(config.escrowAddress)) return false;
@@ -57,9 +60,13 @@ export async function buildExactTreasurySweep(
   batchId: number,
   approved: Record<string, unknown>,
   context: TreasuryWorkflowMutationContext,
+  emergencyAction?: EmergencySweepAction,
 ) {
   const { batchKey, amountRaw, payoutReceiver, escrowAddress } = approved;
   const signer = context.signerPolicy?.binding?.walletAddress;
+  if (emergencyAction && context.signerPolicy?.actionClass !== 'governance') {
+    throw new GatewayError(403, 'FORBIDDEN', 'A registered governance signer is required');
+  }
   if (
     approved.batchId !== batchId ||
     typeof signer !== 'string' ||
@@ -129,7 +136,7 @@ export async function buildExactTreasurySweep(
     );
   }
   if (
-    treasury !== from ||
+    (!emergencyAction && treasury !== from) ||
     receiver === treasury ||
     receiver !== chainReceiver ||
     tokenAddress !== getAddress(config.usdcAddress)
@@ -156,7 +163,7 @@ export async function buildExactTreasurySweep(
     );
   }
 
-  const deadline = Math.min(
+  let deadline = Math.min(
     now + ttlSeconds,
     authentication.authTime + policy.maxAgeSeconds,
     context.session.expiresAt,
@@ -164,14 +171,96 @@ export async function buildExactTreasurySweep(
   if (deadline <= Math.max(now, block.timestamp)) {
     throw new GatewayError(403, 'FORBIDDEN', 'Treasury sweep authorization has expired');
   }
-  const data = abi.encodeFunctionData('claimTreasuryExact', [
+  let target = to;
+  let emergency: { action: EmergencySweepAction; epoch: string; intentHash: string } | undefined;
+  let data = abi.encodeFunctionData('claimTreasuryExact', [
     batchReference,
     amountRaw,
     receiver,
     deadline,
   ]);
+  if (emergencyAction) {
+    const read = async (target: string, iface: Interface, method: string, args: unknown[] = []) => {
+      const data = iface.encodeFunctionData(method, args);
+      const result = await provider.call({ to: target, data, blockTag: block.number });
+      return iface.decodeFunctionResult(method, result);
+    };
+    try {
+      const [[registry], [epoch]] = await Promise.all([
+        read(to, abi, 'recoveryRegistry'),
+        read(to, abi, 'governanceEpoch'),
+      ]);
+      target = getAddress(registry);
+      const proposalKey = keccak256(
+        AbiCoder.defaultAbiCoder().encode(
+          ['bytes32', 'uint256', 'address', 'uint256'],
+          [batchReference, amountRaw, receiver, epoch],
+        ),
+      );
+      const [approvedHash, approvalDeadline, approvalEpoch] = await read(
+        target,
+        registryAbi,
+        'emergencyTreasuryApprovals',
+        [proposalKey],
+      );
+      const active = approvalEpoch === epoch && approvalDeadline > BigInt(block.timestamp);
+      if (!active && emergencyAction === 'execute') {
+        throw new GatewayError(
+          409,
+          'CONFLICT',
+          'There is no current emergency approval for this batch',
+        );
+      }
+      const sweepDeadline = active
+        ? Number(approvalDeadline)
+        : Math.min(deadline, block.timestamp + ttlSeconds);
+      if (sweepDeadline > deadline) {
+        throw new GatewayError(
+          403,
+          'FORBIDDEN',
+          'Renew your step-up before signing this emergency proposal',
+        );
+      }
+      deadline = sweepDeadline;
+      if (deadline <= Math.max(now, block.timestamp)) {
+        throw new GatewayError(403, 'FORBIDDEN', 'Emergency sweep authorization has expired');
+      }
+      const sweep = [batchReference, amountRaw, receiver, deadline, epoch];
+      const intentHash = keccak256(
+        AbiCoder.defaultAbiCoder().encode(
+          ['tuple(bytes32,uint256,address,uint256,uint256)'],
+          [sweep],
+        ),
+      );
+      if (active && intentHash !== approvedHash) {
+        throw new GatewayError(
+          409,
+          'CONFLICT',
+          'Emergency approval differs from the Finance-approved batch',
+        );
+      }
+      emergency = {
+        action: emergencyAction,
+        epoch: String(epoch),
+        intentHash,
+      };
+      data = registryAbi.encodeFunctionData(
+        emergencyAction === 'approve'
+          ? 'approveEmergencyTreasurySweep'
+          : 'executeEmergencyTreasurySweep',
+        [sweep],
+      );
+    } catch (error) {
+      if (error instanceof GatewayError) throw error;
+      throw new GatewayError(
+        409,
+        'CONFLICT',
+        'Emergency Treasury approval is unavailable on this escrow cohort',
+      );
+    }
+  }
   const [, nonce] = await Promise.all([
-    provider.call({ from, to, data, blockTag: block.number }).catch(() => {
+    provider.call({ from, to: target, data, blockTag: block.number }).catch(() => {
       throw new GatewayError(409, 'CONFLICT', 'Exact Treasury sweep did not simulate successfully');
     }),
     provider.getTransactionCount(from, 'pending'),
@@ -193,6 +282,7 @@ export async function buildExactTreasurySweep(
     payoutReceiver: receiver,
     tokenAddress,
     expiresAt: new Date(deadline * 1000).toISOString(),
-    txRequest: { chainId: config.chainId, from, to, data, value: '0' as const, nonce },
+    ...(emergency ? { emergency } : {}),
+    txRequest: { chainId: config.chainId, from, to: target, data, value: '0' as const, nonce },
   };
 }

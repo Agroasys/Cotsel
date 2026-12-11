@@ -32,9 +32,9 @@ The successor escrow has no `claimTreasury()` selector. The SDK and the Gateway 
 
 ### Callers
 
-An administrator can call `claimTreasuryExact`, so fees stay collectable if the Treasury key is lost. A two-administrator quorum for sweeps does not fit within the contract size ceiling.
+The Treasury identity calls `claimTreasuryExact` for an ordinary sweep. For an emergency sweep, one registered administrator records approval on the escrow's immutable recovery registry. Another registered administrator can approve and execute the same proposal once the governance threshold is met.
 
-An administrator cannot choose the receiver: the receiver must equal `treasuryPayoutAddress`, which changes only through proposal, independent quorum, timelock and execution. The worst result of one compromised administrator key is a sweep of Treasury accrual to the approved receiver, without an approved batch.
+Each approval binds the batch reference, amount, current payout receiver, deadline and governance epoch. The registry counts each administrator once and calls the escrow only when the threshold is met. The escrow applies the same receiver, amount, pause and replay checks to both paths.
 
 ### Batch reference
 
@@ -48,7 +48,7 @@ keccak256(utf8(JSON.stringify(["cotsel:treasury-sweep:v1", batchId, batchKey])))
 
 ### Off-chain controls
 
-The Treasury service verifies approval, distinct approval and execution actors, exact allocation, canonical ledger entries and one escrow. The Gateway checks recent strong authentication, the registered execution signer, the configured token and escrow, and the current on-chain state. It simulates the exact calldata and records the approved preparation. Dash checks the approval details and the calldata before it sends through MetaMask.
+The Treasury service verifies approval, distinct approval and execution actors, exact allocation, canonical ledger entries and one escrow. The Gateway checks recent strong authentication, the registered signer, the configured token and escrow, and the current on-chain state. It simulates the exact calldata and records its preparation. Dash checks the approved amounts, receiver and calldata before signing. Emergency signing also checks the registry address against the configured escrow.
 
 The contract does not authenticate the off-chain maker or checker. The application enforces that separation and reconciles the canonical outcome.
 
@@ -56,9 +56,9 @@ The contract does not authenticate the off-chain maker or checker. The applicati
 
 The Gateway finalized governance monitor reads `TreasurySweepExecuted`. It compares the transaction sender, nonce and exact calldata, including the amount, with the recorded preparation for that batch reference. A sweep without a preparation is `unmatched`. A sweep with a different sender, amount, receiver or deadline is `intent_mismatch`. A sweep after the preparation expiry is `late_broadcast`. Each of these writes `governance.activity_exception` and raises the critical alarm.
 
-### Batch reference griefing
+### Batch replay protection
 
-The replay key is the batch reference only, not the amount. An administrator can execute an approved batch reference with a different amount before the approved transaction. The approved transaction then reverts with `EscrowTreasuryBatchAlreadyExecuted`. The receiver is fixed, so no funds leave corporate custody. The monitor raises `intent_mismatch`.
+The replay key is the batch reference. Ordinary and emergency sweeps use the same key. The receipt for an emergency sweep must also contain the registry's execution event for the same batch and executing administrator.
 
 Recovery: Finance and Security record the incident and reconcile the swept amount. Treasury moves the batch from `APPROVED` to `VOID` and approves a replacement batch with a new batch key, which gives a new batch reference. A replay key that includes the amount would not prevent this: the early sweep reduces the available accrual.
 
@@ -66,8 +66,8 @@ Recovery: Finance and Security record the incident and reconcile the swept amoun
 
 - The exact sweep is available only on a new immutable deployment. Prior bytecode keeps its original behavior. The Gateway refuses new legacy sweep preparations. The independent matcher still supports existing eligible legacy receipts.
 - Deploy with the existing distinct Treasury accounting identity. Before the Gateway permits preparation, rotate the payout receiver through the normal proposal, independent quorum, timelock and execution process. Confirm the receiver and the role separation in finalized state. Keep the deployment and receipt evidence with the release.
-- Administrators gain a sweep path that they did not have on the successor candidate before this decision. It is the same caller set as the legacy `claimTreasury()`, with exact amount, deadline, receiver and replay checks added.
+- Emergency sweeps require the configured on-chain administrator threshold in addition to the approved batch.
 - A sweep moves assets into corporate custody. Treasury keeps allocation and receipt evidence under ADR-0412. Finance classifies platform fees, settlement support, logistics, liabilities and participant funds separately. External disbursement and revenue realization keep their existing evidence requirements.
-- Measured with this decision: escrow runtime code 23,811 bytes and creation code 34,476 bytes. `contracts/tests/agroasysEscrow/deployment.ts` enforces the limits.
+- `contracts/tests/agroasysEscrow/deployment.ts` enforces the runtime and creation code limits for the escrow and registry.
 
 Approval of this ADR requires Protocol, Security and Finance.

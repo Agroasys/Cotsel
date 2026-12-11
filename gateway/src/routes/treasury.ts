@@ -211,7 +211,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
   } = createTreasuryWriteGuards(options.config, options.auditLogStore);
   const assertAuthorizedTreasurySigner = (
     req: Request,
-    actionClass: 'treasury_approve' | 'treasury_execute' | 'treasury_close',
+    actionClass: 'treasury_approve' | 'treasury_execute' | 'treasury_close' | 'governance',
     actionDescription: string,
   ) => {
     if (!req.gatewayPrincipal) {
@@ -484,10 +484,31 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     ...requireTreasuryExecuteMatch,
     async (req, res, next) => {
       try {
-        const body = parseObject(req.body, 'body') as TreasuryAuditPayload;
+        const body = parseObject(req.body, 'body') as TreasuryAuditPayload & {
+          emergencyAction?: unknown;
+        };
+        const { emergencyAction } = body;
+        if (
+          emergencyAction !== undefined &&
+          emergencyAction !== 'approve' &&
+          emergencyAction !== 'execute'
+        ) {
+          throw new GatewayError(400, 'VALIDATION_ERROR', 'Invalid emergency Treasury action');
+        }
+        if (
+          emergencyAction &&
+          !req.gatewayPrincipal?.operatorActionCapabilities.includes('governance:write')
+        ) {
+          throw new GatewayError(
+            403,
+            'FORBIDDEN',
+            'Governance capability is required for emergency sweeps',
+          );
+        }
+        const actionClass = emergencyAction ? 'governance' : 'treasury_execute';
         const binding = assertAuthorizedTreasurySigner(
           req,
-          'treasury_execute',
+          actionClass,
           'Preparing exact Treasury sweep',
         );
         if (!options.treasuryWorkflowService.prepareExactSweep) {
@@ -509,11 +530,12 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
             signerPolicy: {
               required: true,
               result: 'authorized',
-              actionClass: 'treasury_execute',
+              actionClass,
               binding,
             },
             audit: parseAudit(body.audit, true),
           },
+          ...(emergencyAction ? ([emergencyAction] as const) : []),
         );
         res.status(200).json(successResponse(result));
       } catch (error) {
@@ -527,7 +549,8 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     ...requireTreasuryExecuteMatch,
     async (req, res, next) => {
       try {
-        const { batchReference } = parseObject(req.body, 'body');
+        const body = parseObject(req.body, 'body');
+        const { batchReference, approvalIntentHash } = body;
         if (typeof batchReference !== 'string' || !/^0x[0-9a-f]{64}$/i.test(batchReference)) {
           throw new GatewayError(400, 'VALIDATION_ERROR', 'A valid batch reference is required');
         }
@@ -537,6 +560,25 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
             'UPSTREAM_UNAVAILABLE',
             'Exact sweep recovery is unavailable',
           );
+        }
+        let approval;
+        if (approvalIntentHash !== undefined) {
+          if (
+            typeof approvalIntentHash !== 'string' ||
+            !/^0x[0-9a-f]{64}$/i.test(approvalIntentHash)
+          ) {
+            throw new GatewayError(
+              400,
+              'VALIDATION_ERROR',
+              'Invalid emergency Treasury approval reference',
+            );
+          }
+          const binding = assertAuthorizedTreasurySigner(
+            req,
+            'governance',
+            'Resolving emergency Treasury approval',
+          );
+          approval = { intentHash: approvalIntentHash, signerWallet: binding.walletAddress };
         }
         const result = await options.treasuryWorkflowService.resolveExactSweep(
           parsePositiveInt(req.params.batchId, 'batchId'),
@@ -552,6 +594,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
               ticketRef: batchReference,
             },
           },
+          ...(approval ? ([approval] as const) : []),
         );
         res.status(200).json(successResponse(result));
       } catch (error) {

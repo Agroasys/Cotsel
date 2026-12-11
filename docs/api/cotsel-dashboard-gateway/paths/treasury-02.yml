@@ -37,7 +37,10 @@ paths:
         - Treasury
       summary: Prepare an exact sweep for an independently approved Treasury batch
       description: |
-        Requires recent strong authentication and an active treasury_execute signer binding.
+        Requires recent strong authentication. Ordinary preparation requires an active
+        treasury_execute signer binding.
+        Emergency preparation uses the governance capability and a registered governance signer
+        together with Treasury execution capability. An approval records consent without moving funds.
         The audit requires at least one evidence reference.
         Returns a simulated transaction on the configured exact-sweep cohort.
         The immutable protocol verifies the Treasury caller, current receiver, eligible
@@ -52,7 +55,12 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+              allOf:
+                - $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+                - type: object
+                  properties:
+                    emergencyAction:
+                      enum: [approve, execute]
       responses:
         '200':
           description: Exact unsigned Treasury sweep.
@@ -87,6 +95,13 @@ paths:
                 batchReference:
                   type: string
                   pattern: '^0x[0-9a-fA-F]{64}$'
+                approvalIntentHash:
+                  type: string
+                  pattern: '^0x[0-9a-fA-F]{64}$'
+                  description: Exact emergency approval prepared for the registered governance signer.
+                signerWallet:
+                  type: string
+                  description: Required when resolving an emergency approval.
       responses:
         '200':
           description: Finalized execution outcome and canonical block identity.
@@ -103,7 +118,7 @@ paths:
                     required: [status, blockNumber, blockHash]
                     properties:
                       status:
-                        enum: [pending, executed, expired_unexecuted]
+                        enum: [pending, approved, executed, expired_unexecuted]
                       blockNumber:
                         type: integer
                         minimum: 0
