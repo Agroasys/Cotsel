@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { validateBaseSepoliaSelection } from './validate-base-sepolia-staging-contract.mjs';
 
-const endpoints = ['https://sepolia.base.org', 'https://base-sepolia-rpc.publicnode.com'];
+// Both witnesses must serve the historical demo deployment block.
+const endpoints = ['https://base-sepolia.gateway.tenderly.co', 'https://84532.rpc.thirdweb.com'];
 const selectors = {
   usdc: '0x11eac855',
   oracle: '0xa89ae4ba',
