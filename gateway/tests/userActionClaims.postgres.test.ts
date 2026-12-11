@@ -7,7 +7,10 @@ import { verifyUserAction } from '../src/core/userActionEngine/validation';
 import { executeDormantUserAction } from '../src/core/userActionEngine/workflow';
 import { prepareUserActionCustody } from '../src/core/userActionEngine/custody';
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 describeLocal('user-action request PostgreSQL fencing', () => {
   jest.setTimeout(120_000);
   let db: Awaited<ReturnType<typeof createUserActionEnginePostgres>>;

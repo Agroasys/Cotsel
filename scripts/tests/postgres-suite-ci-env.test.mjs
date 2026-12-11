@@ -16,10 +16,7 @@ const POSTGRES_SUITE = /\.postgres\.test\.ts$|\.integration\.js$/u;
  * Known gaps, each with an issue. Remove an entry when its suites run in CI; the test
  * fails if an entry no longer gates any suite.
  */
-const NOT_YET_IN_CI = new Map([
-  // Local-only user-action suites (Docker or a local superuser). Tracked in #1028.
-  ['GATEWAY_TEST_USE_LOCAL_POSTGRES', '#1028'],
-]);
+const NOT_YET_IN_CI = new Map([]);
 
 function gatingVariables() {
   const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
