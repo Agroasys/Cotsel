@@ -11,7 +11,10 @@ import type {
 import type { GaslessUserAction } from '../src/core/gaslessExecutionTypes';
 import { createServiceAuthHeaders } from '../src/core/serviceAuth';
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 describeLocal(
   'actual SIGKILL and fresh-process lifecycle recovery (controlled local ports)',
   () => {

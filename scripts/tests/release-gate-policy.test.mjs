@@ -293,3 +293,19 @@ test('stacked PRs run release and Terraform checks without widening publication'
   assert.match(images, /if: github\.ref == 'refs\/heads\/main'/u);
   assert.match(images, /if \[ "\$GITHUB_REF" = "refs\/heads\/main" \]; then/u);
 });
+
+test('the Postgres suite CI-env guard runs on every change', () => {
+  const workflow = fs.readFileSync(
+    new URL('../../.github/workflows/release-gate.yml', import.meta.url),
+    'utf8',
+  );
+  const docsProfileGuard = workflow.slice(
+    workflow.indexOf('  docs-profile-guard:'),
+    workflow.indexOf('  env-profile-regression:'),
+  );
+  assert.doesNotMatch(docsProfileGuard, /^ {4}if:/m);
+  assert.match(
+    docsProfileGuard,
+    /^ +run_check postgres-suite-ci-env node --test scripts\/tests\/postgres-suite-ci-env\.test\.mjs$/mu,
+  );
+});

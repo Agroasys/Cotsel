@@ -14,7 +14,10 @@ import type { UserActionInventory } from '../src/core/userActionEngine/inventory
 import type { PairedAcceptedBody, PairedStart } from './helpers/pairedLifecycleProtocol';
 import { USER_ACTION_RETIREMENT_PATH } from '../src/core/userActionEngine/retirementTransport';
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 const execution = '/settlement/gasless-executions/user-action';
 const abi = new Interface([
   'event TradeLocked(uint256 indexed tradeId,address indexed buyer,address indexed supplier,uint256 totalAmount,uint256 logisticsAmount,uint256 platformFeesAmount,uint256 supplierFirstTranche,uint256 supplierSecondTranche,bytes32 ricardianHash)',

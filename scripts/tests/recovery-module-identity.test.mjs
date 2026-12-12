@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { candidateIdentityDigest, candidateIdentity } from '../lib/release-candidate-manifest.mjs';
+import {
+  candidateIdentityDigest,
+  candidateIdentity,
+  validateCandidateManifest,
+} from '../lib/release-candidate-manifest.mjs';
 import {
   validateRecoveryModuleIdentity,
   validateRecoveryModuleArchives,
@@ -48,6 +52,26 @@ test('release identity binds every recovery-module field while preserving legacy
     candidateIdentity(manifest).artifactDigests.length + 1,
   );
 });
+test('records the successor release candidate but refuses to promote it before reviewed intents', () => {
+  const candidate = structuredClone(manifest);
+  candidate.contract.recoveryModule = moduleIdentity;
+  assert.doesNotThrow(() => validateCandidateManifest(candidate));
+
+  const promoted = {
+    ...candidate,
+    status: 'promoted',
+    approvals: [
+      { role: 'Release Owner', identity: 'astton', decision: 'approved', decidedAt: NOW },
+      { role: 'Security reviewer', identity: 'czpyioe', decision: 'approved', decidedAt: NOW },
+      { role: 'Operations reviewer', identity: 'astton', decision: 'approved', decidedAt: NOW },
+    ],
+  };
+  assert.doesNotThrow(() =>
+    validateCandidateManifest({ ...promoted, contract: manifest.contract }),
+  );
+  assert.throws(() => validateCandidateManifest(promoted), /reviewed recovery registry intents/);
+});
+
 test('refuses another parent, missing fields, zero identities and invalid policy values', () => {
   assert.doesNotThrow(() =>
     validateRecoveryModuleIdentity(moduleIdentity, manifest.contract.address),
@@ -115,8 +139,8 @@ test('resolves both module archive objects and rejects missing, changed and unve
 
 test('cohort resolution requires the module archives when the escrow exposes its recovery authority', async () => {
   const fixture = () =>
-    cohortRollbackFixture((kind, _side, value) => {
-      if (kind !== 'contractEvidence') return;
+    cohortRollbackFixture((kind, side, value) => {
+      if (kind !== 'contractEvidence' || side !== 'current') return;
       value.proofs.abi = value.archive('root-with-recovery-abi', [
         { type: 'function', name: 'recoveryRegistry' },
       ]);

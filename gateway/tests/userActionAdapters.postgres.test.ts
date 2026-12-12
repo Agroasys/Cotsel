@@ -24,7 +24,10 @@ import { createSchemaValidator } from '../src/openapi/contract';
 import { loadOpenApiSpec } from '../src/openapi/spec';
 jest.mock('@agroasys/sdk/rpc/failoverProvider', () => ({ createManagedRpcProvider: jest.fn() }));
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 describeLocal('owning guarded execution adapters (real PG and local signatures)', () => {
   jest.setTimeout(120_000);
   let db: Awaited<ReturnType<typeof createUserActionEnginePostgres>>;
