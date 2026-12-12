@@ -66,11 +66,12 @@ describe('gasless settlement outcome projection', () => {
         handoffId: OUTCOME.resourceId,
         eventType: 'chain_evidence_orphaned',
         executionStatus: 'confirmation_pending',
-        reconciliationStatus: 'drift',
+        reconciliationStatus: 'pending',
         txHash: OUTCOME.transactionHash,
         metadata: expect.objectContaining({
           originalBlockNumber: '100',
           moneyMovementFreezeRequired: true,
+          reconciliationRequired: true,
           rebroadcastPerformed: false,
         }),
       }),

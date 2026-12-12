@@ -1,3 +1,7 @@
+import type {
+  PersistSettlementExecutionEventInput,
+  SettlementHandoffRecord,
+} from './settlementStoreTypes';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -127,4 +131,25 @@ export function validateExecutionTransition(
       },
     );
   }
+}
+
+/** An orphan invalidates current reconciliation; capture the prior state under the handoff lock. */
+export function retainOrphanedSettlementHistory(
+  input: PersistSettlementExecutionEventInput,
+  current: SettlementHandoffRecord,
+): PersistSettlementExecutionEventInput {
+  if (input.eventType !== 'chain_evidence_orphaned') return input;
+  return {
+    ...input,
+    reconciliationStatus: 'pending',
+    metadata: {
+      ...input.metadata,
+      previousExecutionStatus: current.executionStatus,
+      previousReconciliationStatus: current.reconciliationStatus,
+      priorReconciliationRequiresReview: current.reconciliationStatus === 'drift',
+      incidentResolutionPerformed: false,
+      moneyMovementFreezeRequired: true,
+      reconciliationRequired: true,
+    },
+  };
 }

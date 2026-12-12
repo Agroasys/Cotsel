@@ -1,3 +1,5 @@
+import { settlementExecutionEventDedupeKey } from './settlementExecutionEventIdentity';
+import { enqueueCreateTradeCommand } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -12,7 +14,10 @@ import {
   mapSettlementCallbackDeliveryRow,
   type SettlementCallbackDeliveryRow,
 } from './settlementCallbackStore';
-import { validateExecutionTransition } from './settlementStateMachine';
+import {
+  validateExecutionTransition,
+  retainOrphanedSettlementHistory,
+} from './settlementStateMachine';
 import {
   ASSET_AMOUNT_SPEC,
   DISPLAY_AMOUNT_SPEC,
@@ -588,15 +593,52 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
       };
     },
 
-    async recordExecutionEvent(input, callback) {
+    async recordExecutionEvent(input, callback, createTradeCommand) {
       const client = await pool.connect();
+      let discard = false;
       try {
         await client.query('BEGIN');
+        if (createTradeCommand) {
+          await client.query('SET LOCAL synchronous_commit = on');
+          await client.query("SET LOCAL lock_timeout = '3s'");
+          await client.query("SET LOCAL statement_timeout = '5s'");
+        }
         const lockedHandoff = await getHandoffWithClient(client, input.handoffId, true);
         if (!lockedHandoff) {
           throw new GatewayError(404, 'NOT_FOUND', 'Settlement handoff not found', {
             handoffId: input.handoffId,
           });
+        }
+
+        input = retainOrphanedSettlementHistory(input, lockedHandoff);
+
+        if (createTradeCommand) {
+          if (
+            input.eventType !== 'accepted' ||
+            input.executionStatus !== 'accepted' ||
+            input.requestId !== createTradeCommand.input.requestId ||
+            input.handoffId !== createTradeCommand.input.handoffId ||
+            input.sourceApiKeyId !== createTradeCommand.input.sourceApiKeyId
+          ) {
+            throw new GatewayError(409, 'CONFLICT', 'Command identity does not match acceptance');
+          }
+          const requestId = await enqueueCreateTradeCommand(
+            client,
+            createTradeCommand,
+            lockedHandoff,
+          );
+          if (requestId !== input.requestId) {
+            input = {
+              ...input,
+              requestId,
+              dedupeKey: settlementExecutionEventDedupeKey(
+                input.handoffId,
+                input.eventType,
+                requestId,
+              ),
+            };
+            callback = { ...callback, requestId };
+          }
         }
 
         const existingEventResult = await client.query<SettlementExecutionEventRow>(
@@ -706,10 +748,14 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
           callbackDelivery,
         };
       } catch (error) {
-        await client.query('ROLLBACK');
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          discard = true;
+        }
         throw error;
       } finally {
-        client.release();
+        client.release(discard);
       }
     },
 

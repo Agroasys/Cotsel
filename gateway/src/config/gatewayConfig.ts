@@ -53,6 +53,7 @@ export interface GatewayConfig {
   /** @deprecated Compatibility alias for legacy in-process test fixtures only. */
   governanceQueueTtlSeconds?: number;
   settlementIngressEnabled: boolean;
+  newTradeIntakePaused?: boolean;
   immediateInspectionAcceptanceEnabled?: boolean;
   settlementServiceAuthApiKeysJson: string;
   settlementServiceAuthSharedSecret?: string;
@@ -76,6 +77,7 @@ export interface GatewayConfig {
   gaslessKmsKeyId?: string;
   gaslessKmsExpectedAddress?: string;
   gaslessManagedSignerUrl?: string;
+  gaslessManagedSignerCaPem?: string;
   gaslessManagedSignerApiKey?: string;
   gaslessManagedSignerApiSecret?: string;
   gaslessManagedSignerRequestTimeoutMs?: number;

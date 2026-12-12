@@ -217,14 +217,20 @@ export function validateContractCohortRollbackRecord(record) {
 }
 
 async function main() {
-  const recordPath = process.argv[2];
+  const [, , recordPath, cacheDirectory, ...extra] = process.argv;
   assert.ok(
-    recordPath,
-    'usage: node scripts/readiness/validate-contract-cohort-rollback-record.mjs <record.json>',
+    recordPath && cacheDirectory && extra.length === 0,
+    'usage: node scripts/readiness/validate-contract-cohort-rollback-record.mjs <record.json> <offline-cache-directory>',
   );
   const record = JSON.parse(await readFile(recordPath, 'utf8'));
-  validateContractCohortRollbackRecord(record);
-  process.stdout.write(`Valid contract-cohort rollback record: ${record.recordId}\n`);
+  const [{ resolveContractCohortRollbackRecord }, { cachedArchiveReader }] = await Promise.all([
+    import('../lib/contract-cohort-resolution.mjs'),
+    import('../lib/cohort-archive-object.mjs'),
+  ]);
+  const result = await resolveContractCohortRollbackRecord(record, {
+    readObject: cachedArchiveReader(cacheDirectory),
+  });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -19,6 +19,7 @@ locals {
     "indexer",
     "oracle",
     "reconciliation",
+    "relayer",
     "ricardian",
     "treasury",
   ])
@@ -47,6 +48,8 @@ locals {
     "gateway-to-treasury-auth",
     "gateway-managed-signer",
     "oracle-managed-signer",
+    "relayer-server-tls",
+    "relayer-server-ca",
     "rpc-base-sepolia-fallback",
     "rpc-base-sepolia-primary",
     "treasury-provider-callback",

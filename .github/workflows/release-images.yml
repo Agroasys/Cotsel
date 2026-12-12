@@ -9,6 +9,8 @@ on:
       - 'integration/**'
       - 'design/**'
       - 'remediation/**'
+      - repair/signer-request-lifetime-645-20261203
+      - repair/cohort-rollback-643-20261203
   push:
     branches:
       - main

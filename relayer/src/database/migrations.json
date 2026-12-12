@@ -1,0 +1,12 @@
+{
+  "migrations": [
+    {
+      "version": "202612030001",
+      "name": "signing_request_ledger",
+      "file": "schema.sql",
+      "sha256": "5287248659324629e4f5ef6fbbae527d6315d306e30a9c7897cba987ebb3cce2",
+      "baseline": true,
+      "schema_sha256": "b246b640054d1f2961a7d55b392e758043f9e84490a612322bff37d2c08c078a"
+    }
+  ]
+}

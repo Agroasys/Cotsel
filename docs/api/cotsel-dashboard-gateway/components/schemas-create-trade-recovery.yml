@@ -1,0 +1,60 @@
+components:
+  parameters:
+    CreateTradeCommandId:
+      in: path
+      name: commandId
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    CreateTradeCommandObservation:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          commandId,
+          handoffId,
+          requestId,
+          state,
+          generation,
+          attempts,
+          transactionHash,
+          outcomeStatus,
+          currentOutcomeHash,
+          currentOutcomeFailure,
+          failureCode,
+          updatedAt,
+        ]
+      properties:
+        commandId: { type: string, format: uuid }
+        handoffId: { type: string }
+        requestId: { type: string }
+        state:
+          {
+            type: string,
+            enum: [pending, leased, signing, unknown, completed, observed, dead_letter],
+          }
+        generation: { type: string }
+        attempts: { type: integer, minimum: 0 }
+        transactionHash: { type: [string, 'null'] }
+        outcomeStatus: { type: [string, 'null'] }
+        currentOutcomeHash: { type: [string, 'null'] }
+        currentOutcomeFailure: { type: [string, 'null'] }
+        failureCode: { type: [string, 'null'] }
+        updatedAt: { type: string, format: date-time }
+    CreateTradeCommandResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data: { $ref: '#/components/schemas/CreateTradeCommandObservation' }
+        timestamp: { type: string, format: date-time }
+    CreateTradeCommandNullableResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          anyOf:
+            - $ref: '#/components/schemas/CreateTradeCommandObservation'
+            - { type: 'null' }
+        timestamp: { type: string, format: date-time }

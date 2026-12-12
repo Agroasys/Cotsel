@@ -33,6 +33,22 @@ Signer custody source of truth:
 - Emergency disable action emits audit events.
 - Unpause requires quorum/governance sequence, not a single-key shortcut.
 
+## Candidate recovery identity
+
+Use these steps only with the independently accepted #641 contract and matching SDK version 3.
+The implementation candidate does not authorize deployment or recovery.
+
+1. Read the active proposal from the verified contract.
+2. Review its scope, trade, incident, epoch, lifetime and `proposalNonce`.
+3. Prepare approval with that exact nonce.
+4. Reject a changed or expired proposal.
+5. Record the executed transaction and retained incident evidence.
+
+Do not fetch another proposal automatically after rejection.
+Use the exact nonce when cancelling an expired proposal.
+An existing non-upgradeable deployment retains its previous behavior.
+Follow [ADR 0641](../adr/adr-0641-bound-unpause-recovery.md) for the candidate compatibility boundary.
+
 ## Common failure patterns
 
 - Attempting recovery before root cause containment.

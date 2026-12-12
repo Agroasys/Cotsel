@@ -24,6 +24,10 @@ locals {
       database_name  = "cotsel_reconciliation"
       runtime_secret = aws_secretsmanager_secret.platform["database/reconciliation/runtime"].arn
     }
+    relayer = {
+      database_name  = "cotsel_relayer"
+      runtime_secret = aws_secretsmanager_secret.platform["database/relayer/runtime"].arn
+    }
     ricardian = {
       database_name  = "cotsel_ricardian"
       runtime_secret = aws_secretsmanager_secret.platform["database/ricardian/runtime"].arn

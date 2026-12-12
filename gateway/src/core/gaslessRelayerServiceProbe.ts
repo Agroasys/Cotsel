@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { fetchSigner } from './signerHttps';
+
 export const GASLESS_RELAYER_READINESS_PATH = '/api/relayer/ready';
 
 /**
@@ -12,15 +14,20 @@ export const GASLESS_RELAYER_READINESS_PATH = '/api/relayer/ready';
 export function createGaslessRelayerServiceProbe(
   relayerBaseUrl: string,
   timeoutMs: number,
+  caPem?: string,
 ): () => Promise<void> {
   const url = `${relayerBaseUrl.replace(/\/+$/, '')}${GASLESS_RELAYER_READINESS_PATH}`;
 
   return async () => {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const response = await fetchSigner(
+      url,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      caPem,
+    );
     const payload = (await response.json().catch(() => null)) as { ready?: unknown } | null;
     if (!response.ok || payload?.ready !== true) {
       throw new Error(`Gasless relayer is not ready (status ${response.status})`);

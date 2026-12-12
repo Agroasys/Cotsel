@@ -373,6 +373,7 @@ async function runVersionedMigrations({
       await client.query('BEGIN');
       try {
         await client.query(`SET LOCAL statement_timeout = '${validatedStatementTimeoutMs}ms'`);
+        await client.query("SELECT set_config('app.runtime_db_user', $1, true)", [runtimeDbUser]);
         await client.query(migration.sql);
         const schemaChecksum = migration.schemaChecksum
           ? await computePublicSchemaFingerprint(client)

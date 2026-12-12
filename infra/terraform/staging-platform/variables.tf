@@ -151,6 +151,16 @@ variable "base_sepolia_usdc_address" {
   }
 }
 
+variable "oracle_signing_policy_json" {
+  description = "Reviewed Oracle signer identity, transaction types and explicit gas, fee and native-cost limits. Empty prevents managed Oracle startup."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.oracle_signing_policy_json == "" || can(jsondecode(var.oracle_signing_policy_json))
+    error_message = "oracle_signing_policy_json must be empty or valid JSON. Runtime enforces the exact policy schema."
+  }
+}
+
 variable "oracle_kms_expected_address" {
   description = "Independently reviewed EVM address derived from the staging Oracle KMS key. Empty keeps the legacy signer disabled from KMS activation."
   type        = string
@@ -478,4 +488,10 @@ variable "demo_disable_indexer_alerts" {
     )
     error_message = "Disabling alerts is permitted only for the selected Base Sepolia staging demo."
   }
+}
+
+variable "new_trade_intake_paused" {
+  type        = bool
+  default     = true
+  description = "Stop new escrow exposure while preserving existing-trade processing. Resume only after accepted cohort evidence."
 }

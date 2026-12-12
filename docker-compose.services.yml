@@ -2,7 +2,7 @@ include:
   - docker-compose.migrations.yml
   - docker-compose.indexer.yml
   - docker-compose.gateway.yml
-
+  - docker-compose.relayer.yml
 services:
   postgres:
     image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
@@ -393,6 +393,9 @@ services:
       ORACLE_MANAGED_SIGNER_API_KEY: '${ORACLE_MANAGED_SIGNER_API_KEY:-}'
       ORACLE_MANAGED_SIGNER_REQUEST_TIMEOUT_MS: '${ORACLE_MANAGED_SIGNER_REQUEST_TIMEOUT_MS:-}'
       ORACLE_PRIVATE_KEY: '${ORACLE_PRIVATE_KEY}'
+      ORACLE_KMS_KEY_ID: '${ORACLE_KMS_KEY_ID:-}'
+      ORACLE_KMS_EXPECTED_ADDRESS: '${ORACLE_KMS_EXPECTED_ADDRESS:-}'
+      ORACLE_SIGNING_POLICY_JSON: '${ORACLE_SIGNING_POLICY_JSON:-}'
       DB_HOST: postgres
       DB_PORT: '5432'
       DB_NAME: '${ORACLE_DB_NAME}'

@@ -5,6 +5,7 @@ import { getAddress, isAddress } from 'ethers';
 export interface RelayerConfig {
   port: number;
   nodeEnv: string;
+  newTradeIntakePaused?: boolean;
   chainId: number;
   escrowAddress: string;
   usdcAddress: string;
@@ -14,7 +15,6 @@ export interface RelayerConfig {
   redisUrl?: string;
   authMaxSkewSeconds: number;
   authNonceTtlSeconds: number;
-  requestReplayTtlSeconds: number;
   maxGasLimit: bigint;
   maxFeePerGasWei: bigint;
   maxNativeCostWei: bigint;
@@ -69,9 +69,15 @@ export function loadRelayerConfig(): RelayerConfig {
     'RELAYER_REDIS_URL must use rediss:// in production',
   );
 
+  const intakePaused = process.env.RELAYER_NEW_TRADE_INTAKE_PAUSED?.trim().toLowerCase() || 'true';
+  assert(
+    ['true', 'false'].includes(intakePaused),
+    'RELAYER_NEW_TRADE_INTAKE_PAUSED must be true or false',
+  );
   const config: RelayerConfig = {
     port: positiveInteger('PORT', 3300),
     nodeEnv,
+    newTradeIntakePaused: intakePaused === 'true',
     chainId: positiveInteger('RELAYER_CHAIN_ID'),
     escrowAddress: address('RELAYER_ESCROW_ADDRESS'),
     usdcAddress: address('RELAYER_USDC_ADDRESS'),
@@ -81,7 +87,6 @@ export function loadRelayerConfig(): RelayerConfig {
     redisUrl,
     authMaxSkewSeconds: positiveInteger('RELAYER_AUTH_MAX_SKEW_SECONDS', 300),
     authNonceTtlSeconds: positiveInteger('RELAYER_AUTH_NONCE_TTL_SECONDS', 600),
-    requestReplayTtlSeconds: positiveInteger('RELAYER_REQUEST_REPLAY_TTL_SECONDS', 900),
     maxGasLimit: positiveBigInt('RELAYER_MAX_GAS_LIMIT', 1_500_000n),
     maxFeePerGasWei: positiveBigInt('RELAYER_MAX_FEE_PER_GAS_WEI', 50_000_000_000n),
     maxNativeCostWei: positiveBigInt('RELAYER_MAX_NATIVE_COST_WEI', 100_000_000_000_000_000n),
@@ -89,10 +94,6 @@ export function loadRelayerConfig(): RelayerConfig {
   assert(
     config.authNonceTtlSeconds >= config.authMaxSkewSeconds,
     'RELAYER_AUTH_NONCE_TTL_SECONDS must be at least RELAYER_AUTH_MAX_SKEW_SECONDS',
-  );
-  assert(
-    config.requestReplayTtlSeconds >= config.authNonceTtlSeconds,
-    'RELAYER_REQUEST_REPLAY_TTL_SECONDS must be at least RELAYER_AUTH_NONCE_TTL_SECONDS',
   );
   return config;
 }

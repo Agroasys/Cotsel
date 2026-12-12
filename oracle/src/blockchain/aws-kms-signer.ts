@@ -12,9 +12,14 @@ import {
   KmsEvmSigner,
   signatureFromKmsDer,
   type KmsSigningClient,
+  type ManagedSignerValidationAuditRecord,
+  ManagedSignerValidationError,
+  buildManagedSignerIntentHash,
+  validateManagedSignerTransaction,
 } from '@agroasys/sdk';
 import { randomUUID } from 'node:crypto';
-import { getAddress, getBytes, hashMessage, type Provider } from 'ethers';
+import { getAddress, getBytes, hashMessage, type Provider, type TransactionRequest } from 'ethers';
+import type { OracleTransactionAuthority } from './oracle-signing-policy';
 
 function requiredBytes(value: Uint8Array | undefined, operation: string): Uint8Array {
   if (!value?.length) {
@@ -23,7 +28,9 @@ function requiredBytes(value: Uint8Array | undefined, operation: string): Uint8A
   return value;
 }
 
-export function createAwsKmsSigningClient(kms = new KMSClient({})): KmsSigningClient {
+export function createAwsKmsSigningClient(
+  kms = new KMSClient({ maxAttempts: 1 }),
+): KmsSigningClient {
   const client: KmsSigningClient = {
     async getPublicKey(keyId) {
       const result = await kms.send(new GetPublicKeyCommand({ KeyId: keyId }));
@@ -51,12 +58,68 @@ export function createAwsKmsSigningClient(kms = new KMSClient({})): KmsSigningCl
   return client;
 }
 
+export interface OracleKmsSignerOptions {
+  keyId: string;
+  expectedAddress: string;
+  recordValidationEvidence?: (record: ManagedSignerValidationAuditRecord) => Promise<void> | void;
+  transactionAuthority?: OracleTransactionAuthority;
+}
+
 export function createAwsKmsOracleSigner(
-  options: { keyId: string; expectedAddress: string },
+  options: OracleKmsSignerOptions,
   provider: Provider,
   client: KmsSigningClient = createAwsKmsSigningClient(),
 ): KmsEvmSigner {
-  return new KmsEvmSigner(client, options, provider);
+  if (typeof options.recordValidationEvidence !== 'function') {
+    throw new Error('Direct Oracle KMS custody requires a durable validation audit recorder');
+  }
+  if (!options.transactionAuthority)
+    throw new Error('Oracle KMS custody requires a command signing authority');
+  return new AuditedKmsOracleSigner(client, options, provider);
+}
+
+class AuditedKmsOracleSigner extends KmsEvmSigner {
+  constructor(
+    private readonly signingClient: KmsSigningClient,
+    private readonly custodyOptions: OracleKmsSignerOptions,
+    provider: Provider,
+  ) {
+    super(signingClient, custodyOptions, provider);
+  }
+
+  connect(provider: Provider): KmsEvmSigner {
+    return createAwsKmsOracleSigner(this.custodyOptions, provider, this.signingClient);
+  }
+
+  async signTransaction(transaction: TransactionRequest): Promise<string> {
+    const intent = await this.custodyOptions.transactionAuthority!.prepare(
+      transaction,
+      await this.getAddress(),
+    );
+    // Validate the complete populated intent before the only KMS attempt.
+    buildManagedSignerIntentHash(intent);
+    const signed = await super.signTransaction(transaction);
+    try {
+      const evidence = validateManagedSignerTransaction(signed, intent);
+      // AbstractSigner cannot broadcast until this method returns the signed bytes.
+      await this.custodyOptions.recordValidationEvidence!({ ...evidence, outcome: 'accepted' });
+    } catch (error) {
+      if (error instanceof ManagedSignerValidationError) {
+        await this.custodyOptions.recordValidationEvidence!({
+          requestId: error.requestId,
+          intentHash: error.intentHash,
+          signedTransactionHash: error.signedTransactionHash,
+          signerAddress: intent.signerAddress,
+          nonce: intent.nonce,
+          transactionType: intent.type,
+          outcome: 'rejected',
+          failureReason: error.reason,
+        });
+      }
+      throw error;
+    }
+    return signed;
+  }
 }
 
 /**

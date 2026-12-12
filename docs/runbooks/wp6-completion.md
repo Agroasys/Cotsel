@@ -30,7 +30,7 @@ Confirm these prerequisites before execution:
 1. Recheck the source head and live child issues #662 through #666.
 2. Map every primary and contributor requirement to its acceptance route.
 3. Record missing implementation, missing evidence, owners, reviewers, and the next decision date in #628.
-4. Record the 14 artifacts and seven migration identities from the [candidate inventory](../../integration/release-candidate-inventory.json).
+4. Record the 14 artifacts and eight migration identities from the [candidate inventory](../../integration/release-candidate-inventory.json).
 
 Do not equate nine image builds with a complete candidate.
 

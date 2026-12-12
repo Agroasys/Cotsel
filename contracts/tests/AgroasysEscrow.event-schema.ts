@@ -58,6 +58,7 @@ describe('AgroasysEscrow event schema', function () {
       'TreasuryPayoutAddressUpdateProposed(uint256,address,address,uint256)',
       'TreasuryPayoutAddressUpdated(address,address)',
       'UnpauseApproved(address,uint256,uint256)',
+      'UnpauseProposalBound(uint256,bytes32)',
       'UnpauseProposalCancelled(address)',
       'UnpauseProposed(address,uint8,uint256,bytes32,uint256)',
       'Unpaused(address)',

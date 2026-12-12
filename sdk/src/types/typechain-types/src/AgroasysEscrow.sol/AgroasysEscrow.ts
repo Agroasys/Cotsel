@@ -191,6 +191,7 @@ export interface AgroasysEscrowInterface extends Interface {
       | "TreasuryPayoutAddressUpdateProposed"
       | "TreasuryPayoutAddressUpdated"
       | "UnpauseApproved"
+      | "UnpauseProposalBound"
       | "UnpauseProposalCancelled"
       | "UnpauseProposed"
       | "Unpaused"
@@ -254,7 +255,7 @@ export interface AgroasysEscrowInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "approveUnpause",
-    values?: undefined
+    values: [BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "authorizationNonces",
@@ -286,7 +287,7 @@ export interface AgroasysEscrowInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "cancelUnpauseProposal",
-    values?: undefined
+    values: [BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "claimTreasury",
@@ -1846,6 +1847,22 @@ export namespace UnpauseApprovedEvent {
   export type LogDescription = TypedLogDescription<Event>;
 }
 
+export namespace UnpauseProposalBoundEvent {
+  export type InputTuple = [
+    proposalNonce: BigNumberish,
+    incidentRef: BytesLike
+  ];
+  export type OutputTuple = [proposalNonce: bigint, incidentRef: string];
+  export interface OutputObject {
+    proposalNonce: bigint;
+    incidentRef: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
 export namespace UnpauseProposalCancelledEvent {
   export type InputTuple = [cancelledBy: AddressLike];
   export type OutputTuple = [cancelledBy: string];
@@ -2013,7 +2030,11 @@ export interface AgroasysEscrow extends BaseContract {
     "nonpayable"
   >;
 
-  approveUnpause: TypedContractMethod<[], [void], "nonpayable">;
+  approveUnpause: TypedContractMethod<
+    [expectedProposalNonce: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
 
   authorizationNonces: TypedContractMethod<
     [arg0: AddressLike],
@@ -2062,7 +2083,11 @@ export interface AgroasysEscrow extends BaseContract {
     "nonpayable"
   >;
 
-  cancelUnpauseProposal: TypedContractMethod<[], [void], "nonpayable">;
+  cancelUnpauseProposal: TypedContractMethod<
+    [expectedProposalNonce: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
 
   claimTreasury: TypedContractMethod<[], [void], "nonpayable">;
 
@@ -2438,7 +2463,17 @@ export interface AgroasysEscrow extends BaseContract {
   unpauseProposal: TypedContractMethod<
     [],
     [
-      [bigint, bigint, string, bigint, boolean, bigint, string, bigint] & {
+      [
+        bigint,
+        bigint,
+        string,
+        bigint,
+        boolean,
+        bigint,
+        string,
+        bigint,
+        bigint
+      ] & {
         scope: bigint;
         tradeId: bigint;
         incidentRef: string;
@@ -2447,6 +2482,7 @@ export interface AgroasysEscrow extends BaseContract {
         createdAt: bigint;
         proposer: string;
         epoch: bigint;
+        proposalNonce: bigint;
       }
     ],
     "view"
@@ -2530,7 +2566,11 @@ export interface AgroasysEscrow extends BaseContract {
   ): TypedContractMethod<[_proposalId: BigNumberish], [void], "nonpayable">;
   getFunction(
     nameOrSignature: "approveUnpause"
-  ): TypedContractMethod<[], [void], "nonpayable">;
+  ): TypedContractMethod<
+    [expectedProposalNonce: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
   getFunction(
     nameOrSignature: "authorizationNonces"
   ): TypedContractMethod<[arg0: AddressLike], [bigint], "view">;
@@ -2563,7 +2603,11 @@ export interface AgroasysEscrow extends BaseContract {
   >;
   getFunction(
     nameOrSignature: "cancelUnpauseProposal"
-  ): TypedContractMethod<[], [void], "nonpayable">;
+  ): TypedContractMethod<
+    [expectedProposalNonce: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
   getFunction(
     nameOrSignature: "claimTreasury"
   ): TypedContractMethod<[], [void], "nonpayable">;
@@ -2923,7 +2967,17 @@ export interface AgroasysEscrow extends BaseContract {
   ): TypedContractMethod<
     [],
     [
-      [bigint, bigint, string, bigint, boolean, bigint, string, bigint] & {
+      [
+        bigint,
+        bigint,
+        string,
+        bigint,
+        boolean,
+        bigint,
+        string,
+        bigint,
+        bigint
+      ] & {
         scope: bigint;
         tradeId: bigint;
         incidentRef: string;
@@ -2932,6 +2986,7 @@ export interface AgroasysEscrow extends BaseContract {
         createdAt: bigint;
         proposer: string;
         epoch: bigint;
+        proposalNonce: bigint;
       }
     ],
     "view"
@@ -3261,6 +3316,13 @@ export interface AgroasysEscrow extends BaseContract {
     UnpauseApprovedEvent.InputTuple,
     UnpauseApprovedEvent.OutputTuple,
     UnpauseApprovedEvent.OutputObject
+  >;
+  getEvent(
+    key: "UnpauseProposalBound"
+  ): TypedContractEvent<
+    UnpauseProposalBoundEvent.InputTuple,
+    UnpauseProposalBoundEvent.OutputTuple,
+    UnpauseProposalBoundEvent.OutputObject
   >;
   getEvent(
     key: "UnpauseProposalCancelled"
@@ -3789,6 +3851,17 @@ export interface AgroasysEscrow extends BaseContract {
       UnpauseApprovedEvent.InputTuple,
       UnpauseApprovedEvent.OutputTuple,
       UnpauseApprovedEvent.OutputObject
+    >;
+
+    "UnpauseProposalBound(uint256,bytes32)": TypedContractEvent<
+      UnpauseProposalBoundEvent.InputTuple,
+      UnpauseProposalBoundEvent.OutputTuple,
+      UnpauseProposalBoundEvent.OutputObject
+    >;
+    UnpauseProposalBound: TypedContractEvent<
+      UnpauseProposalBoundEvent.InputTuple,
+      UnpauseProposalBoundEvent.OutputTuple,
+      UnpauseProposalBoundEvent.OutputObject
     >;
 
     "UnpauseProposalCancelled(address)": TypedContractEvent<

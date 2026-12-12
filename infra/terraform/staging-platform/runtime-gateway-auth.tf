@@ -47,6 +47,7 @@ locals {
     { name = "GATEWAY_SETTLEMENT_CALLBACK_ENABLED", value = "true" },
     { name = "GATEWAY_SETTLEMENT_CALLBACK_URL", value = var.backend_settlement_callback_url },
     { name = "GATEWAY_SETTLEMENT_INGRESS_ENABLED", value = "true" },
+    { name = "GATEWAY_NEW_TRADE_INTAKE_PAUSED", value = tostring(var.new_trade_intake_paused) },
     { name = "GATEWAY_SETTLEMENT_RUNTIME", value = "base-sepolia" },
     { name = "GATEWAY_SETTLEMENT_SERVICE_AUTH_MAX_SKEW_SECONDS", value = "300" },
     { name = "GATEWAY_SETTLEMENT_SERVICE_AUTH_NONCE_TTL_SECONDS", value = "600" },
@@ -60,7 +61,7 @@ locals {
     { name = "PORT", value = "3600" },
     ], local.gasless_policy_environment, local.relayer_kms_enabled ? [
     { name = "GATEWAY_GASLESS_KMS_EXPECTED_ADDRESS", value = var.relayer_kms_expected_address },
-    { name = "GATEWAY_GASLESS_MANAGED_SIGNER_URL", value = "http://relayer.cotsel-staging.internal:3300" },
+    { name = "GATEWAY_GASLESS_MANAGED_SIGNER_URL", value = "https://relayer.cotsel-staging.internal:3300" },
   ] : [])
 
   gateway_secrets = concat([
@@ -78,6 +79,7 @@ locals {
     { name = "GATEWAY_TREASURY_SERVICE_API_KEY", valueFrom = "${aws_secretsmanager_secret.platform["gateway-to-treasury-auth"].arn}:id::" },
     { name = "GATEWAY_TREASURY_SERVICE_API_SECRET", valueFrom = "${aws_secretsmanager_secret.platform["gateway-to-treasury-auth"].arn}:secret::" },
     ], local.relayer_kms_enabled ? [
+    { name = "GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM", valueFrom = aws_secretsmanager_secret.platform["relayer-server-ca"].arn },
     { name = "GATEWAY_GASLESS_MANAGED_SIGNER_API_KEY", valueFrom = "${aws_secretsmanager_secret.platform["gateway-managed-signer"].arn}:id::" },
     { name = "GATEWAY_GASLESS_MANAGED_SIGNER_API_SECRET", valueFrom = "${aws_secretsmanager_secret.platform["gateway-managed-signer"].arn}:secret::" },
   ] : [])

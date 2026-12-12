@@ -35,6 +35,8 @@ async function approve(baseUrl: string, key: string) {
 
 const TRADE_PROPOSAL: UnpauseProposalState = {
   hasActiveProposal: true,
+  proposalNonce: '1',
+  expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   approvalCount: 0,
   executed: false,
   scope: 'TRADE',
@@ -191,7 +193,12 @@ describe('trade-scoped unpause approval is decided from signed reconciliation ev
     const service = evidence('contained');
     const spy = jest.spyOn(service, 'requireRecovery');
     const { server, baseUrl } = await startServer(
-      { ...TRADE_PROPOSAL, scope: 'GLOBAL', tradeId: '0', incidentRef: null },
+      {
+        ...TRADE_PROPOSAL,
+        scope: 'GLOBAL',
+        tradeId: '0',
+        incidentRef: encodeBytes32String('OPS-GLOBAL'),
+      },
       service,
     );
     try {

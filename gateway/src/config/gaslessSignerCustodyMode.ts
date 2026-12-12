@@ -17,16 +17,6 @@ interface GaslessSignerCustodyConfig {
   managedSignerApiSecret?: string;
 }
 
-function isSecureManagedSignerUrl(value: string): boolean {
-  if (value.startsWith('https://')) return true;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' && url.hostname.endsWith('.internal');
-  } catch {
-    return false;
-  }
-}
-
 export function parseGaslessSignerCustodyMode(value: string | undefined): GaslessSignerCustodyMode {
   const normalized = value?.trim() || 'raw_private_key';
   if (normalized === 'raw_private_key' || normalized === 'kms' || normalized === 'mpc') {
@@ -60,8 +50,8 @@ export function validateGaslessSignerCustodyConfig(config: GaslessSignerCustodyC
       'GATEWAY_GASLESS_KMS_EXPECTED_ADDRESS must be a valid EVM address when GATEWAY_GASLESS_SIGNER_CUSTODY_MODE is kms',
     );
     assert(
-      config.managedSignerUrl && isSecureManagedSignerUrl(config.managedSignerUrl),
-      'KMS custody requires an HTTPS or private .internal GATEWAY_GASLESS_MANAGED_SIGNER_URL',
+      config.managedSignerUrl?.startsWith('https://'),
+      'KMS custody requires an HTTPS GATEWAY_GASLESS_MANAGED_SIGNER_URL',
     );
     assert(
       Boolean(config.managedSignerApiKey && config.managedSignerApiSecret),

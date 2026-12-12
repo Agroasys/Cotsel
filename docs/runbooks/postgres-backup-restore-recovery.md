@@ -9,13 +9,15 @@ delete a database, enable AWS Backup Vault Lock, or resume settlement.
 
 ## Current scope
 
-The staging PostgreSQL instance contains seven Cotsel service databases:
+The recovery inventory includes eight Cotsel service databases.
+The relayer database is a new activation prerequisite; source inventory does not prove live provisioning:
 
 - `cotsel_auth`
 - `cotsel_gateway`
 - `cotsel_indexer`
 - `cotsel_oracle`
 - `cotsel_reconciliation`
+- `cotsel_relayer`
 - `cotsel_ricardian`
 - `cotsel_treasury`
 
@@ -23,6 +25,9 @@ The backend database is a separate recovery surface and remains governed by the
 backend work packages. Redis, queues, S3 objects, chain state, and provider
 records are not PostgreSQL backups. Their recovery and reconciliation remain
 separate requirements.
+
+The relayer adds irreversible signing claims. Keep signing disabled after restore until
+post-restore-point signing attempts are reconciled. See [ADR 0645](../adr/adr-0645-durable-signing-requests.md).
 
 ## Controls and known blockers
 
@@ -114,7 +119,7 @@ true:
 4. Confirm the RDS parameter group, option group, subnet group, security groups,
    KMS key, port, instance class, storage configuration, and engine version from
    live AWS state. Do not reconstruct these values from memory.
-5. Freeze all seven Cotsel database writers through the reviewed service-control
+5. Freeze all eight Cotsel database writers through the reviewed service-control
    procedure. Treasury must remain at desired count zero.
 6. Record the writer-freeze timestamp and prove no active writer remains.
 7. Run the source recovery-manifest task described below.
@@ -134,7 +139,7 @@ override for the source.
 
 The task:
 
-- receives only the seven runtime credentials;
+- receives only the eight runtime credentials;
 - has no application task role;
 - connects with TLS certificate verification and read-only transactions by default;
 - emits exact per-table row counts and deterministic data fingerprints;
@@ -205,7 +210,7 @@ scripts/compare-postgres-recovery-manifests.mjs \
   <restored-target-manifest-log>
 ```
 
-Pass requires `classification: VERIFIED` and zero differences across all seven
+Pass requires `classification: VERIFIED` and zero differences across all eight
 database summaries and every table record. A missing table, unexpected table,
 row-count mismatch, schema mismatch, access mismatch, or data-fingerprint
 mismatch fails the restore.
@@ -230,7 +235,7 @@ Pass requires:
 - the indexer reader cannot write or access processor state;
 - cross-database access fails for the identities in the verifier.
 
-The source and target access fingerprints must also match for all seven
+The source and target access fingerprints must also match for all eight
 databases. Run the exact candidate's database integration suite to prove forced
 RLS and service-session behavior. The remaining all-service live entitlement
 coverage is still required before WP-5 acceptance; do not infer it from the
@@ -340,5 +345,5 @@ pinned candidate.
 
 `scripts/postgres-backup-restore-smoke.sh` remains a CI test of basic logical
 dump and restore mechanics for one synthetic sentinel. It is not AWS PITR,
-seven-database restore, production-size, role, RLS, or financial recovery
+eight-database restore, production-size, role, RLS, or financial recovery
 evidence and cannot close WP-5.

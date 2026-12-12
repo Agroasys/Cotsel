@@ -121,7 +121,9 @@ export async function startGovernanceEvidenceServer(
   };
   const governanceStatusService = {
     checkReadiness: jest.fn(),
-    getGovernanceStatus: jest.fn(),
+    getGovernanceStatus: jest
+      .fn()
+      .mockResolvedValue({ paused: true, claimsPaused: true, oracleActive: true }),
     getUnpauseProposalState: jest.fn().mockResolvedValue(proposal),
     getOracleProposalState: jest.fn(),
     getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -194,6 +196,7 @@ export async function startGovernanceEvidenceServer(
     governanceActionStore,
     auditStore,
     verifier,
+    governanceStatusService,
     baseUrl: `http://127.0.0.1:${address.port}/api/dashboard-gateway/v1`,
   };
 }

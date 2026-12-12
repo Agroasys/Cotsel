@@ -114,6 +114,11 @@ new receiver, and approval evidence.
 Illustrative AdminSDK sequence for an approved direct-wallet integration. The
 signers remain external to Cotsel custody:
 
+Use the following example only with SDK version 3 and the independently accepted #641 contract.
+Confirm that the release manifest identifies both artifacts before signing.
+Existing deployments require their pinned SDK and contract ABI.
+The implementation candidate does not authorize rotation or recovery.
+
 ```ts
 const adminSDK = new AdminSDK({ rpc, chainId, escrowAddress, usdcAddress });
 
@@ -124,7 +129,9 @@ await adminSDK.approveTreasuryPayoutAddressUpdate(proposal.proposalId!, admin2Si
 await adminSDK.executeTreasuryPayoutAddressUpdate(proposal.proposalId!, admin1Signer);
 const incidentRef = '0x...'; // bytes32 reference to the retained incident record
 await adminSDK.proposeClaimsUnpause(incidentRef, admin1Signer);
-await adminSDK.approveUnpause(admin2Signer);
+const recovery = await adminSDK.getUnpauseProposal();
+// Review recovery.scope, recovery.incidentRef and recovery.proposalNonce before signing.
+await adminSDK.approveUnpause(recovery.proposalNonce, admin2Signer);
 ```
 
 3. Verify rotation on-chain:

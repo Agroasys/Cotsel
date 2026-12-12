@@ -36,6 +36,7 @@ locals {
     { name = "USDC_ADDRESS", value = var.base_sepolia_usdc_address },
     ], local.oracle_kms_enabled ? [
     { name = "ORACLE_KMS_EXPECTED_ADDRESS", value = var.oracle_kms_expected_address },
+    { name = "ORACLE_SIGNING_POLICY_JSON", value = var.oracle_signing_policy_json },
     { name = "ORACLE_KMS_KEY_ID", value = local.managed_signer_aliases["oracle"] },
     { name = "ORACLE_SIGNER_CUSTODY_MODE", value = "kms" },
   ] : [])

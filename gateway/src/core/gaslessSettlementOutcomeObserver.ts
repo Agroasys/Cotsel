@@ -22,7 +22,7 @@ export class GaslessSettlementOutcomeObserver implements GaslessOutcomeObserver 
       handoffId: record.resourceId,
       eventType: 'chain_evidence_orphaned',
       executionStatus: 'confirmation_pending',
-      reconciliationStatus: 'drift',
+      reconciliationStatus: 'pending',
       providerStatus: 'gasless_finalized_block_orphaned',
       txHash: record.transactionHash,
       detail:
@@ -33,6 +33,7 @@ export class GaslessSettlementOutcomeObserver implements GaslessOutcomeObserver 
         chainId: record.chainId,
         rebroadcastPerformed: false,
         moneyMovementFreezeRequired: true,
+        reconciliationRequired: true,
       },
       observedAt: this.now().toISOString(),
       requestId: record.applicationRequestId,
