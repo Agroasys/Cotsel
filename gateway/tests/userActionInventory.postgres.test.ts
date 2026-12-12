@@ -17,7 +17,10 @@ import { createSchemaValidator } from '../src/openapi/contract';
 import { loadOpenApiSpec } from '../src/openapi/spec';
 import { config } from './helpers/settlementRoutesFixture';
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 const operation = '33000000-0000-4000-8000-000000000001';
 describeLocal('owned user-action inventory API with actual PostgreSQL projection', () => {
   jest.setTimeout(120_000);

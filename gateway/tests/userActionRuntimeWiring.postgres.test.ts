@@ -12,7 +12,10 @@ import { config } from './helpers/gaslessManagedSignerFixtures';
 import { Logger } from '../src/logging/logger';
 jest.mock('@agroasys/sdk/rpc/failoverProvider', () => ({ createManagedRpcProvider: jest.fn() }));
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 describeLocal(
   'production-owned single observer repairs lifecycle identities (actual PostgreSQL)',
   () => {

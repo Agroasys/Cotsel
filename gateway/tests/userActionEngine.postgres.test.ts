@@ -7,7 +7,10 @@ import { executeDormantUserAction } from '../src/core/userActionEngine/workflow'
 import { verifyUserAction, DORMANT_ACTIONS } from '../src/core/userActionEngine/validation';
 import { createUserActionRequestStore } from '../src/core/userActionEngine/requestStore';
 const describeLocal =
-  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ? describe : describe.skip;
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
 describeLocal(
   'dormant user-action durable execution (controlled chain/signer, real PostgreSQL)',
   () => {
