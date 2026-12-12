@@ -87,10 +87,10 @@ function providerFor(
 beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(now * 1000));
 afterEach(() => jest.restoreAllMocks());
 
-test('binds emergency execution to the live exact approval', async () => {
+test('binds emergency execution to the first administrator’s remaining step-up window', async () => {
   const registry = '0x0000000000000000000000000000000000000023';
   const batchReference = treasurySweepBatchReference(batch.batchId, batch.batchKey);
-  const deadline = now + 100;
+  const deadline = now + 25;
   const proposalKey = keccak256(
     AbiCoder.defaultAbiCoder().encode(
       ['bytes32', 'uint256', 'address', 'uint256'],
@@ -105,6 +105,7 @@ test('binds emergency execution to the live exact approval', async () => {
     ...context,
     signerPolicy: { ...context.signerPolicy!, actionClass: 'governance' },
   };
+  let hasActiveApproval = false;
   const provider = providerFor();
   const baseCall = provider.call.getMockImplementation()!;
   provider.call.mockImplementation(async ({ data }) => {
@@ -116,14 +117,43 @@ test('binds emergency execution to the live exact approval', async () => {
       const [key] = registryAbi.decodeFunctionData('emergencyTreasuryApprovals', data);
       return registryAbi.encodeFunctionResult(
         'emergencyTreasuryApprovals',
-        key === proposalKey ? [intentHash, deadline, 2, 1] : [hash, 0, 0, 0],
+        hasActiveApproval && key === proposalKey ? [intentHash, deadline, 2, 1] : [hash, 0, 0, 0],
       );
     }
     return baseCall({ data });
   });
+  const firstAdministrator: TreasuryWorkflowMutationContext = {
+    ...emergencyContext,
+    session: {
+      ...emergencyContext.session,
+      authentication: { ...emergencyContext.session.authentication!, authTime: now - 275 },
+    },
+    signerPolicy: {
+      ...emergencyContext.signerPolicy!,
+      binding: {
+        ...emergencyContext.signerPolicy!.binding!,
+        walletAddress: '0x0000000000000000000000000000000000000024',
+      },
+    },
+  };
+  const expiresAt = new Date(deadline * 1000).toISOString();
+  await expect(
+    buildExactTreasurySweep(config, batch.batchId, batch, firstAdministrator, 'approve'),
+  ).resolves.toMatchObject({
+    expiresAt,
+    emergency: { action: 'approve', epoch: '2', intentHash },
+    txRequest: {
+      from: firstAdministrator.signerPolicy!.binding!.walletAddress,
+      to: registry,
+      data: registryAbi.encodeFunctionData('approveEmergencyTreasurySweep', [sweep]),
+    },
+  });
+
+  hasActiveApproval = true;
   await expect(
     buildExactTreasurySweep(config, batch.batchId, batch, emergencyContext, 'execute'),
   ).resolves.toMatchObject({
+    expiresAt,
     emergency: { action: 'execute', epoch: '2', intentHash },
     txRequest: {
       to: registry,
