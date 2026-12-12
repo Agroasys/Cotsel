@@ -1,6 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { Interface } from 'ethers';
-import { AgroasysEscrow__factory } from '@agroasys/sdk';
+import { EscrowRecoveryRegistry__factory } from '@agroasys/sdk';
 import { startGovernanceEvidenceServer } from './support/governanceEvidenceHarness';
 import type { UnpauseProposalState } from '../src/core/governanceStatusService';
 import { ensurePreparedSigningPayload } from '../src/core/governanceSigning';
@@ -14,9 +14,10 @@ const proposal = (): UnpauseProposalState => ({
   tradeId: '0',
   incidentRef,
   proposalNonce: '19',
+  proposalHash: '0x' + '1'.repeat(64),
   expiresAt: new Date(Date.now() + 3600000).toISOString(),
 });
-const contract = new Interface(AgroasysEscrow__factory.abi);
+const contract = new Interface(EscrowRecoveryRegistry__factory.abi);
 async function prepare(baseUrl: string, endpoint: string, key: string, extra: object = {}) {
   const response = await fetch(`${baseUrl}/governance/${endpoint}/prepare`, {
     method: 'POST',
@@ -148,7 +149,7 @@ describe('unpause proposal identity across Gateway signing and handoff', () => {
       const a = await prepare(h.baseUrl, 'unpause/proposal/approve', 'approve-19');
       expect(a.status).toBe(200);
       expect(a.body.data.signing.txRequest.data).toBe(
-        contract.encodeFunctionData('approveUnpause', ['19']),
+        contract.encodeFunctionData('approveUnpause', ['19', '0x' + '1'.repeat(64)]),
       );
       jest
         .mocked(h.governanceStatusService.getUnpauseProposalState)
@@ -190,7 +191,7 @@ describe('unpause proposal identity across Gateway signing and handoff', () => {
       const result = await prepare(h.baseUrl, 'unpause/proposal/cancel', 'expired-cancel');
       expect(result.status).toBe(200);
       expect(result.body.data.signing.txRequest.data).toBe(
-        contract.encodeFunctionData('cancelUnpauseProposal', ['19']),
+        contract.encodeFunctionData('cancelUnpauseProposal', ['19', '0x' + '1'.repeat(64)]),
       );
     } finally {
       h.server.close();

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import hre, { ethers } from 'hardhat';
 import { loadBaseDeploymentConfig } from './lib/baseDeploymentConfig';
+import { attestRecoveryModule } from './lib/recoveryModuleAttestation';
 import { normalizeRuntimeBytecode, sha256Hex } from './lib/contractBytecode';
 import { getDeploymentSourceIdentity } from './lib/deploymentSourceIdentity';
 import {
@@ -100,6 +101,7 @@ function isTransientBytecodeVisibilityError(message: string): boolean {
 async function verifyWithRetries(
   contractAddress: string,
   constructorArguments: readonly unknown[],
+  contract?: string,
 ): Promise<'verified' | 'already-verified'> {
   const attempts = parsePositiveIntEnv('DEPLOY_VERIFY_ATTEMPTS', 6);
   const delayMs = parsePositiveIntEnv('DEPLOY_VERIFY_RETRY_DELAY_MS', 10000);
@@ -109,6 +111,7 @@ async function verifyWithRetries(
       await hre.run('verify:verify', {
         address: contractAddress,
         constructorArguments,
+        ...(contract ? { contract } : {}),
       });
 
       return 'verified';
@@ -171,6 +174,7 @@ async function main(): Promise<void> {
     config.relayerAddress,
     config.admins,
     config.requiredApprovals,
+    config.recoveryPolicy,
   ] as const;
 
   console.log('=== AgroasysEscrow Base deploy ===');
@@ -245,6 +249,23 @@ async function main(): Promise<void> {
   }
 
   const deployedEscrow = new ethers.Contract(contractAddress, artifact.abi, ethers.provider);
+  const recoveryArtifact = await hre.artifacts.readArtifact('EscrowRecoveryRegistry');
+  const recoveryBuild = await hre.artifacts.getBuildInfo(
+    'src/EscrowRecoveryRegistry.sol:EscrowRecoveryRegistry',
+  );
+  const recoveryCompiled =
+    recoveryBuild?.output.contracts[recoveryArtifact.sourceName]?.[recoveryArtifact.contractName];
+  if (!recoveryCompiled) throw new Error('Recovery module compiler identity is missing');
+  const recoveryAddress = String(await deployedEscrow.recoveryRegistry());
+  const recoveryModule = await attestRecoveryModule({
+    provider: ethers.provider,
+    address: recoveryAddress,
+    escrowAddress: contractAddress,
+    contract: new ethers.Contract(recoveryAddress, recoveryArtifact.abi, ethers.provider),
+    policy: config.recoveryPolicy,
+    artifact: recoveryArtifact,
+    immutableReferences: recoveryCompiled.evm.deployedBytecode.immutableReferences ?? {},
+  });
   const observedAdmins = await Promise.all(
     config.admins.map(async (_admin, index) => String(await deployedEscrow.admins(index))),
   );
@@ -281,8 +302,14 @@ async function main(): Promise<void> {
   const verificationUrl = `${explorerAddressUrl}#code`;
 
   let verificationStatus: 'skipped' | 'verified' | 'already-verified' = 'skipped';
+  let recoveryVerificationStatus: 'skipped' | 'verified' | 'already-verified' = 'skipped';
   if (config.verify) {
     verificationStatus = await verifyWithRetries(contractAddress, deployArgs);
+    recoveryVerificationStatus = await verifyWithRetries(
+      recoveryAddress,
+      [config.recoveryPolicy],
+      'src/EscrowRecoveryRegistry.sol:EscrowRecoveryRegistry',
+    );
   }
 
   const bundle = {
@@ -309,10 +336,21 @@ async function main(): Promise<void> {
         relayerAddress: config.relayerAddress,
         admins: config.admins,
         requiredApprovals: config.requiredApprovals,
+        recoveryPolicy: config.recoveryPolicy,
       },
       deployerAddress,
       ...getDeployerCustodyEvidence(),
       roleAttestation,
+      recoveryModule: {
+        ...recoveryModule,
+        verification: {
+          requested: config.verify,
+          status: recoveryVerificationStatus,
+          verificationUrl: config.verify
+            ? `${config.target.explorerBaseUrl}${recoveryAddress}#code`
+            : null,
+        },
+      },
     },
     verification: {
       requested: config.verify,

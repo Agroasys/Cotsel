@@ -59,6 +59,11 @@ describe('AGROASYS_LAUNCH_TEMPLATE_V1 matches what AgroasysEscrow admits', funct
       relayer.address,
       [admin1.address, admin2.address, admin3.address],
       2,
+      {
+        maxEvidenceAge: 3600,
+        maxCertificateLifetime: 600,
+        verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
+      },
     );
     await escrow.waitForDeployment();
     expect(BigInt(TEMPLATE.windows.standardInspectionSeconds)).to.equal(

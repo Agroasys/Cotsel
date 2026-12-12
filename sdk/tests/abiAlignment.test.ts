@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { AgroasysEscrow__factory } from '../src/types/typechain-types/factories/src/AgroasysEscrow.sol/AgroasysEscrow__factory';
+import { EscrowRecoveryRegistry__factory } from '../src/types/typechain-types/factories/src/EscrowRecoveryRegistry.sol/EscrowRecoveryRegistry__factory';
 import type { JsonFragment } from 'ethers';
 
 type EventFragment = JsonFragment & {
@@ -23,9 +24,16 @@ describe('Escrow ABI alignment', () => {
   test('uses unpause proposal flow and not direct unpause()', () => {
     const fnNames = abi.filter((item) => item.type === 'function').map((item) => item.name);
 
-    expect(fnNames).toContain('proposeUnpause');
-    expect(fnNames).toContain('approveUnpause');
-    expect(fnNames).toContain('cancelUnpauseProposal');
+    expect(fnNames).toContain('recoveryRegistry');
+    expect(fnNames).toContain('applyRecovery');
+    const recoveryNames = EscrowRecoveryRegistry__factory.abi
+      .filter((item) => item.type === 'function')
+      .map((item) => item.name);
+    expect(recoveryNames).toContain('proposeUnpause');
+    expect(recoveryNames).toContain('approveUnpause');
+    expect(recoveryNames).toContain('cancelUnpauseProposal');
+    expect(recoveryNames).not.toContain('unpause');
+    expect(fnNames).not.toContain('approveUnpause');
     expect(fnNames).not.toContain('unpause');
   });
 

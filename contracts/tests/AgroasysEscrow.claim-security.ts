@@ -170,6 +170,11 @@ describe('AgroasysEscrow - Claim Security', function () {
       relayer.address,
       [admin1.address, admin2.address, admin3.address],
       2,
+      {
+        maxEvidenceAge: 3600,
+        maxCertificateLifetime: 600,
+        verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
+      },
     );
     await escrow.waitForDeployment();
 

@@ -1,3 +1,4 @@
+import type { EscrowRecoveryRegistry } from '../typechain-types/src/EscrowRecoveryRegistry.sol/EscrowRecoveryRegistry';
 import { registerLifecycleRaceTests } from './agroasysEscrow/lifecycle-races';
 /**
  * SPDX-License-Identifier: Apache-2.0
@@ -21,6 +22,7 @@ import { registerGovernanceTests } from './agroasysEscrow/governance';
 import { registerExpiryBoundaryTests } from './agroasysEscrow/expiry-boundaries';
 
 let escrow: AgroasysEscrow;
+let recovery: EscrowRecoveryRegistry;
 let usdc: MockUSDC;
 let buyer: SignerWithAddress;
 let supplier: SignerWithAddress;
@@ -367,18 +369,33 @@ async function createDefaultTrade(ricardianHash: string = ethers.id('trade-hash'
 }
 
 async function unpauseWithQuorum() {
-  await escrow.connect(admin1).proposeUnpause(0, 0, ethers.id('global-recovery'));
-  await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
+  await recovery.connect(admin1).proposeUnpause(0, 0, ethers.id('global-recovery'));
+  await recovery
+    .connect(admin2)
+    .approveUnpause(
+      (await recovery.unpauseProposal()).proposalNonce,
+      await recovery.proposalHash(),
+    );
 }
 
 async function unpauseClaimsWithQuorum() {
-  await escrow.connect(admin1).proposeUnpause(1, 0, ethers.id('claims-recovery'));
-  await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
+  await recovery.connect(admin1).proposeUnpause(1, 0, ethers.id('claims-recovery'));
+  await recovery
+    .connect(admin2)
+    .approveUnpause(
+      (await recovery.unpauseProposal()).proposalNonce,
+      await recovery.proposalHash(),
+    );
 }
 
 async function unpauseTradeWithQuorum(tradeId: bigint) {
-  await escrow.connect(admin1).proposeUnpause(2, tradeId, ethers.id(`trade-${tradeId}-recovery`));
-  await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
+  await recovery.connect(admin1).proposeUnpause(2, tradeId, ethers.id(`trade-${tradeId}-recovery`));
+  await recovery
+    .connect(admin2)
+    .approveUnpause(
+      (await recovery.unpauseProposal()).proposalNonce,
+      await recovery.proposalHash(),
+    );
 }
 
 async function rotateTreasuryPayoutReceiver(newReceiver: string, proposalId: bigint = 0n) {
@@ -390,6 +407,7 @@ async function rotateTreasuryPayoutReceiver(newReceiver: string, proposalId: big
 
 export const getAgroasysEscrowHarness = () => ({
   escrow,
+  recovery,
   usdc,
   buyer,
   supplier,
@@ -445,9 +463,18 @@ describe('AgroasysEscrow', function () {
       relayer.address,
       admins,
       2,
+      {
+        maxEvidenceAge: 3600,
+        maxCertificateLifetime: 600,
+        verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
+      },
     );
     await deployed.waitForDeployment();
     escrow = await ethers.getContractAt('AgroasysEscrow', await deployed.getAddress());
+    recovery = await ethers.getContractAt(
+      'EscrowRecoveryRegistry',
+      await escrow.recoveryRegistry(),
+    );
   });
 
   it('SDK deployment bytecode matches the current compiled escrow @skip-on-coverage', async function () {

@@ -8,6 +8,7 @@ import type { AgroasysEscrowHarness } from '../AgroasysEscrow';
 
 export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarness): void {
   let escrow!: AgroasysEscrowHarness['escrow'];
+  let recovery!: AgroasysEscrowHarness['recovery'];
   let usdc!: AgroasysEscrowHarness['usdc'];
   let buyer!: AgroasysEscrowHarness['buyer'];
   let supplier!: AgroasysEscrowHarness['supplier'];
@@ -30,6 +31,7 @@ export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarnes
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         usdc,
         buyer,
         supplier,
@@ -213,6 +215,7 @@ export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarnes
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         usdc,
         buyer,
         supplier,
@@ -242,9 +245,14 @@ export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarnes
         .withArgs(tradeId, admin1.address);
       expect(await escrow.tradePaused(tradeId)).to.be.true;
 
-      await escrow.connect(admin1).proposeUnpause(2, tradeId, ethers.id('trade-pause-recovery'));
+      await recovery.connect(admin1).proposeUnpause(2, tradeId, ethers.id('trade-pause-recovery'));
       await expect(
-        escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce),
+        recovery
+          .connect(admin2)
+          .approveUnpause(
+            (await recovery.unpauseProposal()).proposalNonce,
+            await recovery.proposalHash(),
+          ),
       )
         .to.emit(escrow, 'TradeUnpaused')
         .withArgs(tradeId, admin2.address);
@@ -260,7 +268,9 @@ export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarnes
       );
       await escrow.connect(admin1).pauseTrade(tradeId);
       await expect(
-        escrow.connect(buyer).proposeUnpause(2, tradeId, ethers.id('unauthorized-trade-recovery')),
+        recovery
+          .connect(buyer)
+          .proposeUnpause(2, tradeId, ethers.id('unauthorized-trade-recovery')),
       ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyAdmin');
       await unpauseTradeWithQuorum(tradeId);
     });
@@ -273,7 +283,7 @@ export function registerPauseControlTests(getHarness: () => AgroasysEscrowHarnes
         'EscrowTradeNotFound',
       );
       await expect(
-        escrow.connect(admin1).proposeUnpause(2, tradeId, ethers.id('not-paused-trade')),
+        recovery.connect(admin1).proposeUnpause(2, tradeId, ethers.id('not-paused-trade')),
       ).to.be.revertedWithCustomError(escrow, 'EscrowTradeNotPaused');
 
       await escrow.connect(admin1).pauseTrade(tradeId);

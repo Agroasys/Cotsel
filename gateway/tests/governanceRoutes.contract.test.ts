@@ -144,6 +144,9 @@ async function startServer(
     governanceAuditStore,
   );
   const verifier: GovernanceTransactionVerifier = {
+    resolveRecoveryRegistryAddress: jest.fn(
+      async () => '0x0000000000000000000000000000000000000641',
+    ),
     getTransactionCount: jest.fn(async () => 0),
     simulateTransaction: jest.fn(async () => ({
       chainId: 31337,
