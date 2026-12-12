@@ -51,7 +51,7 @@
         "treasury",
         "relayer"
       ],
-      "purpose": "awslogs driver",
+      "purpose": "awslogs driver and Gateway governance alert delivery",
       "status": "required"
     },
     {

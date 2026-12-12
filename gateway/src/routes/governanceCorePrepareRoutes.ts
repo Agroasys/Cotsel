@@ -261,34 +261,15 @@ export function registerGovernanceCorePrepareRoutes(
   );
 
   router.post('/governance/treasury/sweep/prepare', idempotency, (req, res, next) =>
-    prepareAndRespond(req, res, next, options, async (signerWallet, signerBinding) => {
-      const { principal, requestContext, idempotencyKey } = getMutationContext(req);
-      const audit = validateGovernanceAuditInput(req.body);
-      const status = await options.governanceReader.getGovernanceStatus();
-      if (status.claimsPaused) {
-        throw new GatewayError(
-          409,
-          'CONFLICT',
-          'Treasury sweep is unavailable while claims are paused',
-        );
-      }
-
-      const claimableBalance = await options.governanceReader.getTreasuryClaimableBalance();
-      if (claimableBalance <= 0n) {
-        throw new GatewayError(409, 'CONFLICT', 'Treasury claimable balance is zero');
-      }
-
-      return options.mutationService.prepareAction({
-        category: 'treasury_sweep',
-        contractMethod: 'claimTreasury',
-        routePath: req.originalUrl || req.path,
-        audit,
-        principal,
-        signerWallet,
-        requestContext,
-        signerBinding,
-        idempotencyKey,
-      });
+    prepareAndRespond(req, res, next, options, async () => {
+      // Legacy claimTreasury() can change the approved amount or receiver at execution.
+      // Keep the route for older clients but never hand out an unbounded transaction.
+      throw new GatewayError(
+        409,
+        'CONFLICT',
+        'Treasury sweep preparation requires an execution path bound to an independently approved batch amount and receiver.',
+        { reason: 'TREASURY_SWEEP_INTENT_UNSUPPORTED' },
+      );
     }),
   );
 }
