@@ -2,14 +2,15 @@
 
 ## Purpose
 
-This runbook describes the current escrow payout model after the issue `#142` claim migration, the issue `#528` supplier-payout update, and the PR `#530` buyer-refund update.
+This runbook describes escrow payouts for legacy and exact-sweep cohorts.
+Confirm the chain and cohort before operating a Treasury sweep.
 
 Current model:
 
 - Supplier stage payouts are transferred directly by escrow transition functions.
 - Buyer refunds are transferred directly by escrow refund functions.
 - Treasury logistics/platform fee entitlements accrue in `claimableUsdc`.
-- Treasury entitlements are swept through `claimTreasury()` to the configured treasury payout receiver.
+- The configured Treasury payout receiver receives swept Treasury entitlements.
 
 ## Decision Record
 
@@ -22,16 +23,51 @@ Current model:
 - Issue `#142`: treasury/logistics/platform fee entitlements accrue claimable balances.
 - Issue `#528`: supplier payouts are no longer claim-based in active settlement flows. `releaseFundsStage1`, `finalizeAfterDisputeWindow`, and dispute `RESOLVE` transfer supplier proceeds directly and emit `SupplierPayoutTransferred`.
 - PR `#530`: buyer refunds are no longer claim-based in active settlement flows. Lock-timeout cancellation, in-transit timeout refund, and dispute `REFUND` transfer buyer refunds directly and emit `BuyerRefundTransferred`.
-- The generic `claim()` function is removed from this contract version; only `claimTreasury()` remains.
+- Legacy cohorts use `claimTreasury()`. The successor cohort uses `claimTreasuryExact()`.
 
 ## Payout Lifecycle
 
-Treasury claim lifecycle:
+Legacy Treasury claim lifecycle:
 
 1. Treasury-bearing transition executes.
 2. Escrow emits `ClaimableAccrued(tradeId, treasuryAddress, amount, claimType)`.
 3. Treasury identity/admin calls `claimTreasury()`.
 4. Escrow emits `TreasuryClaimed(treasuryIdentity, payoutReceiver, amount, triggeredBy)`.
+
+Successor Treasury sweep lifecycle:
+
+1. Open the independently approved batch in Cotsel Dash.
+2. Prepare the exact sweep with the approval evidence reference.
+3. Review the amount, receiver, chain, escrow, signer, nonce, and expiry.
+4. Authorize the reviewed request on the registered Treasury hardware wallet.
+5. Match the transaction hash through the Treasury batch.
+6. Confirm the finalized batch marker and token transfer before accounting progression.
+
+After an uncertain submission, use **Check finalized outcome**. Keep the batch
+on hold while the outcome is pending. Match the existing hash if the batch
+executed. Escalate unmatched chain activity through the incident workflow.
+Prepare again only after the Gateway records an expired and unexecuted result.
+See [ADR 0648 exact sweep](../adr/adr-0648-exact-treasury-sweep.md).
+
+Emergency Treasury sweep lifecycle on a successor escrow:
+
+1. Obtain Finance approval for the exact batch.
+2. Open the batch in separate authenticated browser profiles with independently held administrator hardware wallets.
+3. For the first administrator, select **Emergency approval** in Treasury.
+4. Review the batch, receiver, amount, expiry, and registry before signing the approval.
+5. For the second administrator, select **Execute emergency sweep** in their own session.
+6. Prepare the transfer when Gateway detects the first approval. Complete signing before the displayed deadline.
+7. Match the execution hash through the Treasury batch after the transfer finalizes.
+
+The first approval fixes the deadline. The remaining step-up or session time can shorten the
+five-minute maximum. In the witnessed rehearsal, record the first approval preparation time and
+displayed deadline. Record when Gateway detects the approval and when the execution enters its block.
+Record the time remaining at detection and at inclusion. If execution misses the deadline, record
+the failure and review the timing before accepting the rehearsal.
+
+The first approval does not transfer funds. Its record can finalize after the deadline.
+If an approval or execution outcome is uncertain, check the existing transaction before preparing again.
+Retain both transaction hashes with the incident record.
 
 Supplier payout lifecycle:
 
@@ -51,7 +87,7 @@ Buyer refund lifecycle:
   - trade signature preimage verification
   - treasury fee accrual accounting (`claimableUsdc[treasuryAddress]`)
 - `treasuryPayoutAddress` is the rotatable payout destination for treasury sweeps.
-- On deployments built from this contract version, `claimTreasury()` is destination-locked:
+- On legacy cohorts, `claimTreasury()` is destination-locked:
   - callable only by `treasuryAddress` or an admin
   - no destination parameter
   - sweeps only `claimableUsdc[treasuryAddress]`
@@ -62,14 +98,15 @@ Buyer refund lifecycle:
 
 Operational consequence:
 
-- routine sweeps must be triggered by the treasury identity or an admin signer.
+- The legacy selector allows the Treasury identity or an administrator. Gateway withholds new unbounded preparation.
+- On a successor escrow, the immutable Treasury identity can sweep directly. The immutable recovery registry can sweep after the administrator quorum approves the exact transfer. Each path leaves additional accrual in escrow.
 - rotating payout destination does not change treasury identity and does not require signature-preimage changes.
 
 ## Safety Guarantees
 
 - Supplier and buyer direct transfers happen inside `nonReentrant` escrow transition functions.
 - Transition state is updated before the token transfer, and a failed token transfer reverts the whole transition.
-- `claimTreasury()` uses checks-effects-interactions:
+- Legacy `claimTreasury()` uses checks-effects-interactions:
   - verifies `claimableUsdc[treasuryAddress] > 0`
   - sets treasury claimable balance to zero before token transfer
 - `claimTreasury()` is `nonReentrant`.
@@ -150,11 +187,8 @@ quorum, and resulting claim-path state before closing the incident.
 
 Use these checks during incident triage or release verification:
 
-**Execution status:** Current gateway repository truth does not implement the
-ADR-0411 prepare/confirm mutation path. Do not describe the Web2 dashboard as an
-accepted governance execution boundary until that path is implemented and
-drilled. Read-only Foundry calls below remain valid for verification; mutations
-require an approved admin-controlled wallet and two-person evidence.
+Use the read-only calls below to verify the receiver and accrued balance.
+Record the approved deployment and rehearsal evidence before authorized live operation.
 
 ```bash
 cast call <ESCROW_ADDRESS> "claimableUsdc(address)(uint256)" <RECIPIENT>
@@ -164,7 +198,8 @@ cast call <ESCROW_ADDRESS> "treasuryPayoutAddress()(address)"
 Expected for active settlement balances:
 
 - Treasury has non-zero value after fee accrual events.
-- Treasury is zero after successful `claimTreasury()`.
+- A legacy `claimTreasury()` transfers the entire eligible balance at execution.
+- A successful successor sweep debits the exact approved amount and preserves any remaining accrual.
 - Treasury sweep always pays the configured `treasuryPayoutAddress`.
 - Supplier stage payouts should not create `claimableUsdc(supplier)` in active settlement flows.
 - Buyer refund paths should not create `claimableUsdc(buyer)` in active settlement flows.
@@ -173,6 +208,8 @@ Expected for active settlement balances:
 
 - `ClaimableAccrued`: deterministic entitlement creation.
 - `TreasuryClaimed`: treasury-identity entitlement payout execution to payout receiver.
+- `TreasurySweepExecuted`: exact Treasury sweep payout on a successor escrow.
+- `EmergencyTreasurySweepApproved` / `EmergencyTreasurySweepExecuted`: registry approval and execution for an emergency batch.
 - `SupplierPayoutTransferred`: successful direct supplier payout execution.
 - `BuyerRefundTransferred`: successful direct buyer refund execution.
 - `TreasuryPayoutAddressUpdateProposed` / `...Approved` / `...Updated` / `...ProposalExpiredCancelled`: payout receiver governance lineage.

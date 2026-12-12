@@ -201,28 +201,36 @@ describe('AdminSDK unit', () => {
     expect(contractWithSigner.cancelAdminChangeProposal).toHaveBeenCalledWith(3n);
   });
 
-  test('treasury sweep should be callable without admin verification', async () => {
-    const { sdk, contractWithSigner } = makeSdkUnit(false);
-    const signer = makeSigner();
-    mockSuccessCall(contractWithSigner.claimTreasury);
+  test('legacy treasury sweep sends the legacy selector without admin verification', async () => {
+    const { sdk } = makeSdkUnit(false);
+    const signer = makeSigner() as ethers.Signer & { sendTransaction: jest.Mock };
+    signer.sendTransaction = jest
+      .fn()
+      .mockResolvedValue({ wait: jest.fn().mockResolvedValue(RECEIPT) });
 
     await expect(sdk.claimTreasury(signer)).resolves.toEqual({
       txHash: RECEIPT.hash,
       blockNumber: RECEIPT.blockNumber,
     });
-    expect(contractWithSigner.claimTreasury).toHaveBeenCalledTimes(1);
+    expect(signer.sendTransaction).toHaveBeenCalledWith({
+      to: '0x1000000000000000000000000000000000000001',
+      data: ethers.id('claimTreasury()').slice(0, 10),
+    });
     expect(sdk.isAdmin).not.toHaveBeenCalled();
   });
 
   test('treasury sweep should reject signer network mismatches', async () => {
-    const { sdk, contractWithSigner, connect } = makeSdkUnit(false);
+    const { sdk, connect } = makeSdkUnit(false);
     const signer = makeSigner() as ethers.Signer & {
       provider: { getNetwork: jest.Mock };
     };
     signer.provider.getNetwork.mockResolvedValueOnce({ chainId: 1n });
 
+    const sendTransaction = jest.fn();
+    Object.assign(signer, { sendTransaction });
+
     await expect(sdk.claimTreasury(signer)).rejects.toThrow('wrong network');
-    expect(contractWithSigner.claimTreasury).not.toHaveBeenCalled();
+    expect(sendTransaction).not.toHaveBeenCalled();
     expect(connect).not.toHaveBeenCalled();
     expect(sdk.isAdmin).not.toHaveBeenCalled();
   });

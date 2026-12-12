@@ -34,6 +34,66 @@ import {
 // WP-4 B-08. A claim executes a batch only when the chain itself proves it:
 // the hash the operator supplied, the escrow's own TreasuryClaimed log, and one
 // commit for the match and the transition.
+import { AgroasysEscrow__factory, treasurySweepBatchReference } from '@agroasys/sdk';
+import { Interface } from 'ethers';
+import { verifyTreasuryClaimLog } from '../src/core/treasuryClaimLog';
+import { assertSweepBatchRoleSeparation } from '../src/core/accountingPolicy';
+import { USDC } from './helpers/sweepExecution';
+
+test('binds a canonical exact sweep to one batch even when two batches have identical totals', () => {
+  const escrow = AgroasysEscrow__factory.createInterface();
+  const token = new Interface([
+    'event Transfer(address indexed from,address indexed to,uint256 value)',
+  ]);
+  const batchReference = treasurySweepBatchReference(11, 'sweep-first');
+  const amount = 125000000n;
+  const logs = [
+    {
+      address: TEST_LOG_ADDRESS,
+      ...escrow.encodeEventLog('TreasuryClaimed', [TREASURY, PAYOUT, amount, TREASURY]),
+    },
+    {
+      address: TEST_LOG_ADDRESS,
+      ...escrow.encodeEventLog('TreasurySweepExecuted', [batchReference]),
+    },
+    { address: USDC, ...token.encodeEventLog('Transfer', [TEST_LOG_ADDRESS, PAYOUT, amount]) },
+  ];
+  const facts = {
+    logs: logs.map((log, index) => ({ ...log, index })),
+    emitter: TEST_LOG_ADDRESS,
+    tokenAddress: USDC,
+    treasuryIdentity: TREASURY,
+    expected: {
+      treasuryIdentity: TREASURY,
+      payoutReceiver: PAYOUT,
+      amountRaw: String(amount),
+      triggeredBy: TREASURY,
+    },
+  };
+  expect(
+    verifyTreasuryClaimLog({ ...facts, expectedBatchReference: batchReference }),
+  ).toMatchObject({ matched: true, exactBatch: true });
+  expect(
+    verifyTreasuryClaimLog({
+      ...facts,
+      expectedBatchReference: treasurySweepBatchReference(12, 'sweep-second'),
+    }),
+  ).toMatchObject({ matched: false });
+});
+
+test('rejects a Treasury executor whose wallet, email and authenticated service changed since approval', () => {
+  expect(() =>
+    assertSweepBatchRoleSeparation({
+      nextStatus: 'EXECUTED',
+      actor: 'service:gateway-v2::auth0|operator-7',
+      createdBy: 'different-maker',
+      approvalRequestedBy: null,
+      approvedBy: `service:gateway-v1::auth0|operator-7|0x${'aa'.repeat(20)}|old@company.example`,
+      executedBy: null,
+    }),
+  ).toThrow('different actor than approval');
+});
+
 describe('SweepExecutionMatcherService claim binding', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -118,6 +178,61 @@ describe('SweepExecutionMatcherService claim binding', () => {
 
       await expectRefused({ reason: 'do not resolve to a single settlement emitter' });
     });
+  });
+
+  it('preserves a finalized direct exact sweep as an incident until Gateway preparation matches it', async () => {
+    jest.mocked(queries.getSweepBatchDetail).mockResolvedValue(batchDetailFixture as never);
+    jest.mocked(queries.getTreasuryClaimEventByBatchId).mockResolvedValue(null);
+    jest.mocked(queries.getTreasuryClaimEventByTxHash).mockResolvedValue(null);
+    const batchReference = treasurySweepBatchReference(11, batchDetailFixture.batch.batch_key);
+    const escrow = AgroasysEscrow__factory.createInterface();
+    const token = new Interface([
+      'event Transfer(address indexed from,address indexed to,uint256 value)',
+    ]);
+    const blockHash = `0x${'ab'.repeat(32)}`;
+    const amount = 125000000n;
+    const logs = [
+      {
+        address: TEST_LOG_ADDRESS,
+        ...escrow.encodeEventLog('TreasuryClaimed', [TREASURY, PAYOUT, amount, TREASURY]),
+      },
+      {
+        address: TEST_LOG_ADDRESS,
+        ...escrow.encodeEventLog('TreasurySweepExecuted', [batchReference]),
+      },
+      { address: USDC, ...token.encodeEventLog('Transfer', [TEST_LOG_ADDRESS, PAYOUT, amount]) },
+    ].map((log, index) => ({ ...log, index }));
+    const matcher = new SweepExecutionMatcherService({
+      indexerClient: {
+        fetchTreasuryClaimEventByTxHash: jest
+          .fn()
+          .mockResolvedValue({ ...indexedClaim, triggeredBy: TREASURY }),
+      },
+      claimVerifier: {
+        verify: jest.fn().mockResolvedValue({
+          finalized: true,
+          escrowAddress: TEST_LOG_ADDRESS,
+          tokenAddress: USDC,
+          treasuryIdentity: TREASURY,
+          blockHash,
+          blockTimestamp: Date.parse('2026-04-15T11:00:00.000Z') / 1000,
+          finalizedEvidence: { chainId: '31337' },
+          logs,
+        }),
+      },
+    });
+    const input = { batchId: 11, txHash: '0xclaim', actor: 'executor-3' };
+    await expect(matcher.matchApprovedBatch(input)).rejects.toThrow(
+      'no matching Gateway preparation',
+    );
+    expect(queries.recordSweepBatchExecution).not.toHaveBeenCalled();
+    await expect(
+      matcher.matchApprovedBatch({
+        ...input,
+        exactPreparation: { batchReference, transactionHash: input.txHash, blockHash },
+      }),
+    ).resolves.toEqual(executedBatchFixture);
+    expect(queries.recordSweepBatchExecution).toHaveBeenCalledTimes(1);
   });
 
   describe('WP-4 B-08: a bound claim whose transition never committed is completed', () => {

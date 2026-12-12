@@ -1,3 +1,4 @@
+import { treasurySweepBatchReference } from '@agroasys/sdk';
 import { CallerSafeError } from '@agroasys/shared-http';
 import { config } from '../config';
 import {
@@ -52,6 +53,7 @@ export class SweepExecutionMatcherService {
     txHash: string;
     actor: string;
     metadata?: Record<string, unknown>;
+    exactPreparation?: Record<string, unknown>;
   }): Promise<SweepBatch> {
     return (await this.verifyAndMatch(params)).batch;
   }
@@ -78,6 +80,7 @@ export class SweepExecutionMatcherService {
     txHash: string;
     actor: string;
     metadata?: Record<string, unknown>;
+    exactPreparation?: Record<string, unknown>;
   }): Promise<{ batch: SweepBatch; evidence: TreasuryFinalizedEvidence }> {
     const detail = await getSweepBatchDetail(params.batchId);
     if (!detail) {
@@ -173,11 +176,35 @@ export class SweepExecutionMatcherService {
       throw new Error(
         'Sweep batch entries differ from the independently verified settlement escrow',
       );
+    const expectedBatchReference = treasurySweepBatchReference(
+      params.batchId,
+      detail.batch.batch_key,
+    );
+    const exactPreparation = previouslyExecuted
+      ? (detail.batch.metadata.exactSweepPreparation as Record<string, unknown> | undefined)
+      : params.exactPreparation;
+    const emergency = exactPreparation?.emergencyExecution;
+    let emergencyExecution: { registry: string; administrator: string } | undefined;
+    if (emergency !== undefined) {
+      if (
+        typeof emergency !== 'object' ||
+        emergency === null ||
+        !('registry' in emergency) ||
+        typeof emergency.registry !== 'string' ||
+        !('administrator' in emergency) ||
+        typeof emergency.administrator !== 'string'
+      ) {
+        throw new CallerSafeError('Emergency Treasury preparation has invalid execution evidence');
+      }
+      emergencyExecution = { registry: emergency.registry, administrator: emergency.administrator };
+    }
     const claimLog = verifyTreasuryClaimLog({
       logs: claimVerdict.logs,
       emitter,
       tokenAddress: claimVerdict.tokenAddress,
       treasuryIdentity: claimVerdict.treasuryIdentity,
+      expectedBatchReference,
+      emergencyExecution,
       expected: {
         treasuryIdentity: observedClaimEvent.treasuryIdentity,
         payoutReceiver: observedClaimEvent.payoutReceiver,
@@ -189,6 +216,30 @@ export class SweepExecutionMatcherService {
       throw new CallerSafeError(
         `TreasuryClaimed transaction does not prove this claim: ${claimLog.detail}`,
       );
+    }
+
+    if (claimLog.exactBatch) {
+      if (
+        !exactPreparation ||
+        exactPreparation.batchReference !== expectedBatchReference ||
+        exactPreparation.transactionHash !== normalizedTxHash ||
+        exactPreparation.blockHash !== claimVerdict.blockHash
+      ) {
+        throw new CallerSafeError(
+          'Exact sweep has no matching Gateway preparation and requires incident reconciliation',
+        );
+      }
+
+      const approvedAt = detail.batch.approved_at;
+      const blockTimestamp = claimVerdict.blockTimestamp;
+      if (
+        !approvedAt ||
+        blockTimestamp === undefined ||
+        !Number.isSafeInteger(blockTimestamp) ||
+        !(blockTimestamp >= Math.ceil(new Date(approvedAt).getTime() / 1000))
+      ) {
+        throw new CallerSafeError('Exact sweep must execute after the independent batch approval');
+      }
     }
 
     const recorded = detail.batch.metadata.settlementFinalizedEvidence as
@@ -224,6 +275,7 @@ export class SweepExecutionMatcherService {
       metadata: {
         ...(params.metadata ?? {}),
         settlementFinalizedEvidence: recorded ?? claimVerdict.finalizedEvidence,
+        ...(claimLog.exactBatch ? { exactSweepPreparation: exactPreparation } : {}),
       },
     });
     return { batch, evidence: claimVerdict.finalizedEvidence };

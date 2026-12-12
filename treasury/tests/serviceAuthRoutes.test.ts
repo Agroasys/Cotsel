@@ -156,6 +156,10 @@ describe('treasury service-authenticated routes', () => {
       addSweepBatchEntry: respond(201, { success: true, route: 'batch-entry' }),
       requestSweepBatchApproval: respond(200, { success: true, route: 'batch-request-approval' }),
       approveSweepBatch: respond(200, { success: true, route: 'batch-approve' }),
+      authorizeExactSweep: respond(200, {
+        success: true,
+        route: 'batch-authorize-exact-execution',
+      }),
       markSweepBatchExecuted: respond(200, { success: true, route: 'batch-match-execution' }),
       recordPartnerHandoff: recordPartnerHandoffHandler,
       closeSweepBatch: respond(200, { success: true, route: 'batch-close' }),

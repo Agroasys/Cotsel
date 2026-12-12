@@ -10,6 +10,7 @@ import { Logger } from '../logging/logger';
 import { appendAuditLogEntry, type AuditLogEntry } from './auditLogStore';
 import { verifyObservedGovernanceTransaction } from './governanceDirectSignMonitoring';
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
+import { classifyExactSweepActivity } from './treasuryPreparationEvidence';
 import type { GovernancePreparedSigningPayload } from './governanceStore';
 
 type GovernanceScanFailureReason =
@@ -68,6 +69,7 @@ const eventNames = [
   'TreasuryPayoutAddressUpdated',
   'TreasuryPayoutAddressUpdateProposalExpiredCancelled',
   'TreasuryClaimed',
+  'TreasurySweepExecuted',
   'DisputeSolutionProposed',
   'DisputeApproved',
   'DisputeFinalized',
@@ -99,7 +101,9 @@ const registryAbi = new Interface([
   'event ProtectionAdvanced(uint8 indexed scope, uint256 indexed tradeId, uint256 generation)',
   'event ReconciliationContained(uint256 indexed tradeId, bytes32 indexed incidentRef, uint256 episode, uint256 generation, bytes32 incidentCommitment)',
   'event ReconciliationClearanceBound(uint256 indexed proposalNonce, bytes32 indexed certificateHash)',
+  'event EmergencyTreasurySweepApproved(bytes32 indexed batchReference, bytes32 indexed intentHash, address indexed administrator, uint256 approvalCount)',
 ]);
+const emergencyApprovalEvent = registryAbi.getEvent('EmergencyTreasurySweepApproved')!;
 const registryTopics = new Set(
   registryAbi.fragments.filter(EventFragment.isFragment).map((event) => event.topicHash),
 );
@@ -337,19 +341,49 @@ export function createGovernanceActivityMonitor(
       )
         continue;
       const action = recorded.rows[0];
-      const classification = classifyFinalizedGovernanceActivity(
-        action,
-        {
-          chainId,
-          from: transaction.from,
-          to: transaction.to,
-          nonce: transaction.nonce,
-          data: transaction.data,
-          value: transaction.value.toString(),
-          blockNumber: block.number,
-        },
-        block.timestamp,
+      const observed = {
+        chainId,
+        from: transaction.from,
+        to: transaction.to,
+        nonce: transaction.nonce,
+        data: transaction.data,
+        value: transaction.value.toString(),
+        blockNumber: block.number,
+      };
+      const exactMarker = events.find(
+        (event) =>
+          event.address.toLowerCase() === address &&
+          event.topics[0] === abi.getEvent('TreasurySweepExecuted')?.topicHash,
       );
+      const approvalMarker = exactMarker
+        ? undefined
+        : events.find(
+            (event) =>
+              event.address.toLowerCase() === registry &&
+              event.topics[0] === emergencyApprovalEvent.topicHash,
+          );
+      const approval =
+        approvalMarker &&
+        registryAbi.decodeEventLog(
+          emergencyApprovalEvent,
+          approvalMarker.data,
+          approvalMarker.topics,
+        );
+      const batchReference = (exactMarker ?? approvalMarker)?.topics[1]?.toLowerCase();
+      const classification = batchReference
+        ? await classifyExactSweepActivity(
+            pool,
+            batchReference,
+            observed,
+            block.timestamp,
+            approval
+              ? {
+                  intentHash: String(approval.intentHash).toLowerCase(),
+                  signerWallet: String(approval.administrator).toLowerCase(),
+                }
+              : undefined,
+          )
+        : classifyFinalizedGovernanceActivity(action, observed, block.timestamp);
       if (classification === 'matched') continue;
       const unrecordedDispute =
         classification === 'unmatched' &&
@@ -362,8 +396,8 @@ export function createGovernanceActivityMonitor(
         route: '/governance/actions',
         method: 'OBSERVE',
         requestId: `governance-activity:${chainId}:${address}:${hash}`,
-        actionId: action?.actionId,
-        actorWalletAddress: transaction.from.toLowerCase(),
+        actionId: action?.actionId ?? batchReference,
+        actorWalletAddress: transaction.from?.toLowerCase(),
         status: 'exception',
         metadata: {
           classification,

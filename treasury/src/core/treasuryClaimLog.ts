@@ -12,11 +12,14 @@
  * the batch to the sweep that moved the fees.
  */
 import { Interface } from 'ethers';
-import { AgroasysEscrow__factory } from '@agroasys/sdk';
+import { AgroasysEscrow__factory, EscrowRecoveryRegistry__factory } from '@agroasys/sdk';
 import { normalizeLogAddress, type SettlementLog } from './chainCanonicality';
 
 const escrowInterface = AgroasysEscrow__factory.createInterface();
 const treasuryClaimedEvent = escrowInterface.getEvent('TreasuryClaimed');
+const treasurySweepEvent = escrowInterface.getEvent('TreasurySweepExecuted');
+const registryInterface = EscrowRecoveryRegistry__factory.createInterface();
+const emergencySweepEvent = registryInterface.getEvent('EmergencyTreasurySweepExecuted');
 
 export const TREASURY_CLAIMED_TOPIC = treasuryClaimedEvent.topicHash.toLowerCase();
 
@@ -28,7 +31,8 @@ export interface TreasuryClaimFields {
 }
 
 export type TreasuryClaimLogVerdict =
-  { matched: true; claim: TreasuryClaimFields } | { matched: false; detail: string };
+  | { matched: true; claim: TreasuryClaimFields; exactBatch?: true }
+  | { matched: false; detail: string };
 
 /** Decoded with the escrow ABI; anything that is not this event is null. */
 export function decodeTreasuryClaimedLog(log: SettlementLog): TreasuryClaimFields | null {
@@ -77,6 +81,8 @@ export function verifyTreasuryClaimLog(params: {
   tokenAddress: string;
   treasuryIdentity: string;
   expected: TreasuryClaimFields;
+  expectedBatchReference?: string;
+  emergencyExecution?: { registry: string; administrator: string };
 }): TreasuryClaimLogVerdict {
   if (!params.logs) {
     return {
@@ -155,5 +161,63 @@ export function verifyTreasuryClaimLog(params: {
       detail:
         'Treasury sweep token movement differs from its governed receiver and exact claim amount',
     };
+  const exactMarkers = params.logs.filter(
+    (log) =>
+      normalizeLogAddress(log.address) === emitter &&
+      log.topics?.[0]?.toLowerCase() === treasurySweepEvent.topicHash.toLowerCase(),
+  );
+  if (exactMarkers.length) {
+    const [marker] = exactMarkers;
+    let expectedSigner = params.treasuryIdentity;
+    if (params.emergencyExecution) {
+      const { registry, administrator } = params.emergencyExecution;
+      const emergencyMarkers = params.logs.filter(
+        (log) =>
+          sameAddress(normalizeLogAddress(log.address), registry) &&
+          log.topics?.[0]?.toLowerCase() === emergencySweepEvent.topicHash.toLowerCase(),
+      );
+      const [emergencyMarker] = emergencyMarkers;
+      let matches = false;
+      if (
+        emergencyMarkers.length === 1 &&
+        emergencyMarker.topics?.length === 3 &&
+        emergencyMarker.data === '0x'
+      ) {
+        try {
+          const [reference, signer] = registryInterface.decodeEventLog(
+            emergencySweepEvent,
+            emergencyMarker.data,
+            emergencyMarker.topics,
+          );
+          matches =
+            String(reference).toLowerCase() === params.expectedBatchReference &&
+            sameAddress(String(signer), administrator);
+        } catch {
+          matches = false;
+        }
+      }
+      if (!matches)
+        return {
+          matched: false,
+          detail: 'Missing matching emergency Treasury execution from the recovery registry',
+        };
+      expectedSigner = registry;
+    }
+    if (
+      exactMarkers.length !== 1 ||
+      marker.topics?.length !== 2 ||
+      marker.topics[1].toLowerCase() !== params.expectedBatchReference ||
+      marker.data !== '0x' ||
+      !sameAddress(observed.triggeredBy, expectedSigner)
+    ) {
+      return {
+        matched: false,
+        detail: 'Exact sweep receipt differs from the approved batch or Treasury signer',
+      };
+    }
+    return { matched: true, claim: observed, exactBatch: true };
+  }
+  if (params.emergencyExecution)
+    return { matched: false, detail: 'Emergency Treasury execution lacks an exact sweep marker' };
   return { matched: true, claim: observed };
 }

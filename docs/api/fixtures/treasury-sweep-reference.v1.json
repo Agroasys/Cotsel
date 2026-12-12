@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "description": "Treasury sweep batch reference: keccak256(utf8(JSON.stringify([\"cotsel:treasury-sweep:v1\", batchId, batchKey])))",
+  "cases": [
+    {
+      "batchId": 1,
+      "batchKey": "2026-12-treasury-batch-001",
+      "reference": "0xeb081c55daa3f4c88fb77782303f2fdcdd6907d2a2059e0ebaa90381b23052d7"
+    },
+    {
+      "batchId": 42,
+      "batchKey": "fees/base-sepolia/2026-12-07",
+      "reference": "0x47985ac27edf932a910809d7d6830d4665e186ae35da7042e26b67fd82b0925b"
+    },
+    {
+      "batchId": 9007199254740991,
+      "batchKey": "üñíçødé key",
+      "reference": "0x013dfdb637b3ba7ee0ec805751a88d6d677757a6135c7478b15ee150c1dbb235"
+    }
+  ]
+}

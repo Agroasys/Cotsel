@@ -7,6 +7,7 @@ import { Interface, makeError } from 'ethers';
 import { Pool } from 'pg';
 import { AgroasysEscrow__factory } from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
+import { appendAuditLogEntry } from '../src/core/auditLogStore';
 import {
   classifyFinalizedGovernanceActivity,
   createGovernanceActivityMonitor,
@@ -29,6 +30,8 @@ const registryAbi = new Interface([
   'function escrow() view returns (address)',
   'function recoveryRegistry() view returns (address)',
   'event ProtectionAdvanced(uint8 indexed scope, uint256 indexed tradeId, uint256 generation)',
+  'event EmergencyTreasurySweepApproved(bytes32 indexed batchReference, bytes32 indexed intentHash, address indexed administrator, uint256 approvalCount)',
+  'function approveEmergencyTreasurySweep((bytes32,uint256,address,uint256,uint256))',
 ]);
 const config = { ...baseTestGatewayConfig, chainId: 31337, escrowAddress: escrow };
 const abi = AgroasysEscrow__factory.createInterface();
@@ -170,6 +173,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
     eventSource: escrow,
     moduleEnabled: false,
     event: 'Paused',
+    preparedIntent: undefined,
     revertData: '0x' as string | null,
     eventType: 'governance.activity_exception',
   },
@@ -177,6 +181,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
     eventSource: escrow,
     moduleEnabled: false,
     event: 'Paused',
+    preparedIntent: undefined,
     revertData: null,
     eventType: 'governance.activity_exception',
   },
@@ -184,6 +189,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
     eventSource: registry,
     moduleEnabled: true,
     event: 'ProtectionAdvanced',
+    preparedIntent: undefined,
     revertData: '0x',
     eventType: 'governance.activity_exception',
   },
@@ -191,12 +197,21 @@ test('reports missing finalized scan configuration for an active escrow', async 
     eventSource: escrow,
     moduleEnabled: false,
     event: 'DisputeApproved',
+    preparedIntent: undefined,
     revertData: '0x',
     eventType: 'governance.dispute_activity_unrecorded',
   },
+  ...[undefined, hash('d'), hash('e')].map((preparedIntent) => ({
+    eventSource: registry,
+    moduleEnabled: true,
+    event: 'EmergencyTreasurySweepApproved',
+    preparedIntent,
+    revertData: '0x',
+    eventType: 'governance.activity_exception',
+  })),
 ])(
-  'records one finalized $event incident from $eventSource (revert data $revertData) and stops on lost canonicality',
-  async ({ eventSource, moduleEnabled, event, revertData, eventType }) => {
+  'checks finalized $event from $eventSource (prepared intent $preparedIntent, revert data $revertData)',
+  async ({ eventSource, moduleEnabled, event, preparedIntent, revertData, eventType }) => {
     await withGovernancePostgres(async (port) => {
       const pool = new Pool({
         host: '127.0.0.1',
@@ -216,7 +231,9 @@ test('reports missing finalized scan configuration for an active escrow', async 
       const runtime = new Pool(runtimeConfig);
       const notify = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
       const warn = jest.spyOn(Logger, 'warn').mockImplementation(() => undefined);
-      const isCritical = eventType === 'governance.activity_exception';
+      const matched = preparedIntent === hash('d');
+      const classification = preparedIntent ? 'intent_mismatch' : 'unmatched';
+      const isCritical = !matched && eventType === 'governance.activity_exception';
       try {
         const db = await pool.connect();
         try {
@@ -237,11 +254,36 @@ test('reports missing finalized scan configuration for an active escrow', async 
           hash: hash('a'),
           timestamp: Date.parse('2026-12-06T12:00:05Z') / 1000,
         };
-        const { data, topics } = moduleEnabled
-          ? registryAbi.encodeEventLog('ProtectionAdvanced', [2, 7, 3])
-          : event === 'DisputeApproved'
-            ? abi.encodeEventLog('DisputeApproved', [7, signer, 1, 2])
-            : abi.encodeEventLog('Paused', [signer]);
+        const deadline = block.timestamp + 30;
+        const approvalData = registryAbi.encodeFunctionData('approveEmergencyTreasurySweep', [
+          [hash('f'), 42, escrow, deadline, 2],
+        ]);
+        const emergency = event === 'EmergencyTreasurySweepApproved';
+        const { data, topics } = emergency
+          ? registryAbi.encodeEventLog(event, [hash('f'), hash('d'), signer, 1])
+          : moduleEnabled
+            ? registryAbi.encodeEventLog('ProtectionAdvanced', [2, 7, 3])
+            : event === 'DisputeApproved'
+              ? abi.encodeEventLog('DisputeApproved', [7, signer, 1, 2])
+              : abi.encodeEventLog('Paused', [signer]);
+        if (preparedIntent) {
+          await appendAuditLogEntry(runtime, {
+            eventType: 'treasury.sweep_batch.emergency_approval_prepared',
+            route: '/treasury/sweep-batches/1/prepare-execution',
+            method: 'POST',
+            requestId: 'prepare-emergency-approval',
+            actionId: hash('f'),
+            status: 'success',
+            metadata: {
+              preparation: {
+                emergency: { action: 'approve', intentHash: preparedIntent },
+                simulationBlockNumber: 9,
+                expiresAt: new Date(deadline * 1000).toISOString(),
+                txRequest: { ...transaction, to: registry, data: approvalData },
+              },
+            },
+          });
+        }
         const log = {
           address: eventSource,
           ...{ data, topics },
@@ -252,8 +294,11 @@ test('reports missing finalized scan configuration for an active escrow', async 
           removed: false,
         };
         const getBlock = jest.fn().mockResolvedValue(block);
-        const getLogs = jest.fn(async ({ address }: { address: string | string[] }) =>
-          [address].flat().includes(eventSource) ? [log] : [],
+        const getLogs = jest.fn(
+          async ({ address, topics }: { address: string | string[]; topics: string[][] }) =>
+            [address].flat().includes(eventSource) && topics[0].includes(log.topics[0])
+              ? [log]
+              : [],
         );
         const call = jest.fn(
           async ({ to, data }: { to: string; data: string; blockTag: number }) => {
@@ -286,6 +331,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
               call,
               getTransaction: async () => ({
                 ...transaction,
+                data: emergency ? approvalData : transaction.data,
                 to: eventSource,
                 value: 0n,
                 chainId: 31337n,
@@ -317,6 +363,11 @@ test('reports missing finalized scan configuration for an active escrow', async 
           expect(getLogs).not.toHaveBeenCalled();
         }
         await Promise.all([scan(), scan()]);
+        expect(getLogs).toHaveBeenCalledWith(
+          expect.objectContaining({
+            topics: [expect.arrayContaining([topics[0]])],
+          }),
+        );
         expect(call).toHaveBeenCalledWith({
           to: escrow,
           data: registryAbi.encodeFunctionData('recoveryRegistry'),
@@ -326,35 +377,39 @@ test('reports missing finalized scan configuration for an active escrow', async 
           'SELECT actor_wallet_address, status, metadata FROM audit_log WHERE event_type = $1',
           [eventType],
         );
-        expect(rows.rows).toEqual([
-          expect.objectContaining({
-            actor_wallet_address: signer,
-            status: 'exception',
-            metadata: expect.objectContaining({
-              classification: 'unmatched',
-              transactionHash: hash('b'),
-              receiptStatus: 1,
-              logs: [expect.objectContaining({ address: eventSource, topics })],
-            }),
-          }),
-        ]);
+        expect(rows.rows).toEqual(
+          matched
+            ? []
+            : [
+                expect.objectContaining({
+                  actor_wallet_address: signer,
+                  status: 'exception',
+                  metadata: expect.objectContaining({
+                    classification,
+                    transactionHash: hash('b'),
+                    receiptStatus: 1,
+                    logs: [expect.objectContaining({ address: eventSource, topics })],
+                  }),
+                }),
+              ],
+        );
         const queued = await pool.query(
           'SELECT request_id, classification FROM governance_alert_outbox',
         );
         expect(queued.rows).toEqual(
-          eventType === 'governance.activity_exception'
+          isCritical
             ? [
                 {
                   request_id: `governance-activity:31337:${escrow}:${hash('b')}`,
-                  classification: 'unmatched',
+                  classification,
                 },
               ]
             : [],
         );
         expect(notify).not.toHaveBeenCalled();
-        expect(warn).toHaveBeenCalledTimes(isCritical ? 0 : 1);
+        expect(warn).toHaveBeenCalledTimes(isCritical || matched ? 0 : 1);
         await scan();
-        expect(warn).toHaveBeenCalledTimes(isCritical ? 0 : 1);
+        expect(warn).toHaveBeenCalledTimes(isCritical || matched ? 0 : 1);
 
         const unavailable = jest.fn(async () => {
           throw new Error('alert transport unavailable');

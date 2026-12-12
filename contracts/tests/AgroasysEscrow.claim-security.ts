@@ -229,7 +229,16 @@ describe('AgroasysEscrow - Claim Security', function () {
     expect(await escrow.claimableUsdc(treasury.address)).to.equal(treasuryClaimable);
 
     const treasuryBefore = await usdc.balanceOf(treasury.address);
-    await expect(escrow.connect(treasury).claimTreasury())
+    await expect(
+      escrow
+        .connect(treasury)
+        .claimTreasuryExact(
+          ethers.id('isolated-payout'),
+          treasuryClaimable,
+          treasury.address,
+          (await ethers.provider.getBlock('latest'))!.timestamp + 600,
+        ),
+    )
       .to.emit(escrow, 'TreasuryClaimed')
       .withArgs(treasury.address, treasury.address, treasuryClaimable, treasury.address);
     expect(await usdc.balanceOf(treasury.address)).to.equal(treasuryBefore + treasuryClaimable);
@@ -255,14 +264,35 @@ describe('AgroasysEscrow - Claim Security', function () {
     await usdc.setHookEnabled(await receiver.getAddress(), true);
     await receiver.configure(false, true);
 
-    await expect(escrow.connect(treasury).claimTreasury()).to.be.revertedWith('hook revert');
+    const batchReference = ethers.id('same-batch-after-rollback');
+    const deadline = (await ethers.provider.getBlock('latest'))!.timestamp + 600;
+    await expect(
+      escrow
+        .connect(treasury)
+        .claimTreasuryExact(
+          batchReference,
+          treasuryClaimable,
+          await receiver.getAddress(),
+          deadline,
+        ),
+    ).to.be.revertedWith('hook revert');
+    expect(await escrow.treasurySweepExecuted(batchReference)).to.be.false;
     expect(await escrow.claimableUsdc(treasury.address)).to.equal(treasuryClaimable);
 
     // once the hook is resolved, claimTreasury routes to the rotated receiver — state was not corrupted
     await usdc.setHookEnabled(await receiver.getAddress(), false);
     const receiverBefore = await usdc.balanceOf(await receiver.getAddress());
     const treasuryWalletBefore = await usdc.balanceOf(treasury.address);
-    await expect(escrow.connect(treasury).claimTreasury())
+    await expect(
+      escrow
+        .connect(treasury)
+        .claimTreasuryExact(
+          batchReference,
+          treasuryClaimable,
+          await receiver.getAddress(),
+          deadline,
+        ),
+    )
       .to.emit(escrow, 'TreasuryClaimed')
       .withArgs(treasury.address, await receiver.getAddress(), treasuryClaimable, treasury.address);
     expect(await usdc.balanceOf(await receiver.getAddress())).to.equal(

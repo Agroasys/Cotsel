@@ -4,11 +4,9 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
+import { exactTreasurySweepAvailable } from '../core/treasuryExactSweep';
 import { TreasuryReadReader } from '../core/treasuryReadService';
-import {
-  TreasuryWorkflowAuditInput,
-  TreasuryWorkflowClient,
-} from '../core/treasuryWorkflowService';
+import { TreasuryWorkflowClient } from '../core/treasuryWorkflowService';
 import { GatewayError } from '../errors';
 import {
   createAuthenticationMiddleware,
@@ -18,6 +16,17 @@ import {
   requireTreasuryCapability,
 } from '../middleware/auth';
 import { successResponse } from '../responses';
+import {
+  parseAudit,
+  parseLimit,
+  parseObject,
+  parseOffset,
+  parseOptionalRecord,
+  parseOptionalString,
+  parsePositiveInt,
+  parseRequiredString,
+  type TreasuryAuditPayload,
+} from './treasuryRequest';
 import { createTreasuryWriteGuards } from './treasuryGuards';
 import type { AuditLogStore } from '../core/auditLogStore';
 
@@ -28,175 +37,6 @@ export interface TreasuryRouterOptions {
   treasuryWorkflowService: TreasuryWorkflowClient;
   /** Records the step-up evidence of each privileged mutation (Cotsel#946). */
   auditLogStore?: AuditLogStore;
-}
-
-interface TreasuryAuditPayload {
-  audit?: {
-    reason?: string;
-    ticketRef?: string;
-    evidenceReferences?: string[];
-    metadata?: Record<string, unknown>;
-  };
-}
-
-function parseLimit(raw: unknown): number {
-  if (raw === undefined) {
-    return 50;
-  }
-
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
-    throw new GatewayError(400, 'VALIDATION_ERROR', "Query parameter 'limit' must be an integer");
-  }
-
-  const limit = Number.parseInt(raw, 10);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      "Query parameter 'limit' must be between 1 and 200",
-    );
-  }
-
-  return limit;
-}
-
-function parseOffset(raw: unknown): number {
-  if (raw === undefined) {
-    return 0;
-  }
-
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      "Query parameter 'offset' must be a non-negative integer",
-    );
-  }
-
-  const offset = Number.parseInt(raw, 10);
-  if (offset < 0) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      "Query parameter 'offset' must be a non-negative integer",
-    );
-  }
-
-  return offset;
-}
-
-function parsePositiveInt(raw: unknown, field: string): number {
-  if (typeof raw === 'number') {
-    if (!Number.isInteger(raw) || raw < 1) {
-      throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be a positive integer`);
-    }
-
-    return raw;
-  }
-
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) {
-    throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be a positive integer`);
-  }
-
-  const value = Number.parseInt(raw.trim(), 10);
-  if (!Number.isInteger(value) || value < 1) {
-    throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be a positive integer`);
-  }
-
-  return value;
-}
-
-function parseObject(raw: unknown, field: string): Record<string, unknown> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be an object`);
-  }
-
-  return raw as Record<string, unknown>;
-}
-
-function parseOptionalRecord(raw: unknown, field: string): Record<string, unknown> | undefined {
-  if (raw === undefined) {
-    return undefined;
-  }
-
-  return parseObject(raw, field);
-}
-
-function parseRequiredString(raw: unknown, field: string): string {
-  if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new GatewayError(400, 'VALIDATION_ERROR', `${field} is required`);
-  }
-
-  return raw.trim();
-}
-
-function parseOptionalString(raw: unknown, field: string): string | undefined {
-  if (raw === undefined || raw === null) {
-    return undefined;
-  }
-
-  if (typeof raw !== 'string') {
-    throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be a string`);
-  }
-
-  const trimmed = raw.trim();
-  return trimmed === '' ? undefined : trimmed;
-}
-
-function parseAudit(raw: unknown): TreasuryWorkflowAuditInput {
-  const record = parseObject(raw, 'audit');
-  const reason = typeof record.reason === 'string' ? record.reason.trim() : '';
-  const ticketRef = typeof record.ticketRef === 'string' ? record.ticketRef.trim() : '';
-  const evidenceReferences = Array.isArray(record.evidenceReferences)
-    ? record.evidenceReferences
-    : undefined;
-
-  if (reason.length < 8 || reason.length > 2000) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      'audit.reason must be between 8 and 2000 characters',
-    );
-  }
-
-  if (ticketRef.length < 2 || ticketRef.length > 128) {
-    throw new GatewayError(
-      400,
-      'VALIDATION_ERROR',
-      'audit.ticketRef must be between 2 and 128 characters',
-    );
-  }
-
-  if (evidenceReferences) {
-    if (evidenceReferences.length > 20) {
-      throw new GatewayError(
-        400,
-        'VALIDATION_ERROR',
-        'audit.evidenceReferences must contain at most 20 items',
-      );
-    }
-
-    evidenceReferences.forEach((reference, index) => {
-      if (
-        typeof reference !== 'string' ||
-        reference.trim().length < 3 ||
-        reference.trim().length > 500
-      ) {
-        throw new GatewayError(
-          400,
-          'VALIDATION_ERROR',
-          `audit.evidenceReferences[${index}] must be between 3 and 500 characters`,
-        );
-      }
-    });
-  }
-
-  return {
-    reason,
-    ticketRef,
-    evidenceReferences: evidenceReferences?.map((reference) => reference.trim()),
-    metadata: parseOptionalRecord(record.metadata, 'audit.metadata'),
-  };
 }
 
 export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
@@ -371,7 +211,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
   } = createTreasuryWriteGuards(options.config, options.auditLogStore);
   const assertAuthorizedTreasurySigner = (
     req: Request,
-    actionClass: 'treasury_approve' | 'treasury_execute' | 'treasury_close',
+    actionClass: 'treasury_approve' | 'treasury_execute' | 'treasury_close' | 'governance',
     actionDescription: string,
   ) => {
     if (!req.gatewayPrincipal) {
@@ -618,6 +458,158 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
           },
         );
 
+        res.status(200).json(successResponse(result));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/treasury/sweep-batches/:batchId/execution-capability',
+    requireTreasuryCapability('treasury:execute_match'),
+    async (req, res, next) => {
+      try {
+        parsePositiveInt(req.params.batchId, 'batchId');
+        const available = await exactTreasurySweepAvailable(options.config);
+        res.status(200).json(successResponse({ available }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/treasury/sweep-batches/:batchId/prepare-execution',
+    ...requireTreasuryExecuteMatch,
+    async (req, res, next) => {
+      try {
+        const body = parseObject(req.body, 'body') as TreasuryAuditPayload & {
+          emergencyAction?: unknown;
+        };
+        const { emergencyAction } = body;
+        if (
+          emergencyAction !== undefined &&
+          emergencyAction !== 'approve' &&
+          emergencyAction !== 'execute'
+        ) {
+          throw new GatewayError(400, 'VALIDATION_ERROR', 'Invalid emergency Treasury action');
+        }
+        if (
+          emergencyAction &&
+          !req.gatewayPrincipal?.operatorActionCapabilities.includes('governance:write')
+        ) {
+          throw new GatewayError(
+            403,
+            'FORBIDDEN',
+            'Governance capability is required for emergency sweeps',
+          );
+        }
+        const actionClass = emergencyAction ? 'governance' : 'treasury_execute';
+        const binding = assertAuthorizedTreasurySigner(
+          req,
+          actionClass,
+          'Preparing exact Treasury sweep',
+        );
+        if (!options.treasuryWorkflowService.prepareExactSweep) {
+          throw new GatewayError(
+            409,
+            'CONFLICT',
+            'Exact Treasury sweep preparation is unavailable',
+          );
+        }
+        const result = await options.treasuryWorkflowService.prepareExactSweep(
+          parsePositiveInt(req.params.batchId, 'batchId'),
+          options.config,
+          {
+            requestContext: req.requestContext,
+            route: req.originalUrl || req.path,
+            method: req.method,
+            sessionReference: req.gatewayPrincipal!.sessionReference,
+            session: req.gatewayPrincipal!.session,
+            signerPolicy: {
+              required: true,
+              result: 'authorized',
+              actionClass,
+              binding,
+            },
+            audit: parseAudit(body.audit, true),
+          },
+          ...(emergencyAction ? ([emergencyAction] as const) : []),
+        );
+        res.status(200).json(successResponse(result));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/treasury/sweep-batches/:batchId/resolve-execution',
+    ...requireTreasuryExecuteMatch,
+    async (req, res, next) => {
+      try {
+        const body = parseObject(req.body, 'body');
+        const { batchReference, approvalIntentHash } = body;
+        if (typeof batchReference !== 'string' || !/^0x[0-9a-f]{64}$/i.test(batchReference)) {
+          throw new GatewayError(400, 'VALIDATION_ERROR', 'A valid batch reference is required');
+        }
+        if (!options.treasuryWorkflowService.resolveExactSweep) {
+          throw new GatewayError(
+            503,
+            'UPSTREAM_UNAVAILABLE',
+            'Exact sweep recovery is unavailable',
+          );
+        }
+        let approval;
+        let binding;
+        if (approvalIntentHash !== undefined) {
+          if (
+            typeof approvalIntentHash !== 'string' ||
+            !/^0x[0-9a-f]{64}$/i.test(approvalIntentHash)
+          ) {
+            throw new GatewayError(
+              400,
+              'VALIDATION_ERROR',
+              'Invalid emergency Treasury approval reference',
+            );
+          }
+          binding = assertAuthorizedTreasurySigner(
+            req,
+            'governance',
+            'Resolving emergency Treasury approval',
+          );
+          approval = {
+            intentHash: approvalIntentHash.toLowerCase(),
+            signerWallet: binding.walletAddress,
+          };
+        }
+        const result = await options.treasuryWorkflowService.resolveExactSweep(
+          parsePositiveInt(req.params.batchId, 'batchId'),
+          batchReference.toLowerCase(),
+          {
+            requestContext: req.requestContext,
+            route: req.originalUrl || req.path,
+            method: req.method,
+            sessionReference: req.gatewayPrincipal!.sessionReference,
+            session: req.gatewayPrincipal!.session,
+            ...(binding
+              ? {
+                  signerPolicy: {
+                    required: true,
+                    result: 'authorized',
+                    actionClass: 'governance',
+                    binding,
+                  },
+                }
+              : {}),
+            audit: {
+              reason: 'Verify unresolved Treasury sweep against finalized chain state',
+              ticketRef: batchReference,
+            },
+          },
+          ...(approval ? ([approval] as const) : []),
+        );
         res.status(200).json(successResponse(result));
       } catch (error) {
         next(error);

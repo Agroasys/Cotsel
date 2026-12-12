@@ -82,6 +82,7 @@ export type AddSweepBatchEntryBody = {
 export type UpdateSweepBatchStatusBody = {
   actor?: string;
   matchedSweepTxHash?: string | null;
+  exactPreparation?: unknown;
   metadata?: Record<string, unknown>;
 };
 
