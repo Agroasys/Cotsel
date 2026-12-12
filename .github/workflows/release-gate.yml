@@ -424,7 +424,6 @@ jobs:
             fi
             echo "" >> "$report"
           }
-
           run_check docs-profile-name scripts/tests/docs-profile-name-guard.sh
           run_check pnpm-workspace-command-guard bash scripts/tests/pnpm-workspace-command-guard.sh
           run_check api-gateway-boundary scripts/tests/api-gateway-boundary-guard.sh
@@ -491,7 +490,7 @@ jobs:
           run_check cotsel-args scripts/tests/cotsel-args.test.sh
           run_check cotsel-health scripts/tests/cotsel-health.test.sh
           run_check cotsel-env-preflight scripts/tests/cotsel-env-preflight.test.sh
-          run_check cotsel-runtime-env bash -lc "scripts/tests/cotsel-runtime-env.test.sh && node --test scripts/tests/strict-runtime-env.test.mjs"
+          run_check cotsel-runtime-env bash -lc "scripts/tests/cotsel-runtime-env.test.sh && node --test scripts/tests/strict-runtime-env.test.mjs scripts/tests/release-gate-policy.test.mjs"
           run_check cotsel-runtime-conflict-guard scripts/tests/cotsel-runtime-conflict-guard.test.sh
           run_check runtime-gate-start-block scripts/tests/runtime-gate-start-block.test.sh
           run_check notifications-wiring-health scripts/tests/notifications-wiring-health.test.sh

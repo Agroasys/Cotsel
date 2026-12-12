@@ -306,6 +306,6 @@ test('the Postgres suite CI-env guard runs on every change', () => {
   assert.doesNotMatch(docsProfileGuard, /^ {4}if:/m);
   assert.match(
     docsProfileGuard,
-    /run_check postgres-suite-ci-env node --test scripts\/tests\/postgres-suite-ci-env\.test\.mjs/,
+    /^ +run_check postgres-suite-ci-env node --test scripts\/tests\/postgres-suite-ci-env\.test\.mjs$/mu,
   );
 });

@@ -1,7 +1,6 @@
-// A Postgres suite that skips when its database variable is missing passes silently
-// if a workflow edit drops that variable. This test fails instead: every Postgres suite
-// gated on the environment must have at least one alternative of its gate satisfied by
-// the env of the release gate job that runs its workspace.
+// Check direct environment gates in Postgres suites against the release gate job that
+// runs the workspace. An explicit inventory also protects the ten Gateway suites from
+// disappearing from discovery when a gate is rewritten.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,6 +14,7 @@ const GATE = /const\s+\w+\s*=\s*([^;]*?)\s*\?\s*describe\s*:\s*describe\.skip/gu
 /** One `||` alternative: `process.env.NAME`, `Boolean(process.env.NAME)` or `=== 'true'`. */
 const ALTERNATIVE =
   /^(?:Boolean\(\s*process\.env\.([A-Z][A-Z0-9_]*)\s*\)|process\.env\.([A-Z][A-Z0-9_]*)(\s*===\s*'true')?)$/u;
+const ENV_VALUE = /^(?:"([^"]*)"|'([^']*)'|([^#]*?))(?:\s+#.*)?$/u;
 const POSTGRES_SUITE = /\.postgres\.test\.ts$|\.integration\.js$/u;
 /**
  * Known gaps, each with an issue, keyed by suite path. Remove an entry when the suite
@@ -47,7 +47,8 @@ function jobEnv(text, job) {
       continue;
     }
     const entry = inEnv && /^ {6}([A-Z][A-Z0-9_]*):\s*(.*)$/u.exec(line);
-    if (entry) env.set(entry[1], entry[2].replace(/^(['"])(.*)\1$/u, '$2'));
+    const value = entry && ENV_VALUE.exec(entry[2]);
+    if (value) env.set(entry[1], value[1] ?? value[2] ?? value[3].trim());
   }
   return env;
 }
@@ -58,7 +59,7 @@ function satisfied(alternatives, env) {
   );
 }
 
-/** Every environment-gated Postgres suite, with its workspace and parsed gate. */
+/** Direct environment gates, with their suite path, workspace and parsed condition. */
 function gatedSuites() {
   const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
     .split('\n')
@@ -73,14 +74,14 @@ function gatedSuites() {
   return suites;
 }
 
-test('every environment gate of a Postgres suite is in a recognized form', () => {
+test('direct environment gates use a recognized form', () => {
   const unrecognized = gatedSuites()
     .filter(({ alternatives }) => alternatives === null)
     .map(({ path }) => path);
   assert.deepEqual(unrecognized, []);
 });
 
-test('every gated Postgres suite is enabled by the env of its release gate job', () => {
+test('discovered Postgres suite gates are enabled by their release gate jobs', () => {
   const suites = gatedSuites().filter(({ alternatives }) => alternatives !== null);
   assert.ok(suites.length > 0, 'expected at least one gated Postgres suite');
   const missing = suites
@@ -105,10 +106,26 @@ test('the gateway user-action suites run on the gateway job database URL', () =>
   assert.equal(userAction.length, 10);
   for (const { path, alternatives } of userAction) {
     assert.ok(
-      alternatives?.some(({ name }) => name === 'SETTLEMENT_ACTIVITY_DATABASE_URL'),
+      alternatives?.some(
+        ({ name, requiresTrue }) => name === 'SETTLEMENT_ACTIVITY_DATABASE_URL' && !requiresTrue,
+      ),
       `${path} gates on SETTLEMENT_ACTIVITY_DATABASE_URL`,
     );
+    assert.ok(
+      alternatives.some(
+        ({ name, requiresTrue }) => name === 'GATEWAY_TEST_USE_LOCAL_POSTGRES' && requiresTrue,
+      ),
+      `${path} keeps the explicit local Postgres opt-in`,
+    );
   }
+});
+
+test('a YAML comment does not make an empty job URL truthy', () => {
+  const env = jobEnv(
+    "jobs:\n  gateway:\n    env:\n      SETTLEMENT_ACTIVITY_DATABASE_URL: '' # unavailable\n",
+    'gateway',
+  );
+  assert.equal(env.get('SETTLEMENT_ACTIVITY_DATABASE_URL'), '');
 });
 
 test('gate parsing covers the single-line, multi-line and local-only forms', () => {
