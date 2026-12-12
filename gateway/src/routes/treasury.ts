@@ -562,6 +562,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
           );
         }
         let approval;
+        let binding;
         if (approvalIntentHash !== undefined) {
           if (
             typeof approvalIntentHash !== 'string' ||
@@ -573,12 +574,15 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
               'Invalid emergency Treasury approval reference',
             );
           }
-          const binding = assertAuthorizedTreasurySigner(
+          binding = assertAuthorizedTreasurySigner(
             req,
             'governance',
             'Resolving emergency Treasury approval',
           );
-          approval = { intentHash: approvalIntentHash, signerWallet: binding.walletAddress };
+          approval = {
+            intentHash: approvalIntentHash.toLowerCase(),
+            signerWallet: binding.walletAddress,
+          };
         }
         const result = await options.treasuryWorkflowService.resolveExactSweep(
           parsePositiveInt(req.params.batchId, 'batchId'),
@@ -589,6 +593,16 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
             method: req.method,
             sessionReference: req.gatewayPrincipal!.sessionReference,
             session: req.gatewayPrincipal!.session,
+            ...(binding
+              ? {
+                  signerPolicy: {
+                    required: true,
+                    result: 'authorized',
+                    actionClass: 'governance',
+                    binding,
+                  },
+                }
+              : {}),
             audit: {
               reason: 'Verify unresolved Treasury sweep against finalized chain state',
               ticketRef: batchReference,

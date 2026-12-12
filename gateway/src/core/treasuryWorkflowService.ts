@@ -548,12 +548,20 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       actionId: batchReference,
       actorId: resolveGatewayActorKey(context.session),
       actorUserId: context.session.userId,
+      actorWalletAddress: context.signerPolicy?.binding?.walletAddress.toLowerCase(),
       actorRole: context.session.role,
       status: 'success',
       metadata: {
         batchId,
         chainId: config.chainId,
         escrowAddress: config.escrowAddress,
+        ...(approval
+          ? {
+              approvalIntentHash: approval.intentHash,
+              signerBindingId: context.signerPolicy?.binding?.bindingId,
+              signerActionClass: context.signerPolicy?.actionClass,
+            }
+          : {}),
         ...result,
       },
     });

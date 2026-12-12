@@ -101,7 +101,9 @@ const registryAbi = new Interface([
   'event ProtectionAdvanced(uint8 indexed scope, uint256 indexed tradeId, uint256 generation)',
   'event ReconciliationContained(uint256 indexed tradeId, bytes32 indexed incidentRef, uint256 episode, uint256 generation, bytes32 incidentCommitment)',
   'event ReconciliationClearanceBound(uint256 indexed proposalNonce, bytes32 indexed certificateHash)',
+  'event EmergencyTreasurySweepApproved(bytes32 indexed batchReference, bytes32 indexed intentHash, address indexed administrator, uint256 approvalCount)',
 ]);
+const emergencyApprovalEvent = registryAbi.getEvent('EmergencyTreasurySweepApproved')!;
 const registryTopics = new Set(
   registryAbi.fragments.filter(EventFragment.isFragment).map((event) => event.topicHash),
 );
@@ -353,9 +355,34 @@ export function createGovernanceActivityMonitor(
           event.address.toLowerCase() === address &&
           event.topics[0] === abi.getEvent('TreasurySweepExecuted')?.topicHash,
       );
-      const batchReference = exactMarker?.topics[1]?.toLowerCase();
+      const approvalMarker = exactMarker
+        ? undefined
+        : events.find(
+            (event) =>
+              event.address.toLowerCase() === registry &&
+              event.topics[0] === emergencyApprovalEvent.topicHash,
+          );
+      const approval =
+        approvalMarker &&
+        registryAbi.decodeEventLog(
+          emergencyApprovalEvent,
+          approvalMarker.data,
+          approvalMarker.topics,
+        );
+      const batchReference = (exactMarker ?? approvalMarker)?.topics[1]?.toLowerCase();
       const classification = batchReference
-        ? await classifyExactSweepActivity(pool, batchReference, observed, block.timestamp)
+        ? await classifyExactSweepActivity(
+            pool,
+            batchReference,
+            observed,
+            block.timestamp,
+            approval
+              ? {
+                  intentHash: String(approval.intentHash).toLowerCase(),
+                  signerWallet: String(approval.administrator).toLowerCase(),
+                }
+              : undefined,
+          )
         : classifyFinalizedGovernanceActivity(action, observed, block.timestamp);
       if (classification === 'matched') continue;
       const unrecordedDispute =

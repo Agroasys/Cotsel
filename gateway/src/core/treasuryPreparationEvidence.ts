@@ -9,16 +9,24 @@ import type { GatewayConfig } from '../config/gatewayConfig';
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
 import { GatewayError } from '../errors';
 
+export type EmergencyApprovalResolution = { intentHash: string; signerWallet: string };
+
 export async function classifyExactSweepActivity(
   pool: Pool,
   batchReference: string,
   transaction: GovernanceObservedTransaction,
   timestamp: number,
+  approval?: EmergencyApprovalResolution,
 ): Promise<'unmatched' | 'intent_mismatch' | 'late_broadcast' | 'matched'> {
   const result = await pool.query<{ preparation: Record<string, unknown> }>(
     `SELECT metadata->'preparation' AS preparation FROM audit_log
-     WHERE event_type = 'treasury.sweep_batch.execution_prepared' AND action_id = $1 AND status = 'success'`,
-    [batchReference],
+     WHERE event_type = $2 AND action_id = $1 AND status = 'success'`,
+    [
+      batchReference,
+      approval
+        ? 'treasury.sweep_batch.emergency_approval_prepared'
+        : 'treasury.sweep_batch.execution_prepared',
+    ],
   );
   if (!result.rows.length) return 'unmatched';
   let late = false;
@@ -37,6 +45,20 @@ export async function classifyExactSweepActivity(
       request.value !== transaction.value
     )
       continue;
+    if (approval) {
+      const emergency = preparation.emergency;
+      if (
+        typeof emergency !== 'object' ||
+        emergency === null ||
+        !('action' in emergency) ||
+        emergency.action !== 'approve' ||
+        !('intentHash' in emergency) ||
+        emergency.intentHash !== approval.intentHash ||
+        transaction.from?.toLowerCase() !== approval.signerWallet
+      ) {
+        continue;
+      }
+    }
     const deadline = Date.parse(String(preparation.expiresAt));
     if (Number.isFinite(deadline)) {
       if (timestamp * 1000 < deadline) return 'matched';
@@ -50,8 +72,6 @@ const abi = AgroasysEscrow__factory.createInterface();
 const claimSelector = abi.getFunction('claimTreasuryExact').selector;
 const registryAbi = EscrowRecoveryRegistry__factory.createInterface();
 const emergencySelector = registryAbi.getFunction('executeEmergencyTreasurySweep').selector;
-
-export type EmergencyApprovalResolution = { intentHash: string; signerWallet: string };
 
 export async function readExactSweepResolution(
   pool: Pool,

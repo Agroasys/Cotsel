@@ -58,6 +58,8 @@ The contract does not authenticate the off-chain maker or checker. The applicati
 
 The Gateway finalized governance monitor reads `TreasurySweepExecuted`. It compares the transaction sender, nonce and exact calldata, including the amount, with the recorded preparation for that batch reference. A sweep without a preparation is `unmatched`. A sweep with a different sender, amount, receiver or deadline is `intent_mismatch`. A sweep after the preparation expiry is `late_broadcast`. Each of these writes `governance.activity_exception` and raises the critical alarm.
 
+The monitor checks a standalone `EmergencyTreasurySweepApproved` event from the configured recovery registry against its approval preparation. It also checks the event's intent hash and administrator. An approval recorded inside emergency execution is part of the transfer transaction.
+
 ### Batch replay protection
 
 The replay key is the batch reference. Ordinary and emergency sweeps use the same key. The receipt for an emergency sweep must also contain the registry's execution event for the same batch and executing administrator.

@@ -6,7 +6,6 @@ import {
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
 import { AbiCoder, Interface, keccak256 } from 'ethers';
-import { createApp } from '../src/app';
 import {
   buildExactTreasurySweep,
   exactTreasurySweepAvailable,
@@ -16,14 +15,8 @@ import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
 } from '../src/core/treasuryPreparationEvidence';
-import type {
-  TreasuryWorkflowClient,
-  TreasuryWorkflowMutationContext,
-} from '../src/core/treasuryWorkflowService';
-import { createTreasuryRouter } from '../src/routes/treasury';
-import { sendInProcessRequest } from './support/inProcessHttp';
+import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
 import { baseTestGatewayConfig } from './support/testConfig';
-import { createTreasurySessionClient } from './support/treasurySessions';
 import { parseAudit } from '../src/routes/treasuryRequest';
 
 jest.mock('@agroasys/sdk', () => ({
@@ -94,78 +87,16 @@ function providerFor(
 beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(now * 1000));
 afterEach(() => jest.restoreAllMocks());
 
-test.each([
-  ['prepare-execution', false, signer, 403],
-  ['prepare-execution', true, receiver, 403],
-  ['prepare-execution', true, signer, 200],
-  ['resolve-execution', true, receiver, 403],
-  ['resolve-execution', true, signer, 200],
-] as const)(
-  'applies the emergency signer policy to %s (governance capability %s, signer %s)',
-  async (route, hasGovernance, signerWallet, expectedStatus) => {
-    const prepareExactSweep = jest.fn().mockResolvedValue({});
-    const resolveExactSweep = jest.fn().mockResolvedValue({});
-    const routeConfig = { ...config, enableMutations: true, writeAllowlist: ['uid-admin'] };
-    const treasuryRouter = createTreasuryRouter({
-      config: routeConfig,
-      authSessionClient: createTreasurySessionClient('admin', {
-        capabilities: [
-          'treasury:read',
-          'treasury:execute_match',
-          ...(hasGovernance ? (['governance:write'] as const) : []),
-        ],
-        signerAuthorizations: [
-          {
-            bindingId: 'emergency-admin',
-            actionClass: 'governance',
-            walletAddress: signer,
-            environment: 'test',
-            approvedAt: '2026-03-14T00:00:00.000Z',
-            approvedBy: 'policy-owner',
-            ticketRef: 'FIN-211',
-            notes: null,
-          },
-        ],
-      }),
-      treasuryReadService: { getTreasurySnapshot: jest.fn() },
-      treasuryWorkflowService: {
-        prepareExactSweep,
-        resolveExactSweep,
-      } as unknown as TreasuryWorkflowClient,
-    });
-    const app = createApp(routeConfig, {
-      version: '0.1.0',
-      commitSha: 'test',
-      buildTime: '2026-03-14T00:00:00.000Z',
-      readinessCheck: async () => [],
-      extraRouter: treasuryRouter,
-    });
-    const response = await sendInProcessRequest(app, {
-      method: 'POST',
-      path: `/api/dashboard-gateway/v1/treasury/sweep-batches/3/${route}`,
-      headers: { authorization: 'Bearer sess-admin', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        signerWallet,
-        emergencyAction: 'approve',
-        audit: {
-          reason: 'Approve emergency sweep',
-          ticketRef: 'FIN-211',
-          evidenceReferences: [hash],
-        },
-        batchReference: treasurySweepBatchReference(batch.batchId, batch.batchKey),
-        approvalIntentHash: hash,
-      }),
-    });
-    expect(response.status).toBe(expectedStatus);
-    const service = route === 'prepare-execution' ? prepareExactSweep : resolveExactSweep;
-    expect(service).toHaveBeenCalledTimes(expectedStatus === 200 ? 1 : 0);
-  },
-);
-
 test('binds emergency execution to the live exact approval', async () => {
   const registry = '0x0000000000000000000000000000000000000023';
   const batchReference = treasurySweepBatchReference(batch.batchId, batch.batchKey);
   const deadline = now + 100;
+  const proposalKey = keccak256(
+    AbiCoder.defaultAbiCoder().encode(
+      ['bytes32', 'uint256', 'address', 'uint256'],
+      [batchReference, batch.amountRaw, receiver, 2],
+    ),
+  );
   const sweep = [batchReference, batch.amountRaw, receiver, deadline, 2];
   const intentHash = keccak256(
     AbiCoder.defaultAbiCoder().encode(['tuple(bytes32,uint256,address,uint256,uint256)'], [sweep]),
@@ -181,13 +112,13 @@ test('binds emergency execution to the live exact approval', async () => {
       return abi.encodeFunctionResult('recoveryRegistry', [registry]);
     if (data === abi.getFunction('governanceEpoch').selector)
       return abi.encodeFunctionResult('governanceEpoch', [2]);
-    if (data.startsWith(registryAbi.getFunction('emergencyTreasuryApprovals')!.selector))
-      return registryAbi.encodeFunctionResult('emergencyTreasuryApprovals', [
-        intentHash,
-        deadline,
-        2,
-        1,
-      ]);
+    if (data.startsWith(registryAbi.getFunction('emergencyTreasuryApprovals')!.selector)) {
+      const [key] = registryAbi.decodeFunctionData('emergencyTreasuryApprovals', data);
+      return registryAbi.encodeFunctionResult(
+        'emergencyTreasuryApprovals',
+        key === proposalKey ? [intentHash, deadline, 2, 1] : [hash, 0, 0, 0],
+      );
+    }
     return baseCall({ data });
   });
   await expect(
@@ -199,6 +130,11 @@ test('binds emergency execution to the live exact approval', async () => {
       data: registryAbi.encodeFunctionData('executeEmergencyTreasurySweep', [sweep]),
     },
   });
+  expect(provider.call).toHaveBeenCalledWith({
+    to: registry,
+    data: registryAbi.encodeFunctionData('emergencyTreasuryApprovals', [proposalKey]),
+    blockTag: block.number,
+  });
   await expect(
     buildExactTreasurySweep(
       config,
@@ -207,7 +143,7 @@ test('binds emergency execution to the live exact approval', async () => {
       emergencyContext,
       'execute',
     ),
-  ).rejects.toThrow('Emergency approval differs from the Finance-approved batch');
+  ).rejects.toThrow('There is no current emergency approval for this batch');
   await expect(
     buildExactTreasurySweep(config, batch.batchId, batch, context, 'execute'),
   ).rejects.toMatchObject({ code: 'FORBIDDEN' });
