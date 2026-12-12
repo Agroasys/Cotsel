@@ -259,6 +259,10 @@ Retain these execution and compatibility cases:
 - Unchanged funding authority, accepted trade terms, and payout behavior.
 - A paused original cohort can propose, approve, and cancel an unpause using its accepted compatibility release.
   Verify that those actions use the original chain and contract.
+- On the successor cohort, exercise direct-wallet containment, protection refresh, and certificate
+  proposal and approval with the finalized-activity monitor enabled. Verify that each legitimate
+  transaction matches an independently reviewed action record bound to the exact registry and
+  calldata. Missing or altered intent must still raise the critical governance alert.
 
 These remain acceptance criteria. Local regression results cover a subset; they do not establish operational acceptance.
 
@@ -267,6 +271,9 @@ These remain acceptance criteria. Local regression results cover a subset; they 
 Protocol and Security must decide certificate timing, evidence policy, protective-submission authority, and the bytecode architecture.
 Finance and Operations must review the ordering risk and incident-response procedure.
 Independent source review must cover the selected implementation and all affected consumers.
+The current SDK-only registry actions do not create those Gateway records. Resolve that integration
+before enabling the successor cohort with the finalized-activity monitor. Keep the existing
+certificate-review refusal in the Gateway until the complete-episode review path is supported.
 
 Any implementation creates another contract candidate and breaking recovery interface.
 Existing non-upgradeable deployments retain their current bytecode.
