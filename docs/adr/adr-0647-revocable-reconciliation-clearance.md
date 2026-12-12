@@ -271,9 +271,10 @@ These remain acceptance criteria. Local regression results cover a subset; they 
 Protocol and Security must decide certificate timing, evidence policy, protective-submission authority, and the bytecode architecture.
 Finance and Operations must review the ordering risk and incident-response procedure.
 Independent source review must cover the selected implementation and all affected consumers.
-The current SDK-only registry actions do not create those Gateway records. Resolve that integration
-before enabling the successor cohort with the finalized-activity monitor. Keep the existing
-certificate-review refusal in the Gateway until the complete-episode review path is supported.
+The current SDK-only registry actions do not create those Gateway records.
+The Base Sepolia deployment selection and release promotion checks reject the successor cohort
+until the Gateway records and matches reviewed registry actions.
+Keep the existing certificate-review refusal until the Gateway supports complete-episode review.
 
 Any implementation creates another contract candidate and breaking recovery interface.
 Existing non-upgradeable deployments retain their current bytecode.

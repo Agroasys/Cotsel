@@ -52,6 +52,9 @@ export function validateBaseSepoliaSelection({
   requested,
   demoExplicit,
 }) {
+  if (manifest.recoveryRegistry !== undefined && manifest.recoveryRegistry !== null) {
+    fail('successor cohort selection requires support for reviewed recovery registry intents');
+  }
   const demo = manifest.schemaVersion === 'cotsel.base-sepolia-staging-demo.v1';
   if (demo) {
     requireEqual(demoExplicit, true, 'explicit demo selection');
