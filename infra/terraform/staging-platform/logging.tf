@@ -10,6 +10,11 @@ resource "aws_cloudwatch_log_group" "service" {
   }
 }
 
+resource "aws_cloudwatch_log_stream" "gateway_governance_alerts" {
+  name           = "governance-activity-alerts"
+  log_group_name = aws_cloudwatch_log_group.service["gateway"].name
+}
+
 # WAF requires this prefix for a CloudWatch Logs destination. Redact every header that can
 # contain an API credential or signed request material before the match record is retained.
 resource "aws_cloudwatch_log_group" "gateway_waf" {

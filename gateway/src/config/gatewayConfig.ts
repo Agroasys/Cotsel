@@ -28,6 +28,8 @@ export interface GatewayConfig {
   chainId: number;
   escrowAddress: string;
   governanceActivityStartBlock?: number;
+  governanceAlertLogGroup?: string;
+  governanceAlertLogStream?: string;
   /**
    * The escrow's recovery registry from the cohort configuration: its lowercase address,
    * null for an escrow without one, undefined when not configured.

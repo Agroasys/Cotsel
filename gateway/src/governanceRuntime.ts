@@ -6,7 +6,14 @@ import { ZeroAddress } from 'ethers';
 import type { ContainmentEvidenceService } from './core/containmentEvidence';
 import type { GatewayConfig } from './config/env';
 import type { AuthSessionClient } from './core/authSessionClient';
-import { createGovernanceActivityMonitor } from './core/governanceActivityMonitor';
+import {
+  createGovernanceActivityMonitor,
+  reportGovernanceScanFailure,
+} from './core/governanceActivityMonitor';
+import {
+  cloudWatchGovernanceAlerts,
+  deliverGovernanceAlerts,
+} from './core/governanceAlertDelivery';
 import { GovernanceDirectSignMonitor } from './core/governanceDirectSignMonitor';
 import { GovernanceMutationService } from './core/governanceMutationService';
 import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
@@ -33,11 +40,22 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
     governanceTransitionStore,
     verifier,
   );
-  const scanFinalizedActivity = config.governanceActivityStartBlock
+  const scan = config.governanceActivityStartBlock
     ? createGovernanceActivityMonitor(pool, config, config.governanceActivityStartBlock)
     : undefined;
+  const publish =
+    config.governanceAlertLogGroup && config.governanceAlertLogStream
+      ? cloudWatchGovernanceAlerts(config.governanceAlertLogGroup, config.governanceAlertLogStream)
+      : undefined;
   const monitor = new GovernanceDirectSignMonitor(governanceTransitionStore, verifier, {
-    scanFinalizedActivity,
+    scanFinalizedActivity: async () => {
+      if (publish) {
+        await deliverGovernanceAlerts(pool, publish).catch(() =>
+          reportGovernanceScanFailure('Persisted governance alerts could not be delivered'),
+        );
+      }
+      await scan?.();
+    },
   });
   const governanceStatusService = createGovernanceStatusService(config);
 
@@ -60,12 +78,17 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
         freezeReviewStore: createPostgresFreezeReviewStore(pool),
       }),
     start: () => {
-      if (!scanFinalizedActivity && config.escrowAddress !== ZeroAddress) {
+      if (!scan && config.escrowAddress !== ZeroAddress) {
         Logger.error('Finalized governance scan requires GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK', {
           eventType: 'governance.activity_scan_failed',
           chainId: config.chainId,
           escrowAddress: config.escrowAddress,
         });
+      }
+      if (scan && !publish) {
+        reportGovernanceScanFailure(
+          'Governance alert delivery requires its CloudWatch log group and stream',
+        );
       }
       monitor.start();
     },

@@ -155,6 +155,13 @@
       "file": "schema/023_governance_activity_cursor.sql",
       "sha256": "81bd7a05bc1cfda640c0a85ec36a35fb322f5b099b3078eb5d9971f7d3c32fd5",
       "schema_sha256": "5d257f01f4907c064be4e8ef5c7d897f2fb51340ea57f46c07d45a43657060cf"
+    },
+    {
+      "version": "202612100024",
+      "name": "governance_alert_outbox",
+      "file": "schema/024_governance_alert_outbox.sql",
+      "sha256": "9578f2aa8609543a23f15a6d35fb9ce894c375b0abe06572643f5fc0f6ed80d8",
+      "schema_sha256": "04742322f9fde9a6612d223c1828745c4bc958442f9a27395dab9968c7882320"
     }
   ]
 }

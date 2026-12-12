@@ -216,8 +216,14 @@ It does not raise the critical alarm. Compare each record with the dispute
 case and its approvers. Treat a dispute action without a case as an
 incident.
 
-The Gateway writes the audit record and the cursor in one transaction. It
-writes the log line only after the transaction commits.
+The Gateway saves the cursor, audit record, and pending critical alert in one
+transaction. The alert worker can resume delivery after a restart. It removes
+the pending row after CloudWatch Logs accepts the alert. Treat repeated alerts
+with the same request ID as one incident and compare the audit evidence.
+
+If delivery fails, check the Gateway task role and the
+`governance-activity-alerts` stream in the Gateway log group. Check for pending
+rows in `governance_alert_outbox`. Leave pending rows for the worker to retry.
 
 #### Recover a non-canonical governance cursor
 
