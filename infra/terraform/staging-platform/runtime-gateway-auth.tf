@@ -1,3 +1,19 @@
+variable "base_sepolia_recovery_registry" {
+  description = "Recovery registry of the deployed staging escrow cohort: its address, or none for an escrow without one. The governance scan refuses an on-chain registry that differs."
+  type        = string
+
+  validation {
+    condition = (
+      var.base_sepolia_recovery_registry == "none" ||
+      (
+        can(regex("^0x[0-9a-fA-F]{40}$", var.base_sepolia_recovery_registry)) &&
+        lower(var.base_sepolia_recovery_registry) != "0x0000000000000000000000000000000000000000"
+      )
+    )
+    error_message = "base_sepolia_recovery_registry must be none or a non-zero EVM address."
+  }
+}
+
 locals {
   dashboard_cors_allowed_origins = join(",", concat(
     ["https://agroasys.com", "https://app.agroasys.com"],
@@ -33,6 +49,10 @@ locals {
     { name = "GATEWAY_EXPLORER_BASE_URL", value = local.base_sepolia_explorer_url },
     { name = "GATEWAY_GASLESS_EXECUTION_ENABLED", value = tostring(var.gasless_execution_enabled) },
     { name = "GATEWAY_GASLESS_SIGNER_CUSTODY_MODE", value = "kms" },
+    { name = "GATEWAY_GOVERNANCE_ALERT_LOG_GROUP", value = aws_cloudwatch_log_group.service["gateway"].name },
+    { name = "GATEWAY_GOVERNANCE_ALERT_LOG_STREAM", value = aws_cloudwatch_log_stream.gateway_governance_alerts.name },
+    { name = "GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK", value = tostring(var.base_sepolia_contract_start_block) },
+    { name = "GATEWAY_GOVERNANCE_RECOVERY_REGISTRY", value = var.base_sepolia_recovery_registry },
     { name = "GATEWAY_INDEXER_GRAPHQL_URL", value = "http://indexer-graphql.cotsel-staging.internal:4350/graphql" },
     { name = "GATEWAY_ORACLE_BASE_URL", value = "http://oracle.cotsel-staging.internal:3001" },
     { name = "GATEWAY_RATE_LIMIT_ENABLED", value = "true" },

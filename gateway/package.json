@@ -25,6 +25,7 @@
     "@agroasys/shared-db": "*",
     "@agroasys/shared-edge": "*",
     "@agroasys/shared-telemetry": "workspace:*",
+    "@aws-sdk/client-cloudwatch-logs": "3.1180.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "ethers": "^6.17.0",

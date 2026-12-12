@@ -109,3 +109,16 @@ resource "aws_iam_role_policy" "gateway_execution" {
   role   = aws_iam_role.gateway_execution.id
   policy = data.aws_iam_policy_document.gateway_execution.json
 }
+
+resource "aws_iam_role_policy" "gateway_governance_alerts" {
+  name = "${local.name_prefix}-gateway-governance-alerts"
+  role = aws_iam_role.gateway_task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["logs:PutLogEvents"]
+      Resource = aws_cloudwatch_log_stream.gateway_governance_alerts.arn
+    }]
+  })
+}

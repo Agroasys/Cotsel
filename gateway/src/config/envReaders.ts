@@ -92,3 +92,21 @@ export function assertPrivateKey(name: string, value: string | undefined): strin
   assert(/^0x[a-fA-F0-9]{64}$/.test(value), `${name} must be a 32-byte hex private key`);
   return value;
 }
+
+/** Strengths Cotsel auth accepts from the session exchange (auth/src/types.ts). */
+export const STEP_UP_STRENGTHS = [
+  'password',
+  'webauthn',
+  'hardware_webauthn',
+  'recovery_code',
+  'auth0_mfa',
+  'unverified',
+];
+
+/** `none` for an escrow without a recovery registry, otherwise the registry address. */
+export function readGovernanceRecoveryRegistry(): string | null | undefined {
+  const value = optionalEnv('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY');
+  if (value === undefined) return undefined;
+  if (value === 'none') return null;
+  return assertAddress('GATEWAY_GOVERNANCE_RECOVERY_REGISTRY', value).toLowerCase();
+}

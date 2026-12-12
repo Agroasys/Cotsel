@@ -179,3 +179,129 @@ For a candidate-bound E-5 or P-4 packet, record:
   identifier from the Agroasys order through the queue and the chain receipt.
 - The indexer lag SLO is still measured by `scripts/runtime-gate.sh`, not by a
   deployed metric.
+
+### Finalized governance activity
+
+The staging plan uses the reviewed escrow deployment block for the Gateway
+and indexer. For other runtimes, set `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`
+from the deployment receipt or an earlier approved evidence boundary.
+Review the configured chain and contract in each retained runtime.
+Set `GATEWAY_GOVERNANCE_RECOVERY_REGISTRY` from the cohort configuration:
+the recovery registry address, or `none` for an escrow without one. A staging
+plan requires the `base_sepolia_recovery_registry` input. The plan stops unless
+the input is the `recoveryRegistry` of the accepted Base Sepolia manifest, or
+`none` when the manifest has no registry.
+The Gateway reports a scan failure if the escrow has no scan start block, if
+the registry setting is missing, or if the registry on chain is different.
+The Gateway advances its per-chain and per-escrow cursor with the audit
+writes in one transaction.
+For a recovery-enabled escrow, the scan also verifies the immutable registry
+binding and captures its finalized containment and clearance events.
+
+The `governance_activity_exception` alarm routes to the existing critical
+incident channel. Find the corresponding `governance.activity_exception`
+audit record. Preserve the chain, escrow, signer, sender nonce, hash, block
+and receipt logs. Resolve unreported actions, mismatched intent and late
+broadcasts with Protocol and Security. Confirm any separately authorized
+incident action in its existing evidence workflow. Keep the recovered
+receipt outside successful Treasury or settlement reconciliation until its
+approved evidence matches. For a scan failure, check the start block, RPC
+finality, cursor, and database permissions.
+
+Dispute proposals and approvals are signed through the admin SDK. The
+Gateway does not record them as governance actions yet (#1030). An
+unrecorded transaction that emits only dispute events writes a
+`governance.dispute_activity_unrecorded` audit record and a warning log.
+It does not raise the critical alarm. Compare each record with the dispute
+case and its approvers. Treat a dispute action without a case as an
+incident.
+
+The Gateway saves the cursor, audit record, and pending critical alert in one
+transaction. The alert worker can resume delivery after a restart. It removes
+the pending row after CloudWatch Logs accepts the alert. Treat repeated alerts
+with the same request ID as one incident and compare the audit evidence.
+
+If delivery fails, check the Gateway task role and the
+`governance-activity-alerts` stream in the Gateway log group. Check for pending
+rows in `governance_alert_outbox`. Leave pending rows for the worker to retry.
+
+#### Recover a non-canonical governance cursor
+
+The scan stops when the cursor's block hash is no longer canonical.
+Use this procedure when `governance.activity_scan_failed` has reason
+`CURSOR_NON_CANONICAL`. Get Security approval before changing the cursor.
+For any other reason, investigate the scan failure before changing the cursor.
+
+Ask the database owner to approve the maintenance session and verify its permissions.
+The Gateway runtime role has no `DELETE` permission on the cursor table.
+Use an authorized maintenance identity with permission for the selected statement.
+Set `app.service_name` to `gateway` within the maintenance transaction so the row policy applies.
+
+The scan resumes at the block after the cursor. Rewind the cursor to a checkpoint: a block
+that is on both the old chain and the new chain. Two RPC providers that agree on the current
+chain do not prove that a block was also on the old chain. Use only these checkpoints:
+
+- A block from a Gateway governance audit record for this chain and escrow, written before
+  the incident (`metadata.blockNumber` and `metadata.blockHash`), whose hash is still
+  canonical.
+- The reviewed deployment boundary, `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`. The scan replays
+  the full history of the escrow from that block.
+
+Do not estimate a rewind point from the finality depth or a block count.
+
+1. Keep the alarm open until you complete step 15.
+2. Record the current cursor row for the chain and escrow (`<old_block>`, `<old_hash>`).
+3. List the governance audit records for this chain and escrow with a block number below
+   `<old_block>`, from the highest block number down.
+4. For each record, read the canonical block at `metadata.blockNumber` from two independent
+   RPC providers.
+5. Select the first record whose `metadata.blockHash` is the same as both canonical hashes.
+   This is the checkpoint, `<checkpoint_block>` and `<checkpoint_hash>`.
+6. Make sure that `<checkpoint_block>` is finalized.
+7. If you found a checkpoint, set the cursor with the first statement below. It also checks
+   the old values.
+8. If no record gives a checkpoint, use the deployment boundary. Read the canonical block at
+   `GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK` from two independent RPC providers.
+9. Make sure that its hash is the block hash in the reviewed deployment receipt of the
+   escrow. If it is different, stop and escalate to Protocol and Security: the configured
+   escrow is not on the canonical chain.
+10. Remove the cursor with the second statement below. The scan then starts again at the
+    deployment boundary.
+11. Restart the Gateway governance scanner.
+12. Make sure that the scan advances past `<old_block>`.
+13. Compare each new audit record for the replayed range with the earlier record that has the
+    same `request_id` (`governance-activity:<chain_id>:<escrow_address>:<hash>`). Close the
+    new record as a replay only if all of these are the same:
+    - The classification.
+    - The transaction receipt status in `metadata.receiptStatus`.
+    - The logs (address, topics and data, in order).
+14. Record a different block number or block hash for a replay in the incident: the
+    reorganization included the transaction again in another block. Investigate a new
+    `request_id`, or a record with a different classification, receipt status or logs, as a
+    new incident.
+15. Compare earlier audit records in the replayed range with the new canonical receipts.
+    Keep any absent or changed transaction open for Protocol and Security review.
+
+Use this statement for step 7. Replace the values in angle brackets.
+
+```sql
+UPDATE governance_activity_cursor
+SET last_block = <checkpoint_block>, last_block_hash = '<checkpoint_hash>'
+WHERE chain_id = <chain_id>
+  AND escrow_address = '<escrow_address>'
+  AND last_block = <old_block>
+  AND last_block_hash = '<old_hash>'
+  AND <checkpoint_block> < <old_block>;
+```
+
+Use this statement for step 10.
+
+```sql
+DELETE FROM governance_activity_cursor
+WHERE chain_id = <chain_id>
+  AND escrow_address = '<escrow_address>'
+  AND last_block = <old_block>
+  AND last_block_hash = '<old_hash>';
+```
+
+If a statement changes zero rows, stop. The cursor changed after step 2.

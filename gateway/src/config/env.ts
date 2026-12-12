@@ -16,6 +16,8 @@ import {
   parseAllowlist,
   parseDbSslMode,
   parseUrlList,
+  readGovernanceRecoveryRegistry,
+  STEP_UP_STRENGTHS,
 } from './envReaders';
 import { loadGaslessEnvironment } from './gaslessEnvironment';
 import { parseTemplateActivationAllowlist } from '../core/settlementTemplateInput';
@@ -44,16 +46,6 @@ function assertDownstreamServiceAuth(
     `${serviceName} requires a service API key and secret when GATEWAY_ALLOW_INSECURE_DOWNSTREAM_AUTH=false`,
   );
 }
-
-/** Strengths Cotsel auth accepts from the session exchange (auth/src/types.ts). */
-const STEP_UP_STRENGTHS = [
-  'password',
-  'webauthn',
-  'hardware_webauthn',
-  'recovery_code',
-  'auth0_mfa',
-  'unverified',
-];
 
 export function loadConfig(): GatewayConfig {
   const nodeEnv = process.env.NODE_ENV || 'development';
@@ -420,6 +412,12 @@ export function loadConfig(): GatewayConfig {
     rpcQuorum: process.env.GATEWAY_RPC_QUORUM ? envNumber('GATEWAY_RPC_QUORUM') : undefined,
     chainId,
     escrowAddress: effectiveEscrowAddress,
+    governanceActivityStartBlock: optionalEnv('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
+      ? envPositiveInteger('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK')
+      : undefined,
+    governanceRecoveryRegistry: readGovernanceRecoveryRegistry(),
+    governanceAlertLogGroup: optionalEnv('GATEWAY_GOVERNANCE_ALERT_LOG_GROUP'),
+    governanceAlertLogStream: optionalEnv('GATEWAY_GOVERNANCE_ALERT_LOG_STREAM'),
     usdcAddress: assertAddress(
       'GATEWAY_USDC_ADDRESS',
       runtime.usdcAddress ?? env('GATEWAY_USDC_ADDRESS'),
