@@ -4,6 +4,8 @@
 import { getAddress } from 'ethers';
 import { createInMemoryAuditLogStore } from '../src/core/auditLogStore';
 import { GovernanceDirectSignMonitor } from '../src/core/governanceDirectSignMonitor';
+import { GovernanceScanError } from '../src/core/governanceActivityMonitor';
+import { Logger } from '../src/logging/logger';
 import type { TransactionFinalityObservation } from '@agroasys/sdk';
 import type {
   GovernanceObservedTransaction,
@@ -32,15 +34,14 @@ function createMonitor(
 
 function buildSigningPayload(): GovernancePreparedSigningPayload {
   const signerWallet = getAddress('0x00000000000000000000000000000000000000aa');
-  const intentKey = buildGovernanceIntentKey({
-    category: 'pause',
-    contractMethod: 'pause',
-    chainId: '31337',
-    approverWallet: signerWallet,
-  });
   return {
     actionId: 'action-1',
-    intentKey,
+    intentKey: buildGovernanceIntentKey({
+      category: 'pause',
+      contractMethod: 'pause',
+      chainId: '31337',
+      approverWallet: signerWallet,
+    }),
     actionType: 'pause',
     proposalId: null,
     expiresAt: '2026-04-08T09:59:00.000Z',
@@ -76,12 +77,7 @@ function buildAction(overrides: Partial<GovernanceActionRecord> = {}): Governanc
   const signing = buildSigningPayload();
   return {
     actionId: 'action-1',
-    intentKey: buildGovernanceIntentKey({
-      category: 'pause',
-      contractMethod: 'pause',
-      chainId: '31337',
-      approverWallet: signing.signerWallet,
-    }),
+    intentKey: signing.intentKey,
     proposalId: null,
     category: 'pause',
     status: 'broadcast_pending_verification',
@@ -171,6 +167,27 @@ function createVerifier(
 }
 
 describe('GovernanceDirectSignMonitor', () => {
+  afterEach(jest.restoreAllMocks);
+
+  test.each([
+    [new GovernanceScanError('CURSOR_NON_CANONICAL', 'diagnostic text'), 'CURSOR_NON_CANONICAL'],
+    [new Error('unexpected RPC diagnostic text'), 'SCAN_FAILED'],
+  ])('reports a safe scan failure reason (%s)', async (error, reason) => {
+    const log = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
+    const monitor = createMonitor(
+      createInMemoryGovernanceActionStore(),
+      createInMemoryAuditLogStore(),
+      createVerifier(),
+      { scanFinalizedActivity: jest.fn().mockRejectedValue(error) },
+    );
+    const { requestId } = await monitor.processPendingActions();
+    expect(log).toHaveBeenCalledWith('Finalized governance scan could not advance', {
+      eventType: 'governance.activity_scan_failed',
+      requestId,
+      reason,
+    });
+  });
+
   test('verifies a previously unobserved tx and moves it into pending confirmation monitoring', async () => {
     const store = createInMemoryGovernanceActionStore([buildAction()]);
     const auditLogStore = createInMemoryAuditLogStore();

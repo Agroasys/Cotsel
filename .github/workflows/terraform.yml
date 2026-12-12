@@ -69,6 +69,10 @@ on:
         description: Required for plan. Reviewed keccak256 of the deployed escrow runtime bytecode.
         required: false
         type: string
+      base_sepolia_recovery_registry:
+        description: Required for plan. Recovery registry of the deployed escrow cohort, or none for an escrow without one.
+        required: false
+        type: string
       escrow_abi_fingerprint:
         description: Required for plan. Reviewed sha256 over the sorted escrow event signature set.
         required: false
@@ -196,6 +200,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      BASE_SEPOLIA_ESCROW_ADDRESS: ${{ github.event.inputs.base_sepolia_escrow_address }}
+      BASE_SEPOLIA_CONTRACT_START_BLOCK: ${{ github.event.inputs.base_sepolia_contract_start_block }}
+      BASE_SEPOLIA_USDC_ADDRESS: ${{ github.event.inputs.base_sepolia_usdc_address }}
+      BASE_SEPOLIA_ESCROW_CODEHASH: ${{ github.event.inputs.base_sepolia_escrow_codehash }}
+      BASE_SEPOLIA_RECOVERY_REGISTRY: ${{ github.event.inputs.base_sepolia_recovery_registry }}
+      ESCROW_ABI_FINGERPRINT: ${{ github.event.inputs.escrow_abi_fingerprint }}
     steps:
       - name: Refuse non-main plans
         if: github.ref != 'refs/heads/main'
@@ -210,18 +221,14 @@ jobs:
           EDGE_CERTIFICATE_ARN: ${{ github.event.inputs.edge_certificate_arn }}
           ORIGIN_CERTIFICATE_ARN: ${{ github.event.inputs.origin_certificate_arn }}
           GATEWAY_IMAGE_TAG: ${{ github.event.inputs.gateway_image_tag }}
-          BASE_SEPOLIA_ESCROW_ADDRESS: ${{ github.event.inputs.base_sepolia_escrow_address }}
-          BASE_SEPOLIA_CONTRACT_START_BLOCK: ${{ github.event.inputs.base_sepolia_contract_start_block }}
-          BASE_SEPOLIA_USDC_ADDRESS: ${{ github.event.inputs.base_sepolia_usdc_address }}
-          BASE_SEPOLIA_ESCROW_CODEHASH: ${{ github.event.inputs.base_sepolia_escrow_codehash }}
-          ESCROW_ABI_FINGERPRINT: ${{ github.event.inputs.escrow_abi_fingerprint }}
         run: |
           if [ "$ROOT" != "staging-platform" ]; then
             exit 0
           fi
           for name in ORIGIN_CERTIFICATE_ARN EDGE_CERTIFICATE_ARN GATEWAY_IMAGE_TAG \
             BASE_SEPOLIA_ESCROW_ADDRESS BASE_SEPOLIA_CONTRACT_START_BLOCK \
-            BASE_SEPOLIA_USDC_ADDRESS BASE_SEPOLIA_ESCROW_CODEHASH ESCROW_ABI_FINGERPRINT; do
+            BASE_SEPOLIA_USDC_ADDRESS BASE_SEPOLIA_ESCROW_CODEHASH ESCROW_ABI_FINGERPRINT \
+            BASE_SEPOLIA_RECOVERY_REGISTRY; do
             test -n "${!name}" || {
               echo "${name,,} is required for a runtime plan." >&2
               exit 1
@@ -237,11 +244,6 @@ jobs:
       - name: Validate Base Sepolia selection
         if: env.ROOT == 'staging-platform'
         env:
-          BASE_SEPOLIA_ESCROW_ADDRESS: ${{ github.event.inputs.base_sepolia_escrow_address }}
-          BASE_SEPOLIA_CONTRACT_START_BLOCK: ${{ github.event.inputs.base_sepolia_contract_start_block }}
-          BASE_SEPOLIA_USDC_ADDRESS: ${{ github.event.inputs.base_sepolia_usdc_address }}
-          BASE_SEPOLIA_ESCROW_CODEHASH: ${{ github.event.inputs.base_sepolia_escrow_codehash }}
-          ESCROW_ABI_FINGERPRINT: ${{ github.event.inputs.escrow_abi_fingerprint }}
           GATEWAY_IMAGE_TAG: ${{ github.event.inputs.gateway_image_tag }}
           DEMO_MODE: ${{ vars.COTSEL_STAGING_TEST_ONLY_DEMO || 'false' }}
         run: bash scripts/validate-base-sepolia-selection.sh
@@ -269,11 +271,6 @@ jobs:
           EDGE_CERTIFICATE_ARN: ${{ github.event.inputs.edge_certificate_arn }}
           ORIGIN_CERTIFICATE_ARN: ${{ github.event.inputs.origin_certificate_arn }}
           GATEWAY_IMAGE_TAG: ${{ github.event.inputs.gateway_image_tag }}
-          BASE_SEPOLIA_ESCROW_ADDRESS: ${{ github.event.inputs.base_sepolia_escrow_address }}
-          BASE_SEPOLIA_CONTRACT_START_BLOCK: ${{ github.event.inputs.base_sepolia_contract_start_block }}
-          BASE_SEPOLIA_USDC_ADDRESS: ${{ github.event.inputs.base_sepolia_usdc_address }}
-          BASE_SEPOLIA_ESCROW_CODEHASH: ${{ github.event.inputs.base_sepolia_escrow_codehash }}
-          ESCROW_ABI_FINGERPRINT: ${{ github.event.inputs.escrow_abi_fingerprint }}
         run: bash infra/terraform/scripts/plan-runtime-deployment-stage.sh
 
       - name: Verify deployment-stage scope

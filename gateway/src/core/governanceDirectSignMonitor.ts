@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { reportGovernanceScanFailure } from './governanceActivityMonitor';
 import { randomUUID } from 'crypto';
 import {
   canTransitionTransactionFinality,
@@ -43,6 +44,7 @@ export interface GovernanceDirectSignMonitorOptions {
   pendingConfirmationStaleAfterMs?: number;
   monitorLeaseMs?: number;
   workerId?: string;
+  scanFinalizedActivity?: () => Promise<void>;
 }
 
 export interface GovernanceDirectSignMonitoringResult {
@@ -66,7 +68,7 @@ export class GovernanceDirectSignMonitor {
   constructor(
     private readonly transitionStore: GovernanceTransitionStore,
     private readonly verifier: GovernanceTransactionVerifier,
-    options: Omit<GovernanceDirectSignMonitorOptions, 'verifier'> = {},
+    private readonly options: Omit<GovernanceDirectSignMonitorOptions, 'verifier'> = {},
   ) {
     this.now = options.now ?? (() => new Date());
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -79,22 +81,18 @@ export class GovernanceDirectSignMonitor {
   }
 
   start(): void {
-    if (this.timer) {
-      return;
-    }
+    if (this.timer) return;
 
-    this.timer = setInterval(() => {
-      void this.processPendingActions();
-    }, this.pollIntervalMs);
-
-    void this.processPendingActions();
+    const poll = () =>
+      void this.processPendingActions().catch(() =>
+        reportGovernanceScanFailure('Governance monitoring poll failed'),
+      );
+    this.timer = setInterval(poll, this.pollIntervalMs);
+    poll();
   }
 
   stop(): void {
-    if (!this.timer) {
-      return;
-    }
-
+    if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = null;
   }
@@ -138,6 +136,14 @@ export class GovernanceDirectSignMonitor {
           await this.transitionStore.releaseMonitorClaim(claim);
         }
       }
+
+      await this.options.scanFinalizedActivity?.().catch((error: unknown) => {
+        reportGovernanceScanFailure(
+          'Finalized governance scan could not advance',
+          requestId,
+          error,
+        );
+      });
 
       return {
         requestId,

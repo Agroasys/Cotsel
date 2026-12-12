@@ -337,6 +337,24 @@ export function validateBaseSepoliaSelection({
   return { address: manifest.address, deploymentBlock, chainId: manifest.chainId };
 }
 
+/**
+ * The governance scan's expected recovery registry follows the accepted cohort: the manifest's
+ * `recoveryRegistry`, or `none` when the accepted escrow has no registry.
+ */
+export function requireRecoveryRegistry(manifest, requestedRegistry) {
+  const expected =
+    manifest.recoveryRegistry === undefined || manifest.recoveryRegistry === null
+      ? 'none'
+      : requireAddress(manifest.recoveryRegistry, 'recoveryRegistry');
+  const requested = requireString(requestedRegistry, '--recovery-registry');
+  requireEqual(
+    requested === 'none' ? 'none' : requireAddress(requested, 'requested recovery registry'),
+    expected,
+    'requested recovery registry',
+  );
+  return expected;
+}
+
 function parseArguments(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 2) {
@@ -380,8 +398,9 @@ export function run(argv = process.argv.slice(2)) {
       usdcAddress: options.usdc,
     },
   });
+  const recoveryRegistry = requireRecoveryRegistry(manifest, options['recovery-registry']);
   process.stdout.write(
-    `${manifest.schemaVersion === 'cotsel.base-sepolia-staging-demo.v1' ? 'test-only demo' : 'accepted'} Base Sepolia selection verified: chain=${result.chainId} address=${result.address} block=${result.deploymentBlock}\n`,
+    `${manifest.schemaVersion === 'cotsel.base-sepolia-staging-demo.v1' ? 'test-only demo' : 'accepted'} Base Sepolia selection verified: chain=${result.chainId} address=${result.address} block=${result.deploymentBlock} recoveryRegistry=${recoveryRegistry}\n`,
   );
 }
 
