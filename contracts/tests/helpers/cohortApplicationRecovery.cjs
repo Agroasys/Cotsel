@@ -15,7 +15,15 @@ module.exports = async function exerciseApplicationRecovery({
   onProgress,
 }) {
   const compatibleCommit = 'ac89b34e6e72e32565b867756e5156f0f09dbf6e';
-  execFileSync('git', ['merge-base', '--is-ancestor', compatibleCommit, 'HEAD'], { cwd: root });
+  // Squash merges retain the tested source without making the fixture commit an ancestor.
+  try {
+    execFileSync('git', ['cat-file', '-e', `${compatibleCommit}^{commit}`], {
+      cwd: root,
+      stdio: 'ignore',
+    });
+  } catch {
+    execFileSync('git', ['fetch', '--no-tags', 'origin', compatibleCommit], { cwd: root });
+  }
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-application-'));
   const checkout = path.join(temporary, 'compatible');
   let added = false;
