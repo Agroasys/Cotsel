@@ -1,3 +1,4 @@
+import type { CreateTradeCommandDraft } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -233,6 +234,7 @@ export interface SettlementStore {
   recordExecutionEvent(
     input: PersistSettlementExecutionEventInput,
     callback: SettlementCallbackPlan,
+    createTradeCommand?: CreateTradeCommandDraft,
   ): Promise<{
     handoff: SettlementHandoffRecord;
     event: SettlementExecutionEventRecord;

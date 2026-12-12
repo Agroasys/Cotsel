@@ -1,3 +1,4 @@
+import { createPostgresCreateTradeCommandStore } from './createTradeCommandStore';
 import { createOwnedUserActionAdapter } from './userActionEngine/adapter';
 import { createUserActionRetirementTransport } from './userActionEngine/retirementTransport';
 import { createUserActionFundingVerifier } from './userActionFundingVerification';
@@ -16,6 +17,7 @@ import {
 } from './gaslessSettlementExecutionService';
 import type { GaslessTransactionOutcomeRecorder } from './gaslessTransactionOutcomeStore';
 import { createPostgresGaslessNonceReservationStore } from './gaslessNonceReservationStore';
+import { createGaslessRelayerServiceProbe } from './gaslessRelayerServiceProbe';
 
 export function createConfiguredGaslessSettlementService(
   config: GatewayConfig,
@@ -68,6 +70,7 @@ export function createConfiguredGaslessSettlementService(
       usdcAddress: config.usdcAddress,
       requestMaxTtlSeconds: config.gaslessRequestMaxTtlSeconds ?? 900,
       broadcastPaused: config.gaslessBroadcastPaused,
+      newTradeIntakePaused: config.newTradeIntakePaused,
       signerCustodyMode: config.gaslessSignerCustodyMode,
       rpcFallbackCount: config.rpcFallbackUrls.length,
       gasLimitCap: config.gaslessMaxGasLimit,
@@ -84,6 +87,15 @@ export function createConfiguredGaslessSettlementService(
       receiptTimeoutMs: config.gaslessReceiptTimeoutMs,
       repeatedFailureAlertThreshold: config.gaslessRepeatedFailureAlertThreshold,
       broadcastLock: createPostgresGaslessRelayerBroadcastLock(pool),
+      createTradeCommandStore: createPostgresCreateTradeCommandStore(pool),
+      createTradeSignerReadiness:
+        config.gaslessSignerCustodyMode === 'kms' && config.gaslessManagedSignerUrl
+          ? createGaslessRelayerServiceProbe(
+              config.gaslessManagedSignerUrl,
+              config.downstreamReadTimeoutMs ?? 5_000,
+              config.gaslessManagedSignerCaPem,
+            )
+          : undefined,
     },
   );
 }

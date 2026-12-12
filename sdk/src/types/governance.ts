@@ -17,6 +17,18 @@ export enum PauseScope {
   TRADE = 2,
 }
 
+export interface UnpauseProposal {
+  scope: PauseScope;
+  tradeId: bigint;
+  incidentRef: string;
+  approvalCount: bigint;
+  executed: boolean;
+  createdAt: bigint;
+  proposer: string;
+  epoch: bigint;
+  proposalNonce: bigint;
+}
+
 export enum AdminChangeKind {
   ADD = 0,
   REMOVE = 1,

@@ -181,6 +181,8 @@ export function createPostgresSettlementCallbackStore(pool: Pool): SettlementCal
            WHERE delivery_id = $1
              AND status = 'delivering'
              AND lease_owner = $2
+             AND lease_expires_at > $3
+             AND lease_expires_at > clock_timestamp()
            RETURNING handoff_id, event_id
          ), updated_handoff AS (
            UPDATE settlement_handoffs handoffs
@@ -213,6 +215,8 @@ export function createPostgresSettlementCallbackStore(pool: Pool): SettlementCal
            WHERE delivery_id = $1
              AND status = 'delivering'
              AND lease_owner = $2
+             AND lease_expires_at > $3
+             AND lease_expires_at > clock_timestamp()
            RETURNING handoff_id, event_id
          ), updated_handoff AS (
            UPDATE settlement_handoffs handoffs

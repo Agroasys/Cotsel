@@ -119,9 +119,10 @@ export class SettlementCallbackDispatcher {
     const attemptedAtDate = this.now();
     const attemptedAt = attemptedAtDate.toISOString();
     const leaseExpiresAt = new Date(attemptedAtDate.getTime() + this.leaseDurationMs).toISOString();
+    const leaseToken = `${this.workerId}:${randomUUID()}`;
     const delivery = await this.store.markCallbackDelivering(
       deliveryId,
-      this.workerId,
+      leaseToken,
       attemptedAt,
       leaseExpiresAt,
     );
@@ -156,7 +157,7 @@ export class SettlementCallbackDispatcher {
       if (response.ok) {
         const completed = await this.store.markCallbackDelivered(
           deliveryId,
-          this.workerId,
+          leaseToken,
           this.now().toISOString(),
           response.status,
         );
@@ -177,12 +178,13 @@ export class SettlementCallbackDispatcher {
         return;
       }
 
-      await this.scheduleFailure(delivery, `HTTP ${response.status}`, response.status);
+      await this.scheduleFailure(delivery, `HTTP ${response.status}`, response.status, leaseToken);
     } catch (error) {
       await this.scheduleFailure(
         delivery,
         error instanceof Error ? error.message : String(error),
         null,
+        leaseToken,
       );
     }
   }
@@ -191,6 +193,7 @@ export class SettlementCallbackDispatcher {
     delivery: { deliveryId: string; handoffId: string; eventId: string; attemptCount: number },
     message: string,
     responseStatus: number | null,
+    leaseToken: string,
   ): Promise<void> {
     const deadLetter = delivery.attemptCount >= this.config.settlementCallbackMaxAttempts;
     const nextAttemptAt = new Date(
@@ -202,7 +205,7 @@ export class SettlementCallbackDispatcher {
         ),
     ).toISOString();
 
-    const updated = await this.store.markCallbackFailed(delivery.deliveryId, this.workerId, {
+    const updated = await this.store.markCallbackFailed(delivery.deliveryId, leaseToken, {
       attemptedAt: this.now().toISOString(),
       responseStatus,
       errorMessage: message,

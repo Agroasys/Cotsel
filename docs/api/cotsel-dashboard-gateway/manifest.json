@@ -24,7 +24,8 @@
     "paths/settlement-templates-01.yml",
     "paths/reconciliation-containments-01.yml",
     "paths/freeze-requests-01.yml",
-    "paths/operations-diagnostics.yml"
+    "paths/operations-diagnostics.yml",
+    "paths/create-trade-recovery.yml"
   ],
   "components": [
     "components/shared.yml",
@@ -53,6 +54,8 @@
     "components/schemas-settlement-user-action-binding.yml",
     "components/schemas-settlement-user-action-inventory.yml",
     "components/schemas-freeze-requests-01.yml",
-    "components/schemas-operations-diagnostics.yml"
+    "components/schemas-operations-diagnostics.yml",
+    "components/schemas-create-trade-recovery.yml",
+    "components/schemas-governance-unpause.yml"
   ]
 }

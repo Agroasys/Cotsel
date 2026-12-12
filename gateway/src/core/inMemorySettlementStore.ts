@@ -5,7 +5,10 @@ import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'util';
 import { GatewayError } from '../errors';
-import { validateExecutionTransition } from './settlementStateMachine';
+import {
+  validateExecutionTransition,
+  retainOrphanedSettlementHistory,
+} from './settlementStateMachine';
 import { AGROASYS_LAUNCH_TEMPLATE_V1, settlementTemplateHash } from '@agroasys/sdk';
 import {
   ASSET_AMOUNT_SPEC,
@@ -185,7 +188,8 @@ export function createInMemorySettlementStore(
       };
     },
 
-    async recordExecutionEvent(input, callback) {
+    async recordExecutionEvent(input, callback, createTradeCommand) {
+      if (createTradeCommand) throw new Error('Durable create-trade requires PostgreSQL');
       const handoff = handoffs.get(input.handoffId);
       if (!handoff) {
         throw new GatewayError(404, 'NOT_FOUND', 'Settlement handoff not found', {
@@ -193,6 +197,7 @@ export function createInMemorySettlementStore(
         });
       }
 
+      input = retainOrphanedSettlementHistory(input, handoff);
       const dedupeIndexKey = `${input.handoffId}:${input.dedupeKey}`;
       const existingEventId = eventDedupeIndex.get(dedupeIndexKey);
       if (existingEventId) {
@@ -375,7 +380,13 @@ export function createInMemorySettlementStore(
 
     async markCallbackDelivered(deliveryId, leaseOwner, completedAt, responseStatus) {
       const delivery = deliveries.get(deliveryId);
-      if (!delivery || delivery.status !== 'delivering' || delivery.leaseOwner !== leaseOwner) {
+      if (
+        !delivery ||
+        delivery.status !== 'delivering' ||
+        delivery.leaseOwner !== leaseOwner ||
+        !delivery.leaseExpiresAt ||
+        delivery.leaseExpiresAt <= completedAt
+      ) {
         return false;
       }
 
@@ -402,7 +413,13 @@ export function createInMemorySettlementStore(
 
     async markCallbackFailed(deliveryId, leaseOwner, update) {
       const delivery = deliveries.get(deliveryId);
-      if (!delivery || delivery.status !== 'delivering' || delivery.leaseOwner !== leaseOwner) {
+      if (
+        !delivery ||
+        delivery.status !== 'delivering' ||
+        delivery.leaseOwner !== leaseOwner ||
+        !delivery.leaseExpiresAt ||
+        delivery.leaseExpiresAt <= update.attemptedAt
+      ) {
         return false;
       }
 

@@ -1,8 +1,10 @@
+import { settlementExecutionEventDedupeKey } from './settlementExecutionEventIdentity';
+import type { CreateTradeCommandDraft } from './createTradeCommandStore';
+import { assertNewTradeIntakeOpen } from './newTradeIntake';
 import { FUNDED_SETTLEMENT_PHASES } from '@agroasys/sdk';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { createHash } from 'crypto';
 import { GatewayConfig } from '../config/env';
 import { GatewayError } from '../errors';
 import { parseSettlementExecutionBinding } from './settlementExecutionBinding';
@@ -194,12 +196,23 @@ export class SettlementService {
 
   async createHandoff(input: CreateSettlementHandoffInput): Promise<SettlementHandoffRecord> {
     if (input.phase === 'gasless_create_trade') {
+      assertNewTradeIntakeOpen(this.config.newTradeIntakePaused);
       input.executionBinding = parseSettlementExecutionBinding(
         input.executionBinding,
         input.sourceApiKeyId,
       );
       if (input.executionBinding.scopeVersion !== 'agroasys.cotsel-execution-binding.v1')
         throw new GatewayError(400, 'VALIDATION_ERROR', 'Create-trade requires a funding binding');
+      if (
+        input.executionBinding.chainId !== String(this.config.chainId) ||
+        input.executionBinding.escrowAddress.toLowerCase() !==
+          this.config.escrowAddress.toLowerCase() ||
+        input.executionBinding.tokenAddress.toLowerCase() !== this.config.usdcAddress.toLowerCase()
+      ) {
+        throw new GatewayError(409, 'CONFLICT', 'New trade binding names another contract cohort', {
+          reason: 'contract_cohort_mismatch',
+        });
+      }
       if (
         input.executionBinding.sourceOperationId !== input.externalReference ||
         input.executionBinding.ricardianHash !== input.ricardianHash?.toLowerCase()
@@ -300,16 +313,21 @@ export class SettlementService {
     });
   }
 
-  async recordExecutionEvent(input: CreateSettlementExecutionEventInput): Promise<{
+  async recordExecutionEvent(
+    input: CreateSettlementExecutionEventInput,
+    createTradeCommand?: CreateTradeCommandDraft,
+  ): Promise<{
     handoff: SettlementHandoffRecord;
     event: SettlementExecutionEventRecord;
     callbackDelivery: SettlementCallbackDeliveryRecord;
   }> {
     const observedAt = parseIsoTimestamp(input.observedAt, 'observedAt');
     const callbackEnabled = this.shouldQueueCallback();
-    const dedupeKey = createHash('sha256')
-      .update(`${input.handoffId}\n${input.eventType}\n${input.requestId}`)
-      .digest('hex');
+    const dedupeKey = settlementExecutionEventDedupeKey(
+      input.handoffId,
+      input.eventType,
+      input.requestId,
+    );
 
     return this.store.recordExecutionEvent(
       {
@@ -326,6 +344,7 @@ export class SettlementService {
         nextAttemptAt: new Date().toISOString(),
         buildRequestBody: (handoff, event) => this.buildCallbackPayload(handoff, event),
       },
+      createTradeCommand,
     );
   }
 

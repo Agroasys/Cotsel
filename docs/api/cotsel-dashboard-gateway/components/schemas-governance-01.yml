@@ -272,6 +272,8 @@ components:
         - simulation
         - preparedPayloadHash
       properties:
+        unpauseBinding:
+          $ref: '#/components/schemas/GovernanceUnpauseBinding'
         actionId:
           type: string
         intentKey:

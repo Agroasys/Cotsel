@@ -7,6 +7,23 @@ import path from 'node:path';
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 // These additive capability dependencies alone may be absent from an older runtime profile.
 const OPTIONAL_EMPTY_RUNTIME_KEYS = new Set([
+  'AWS_REGION',
+  'RELAYER_CHAIN_ID',
+  'RELAYER_ESCROW_ADDRESS',
+  'RELAYER_USDC_ADDRESS',
+  'RELAYER_KMS_KEY_ID',
+  'RELAYER_KMS_EXPECTED_ADDRESS',
+  'RELAYER_NEW_TRADE_INTAKE_PAUSED',
+  'RELAYER_API_KEYS_JSON',
+  'RELAYER_TLS_CERT_PEM',
+  'RELAYER_TLS_KEY_PEM',
+  'RELAYER_DB_RUNTIME_USER',
+  'RELAYER_DB_RUNTIME_PASSWORD',
+  'RELAYER_DB_MIGRATION_USER',
+  'RELAYER_DB_MIGRATION_PASSWORD',
+
+  'ORACLE_SIGNING_POLICY_JSON',
+  'GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM',
   'GATEWAY_USER_ACTION_RETIREMENT_EVIDENCE_URL',
   'GATEWAY_USER_ACTION_RETIREMENT_OWNING_SERVICE_ID',
   'ORACLE_NOTIFICATIONS_ESCALATION_WEBHOOK_URL',
@@ -15,7 +32,17 @@ const OPTIONAL_EMPTY_RUNTIME_KEYS = new Set([
 ]);
 const SHELL_EXPRESSION_PATTERN = /\$\{|\$\(|`/;
 const SENSITIVE_KEY_PATTERN =
-  /(PASSWORD|SECRET|PRIVATE|TOKEN|API_KEY|API_KEYS|HMAC|WEBHOOK_URL|RPC(?:_FALLBACK)?(?:_URL|_URLS|_ENDPOINT|_ENDPOINTS)|DATABASE_URL|REDIS_URL)$/;
+  /(PASSWORD|SECRET|PRIVATE(?:_KEYS?(?:_JSON|_PEM)?)?|TOKEN|API_KEYS?(?:_JSON)?|HMAC|TLS_KEY_PEM|SIGNING_KEY_PEM|WEBHOOK_URL|RPC(?:_FALLBACK)?(?:_URL|_URLS|_ENDPOINT|_ENDPOINTS)|DATABASE_URL|REDIS_URL)$/;
+
+/** Historical digests do not justify publishing credentials as archived evidence. */
+export function assertRedactedRuntimeConfiguration(text) {
+  const values = parseStrictEnv(text, 'Archived redacted configuration');
+  for (const [key, value] of values) {
+    if (SENSITIVE_KEY_PATTERN.test(key) && !['<redacted:empty>', '<redacted:present>'].includes(value)) {
+      fail(`archived sensitive setting ${key} is not redacted`);
+    }
+  }
+}
 
 function fail(message) {
   throw new Error(message);
@@ -133,18 +160,19 @@ export function loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv = proce
   }
 
   const redactedEntries = [...values.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, value]) => {
       if (!SENSITIVE_KEY_PATTERN.test(key)) {
         return `${key}=${value}`;
       }
       return `${key}=<redacted:${value === '' ? 'empty' : 'present'}>`;
     });
+  const redactedConfig = `${redactedEntries.join('\n')}\n`;
   const redactedConfigSha256 = createHash('sha256')
-    .update(`${redactedEntries.join('\n')}\n`)
+    .update(redactedConfig)
     .digest('hex');
 
-  return { values, redactedConfigSha256 };
+  return { values, redactedConfig, redactedConfigSha256 };
 }
 
 function parseArguments(argv) {
@@ -155,6 +183,8 @@ function parseArguments(argv) {
       args.envFile = argv[++index];
     } else if (argument === '--schema') {
       args.schemaFile = argv[++index];
+    } else if (argument === '--redacted-config') {
+      args.redactedConfig = true;
     } else if (argument === '--emit-hex') {
       args.emitHex = true;
     } else {
@@ -164,6 +194,7 @@ function parseArguments(argv) {
   if (!args.envFile || !args.schemaFile) {
     fail('--env-file and --schema require paths');
   }
+  if (args.emitHex && args.redactedConfig) fail('--emit-hex and --redacted-config cannot be combined');
   return args;
 }
 
@@ -171,7 +202,12 @@ function main() {
   const args = parseArguments(process.argv.slice(2));
   const envFile = path.resolve(args.envFile);
   const schemaFile = path.resolve(args.schemaFile);
-  const { values, redactedConfigSha256 } = loadStrictRuntimeEnv({ envFile, schemaFile });
+  const { values, redactedConfig, redactedConfigSha256 } = loadStrictRuntimeEnv({ envFile, schemaFile });
+
+  if (args.redactedConfig) {
+    process.stdout.write(redactedConfig);
+    return;
+  }
 
   if (args.emitHex) {
     for (const [key, value] of values) {

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { Client } from '../client';
+import { executeUnpauseProposalAction, readUnpauseProposal } from './adminRecovery';
 import { ethers } from 'ethers';
 import { DisputeStatus, DisputeProposalResult, DisputeResult } from '../types/dispute';
 import {
@@ -9,6 +10,7 @@ import {
   GovernanceProposalResult,
   GovernanceResult,
   PauseScope,
+  UnpauseProposal,
 } from '../types/governance';
 import {
   AuthorizationError,
@@ -147,52 +149,34 @@ export class AdminSDK extends Client {
     return this.proposeUnpause(PauseScope.TRADE, tradeId, incidentRef, adminSigner);
   }
 
-  async approveUnpause(adminSigner: ethers.Signer): Promise<GovernanceResult> {
-    await this.verifyAdmin(adminSigner);
-
-    try {
-      const contractWithSigner = this.contract.connect(adminSigner);
-      const tx = await contractWithSigner.approveUnpause();
-      const receipt = await tx.wait();
-
-      if (!receipt) {
-        throw new ContractError('Transaction receipt not available');
-      }
-
-      return {
-        txHash: receipt.hash,
-        blockNumber: receipt.blockNumber,
-      };
-    } catch (error: unknown) {
-      const message = getErrorMessage(error);
-      throw new ContractError(`Failed to approve unpause: ${message}`, {
-        error: message,
-      });
-    }
+  async getUnpauseProposal(): Promise<UnpauseProposal> {
+    return readUnpauseProposal(this.contract);
   }
 
-  async cancelUnpauseProposal(adminSigner: ethers.Signer): Promise<GovernanceResult> {
+  async approveUnpause(
+    expectedProposalNonce: bigint,
+    adminSigner: ethers.Signer,
+  ): Promise<GovernanceResult> {
     await this.verifyAdmin(adminSigner);
+    return executeUnpauseProposalAction(
+      this.contract,
+      'approveUnpause',
+      expectedProposalNonce,
+      adminSigner,
+    );
+  }
 
-    try {
-      const contractWithSigner = this.contract.connect(adminSigner);
-      const tx = await contractWithSigner.cancelUnpauseProposal();
-      const receipt = await tx.wait();
-
-      if (!receipt) {
-        throw new ContractError('Transaction receipt not available');
-      }
-
-      return {
-        txHash: receipt.hash,
-        blockNumber: receipt.blockNumber,
-      };
-    } catch (error: unknown) {
-      const message = getErrorMessage(error);
-      throw new ContractError(`Failed to cancel unpause proposal: ${message}`, {
-        error: message,
-      });
-    }
+  async cancelUnpauseProposal(
+    expectedProposalNonce: bigint,
+    adminSigner: ethers.Signer,
+  ): Promise<GovernanceResult> {
+    await this.verifyAdmin(adminSigner);
+    return executeUnpauseProposalAction(
+      this.contract,
+      'cancelUnpauseProposal',
+      expectedProposalNonce,
+      adminSigner,
+    );
   }
 
   async disableOracleEmergency(adminSigner: ethers.Signer): Promise<GovernanceResult> {

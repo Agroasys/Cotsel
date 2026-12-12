@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import type { GovernanceUnpauseBinding } from './governanceUnpauseBinding';
 export const GOVERNANCE_ACTION_CATEGORIES = [
   'pause',
   'unpause',
@@ -86,6 +87,7 @@ export interface GovernanceSimulationEvidence {
 }
 
 export interface GovernancePreparedSigningPayload {
+  unpauseBinding?: GovernanceUnpauseBinding;
   actionId: string;
   intentKey: string;
   actionType: GovernanceActionCategory;
@@ -103,6 +105,7 @@ export interface GovernancePreparedSigningPayload {
 }
 
 export interface GovernanceActionAuditRecord {
+  unpauseBinding?: GovernanceUnpauseBinding;
   reconciliationFreezeRequest?: Record<string, unknown>;
   reconciliationEvidence?: Record<string, unknown>;
   reconciliationEvidenceCheck?: Record<string, unknown>;
@@ -252,6 +255,7 @@ export function isApprovalGovernanceContractMethod(contractMethod: string): bool
 }
 
 export function buildGovernanceIntentKey(input: {
+  unpauseBinding?: GovernanceUnpauseBinding;
   evidenceReference?: string | null;
   category: GovernanceActionCategory;
   contractMethod: string;
@@ -273,6 +277,16 @@ export function buildGovernanceIntentKey(input: {
     normalizeIntentFragment(input.approverWallet ?? null),
     normalizeIntentFragment(input.signerBindingId ?? null),
     ...(input.evidenceReference ? [normalizeIntentFragment(input.evidenceReference)] : []),
+    ...(input.unpauseBinding
+      ? [
+          JSON.stringify([
+            input.unpauseBinding.scope,
+            input.unpauseBinding.tradeId,
+            input.unpauseBinding.incidentRef,
+            input.unpauseBinding.proposalNonce ?? null,
+          ]),
+        ]
+      : []),
   ].join('|');
 }
 

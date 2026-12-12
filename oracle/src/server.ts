@@ -24,6 +24,7 @@ import { IndexerClient } from './blockchain/indexer-client';
 import { ConfirmationWorker } from './worker/confirmation-worker';
 import { oracleRateLimitPolicy } from './httpSecurity';
 import { createPostgresManagedSignerAuditStore } from './database/managed-signer-audit-store';
+import { createPostgresOracleSigningClaim } from './database/oracle-signing-claim';
 
 let confirmationWorker: ConfirmationWorker;
 let indexerClient: IndexerClient;
@@ -107,12 +108,15 @@ async function bootstrap() {
       config.rpcFallbackUrls,
       {
         custodyMode: config.oracleSignerCustodyMode,
+        signingPolicy: config.oracleSigningPolicy,
+        claimSigningRequest: createPostgresOracleSigningClaim(pool),
         privateKey: config.oraclePrivateKey,
         kmsSigner:
           config.oracleKmsKeyId && config.oracleKmsExpectedAddress
             ? {
                 keyId: config.oracleKmsKeyId,
                 expectedAddress: config.oracleKmsExpectedAddress,
+                recordValidationEvidence: (record) => managedSignerAuditStore.append(record),
               }
             : undefined,
         managedSigner: config.oracleManagedSignerUrl

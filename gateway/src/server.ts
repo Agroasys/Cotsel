@@ -1,3 +1,4 @@
+import { createGatewayShutdown } from './serverShutdown';
 import { OperationsServiceVersions } from './core/operationsServiceVersions';
 import { createUserActionInventoryReader } from './core/userActionEngine/inventory';
 import { resolveUserActionRetirementDependency } from './config/userActionRetirement';
@@ -456,15 +457,20 @@ async function bootstrap(): Promise<void> {
     governanceRuntime,
   ];
   for (const runtime of backgroundRuntimes) runtime.start();
+  gaslessSettlementService?.createTradeCommands?.start();
 
-  const shutdown = async (signal: string): Promise<void> => {
-    Logger.info('Shutting down dashboard gateway', { signal });
-    for (const runtime of backgroundRuntimes) runtime.stop();
-    await requestRateLimiter.close();
-    await containmentEvidence.close();
-    await closeConnection(pool);
-    server.close(() => process.exit(0));
-  };
+  const shutdown = createGatewayShutdown({
+    server,
+    stopBackground: () => backgroundRuntimes.forEach((runtime) => runtime.stop()),
+    stopCommands: async () => {
+      await gaslessSettlementService?.createTradeCommands?.stop();
+    },
+    closeDependencies: async () => {
+      await requestRateLimiter.close();
+      await containmentEvidence.close();
+      await closeConnection(pool);
+    },
+  });
 
   process.on('SIGINT', () => {
     void shutdown('SIGINT');
@@ -475,13 +481,8 @@ async function bootstrap(): Promise<void> {
   });
 
   server.on('error', (error) => {
-    void (async () => {
-      Logger.error('Dashboard gateway server error', error);
-      for (const runtime of backgroundRuntimes) runtime.stop();
-      await requestRateLimiter.close().catch(() => undefined);
-      await closeConnection(pool);
-      process.exit(1);
-    })();
+    Logger.error('Dashboard gateway server error', error);
+    void shutdown('server_error', 1);
   });
 }
 

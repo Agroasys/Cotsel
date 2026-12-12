@@ -1,4 +1,5 @@
 import type { PostgresSslMode } from '@agroasys/shared-db';
+import type { OracleSigningPolicy } from '../blockchain/oracle-signing-policy';
 
 export interface OracleConfig {
   nodeEnv: string;
@@ -30,6 +31,7 @@ export interface OracleConfig {
   oraclePrivateKey?: string;
   oracleKmsKeyId?: string;
   oracleKmsExpectedAddress?: string;
+  oracleSigningPolicy?: OracleSigningPolicy;
   oracleManagedSignerUrl?: string;
   oracleManagedSignerApiKey?: string;
   oracleManagedSignerRequestTimeoutMs?: number;

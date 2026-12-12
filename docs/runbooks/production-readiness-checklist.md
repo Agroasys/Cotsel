@@ -110,7 +110,7 @@ Purpose:
 - Postgres backups are scheduled, retained by policy, and restoration is periodically tested.
 - Ricardian/legal document storage backup and restore path is documented and tested.
 - Audit live AWS backup controls with `scripts/audit-aws-postgres-recovery.sh`.
-- Produce seven-database source and restored-target manifests through the
+- Produce eight-database source and restored-target manifests through the
   registered ECS verifier task and compare them with
   `scripts/compare-postgres-recovery-manifests.mjs`.
 - Treat `scripts/postgres-backup-restore-smoke.sh` only as a local logical

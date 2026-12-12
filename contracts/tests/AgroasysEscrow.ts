@@ -368,17 +368,17 @@ async function createDefaultTrade(ricardianHash: string = ethers.id('trade-hash'
 
 async function unpauseWithQuorum() {
   await escrow.connect(admin1).proposeUnpause(0, 0, ethers.id('global-recovery'));
-  await escrow.connect(admin2).approveUnpause();
+  await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
 }
 
 async function unpauseClaimsWithQuorum() {
   await escrow.connect(admin1).proposeUnpause(1, 0, ethers.id('claims-recovery'));
-  await escrow.connect(admin2).approveUnpause();
+  await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
 }
 
 async function unpauseTradeWithQuorum(tradeId: bigint) {
   await escrow.connect(admin1).proposeUnpause(2, tradeId, ethers.id(`trade-${tradeId}-recovery`));
-  await escrow.connect(admin2).approveUnpause();
+  await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
 }
 
 async function rotateTreasuryPayoutReceiver(newReceiver: string, proposalId: bigint = 0n) {
