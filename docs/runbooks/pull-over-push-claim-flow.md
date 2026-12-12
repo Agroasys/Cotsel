@@ -49,6 +49,20 @@ executed. Escalate unmatched chain activity through the incident workflow.
 Prepare again only after the Gateway records an expired and unexecuted result.
 See [ADR 0648 exact sweep](../adr/adr-0648-exact-treasury-sweep.md).
 
+Emergency Treasury sweep lifecycle on a successor escrow:
+
+1. Obtain Finance approval for the exact batch.
+2. Open the batch in separate authenticated browser profiles with independently held administrator hardware wallets.
+3. For the first administrator, select **Emergency approval** in Treasury.
+4. Review the batch, receiver, amount, expiry, and registry before signing the approval.
+5. For the second administrator, select **Execute emergency sweep** in their own session.
+6. Prepare the transfer when Gateway detects the first approval. Complete signing before the displayed deadline.
+7. Match the execution hash through the Treasury batch after the transfer finalizes.
+
+The first approval does not transfer funds. Its record can finalize after the deadline.
+If an approval or execution outcome is uncertain, check the existing transaction before preparing again.
+Retain both transaction hashes with the incident record.
+
 Supplier payout lifecycle:
 
 1. Supplier-bearing transition executes.
@@ -79,7 +93,7 @@ Buyer refund lifecycle:
 Operational consequence:
 
 - The legacy selector allows the Treasury identity or an administrator. Gateway withholds new unbounded preparation.
-- The successor selector permits only the immutable Treasury identity. It transfers the approved amount and leaves additional accrual in escrow.
+- On a successor escrow, the immutable Treasury identity can sweep directly. The immutable recovery registry can sweep after the administrator quorum approves the exact transfer. Each path leaves additional accrual in escrow.
 - rotating payout destination does not change treasury identity and does not require signature-preimage changes.
 
 ## Safety Guarantees
@@ -188,6 +202,8 @@ Expected for active settlement balances:
 
 - `ClaimableAccrued`: deterministic entitlement creation.
 - `TreasuryClaimed`: treasury-identity entitlement payout execution to payout receiver.
+- `TreasurySweepExecuted`: exact Treasury sweep payout on a successor escrow.
+- `EmergencyTreasurySweepApproved` / `EmergencyTreasurySweepExecuted`: registry approval and execution for an emergency batch.
 - `SupplierPayoutTransferred`: successful direct supplier payout execution.
 - `BuyerRefundTransferred`: successful direct buyer refund execution.
 - `TreasuryPayoutAddressUpdateProposed` / `...Approved` / `...Updated` / `...ProposalExpiredCancelled`: payout receiver governance lineage.

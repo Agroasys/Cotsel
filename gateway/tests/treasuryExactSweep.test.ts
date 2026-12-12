@@ -6,6 +6,7 @@ import {
   treasurySweepBatchReference,
 } from '@agroasys/sdk';
 import { AbiCoder, Interface, keccak256 } from 'ethers';
+import { createApp } from '../src/app';
 import {
   buildExactTreasurySweep,
   exactTreasurySweepAvailable,
@@ -15,8 +16,14 @@ import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
 } from '../src/core/treasuryPreparationEvidence';
-import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
+import type {
+  TreasuryWorkflowClient,
+  TreasuryWorkflowMutationContext,
+} from '../src/core/treasuryWorkflowService';
+import { createTreasuryRouter } from '../src/routes/treasury';
+import { sendInProcessRequest } from './support/inProcessHttp';
 import { baseTestGatewayConfig } from './support/testConfig';
+import { createTreasurySessionClient } from './support/treasurySessions';
 import { parseAudit } from '../src/routes/treasuryRequest';
 
 jest.mock('@agroasys/sdk', () => ({
@@ -86,6 +93,74 @@ function providerFor(
 
 beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(now * 1000));
 afterEach(() => jest.restoreAllMocks());
+
+test.each([
+  ['prepare-execution', false, signer, 403],
+  ['prepare-execution', true, receiver, 403],
+  ['prepare-execution', true, signer, 200],
+  ['resolve-execution', true, receiver, 403],
+  ['resolve-execution', true, signer, 200],
+] as const)(
+  'applies the emergency signer policy to %s (governance capability %s, signer %s)',
+  async (route, hasGovernance, signerWallet, expectedStatus) => {
+    const prepareExactSweep = jest.fn().mockResolvedValue({});
+    const resolveExactSweep = jest.fn().mockResolvedValue({});
+    const routeConfig = { ...config, enableMutations: true, writeAllowlist: ['uid-admin'] };
+    const treasuryRouter = createTreasuryRouter({
+      config: routeConfig,
+      authSessionClient: createTreasurySessionClient('admin', {
+        capabilities: [
+          'treasury:read',
+          'treasury:execute_match',
+          ...(hasGovernance ? (['governance:write'] as const) : []),
+        ],
+        signerAuthorizations: [
+          {
+            bindingId: 'emergency-admin',
+            actionClass: 'governance',
+            walletAddress: signer,
+            environment: 'test',
+            approvedAt: '2026-03-14T00:00:00.000Z',
+            approvedBy: 'policy-owner',
+            ticketRef: 'FIN-211',
+            notes: null,
+          },
+        ],
+      }),
+      treasuryReadService: { getTreasurySnapshot: jest.fn() },
+      treasuryWorkflowService: {
+        prepareExactSweep,
+        resolveExactSweep,
+      } as unknown as TreasuryWorkflowClient,
+    });
+    const app = createApp(routeConfig, {
+      version: '0.1.0',
+      commitSha: 'test',
+      buildTime: '2026-03-14T00:00:00.000Z',
+      readinessCheck: async () => [],
+      extraRouter: treasuryRouter,
+    });
+    const response = await sendInProcessRequest(app, {
+      method: 'POST',
+      path: `/api/dashboard-gateway/v1/treasury/sweep-batches/3/${route}`,
+      headers: { authorization: 'Bearer sess-admin', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        signerWallet,
+        emergencyAction: 'approve',
+        audit: {
+          reason: 'Approve emergency sweep',
+          ticketRef: 'FIN-211',
+          evidenceReferences: [hash],
+        },
+        batchReference: treasurySweepBatchReference(batch.batchId, batch.batchKey),
+        approvalIntentHash: hash,
+      }),
+    });
+    expect(response.status).toBe(expectedStatus);
+    const service = route === 'prepare-execution' ? prepareExactSweep : resolveExactSweep;
+    expect(service).toHaveBeenCalledTimes(expectedStatus === 200 ? 1 : 0);
+  },
+);
 
 test('binds emergency execution to the live exact approval', async () => {
   const registry = '0x0000000000000000000000000000000000000023';
@@ -367,3 +442,50 @@ test.each([
     });
   },
 );
+
+test.each([
+  [true, 'approved'],
+  [false, 'expired_unexecuted'],
+] as const)('resolves the finalized historical approval state', async (recorded, status) => {
+  const reference = treasurySweepBatchReference(batch.batchId, batch.batchKey);
+  const intentHash = `0x${'cd'.repeat(32)}`;
+  const registry = '0x0000000000000000000000000000000000000023';
+  const getApproval = registryAbi.encodeFunctionData('emergencyTreasuryHasApproved', [
+    intentHash,
+    signer,
+  ]);
+  const provider = providerFor();
+  const baseCall = provider.call.getMockImplementation()!;
+  provider.call.mockImplementation(async ({ data }) => {
+    if (data === abi.getFunction('recoveryRegistry').selector) {
+      return abi.encodeFunctionResult('recoveryRegistry', [registry]);
+    }
+    if (data === getApproval) {
+      return registryAbi.encodeFunctionResult('emergencyTreasuryHasApproved', [recorded]);
+    }
+    return baseCall({ data });
+  });
+  const query = jest.fn().mockResolvedValue({
+    rows: [{ expires_at: new Date((now - 20) * 1000).toISOString() }],
+  });
+  await expect(
+    readExactSweepResolution({ query } as never, config, batch.batchId, reference, {
+      intentHash,
+      signerWallet: signer,
+    }),
+  ).resolves.toMatchObject({ status, blockHash: block.hash });
+  expect(query).toHaveBeenCalledWith(expect.any(String), [
+    reference,
+    String(batch.batchId),
+    String(config.chainId),
+    config.escrowAddress.toLowerCase(),
+    'treasury.sweep_batch.emergency_approval_prepared',
+    intentHash,
+    signer,
+  ]);
+  expect(provider.call).toHaveBeenCalledWith({
+    to: registry,
+    data: getApproval,
+    blockTag: block.number,
+  });
+});

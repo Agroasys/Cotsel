@@ -19,7 +19,7 @@ The successor escrow has limited room: the runtime code must stay within the 24,
 
 The successor escrow exposes `claimTreasuryExact(batchReference, amount, expectedReceiver, deadline)`. The escrow checks:
 
-- the caller is the immutable Treasury identity or a current administrator;
+- the caller is the immutable Treasury identity or the escrow's immutable recovery registry;
 - claims are not paused;
 - `batchReference` is not zero and was not executed before;
 - `block.timestamp` is before `deadline`;
@@ -49,6 +49,8 @@ keccak256(utf8(JSON.stringify(["cotsel:treasury-sweep:v1", batchId, batchKey])))
 ### Off-chain controls
 
 The Treasury service verifies approval, distinct approval and execution actors, exact allocation, canonical ledger entries and one escrow. The Gateway checks recent strong authentication, the registered signer, the configured token and escrow, and the current on-chain state. It simulates the exact calldata and records its preparation. Dash checks the approved amounts, receiver and calldata before signing. Emergency signing also checks the registry address against the configured escrow.
+
+The second administrator uses a separate authenticated browser profile. Gateway can use an included approval before it finalizes. The registry still requires the same approval at execution. Treasury matches the transfer after finality.
 
 The contract does not authenticate the off-chain maker or checker. The application enforces that separation and reconciles the canonical outcome.
 
