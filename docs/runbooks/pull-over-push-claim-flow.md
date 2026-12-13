@@ -59,11 +59,18 @@ Emergency Treasury sweep lifecycle on a successor escrow:
 6. Prepare the transfer when Gateway detects the first approval. Complete signing before the displayed deadline.
 7. Match the execution hash through the Treasury batch after the transfer finalizes.
 
-The first approval fixes the deadline. The remaining step-up or session time can shorten the
-five-minute maximum. In the witnessed rehearsal, record the first approval preparation time and
-displayed deadline. Record when Gateway detects the approval and when the execution enters its block.
-Record the time remaining at detection and at inclusion. If execution misses the deadline, record
-the failure and review the timing before accepting the rehearsal.
+The first approval sets the deadline for both administrators. The remaining step-up or session
+time can shorten the five-minute maximum.
+
+In the witnessed rehearsal:
+
+1. Record the first approval preparation time and the displayed deadline.
+2. Record when Gateway detects the approval.
+3. Record the execution block timestamp from the matched receipt.
+4. Calculate the time remaining at detection and at execution.
+5. Record a failed rehearsal if the execution block timestamp is at or after the original deadline.
+
+Review a failed rehearsal before another attempt.
 
 The first approval does not transfer funds. Its record can finalize after the deadline.
 If an approval or execution outcome is uncertain, check the existing transaction before preparing again.
