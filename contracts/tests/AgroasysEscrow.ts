@@ -342,6 +342,7 @@ async function createDefaultTrade(ricardianHash: string = ethers.id('trade-hash'
   const supplierFirstTranche = ethers.parseUnits('59500', 6);
   const supplierSecondTranche = ethers.parseUnits('40000', 6);
 
+  const tradeId = await escrow.tradeCounter();
   const nonce = await escrow.getAuthorizationNonce(buyer.address);
   const blockTimestamp = (await ethers.provider.getBlock('latest'))!.timestamp;
   const deadline = BigInt(blockTimestamp + 3600);
@@ -359,7 +360,7 @@ async function createDefaultTrade(ricardianHash: string = ethers.id('trade-hash'
   );
 
   return {
-    tradeId: 0n,
+    tradeId,
     totalAmount,
     logisticsAmount,
     platformFeesAmount,

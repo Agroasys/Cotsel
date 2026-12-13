@@ -9,6 +9,9 @@ interface IRecoveryAuthority {
     function applyRecovery(uint8 scope, uint256 tradeId, bool protective, address actor) external;
     function recordRecoveryProposal(address actor, uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 nonce, bool replaced) external;
     function recordRecoveryApproval(address actor, uint256 count, bool cancelled) external;
+    function treasuryPayoutAddress() external view returns (address);
+    function treasurySweepExecuted(bytes32 batchReference) external view returns (bool);
+    function claimTreasuryExact(bytes32 batchReference, uint256 amount, address receiver, uint256 deadline) external;
 }
 
 /// @notice Immutable recovery authority bound to its creating escrow and that escrow's current administrators.
@@ -27,6 +30,8 @@ contract EscrowRecoveryRegistry {
     error EscrowAlreadyExecuted();
     error EscrowAlreadyApproved();
     error EscrowProposalExpired();
+    error EscrowInvalidEmergencyTreasurySweep();
+    error EscrowNotEnoughApprovals();
 
     struct Policy {
         uint48 maxEvidenceAge;
@@ -65,6 +70,19 @@ contract EscrowRecoveryRegistry {
         uint256 proposalNonce;
         uint256 governanceEpoch;
     }
+    struct EmergencyTreasurySweep {
+        bytes32 batchReference;
+        uint256 amount;
+        address receiver;
+        uint256 deadline;
+        uint256 epoch;
+    }
+    struct EmergencyTreasuryApproval {
+        bytes32 intentHash;
+        uint256 deadline;
+        uint256 epoch;
+        uint256 approvalCount;
+    }
 
     event UnpauseProposed(address indexed proposer, uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 epoch);
     event UnpauseProposalBound(uint256 indexed proposalNonce, bytes32 indexed incidentRef);
@@ -73,8 +91,11 @@ contract EscrowRecoveryRegistry {
     event ReconciliationClearanceBound(uint256 indexed proposalNonce, bytes32 indexed certificateHash);
     event ProtectionAdvanced(uint8 indexed scope, uint256 indexed tradeId, uint256 generation);
     event ReconciliationContained(uint256 indexed tradeId, bytes32 indexed incidentRef, uint256 episode, uint256 generation, bytes32 incidentCommitment);
+    event EmergencyTreasurySweepApproved(bytes32 indexed batchReference, bytes32 indexed intentHash, address indexed administrator, uint256 approvalCount);
+    event EmergencyTreasurySweepExecuted(bytes32 indexed batchReference, address indexed administrator);
 
     uint256 private constant PROPOSAL_TTL = 7 days;
+    uint256 private constant TREASURY_APPROVAL_TTL = 5 minutes;
     bytes32 public constant CERTIFICATE_DOMAIN = keccak256("agroasys.reconciliation-clearance.v1");
     bytes32 public constant INCIDENT_DOMAIN = keccak256("agroasys.reconciliation-episode.v1");
     address public immutable escrow;
@@ -90,6 +111,8 @@ contract EscrowRecoveryRegistry {
     bytes32 public certificateHash;
     bytes32 public proposalHash;
     bool public hasActiveUnpauseProposal;
+    mapping(bytes32 => EmergencyTreasuryApproval) public emergencyTreasuryApprovals;
+    mapping(bytes32 => mapping(address => bool)) public emergencyTreasuryHasApproved;
 
     constructor(Policy memory policy) {
         if (policy.maxEvidenceAge == 0 || policy.maxCertificateLifetime == 0
@@ -161,6 +184,55 @@ contract EscrowRecoveryRegistry {
 
     function _requireAdmin(address actor) private view {
         if (!IRecoveryAuthority(escrow).isAdmin(actor)) revert EscrowOnlyAdmin();
+    }
+
+    function approveEmergencyTreasurySweep(EmergencyTreasurySweep calldata sweep) external {
+        (bytes32 proposalKey, bytes32 intentHash) = _emergencyTreasuryIntent(sweep);
+        EmergencyTreasuryApproval storage approval = emergencyTreasuryApprovals[proposalKey];
+        if (approval.deadline <= block.timestamp || approval.epoch != sweep.epoch) {
+            approval.intentHash = intentHash;
+            approval.deadline = sweep.deadline;
+            approval.epoch = sweep.epoch;
+            approval.approvalCount = 0;
+        }
+        if (approval.intentHash != intentHash) revert EscrowInvalidEmergencyTreasurySweep();
+        _recordTreasuryApproval(approval, sweep.batchReference);
+    }
+
+    function executeEmergencyTreasurySweep(EmergencyTreasurySweep calldata sweep) external {
+        (bytes32 proposalKey, bytes32 intentHash) = _emergencyTreasuryIntent(sweep);
+        EmergencyTreasuryApproval storage approval = emergencyTreasuryApprovals[proposalKey];
+        if (approval.intentHash != intentHash) revert EscrowInvalidEmergencyTreasurySweep();
+        if (!emergencyTreasuryHasApproved[intentHash][msg.sender]) {
+            _recordTreasuryApproval(approval, sweep.batchReference);
+        }
+        if (approval.approvalCount < IRecoveryAuthority(escrow).governanceApprovals()) {
+            revert EscrowNotEnoughApprovals();
+        }
+        delete emergencyTreasuryApprovals[proposalKey];
+        IRecoveryAuthority(escrow).claimTreasuryExact(sweep.batchReference, sweep.amount, sweep.receiver, sweep.deadline);
+        emit EmergencyTreasurySweepExecuted(sweep.batchReference, msg.sender);
+    }
+
+    function _emergencyTreasuryIntent(EmergencyTreasurySweep calldata sweep) private view returns (bytes32, bytes32) {
+        _requireAdmin(msg.sender);
+        IRecoveryAuthority authority = IRecoveryAuthority(escrow);
+        if (sweep.batchReference == bytes32(0) || sweep.amount == 0
+            || sweep.receiver != authority.treasuryPayoutAddress()
+            || sweep.deadline <= block.timestamp || sweep.deadline > block.timestamp + TREASURY_APPROVAL_TTL
+            || sweep.epoch != authority.governanceEpoch() || authority.treasurySweepExecuted(sweep.batchReference)) {
+            revert EscrowInvalidEmergencyTreasurySweep();
+        }
+        return (
+            keccak256(abi.encode(sweep.batchReference, sweep.amount, sweep.receiver, sweep.epoch)),
+            keccak256(abi.encode(sweep))
+        );
+    }
+
+    function _recordTreasuryApproval(EmergencyTreasuryApproval storage approval, bytes32 batchReference) private {
+        if (emergencyTreasuryHasApproved[approval.intentHash][msg.sender]) revert EscrowAlreadyApproved();
+        emergencyTreasuryHasApproved[approval.intentHash][msg.sender] = true;
+        emit EmergencyTreasurySweepApproved(batchReference, approval.intentHash, msg.sender, ++approval.approvalCount);
     }
 
     function _stale() private view returns (bool) {

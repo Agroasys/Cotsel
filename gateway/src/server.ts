@@ -165,7 +165,10 @@ const oracleSettlementProgressionService = new OracleSettlementProgressionServic
   () => new Date(),
   config,
 );
-const treasuryWorkflowService = new TreasuryWorkflowService(orchestrator, auditLogStore);
+const treasuryWorkflowService = new TreasuryWorkflowService(orchestrator, auditLogStore, {
+  pool,
+  config,
+});
 const indexerClient = new IndexerGraphqlClient(
   config.indexerGraphqlUrl,
   config.indexerRequestTimeoutMs,

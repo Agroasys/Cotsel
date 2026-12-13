@@ -14,6 +14,7 @@ export {
   createGaslessExecutionPayloadHash,
   sponsoredActionToGaslessAction,
 } from './modules/gaslessSettlementClient';
+export { treasurySweepBatchReference } from './modules/treasurySweep';
 export { projectTreasuryAccountingState } from './modules/treasuryAccounting';
 export type {
   TreasuryAccountingProjection,

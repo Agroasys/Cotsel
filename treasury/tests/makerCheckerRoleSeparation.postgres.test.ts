@@ -124,6 +124,33 @@ describePostgres('treasury maker-checker role separation (postgres)', () => {
     ]);
   });
 
+  it('authorizes an exact allocation for a distinct operator against canonical PostgreSQL entries', async () => {
+    const { readApprovedSweepExecution } =
+      await import('../src/database/queries/sweepBatchTransitions');
+    const batchId = await seedPendingBatch('treasury-maker');
+    await queries.updateSweepBatchStatus({
+      batchId,
+      status: 'PENDING_APPROVAL',
+      actor: 'treasury-maker',
+    });
+    await expect(readApprovedSweepExecution(batchId, 'treasury-executor')).rejects.toThrow(
+      'approved USDC batch',
+    );
+    await queries.updateSweepBatchStatus({
+      batchId,
+      status: 'APPROVED',
+      actor: 'treasury-checker',
+    });
+    await expect(readApprovedSweepExecution(batchId, 'treasury-checker')).rejects.toThrow(
+      'different actor',
+    );
+    await expect(readApprovedSweepExecution(batchId, 'treasury-executor')).resolves.toMatchObject({
+      batchId,
+      amountRaw: '125000000',
+      escrowAddress: `0x${'11'.repeat(20)}`,
+    });
+  });
+
   it('blocks a superseded preparer from approving the batch they prepared', async () => {
     const batchId = await seedPendingBatch('treasury-creator');
 

@@ -83,7 +83,10 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     error EscrowNotEnoughApprovals();
     error EscrowMaximumAdminsReached();
     error EscrowNotPaused();
-    error EscrowNothingTreasuryClaimable();
+    error EscrowInvalidTreasurySweepAmount();
+    error EscrowTreasurySweepExpired();
+    error EscrowInvalidTreasuryBatch();
+    error EscrowTreasuryBatchAlreadyExecuted();
     error EscrowOnlyAdmin();
     error EscrowOnlyOracle();
     error EscrowOnlyOracleOrAdmin();
@@ -327,6 +330,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     uint256 public requiredApprovals;
     uint256 public governanceEpoch;
     mapping(address => uint256) public claimableUsdc;
+    mapping(bytes32 => bool) public treasurySweepExecuted;
     uint256 public totalClaimableUsdc;
 
     EscrowRecoveryRegistry public immutable recoveryRegistry;
@@ -480,6 +484,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     );
     event TreasuryPayoutAddressUpdated(address indexed oldPayoutReceiver, address indexed newPayoutReceiver);
     event TreasuryPayoutAddressUpdateProposalExpiredCancelled(uint256 indexed proposalId, address indexed cancelledBy);
+    event TreasurySweepExecuted(bytes32 indexed batchReference);
+
     event TreasuryClaimed(
         address indexed treasuryIdentity, address indexed payoutReceiver, uint256 amount, address triggeredBy
     );
@@ -576,8 +582,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         _;
     }
 
-    modifier onlyTreasuryOrAdmin() {
-        if (!(msg.sender == treasuryAddress || isAdmin[msg.sender])) revert EscrowOnlyTreasuryOrAdmin();
+    modifier onlyTreasuryOrRecoveryRegistry() {
+        if (msg.sender != treasuryAddress && msg.sender != address(recoveryRegistry)) revert EscrowOnlyTreasuryOrAdmin();
         _;
     }
 
@@ -1112,22 +1118,33 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         return _buyerRefundablePrincipalAmount(trade);
     }
 
-    /**
-     * @notice Treasury sweep that is destination-locked to treasuryPayoutAddress.
-     * @dev Uses treasuryAddress as immutable accounting identity; only treasury/admin callers can trigger it.
-     */
-    function claimTreasury() external onlyTreasuryOrAdmin whenClaimsNotPaused nonReentrant {
-        uint256 amount = claimableUsdc[treasuryAddress];
-        if (!(amount > 0)) revert EscrowNothingTreasuryClaimable();
+    /// @notice Collect an exact amount for one Treasury batch before its deadline.
+    /// @dev Additional accrual remains claimable. The immutable token and the current receiver fix the transfer rail.
+    /// The immutable recovery registry may call it after independent emergency approvals.
+    /// This cohort has no unbounded claimTreasury() selector.
+    function claimTreasuryExact(bytes32 batchReference, uint256 amount, address expectedReceiver, uint256 deadline)
+        external
+        onlyTreasuryOrRecoveryRegistry
+        whenClaimsNotPaused
+        nonReentrant
+    {
+        if (batchReference == bytes32(0)) revert EscrowInvalidTreasuryBatch();
+        if (treasurySweepExecuted[batchReference]) revert EscrowTreasuryBatchAlreadyExecuted();
+        if (block.timestamp >= deadline) revert EscrowTreasurySweepExpired();
+        if (expectedReceiver == address(0) || expectedReceiver != treasuryPayoutAddress) {
+            revert EscrowInvalidTreasuryPayoutReceiver();
+        }
 
-        address payoutReceiver = treasuryPayoutAddress;
-        if (!(payoutReceiver != address(0))) revert EscrowInvalidTreasuryPayoutReceiver();
+        uint256 available = claimableUsdc[treasuryAddress];
+        if (amount == 0 || amount > available) revert EscrowInvalidTreasurySweepAmount();
 
-        claimableUsdc[treasuryAddress] = 0;
+        treasurySweepExecuted[batchReference] = true;
+        claimableUsdc[treasuryAddress] = available - amount;
         totalClaimableUsdc -= amount;
-        usdcToken.safeTransfer(payoutReceiver, amount);
+        usdcToken.safeTransfer(expectedReceiver, amount);
 
-        emit TreasuryClaimed(treasuryAddress, payoutReceiver, amount, msg.sender);
+        emit TreasuryClaimed(treasuryAddress, expectedReceiver, amount, msg.sender);
+        emit TreasurySweepExecuted(batchReference);
     }
 
     // -----------------------------

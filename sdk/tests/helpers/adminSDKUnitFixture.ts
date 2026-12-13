@@ -41,7 +41,6 @@ type MockContractWithSigner = {
   approveAdminChange: jest.Mock;
   executeAdminChange: jest.Mock;
   cancelAdminChangeProposal: jest.Mock;
-  claimTreasury: jest.Mock;
   proposeTreasuryPayoutAddressUpdate: jest.Mock;
   approveTreasuryPayoutAddressUpdate: jest.Mock;
   executeTreasuryPayoutAddressUpdate: jest.Mock;
@@ -85,7 +84,6 @@ export function makeSdkUnit(isAdmin = true) {
     approveAdminChange: jest.fn(),
     executeAdminChange: jest.fn(),
     cancelAdminChangeProposal: jest.fn(),
-    claimTreasury: jest.fn(),
     proposeTreasuryPayoutAddressUpdate: jest.fn(),
     approveTreasuryPayoutAddressUpdate: jest.fn(),
     executeTreasuryPayoutAddressUpdate: jest.fn(),

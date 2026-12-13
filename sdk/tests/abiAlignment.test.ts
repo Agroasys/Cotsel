@@ -55,7 +55,8 @@ describe('Escrow ABI alignment', () => {
   test('contains treasury sweep and payout receiver governance methods', () => {
     const fnNames = abi.filter((item) => item.type === 'function').map((item) => item.name);
 
-    expect(fnNames).toContain('claimTreasury');
+    expect(fnNames).not.toContain('claimTreasury');
+    expect(fnNames).toContain('claimTreasuryExact');
     expect(fnNames).toContain('treasuryPayoutAddress');
     expect(fnNames).toContain('proposeTreasuryPayoutAddressUpdate');
     expect(fnNames).toContain('approveTreasuryPayoutAddressUpdate');

@@ -127,10 +127,10 @@ abstract contract AgroasysEscrowTimeoutFuzzTests is AgroasysEscrowFuzzBase {
         escrow.executeTreasuryPayoutAddressUpdate(proposalId);
         assertEq(escrow.treasuryPayoutAddress(), newReceiver, "payout address should be rotated");
 
-        // claimTreasury() routes funds to newReceiver, not treasury
+        // The exact Treasury sweep sends the accrued amount to the rotated receiver.
         uint256 receiverBefore = usdc.balanceOf(newReceiver);
         vm.prank(treasury);
-        escrow.claimTreasury();
+        escrow.claimTreasuryExact(keccak256("foundry-treasury-batch"), accrued, newReceiver, block.timestamp + 60);
         assertEq(usdc.balanceOf(newReceiver), receiverBefore + accrued, "funds should land at rotated receiver");
         assertEq(usdc.balanceOf(treasury), 0, "treasury wallet should receive nothing");
     }

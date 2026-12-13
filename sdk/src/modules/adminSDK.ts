@@ -8,6 +8,9 @@ import { AdminChangeKind, GovernanceProposalResult, GovernanceResult } from '../
 import { ContractError, getErrorMessage, ValidationError } from '../types/errors';
 import { validateAddress } from '../utils/validation';
 
+/** The successor escrow has no claimTreasury() selector, so legacy cohorts use this fragment. */
+const LEGACY_TREASURY_SWEEP = new ethers.Interface(['function claimTreasury()']);
+
 export class AdminSDK extends AdminRecoverySDK {
   private extractProposalIdFromReceipt(
     receipt: ethers.TransactionReceipt,
@@ -141,12 +144,15 @@ export class AdminSDK extends AdminRecoverySDK {
     }
   }
 
+  /** Legacy escrow cohorts only. Successor sweeps use the approved Treasury batch workflow. */
   async claimTreasury(triggerSigner: ethers.Signer): Promise<GovernanceResult> {
     await this.assertSignerCompatibility(triggerSigner);
 
     try {
-      const contractWithSigner = this.contract.connect(triggerSigner);
-      const tx = await contractWithSigner.claimTreasury();
+      const tx = await triggerSigner.sendTransaction({
+        to: this.config.escrowAddress,
+        data: LEGACY_TREASURY_SWEEP.encodeFunctionData('claimTreasury'),
+      });
       const receipt = await tx.wait();
 
       if (!receipt) {

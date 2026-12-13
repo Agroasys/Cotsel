@@ -51,6 +51,81 @@ export async function updateSweepBatchStatus(data: SweepBatchStatusUpdate): Prom
   }
 }
 
+export async function readApprovedSweepExecution(
+  batchId: number,
+  actor: string,
+): Promise<{
+  batchId: number;
+  batchKey: string;
+  amountRaw: string;
+  payoutReceiver: string;
+  escrowAddress: string;
+}> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query<SweepBatch>(
+      'SELECT * FROM sweep_batches WHERE id = $1 FOR UPDATE',
+      [batchId],
+    );
+    const batch = result.rows[0];
+    if (
+      !batch ||
+      batch.status !== 'APPROVED' ||
+      !batch.approved_by ||
+      !batch.payout_receiver_address ||
+      batch.asset_symbol.trim().toUpperCase() !== 'USDC'
+    ) {
+      throw new CallerSafeError(
+        'Exact execution requires an approved USDC batch and recorded payout receiver',
+      );
+    }
+    assertSweepBatchRoleSeparation({
+      nextStatus: 'EXECUTED',
+      actor,
+      createdBy: batch.created_by,
+      approvalRequestedBy: batch.approval_requested_by,
+      approvedBy: batch.approved_by,
+      executedBy: batch.executed_by,
+      transitionChain: await listTransitionActors(client, 'SWEEP_BATCH', batchId),
+    });
+    await assertSweepBatchEntriesCanonical(client, batchId);
+    const allocation = await client.query<{ amount: string; emitters: Array<string | null> }>(
+      `SELECT COALESCE(SUM(sbe.entry_amount_raw::numeric), 0)::text AS amount,
+              ARRAY_AGG(DISTINCT LOWER(e.log_address)) AS emitters
+       FROM sweep_batch_entries sbe
+       JOIN treasury_ledger_entries e ON e.id = sbe.ledger_entry_id
+       WHERE sbe.sweep_batch_id = $1 AND sbe.allocation_status = 'ALLOCATED'`,
+      [batchId],
+    );
+    const row = allocation.rows[0];
+    if (
+      !row ||
+      !/^[1-9]\d*$/.test(row.amount) ||
+      row.amount !== batch.expected_total_raw ||
+      row.emitters?.length !== 1 ||
+      !row.emitters[0]
+    ) {
+      throw new CallerSafeError(
+        'Sweep batch must allocate its exact amount from one approved escrow',
+      );
+    }
+    await client.query('COMMIT');
+    return {
+      batchId,
+      batchKey: batch.batch_key,
+      amountRaw: row.amount,
+      payoutReceiver: batch.payout_receiver_address,
+      escrowAddress: row.emitters[0],
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 /** The status update inside a caller's transaction, with the batch row locked. */
 async function applySweepBatchStatusUpdate(
   client: PoolClient,
