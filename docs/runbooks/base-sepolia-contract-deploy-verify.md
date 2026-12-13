@@ -129,6 +129,34 @@ The workflow rejects a non-`main` ref or commit mismatch. It verifies that the O
 relayer addresses match their KMS public keys. The workflow cannot sign or broadcast the
 deployment transaction.
 
+## Select the successor for staging
+
+Audience: the release owner and independent staging reviewer.
+
+After deployment verification, record the acceptance of this exact deployment
+on [issue #639](https://github.com/Agroasys/Cotsel/issues/639).
+Use the successful workflow artifact for the evidence below.
+
+1. Retain the verification report as `contracts/reports/deploy/base-sepolia/successor-deployment.json`.
+2. Record the accepted selection in `integration/base-sepolia-staging-successor-contract.json`.
+3. Review both files through the protected branch process.
+4. Plan staging with the verified registry address and the exact deployment source commit as the Gateway image tag.
+
+Use schema `cotsel.base-sepolia-staging-contract.v2` and the existing staging manifest's
+field layout. Set `deploymentEvidence` to the successor report path.
+Record the reviewer, acceptance time, and new issue comment under `acceptance`.
+Add these fields to the manifest:
+
+- `deploymentEvidenceSha256` contains the SHA-256 of the exact report file.
+- `recoveryRegistry` contains the verified registry address.
+- `recoveryModule` contains the report's registry ABI and deployed bytecode SHA-256 values.
+- `recoveryModule.policy` contains the evidence age, certificate lifetime, and policy digest.
+- `runtimeCodehash` and `indexerAbiFingerprint` come from the report's `artifact` fields.
+
+Use `abiSha256` and `deployedBytecodeSha256` for the two registry SHA-256 fields.
+Use the policy field names from `contract.constructorArguments.recoveryPolicy`.
+Select the reviewed staging mode for the successor.
+
 ## Hardware-wallet signing
 
 The preparation artifact contains the full contract-creation data and expected signer.

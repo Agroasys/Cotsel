@@ -255,9 +255,11 @@ jobs:
 
       - name: Verify the automated KMS signers
         run: |
-          mkdir -p contracts/reports/deploy/base-sepolia
+          evidence_dir="$RUNNER_TEMP/base-sepolia-contract-evidence"
+          mkdir -p "$evidence_dir"
+          echo "DEPLOY_EVIDENCE_OUT_DIR=$evidence_dir" >> "$GITHUB_ENV"
           pnpm --dir contracts run kms:verify-automated-signers \
-            > contracts/reports/deploy/base-sepolia/kms-automated-signers.json
+            > "$evidence_dir/kms-automated-signers.json"
 
       - name: Prepare the unsigned hardware-wallet request
         if: inputs.action == 'prepare'
@@ -272,6 +274,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: base-sepolia-contract-${{ inputs.action }}-${{ github.sha }}-${{ github.run_id }}
-          path: contracts/reports/deploy/base-sepolia/*.json
+          path: ${{ runner.temp }}/base-sepolia-contract-evidence/*.json
           if-no-files-found: error
           retention-days: 90
