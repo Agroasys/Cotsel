@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { RequestHandler, Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { validateGovernanceAuditInput } from '../core/governanceMutationValidation';
 import { UNCONFIGURED_CONTAINMENT_EVIDENCE } from '../core/containmentEvidence';
 import { requireClearanceReview } from '../core/governanceClearanceReview';
@@ -10,6 +11,8 @@ import type { GovernanceActionPrepared } from '../core/governanceMutationTypes';
 import type { IdempotencyStore } from '../core/idempotencyStore';
 import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { GatewayError } from '../errors';
+import { WRITE_RATE_LIMIT } from '../httpSecurity';
+import { resolveGatewayActorKey } from '../middleware/auth';
 import {
   bindActiveUnpauseProposal,
   type GovernanceUnpauseBinding,
@@ -95,6 +98,22 @@ export function registerGovernanceCorePrepareRoutes(
     }),
   );
 
+  // Bound evidence checks and idempotent replays per authenticated operator.
+  // The shared Redis limiter at the Gateway edge also applies.
+  const approvalRateLimit = rateLimit({
+    windowMs: WRITE_RATE_LIMIT.burst.windowSeconds * 1000,
+    limit: WRITE_RATE_LIMIT.burst.limit,
+    keyGenerator: (req) => resolveGatewayActorKey(req.gatewayPrincipal!.session),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
   const approvalIdempotency = createIdempotencyMiddleware(idempotencyStore, {
     beforeSuccessfulReplay: async (req, result) => {
       if (req.body?.clearanceReview === undefined) return;
@@ -125,6 +144,7 @@ export function registerGovernanceCorePrepareRoutes(
   });
   router.post(
     '/governance/unpause/proposal/approve/prepare',
+    approvalRateLimit,
     approvalIdempotency,
     (req, res, next) =>
       prepareAndRespond(req, res, next, options, async (signerWallet, signerBinding) => {

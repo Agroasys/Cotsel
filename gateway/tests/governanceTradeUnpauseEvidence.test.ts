@@ -17,6 +17,7 @@ import {
   type EpisodeReviewEvidence,
   type EpisodeReviewState,
 } from '@agroasys/shared-db/reconciliationEpisode';
+import { WRITE_RATE_LIMIT } from '../src/httpSecurity';
 import type { ClearanceEpisodeReader } from '../src/core/governanceClearanceReview';
 import {
   EVIDENCE_CONTEXT,
@@ -406,6 +407,29 @@ describe('certificate-backed unpause approval', () => {
       }
     },
   );
+
+  it('limits repeated signed clearance checks before reading chain state', async () => {
+    const fixture = completeEpisode();
+    const { server, baseUrl } = await startServer(
+      fixture.proposal,
+      fixture.live,
+      undefined,
+      undefined,
+      fixture.readEpisode,
+    );
+    try {
+      const { limit } = WRITE_RATE_LIMIT.burst;
+      for (let i = 0; i < limit; i += 1) {
+        expect((await approve(baseUrl, 'repeated-clearance', fixture.review)).status).toBe(200);
+      }
+      const blocked = await approve(baseUrl, 'repeated-clearance', fixture.review);
+      expect(blocked.status).toBe(429);
+      expect(blocked.body.retryAfterSeconds).toBeGreaterThan(0);
+      expect(fixture.readEpisode).toHaveBeenCalledTimes(limit);
+    } finally {
+      server.close();
+    }
+  });
 
   it('refuses a newly recorded containment before handoff and on replay', async () => {
     const fixture = completeEpisode();
