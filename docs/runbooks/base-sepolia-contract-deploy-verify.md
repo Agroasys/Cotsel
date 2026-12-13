@@ -28,6 +28,7 @@ contract address. Existing trades and balances remain on the previous contract.
 - The deployer is a separate hardware wallet with no runtime role.
 - The deployer, Oracle, treasury, relayer, and administrator addresses are all different.
 - An independent reviewer approved the role inventory for the rehearsal window.
+- An independent reviewer approved the reconciliation clearance policy.
 - The source commit is clean and contains all generated artifacts.
 
 ## Build a bundle for the existing demo escrow
@@ -117,6 +118,12 @@ The workflow uses these protected values:
 - Variables: `COTSEL_STAGING_RELAYER_KMS_EXPECTED_ADDRESS`.
 - Variables: `COTSEL_STAGING_ADMIN_1_ADDRESS` through
   `COTSEL_STAGING_ADMIN_3_ADDRESS`.
+- Variables: `COTSEL_STAGING_RECOVERY_EVIDENCE_MAX_AGE_SECONDS`,
+  `COTSEL_STAGING_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS`, and
+  `COTSEL_STAGING_RECOVERY_POLICY_DIGEST`.
+
+Use the exact durations and digest from the approved policy for both workflow actions.
+See [Prepare a reconciliation clearance review](reconciliation-clearance-review.md).
 
 The workflow rejects a non-`main` ref or commit mismatch. It verifies that the Oracle and
 relayer addresses match their KMS public keys. The workflow cannot sign or broadcast the

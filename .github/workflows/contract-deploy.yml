@@ -166,6 +166,9 @@ jobs:
       DEPLOY_RELAYER_ADDRESS: ${{ vars.COTSEL_STAGING_RELAYER_KMS_EXPECTED_ADDRESS }}
       DEPLOY_ADMINS: ${{ vars.COTSEL_STAGING_ADMIN_1_ADDRESS }},${{ vars.COTSEL_STAGING_ADMIN_2_ADDRESS }},${{ vars.COTSEL_STAGING_ADMIN_3_ADDRESS }}
       DEPLOY_REQUIRED_APPROVALS: '2'
+      DEPLOY_RECOVERY_EVIDENCE_MAX_AGE_SECONDS: ${{ vars.COTSEL_STAGING_RECOVERY_EVIDENCE_MAX_AGE_SECONDS }}
+      DEPLOY_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS: ${{ vars.COTSEL_STAGING_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS }}
+      DEPLOY_RECOVERY_POLICY_DIGEST: ${{ vars.COTSEL_STAGING_RECOVERY_POLICY_DIGEST }}
       DEPLOY_VERIFY: 'true'
       DEPLOY_TRANSACTION_HASH: ${{ inputs.deployment_tx_hash }}
       DEPLOY_FORBIDDEN_USER_WALLETS: ${{ inputs.forbidden_user_wallets }}
@@ -211,12 +214,19 @@ jobs:
             DEPLOY_ORACLE_ADDRESS \
             DEPLOY_TREASURY_ADDRESS \
             DEPLOY_RELAYER_ADDRESS \
-            DEPLOY_ADMINS; do
+            DEPLOY_RECOVERY_EVIDENCE_MAX_AGE_SECONDS \
+            DEPLOY_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS \
+            DEPLOY_RECOVERY_POLICY_DIGEST; do
             test -n "${!name:-}" || {
               echo "$name is not configured in the protected staging environment." >&2
               exit 1
             }
           done
+          IFS=',' read -r admin_one admin_two admin_three <<< "$DEPLOY_ADMINS"
+          if [[ -z "${admin_one//[[:space:]]/}" || -z "${admin_two//[[:space:]]/}" || -z "${admin_three//[[:space:]]/}" ]]; then
+            echo 'All three staging administrator addresses must be configured.' >&2
+            exit 1
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
