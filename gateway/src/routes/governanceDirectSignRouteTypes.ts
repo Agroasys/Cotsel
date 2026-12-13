@@ -7,9 +7,11 @@ import type { ContainmentEvidenceService } from '../core/containmentEvidence';
 import type { AuthSessionClient } from '../core/authSessionClient';
 import type { GovernanceMutationService } from '../core/governanceMutationService';
 import type { GovernanceMutationPreflightReader } from '../core/governanceStatusService';
+import type { RegistryProtectionService } from '../core/governanceRegistryProtection';
 
 export interface GovernanceDirectSignRouterOptions {
   freezeReviewStore?: FreezeReviewStore;
+  registryProtection?: RegistryProtectionService;
   authSessionClient: AuthSessionClient;
   config: GatewayConfig;
   governanceReader: GovernanceMutationPreflightReader;

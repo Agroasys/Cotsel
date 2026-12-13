@@ -77,3 +77,22 @@ Later recontainment cannot reverse a financial effect that already executed.
 
 The older Gateway single-incident review path refuses certificate approvals.
 This procedure does not enable that path or replace independent review, custody proof, or witnessed recovery.
+
+## Record independent review of a protection action
+
+Use the Gateway review endpoints for `containReconciliation` and `refreshProtection` on the configured recovery registry.
+The Gateway simulates the exact unsigned transaction and records its signer, nonce, chain, registry, activity evidence, and expiration.
+
+1. Prepare the action with `POST /governance/registry-protection/prepare`.
+2. Give the action ID to a different registered governance operator through the restricted incident record.
+3. Retrieve the saved terms with `GET /governance/registry-protection/{actionId}`.
+4. Review the action, transaction fields, and incident evidence.
+5. Record the decision with `POST /governance/registry-protection/{actionId}/review` and the exact `reviewHash`.
+6. If execution is authorized, use the original signer's hardware wallet to broadcast the reviewed transaction before it expires.
+
+Use a fresh step-up and an idempotency key for each request.
+The Gateway refuses the signer's own review and rechecks the registry, nonce, and simulation at review.
+The finalized monitor verifies the exact transaction against the review.
+Missing, altered, and late intent still raises a critical alert.
+Immediate protective authority remains available on the contract under the incident procedure.
+The staging selection guard and the certificate approval refusal remain active.

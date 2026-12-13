@@ -3738,6 +3738,119 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+  /governance/registry-protection/prepare:
+    post:
+      tags:
+        - Governance
+      summary: Record exact unsigned terms for a recovery registry protection action
+      description: The registered signer retains the review hash for a separate operator. This request does not submit a transaction.
+      operationId: prepareRegistryProtection
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+                - $ref: '#/components/schemas/RegistryProtectionAction'
+      responses:
+        '200':
+          description: Exact terms and the digest for independent review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryProtectionPreparedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /governance/registry-protection/{actionId}:
+    get:
+      tags:
+        - Governance
+      summary: Read the Gateway's exact saved terms for independent review
+      operationId: getRegistryProtectionPreparation
+      parameters:
+        - name: actionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: The persisted preparation and review digest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryProtectionPreparedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /governance/registry-protection/{actionId}/review:
+    post:
+      tags:
+        - Governance
+      summary: Record independent review of the exact registry protection terms
+      operationId: reviewRegistryProtection
+      parameters:
+        - name: actionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+                - type: object
+                  required:
+                    - reviewHash
+                  properties:
+                    reviewHash:
+                      type: string
+                      pattern: ^[a-f0-9]{64}$
+      responses:
+        '200':
+          description: The recorded review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryProtectionReviewedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
   /operations/diagnostics:
     get:
       tags:
@@ -11560,6 +11673,113 @@ components:
         timestamp:
           type: string
           format: date-time
+    RegistryProtectionAction:
+      oneOf:
+        - type: object
+          required:
+            - method
+            - tradeId
+            - incidentRef
+          properties:
+            method:
+              const: containReconciliation
+            tradeId:
+              type: string
+              pattern: ^(0|[1-9][0-9]{0,77})$
+            incidentRef:
+              type: string
+              pattern: ^0x[0-9a-fA-F]{64}$
+        - type: object
+          required:
+            - method
+            - tradeId
+            - scope
+          properties:
+            method:
+              const: refreshProtection
+            tradeId:
+              type: string
+              pattern: ^(0|[1-9][0-9]{0,77})$
+            scope:
+              enum:
+                - GLOBAL
+                - CLAIMS
+                - TRADE
+    RegistryProtectionPreparedResponse:
+      type: object
+      required:
+        - success
+        - timestamp
+        - data
+      properties:
+        success:
+          const: true
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required:
+            - actionId
+            - action
+            - escrowAddress
+            - txRequest
+            - simulation
+            - expiresAt
+            - reviewHash
+            - audit
+          properties:
+            actionId:
+              type: string
+              format: uuid
+            action:
+              $ref: '#/components/schemas/RegistryProtectionAction'
+            escrowAddress:
+              type: string
+              pattern: ^0x[0-9a-fA-F]{40}$
+            txRequest:
+              $ref: '#/components/schemas/GovernancePreparedTransactionRequest'
+            simulation:
+              $ref: '#/components/schemas/GovernanceSimulationEvidence'
+            expiresAt:
+              type: string
+              format: date-time
+            reviewHash:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            audit:
+              $ref: '#/components/schemas/MutationAuditInput'
+    RegistryProtectionReviewedResponse:
+      type: object
+      required:
+        - success
+        - timestamp
+        - data
+      properties:
+        success:
+          const: true
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required:
+            - actionId
+            - reviewedAt
+            - reviewHash
+            - txRequest
+          properties:
+            actionId:
+              type: string
+              format: uuid
+            reviewedAt:
+              type: string
+              format: date-time
+            reviewHash:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            txRequest:
+              $ref: '#/components/schemas/GovernancePreparedTransactionRequest'
     OperationsDiagnosticsSnapshot:
       type: object
       required:
