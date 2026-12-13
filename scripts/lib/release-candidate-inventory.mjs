@@ -282,7 +282,11 @@ export function validateCandidateInventory(manifest, context) {
 }
 
 export function artifactIdentityDigests(manifest) {
-  return manifest.artifacts.map((artifact) => `sha256:${sha256(canonicalize(artifact))}`).sort();
+  const identities = manifest.artifacts.map((artifact) => `sha256:${sha256(canonicalize(artifact))}`);
+  if (manifest.contract?.recoveryModule) {
+    identities.push(`sha256:${sha256(canonicalize({ kind: 'immutable-recovery-module', ...manifest.contract.recoveryModule }))}`);
+  }
+  return identities.sort();
 }
 
 export function migrationIdentityStrings(manifest) {

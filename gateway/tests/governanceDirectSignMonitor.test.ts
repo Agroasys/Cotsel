@@ -154,6 +154,9 @@ function createVerifier(
   overrides: Partial<GovernanceTransactionVerifier> = {},
 ): GovernanceTransactionVerifier {
   return {
+    resolveRecoveryRegistryAddress: jest.fn(
+      async () => '0x0000000000000000000000000000000000000641',
+    ),
     getTransactionCount: jest.fn(async () => 7),
     simulateTransaction: jest.fn(async () => buildSigningPayload().simulation),
     getTransaction: jest.fn(async () => null),
@@ -168,7 +171,6 @@ function createVerifier(
 
 describe('GovernanceDirectSignMonitor', () => {
   afterEach(jest.restoreAllMocks);
-
   test.each([
     [new GovernanceScanError('CURSOR_NON_CANONICAL', 'diagnostic text'), 'CURSOR_NON_CANONICAL'],
     [new Error('unexpected RPC diagnostic text'), 'SCAN_FAILED'],
@@ -264,7 +266,6 @@ describe('GovernanceDirectSignMonitor', () => {
       confirmingAction(),
       buildFinalityObservation(),
     );
-
     expect(updated?.status).toBe('broadcast');
     expect(updated?.monitoringState).toBe('confirmed');
     expect(updated?.blockNumber).toBe(88);
@@ -285,7 +286,6 @@ describe('GovernanceDirectSignMonitor', () => {
         finalizedBlockNumber: 87,
       }),
     );
-
     expect(result.updatedCount).toBe(0);
     expect(updated?.status).toBe('broadcast');
     expect(updated?.monitoringState).toBe('confirmed');

@@ -35,6 +35,7 @@ async function main(): Promise<void> {
   }
 
   const artifact = await hre.artifacts.readArtifact(config.escrowName);
+  const recoveryArtifact = await hre.artifacts.readArtifact('EscrowRecoveryRegistry');
   const deployArgs = [
     config.usdcAddress,
     config.oracleAddress,
@@ -42,6 +43,7 @@ async function main(): Promise<void> {
     config.relayerAddress,
     config.admins,
     config.requiredApprovals,
+    config.recoveryPolicy,
   ] as const;
   const factory = new ethers.ContractFactory(artifact.abi, artifact.bytecode);
   const transaction = await factory.getDeployTransaction(...deployArgs);
@@ -85,6 +87,14 @@ async function main(): Promise<void> {
       relayerAddress: config.relayerAddress,
       admins: config.admins,
       requiredApprovals: config.requiredApprovals,
+      recoveryPolicy: config.recoveryPolicy,
+    },
+    recoveryModule: {
+      createdBy: expectedContractAddress,
+      creationBytecodeSha256: sha256Hex(recoveryArtifact.bytecode),
+      abiSha256: sha256Hex(JSON.stringify(recoveryArtifact.abi)),
+      policy: config.recoveryPolicy,
+      verificationRequired: true,
     },
     signingInstruction:
       'Review every field, then sign and broadcast this exact contract-creation transaction with the approved deployer wallet. Hardware custody is required for production.',

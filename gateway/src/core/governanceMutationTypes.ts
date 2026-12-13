@@ -93,6 +93,7 @@ export interface GovernanceObservedTransactionReceipt {
 }
 
 export interface GovernanceTransactionVerifier {
+  resolveRecoveryRegistryAddress?(escrowAddress: string, chainId: number): Promise<string>;
   getTransactionCount(walletAddress: string): Promise<number>;
   simulateTransaction(
     transaction: GovernancePreparedTransactionRequest,

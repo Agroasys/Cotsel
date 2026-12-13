@@ -156,11 +156,23 @@ export function accountingPeriodActorRole(
   return ACCOUNTING_PERIOD_ACTOR_ROLES[status] ?? null;
 }
 
+function actorIdentity(actor: string): string {
+  const delegated = /^service:[^:]+::(.+)$/.exec(actor);
+  // Older Gateway rows append a wallet, an email, or both to the stable subject.
+  return (delegated?.[1] ?? actor)
+    .replace(/\|[^|\s]+@[^|\s]+$/, '')
+    .replace(/\|0x[0-9a-f]{40}$/i, '');
+}
+
+function isSameActor(left: string | null, right: string): boolean {
+  return left !== null && actorIdentity(left) === actorIdentity(right);
+}
+
 function heldRoles(chain: TransitionActorRecord[], actor: string): Set<TransitionActorRole> {
   const roles = new Set<TransitionActorRole>();
 
   for (const record of chain) {
-    if (record.actor === actor) {
+    if (isSameActor(record.actor, actor)) {
       roles.add(record.actor_role);
     }
   }
@@ -187,21 +199,24 @@ export function assertSweepBatchRoleSeparation(params: {
 
   if (
     params.nextStatus === 'APPROVED' &&
-    ([params.createdBy, params.approvalRequestedBy].includes(params.actor) || held.has('MAKER'))
+    ([params.createdBy, params.approvalRequestedBy].some((actor) =>
+      isSameActor(actor, params.actor),
+    ) ||
+      held.has('MAKER'))
   ) {
     throw new CallerSafeError('Sweep batch approval requires a different actor than preparation');
   }
 
   if (
     params.nextStatus === 'EXECUTED' &&
-    (params.approvedBy === params.actor || held.has('CHECKER'))
+    (isSameActor(params.approvedBy, params.actor) || held.has('CHECKER'))
   ) {
     throw new CallerSafeError('Sweep batch execution requires a different actor than approval');
   }
 
   if (
     params.nextStatus === 'CLOSED' &&
-    ([params.approvedBy, params.executedBy].includes(params.actor) ||
+    ([params.approvedBy, params.executedBy].some((actor) => isSameActor(actor, params.actor)) ||
       held.has('CHECKER') ||
       held.has('EXECUTOR'))
   ) {
@@ -228,7 +243,7 @@ export function assertAccountingPeriodRoleSeparation(params: {
 
   const held = heldRoles(params.transitionChain ?? [], params.actor);
 
-  if (held.has('MAKER') || params.createdBy === params.actor) {
+  if (held.has('MAKER') || isSameActor(params.createdBy, params.actor)) {
     throw new CallerSafeError(
       'Accounting period close requires a different actor than the close request or period creation',
     );

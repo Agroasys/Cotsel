@@ -49,14 +49,13 @@ function facts(overrides: Partial<GovernedUnpauseFacts> = {}): GovernedUnpauseFa
         approver: APPROVER_B,
         approvalCount: 2,
         requiredApprovals: 2,
-        logIndex: 4,
+        logIndex: 6,
       },
     ],
     proposal: {
       scope: PAUSE_SCOPE_TRADE,
       tradeId: '7',
       incidentRef: ethers.encodeBytes32String(INCIDENT),
-      approvalCount: 2,
       executed: true,
     },
     ...overrides,
@@ -108,6 +107,19 @@ test('a quorum-executed per-trade unpause releases the containment', () => {
   assert.equal(evidence.executedAt.toISOString(), '2026-09-13T00:00:00.000Z');
 });
 
+test('a later approval in the same receipt cannot replace the recovery quorum', () => {
+  const input = facts();
+  input.approvalLogs.push({
+    ...input.approvalLogs[0],
+    logIndex: 10,
+  });
+
+  const evidence = evaluateGovernedUnpause(input, CONTAINMENT);
+
+  assert.equal(evidence.approvalCount, 2);
+  assert.equal(evidence.requiredApprovals, 2);
+});
+
 test('the incident reference may be carried on chain as a hash', () => {
   const evidence = evaluateGovernedUnpause(
     facts({
@@ -115,7 +127,6 @@ test('the incident reference may be carried on chain as a hash', () => {
         scope: PAUSE_SCOPE_TRADE,
         tradeId: '7',
         incidentRef: ethers.keccak256(ethers.toUtf8Bytes(INCIDENT)),
-        approvalCount: 2,
         executed: true,
       },
     }),
@@ -158,7 +169,6 @@ test('a global or claims recovery does not release a contained trade', () => {
         scope: 0,
         tradeId: '7',
         incidentRef: ethers.encodeBytes32String(INCIDENT),
-        approvalCount: 2,
         executed: true,
       },
     },
@@ -173,7 +183,6 @@ test('an approval for a different incident is not transferable', () => {
         scope: PAUSE_SCOPE_TRADE,
         tradeId: '7',
         incidentRef: ethers.encodeBytes32String('RECON-20260101-DEADBEEF'),
-        approvalCount: 2,
         executed: true,
       },
     },
@@ -188,7 +197,6 @@ test('a proposal that never executed is not an approval', () => {
         scope: PAUSE_SCOPE_TRADE,
         tradeId: '7',
         incidentRef: ethers.encodeBytes32String(INCIDENT),
-        approvalCount: 1,
         executed: false,
       },
     },
@@ -205,7 +213,7 @@ test('a short quorum is refused', () => {
           approver: APPROVER_A,
           approvalCount: 1,
           requiredApprovals: 2,
-          logIndex: 3,
+          logIndex: 6,
         },
       ],
     },

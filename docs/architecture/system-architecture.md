@@ -30,6 +30,18 @@ eventing; current gateway, relayer, callback, governance, treasury, and
 reconciliation workflows persist operational evidence in Postgres where
 implemented.
 
+## Protocol security invariant
+
+Every financial state transition must satisfy the applicable authority and
+protection rules at execution time. A valid signature establishes what was
+approved. The executing component must verify that current protocol state still
+permits that action.
+
+For trade-scoped reconciliation recovery, the escrow must reject an outstanding
+approval when applicable containment executes first on the canonical chain.
+[ADR 0647](../adr/adr-0647-revocable-reconciliation-clearance.md) defines the
+required enforcement and its acceptance criteria.
+
 ## Architecture Diagram
 
 ```mermaid

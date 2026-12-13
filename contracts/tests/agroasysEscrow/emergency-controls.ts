@@ -8,6 +8,7 @@ import type { AgroasysEscrowHarness } from '../AgroasysEscrow';
 
 export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHarness): void {
   let escrow!: AgroasysEscrowHarness['escrow'];
+  let recovery!: AgroasysEscrowHarness['recovery'];
   let usdc!: AgroasysEscrowHarness['usdc'];
   let buyer!: AgroasysEscrowHarness['buyer'];
   let treasury!: AgroasysEscrowHarness['treasury'];
@@ -26,6 +27,7 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         usdc,
         buyer,
         treasury,
@@ -52,12 +54,17 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
         escrow.connect(oracle).releaseFundsStage1(tradeId),
       ).to.be.revertedWithCustomError(escrow, 'EscrowPaused');
 
-      await escrow.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery'));
+      await recovery.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery'));
       await expect(
-        escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce),
+        recovery
+          .connect(admin2)
+          .approveUnpause(
+            (await recovery.unpauseProposal()).proposalNonce,
+            await recovery.proposalHash(),
+          ),
       )
         .to.emit(escrow, 'Unpaused')
-        .withArgs(admin2.address);
+        .withArgs(await recovery.getAddress());
 
       await expect(escrow.connect(oracle).releaseFundsStage1(tradeId)).to.emit(
         escrow,
@@ -74,26 +81,38 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
         relayer.address,
         [admin1.address, admin2.address, admin3.address],
         2,
+        {
+          maxEvidenceAge: 3600,
+          maxCertificateLifetime: 600,
+          verificationPolicyDigest: ethers.id('fixture-only-clearance-policy'),
+        },
       );
       await quorumEscrow.waitForDeployment();
+      const quorumRecovery = await ethers.getContractAt(
+        'EscrowRecoveryRegistry',
+        await quorumEscrow.recoveryRegistry(),
+      );
 
       await expect(quorumEscrow.connect(admin1).pause())
         .to.emit(quorumEscrow, 'Paused')
         .withArgs(admin1.address);
 
-      await expect(quorumEscrow.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery')))
+      await expect(quorumRecovery.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery')))
         .to.emit(quorumEscrow, 'UnpauseApproved')
         .withArgs(admin1.address, 1, 2);
 
       await expect(
-        quorumEscrow
+        quorumRecovery
           .connect(admin2)
-          .approveUnpause((await quorumEscrow.unpauseProposal()).proposalNonce),
+          .approveUnpause(
+            (await quorumRecovery.unpauseProposal()).proposalNonce,
+            await quorumRecovery.proposalHash(),
+          ),
       )
         .to.emit(quorumEscrow, 'UnpauseApproved')
         .withArgs(admin2.address, 2, 2)
         .and.to.emit(quorumEscrow, 'Unpaused')
-        .withArgs(admin2.address);
+        .withArgs(await quorumRecovery.getAddress());
     });
 
     it('Should direct-transfer buyer refund before global pause', async function () {
@@ -126,9 +145,14 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
       expect(await usdc.balanceOf(buyer.address)).to.equal(buyerBalBefore + totalAmount);
       expect(await escrow.claimableUsdc(buyer.address)).to.equal(0);
 
-      await escrow.connect(admin1).proposeUnpause(1, 0, ethers.id('claims-refund-recovery'));
+      await recovery.connect(admin1).proposeUnpause(1, 0, ethers.id('claims-refund-recovery'));
       await expect(
-        escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce),
+        recovery
+          .connect(admin2)
+          .approveUnpause(
+            (await recovery.unpauseProposal()).proposalNonce,
+            await recovery.proposalHash(),
+          ),
       )
         .to.emit(escrow, 'ClaimsUnpaused')
         .withArgs(admin2.address);
@@ -142,7 +166,7 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
       );
       await escrow.connect(admin1).pauseClaims();
       await expect(
-        escrow.connect(buyer).proposeUnpause(1, 0, ethers.id('unauthorized-claims-recovery')),
+        recovery.connect(buyer).proposeUnpause(1, 0, ethers.id('unauthorized-claims-recovery')),
       ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyAdmin');
       await unpauseClaimsWithQuorum();
     });
@@ -158,7 +182,7 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
       expect(await escrow.paused()).to.be.true;
 
       await expect(
-        escrow.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery')),
+        recovery.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery')),
       ).to.be.revertedWithCustomError(escrow, 'EscrowOracleDisabled');
 
       await expect(
@@ -218,34 +242,52 @@ export function registerEmergencyControlTests(getHarness: () => AgroasysEscrowHa
       await escrow.connect(admin1).pause();
 
       await expect(
-        escrow.connect(buyer).proposeUnpause(0, 0, ethers.id('test-recovery')),
+        recovery.connect(buyer).proposeUnpause(0, 0, ethers.id('test-recovery')),
       ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyAdmin');
 
-      await escrow.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery'));
+      await recovery.connect(admin1).proposeUnpause(0, 0, ethers.id('test-recovery'));
 
       await expect(
-        escrow.connect(buyer).approveUnpause((await escrow.unpauseProposal()).proposalNonce),
+        recovery
+          .connect(buyer)
+          .approveUnpause(
+            (await recovery.unpauseProposal()).proposalNonce,
+            await recovery.proposalHash(),
+          ),
       ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyAdmin');
 
       await expect(
-        escrow.connect(buyer).cancelUnpauseProposal((await escrow.unpauseProposal()).proposalNonce),
+        recovery
+          .connect(buyer)
+          .cancelUnpauseProposal(
+            (await recovery.unpauseProposal()).proposalNonce,
+            await recovery.proposalHash(),
+          ),
       ).to.be.revertedWithCustomError(escrow, 'EscrowOnlyAdmin');
     });
 
     it('prevents one administrator from replacing or cancelling another active recovery proposal', async function () {
       await escrow.connect(admin1).pause();
-      await escrow.connect(admin1).proposeUnpause(0, 0, ethers.id('incident-primary'));
+      await recovery.connect(admin1).proposeUnpause(0, 0, ethers.id('incident-primary'));
 
       await expect(
-        escrow.connect(admin3).proposeUnpause(0, 0, ethers.id('incident-replacement')),
+        recovery.connect(admin3).proposeUnpause(0, 0, ethers.id('incident-replacement')),
       ).to.be.revertedWithCustomError(escrow, 'EscrowActiveProposalExists');
       await expect(
-        escrow
+        recovery
           .connect(admin3)
-          .cancelUnpauseProposal((await escrow.unpauseProposal()).proposalNonce),
+          .cancelUnpauseProposal(
+            (await recovery.unpauseProposal()).proposalNonce,
+            await recovery.proposalHash(),
+          ),
       ).to.be.revertedWithCustomError(escrow, 'EscrowActiveProposalExists');
 
-      await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
+      await recovery
+        .connect(admin2)
+        .approveUnpause(
+          (await recovery.unpauseProposal()).proposalNonce,
+          await recovery.proposalHash(),
+        );
       expect(await escrow.paused()).to.be.false;
     });
   });

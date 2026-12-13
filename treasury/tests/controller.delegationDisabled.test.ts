@@ -105,6 +105,26 @@ describe('TreasuryController without configured delegation', () => {
     expect(config.operatorDelegationApiKeys).toEqual([]);
   });
 
+  test('a general Treasury mutation caller cannot attest to Gateway preparation', async () => {
+    const { SweepExecutionMatcherService } = await import('../src/core/sweepExecutionMatcher');
+    const matchApprovedBatch = jest
+      .spyOn(SweepExecutionMatcherService.prototype, 'matchApprovedBatch')
+      .mockResolvedValue({ id: 10, status: 'EXECUTED' } as never);
+    const controller = new LoadedTreasuryController();
+    const res = mockResponse();
+    await controller.markSweepBatchExecuted(
+      approvalRequest({
+        actor: 'service:treasury-gateway',
+        matchedSweepTxHash: `0x${'1'.repeat(64)}`,
+        exactPreparation: {},
+      }),
+      res,
+    );
+    expect(matchApprovedBatch).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    matchApprovedBatch.mockRestore();
+  });
+
   test('an internal mutation key cannot assert an operator identity', async () => {
     const controller = new LoadedTreasuryController();
     const res = mockResponse();

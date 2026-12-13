@@ -38,6 +38,7 @@ describe('immutable recovery approval database evidence', () => {
             tradeId: '0',
             incidentRef: `0x${'12'.repeat(32)}`,
             proposalNonce: '9007199254740993',
+            proposalHash: '0x' + '1'.repeat(64),
           };
           action.signing = finalizeSigningPayload(
             buildSigningPayloadDraft(
@@ -52,6 +53,7 @@ describe('immutable recovery approval database evidence', () => {
                 actionType: action.category,
                 contractMethod: action.contractMethod,
                 unpauseBinding: action.audit.unpauseBinding,
+                recoveryRegistryAddress: '0x0000000000000000000000000000000000000641',
                 expiresAt: action.expiresAt!,
                 auditReference: action.audit.ticketRef,
                 nonce: 7,

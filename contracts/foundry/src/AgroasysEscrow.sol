@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {EscrowRecoveryRegistry} from "./EscrowRecoveryRegistry.sol";
 import {LaunchSettlementSchedule} from "./LaunchSettlementSchedule.sol";
 
 interface IUSDCReceiveWithAuthorization {
@@ -60,6 +61,11 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     error EscrowInvalidAdmin();
     error EscrowInvalidAdminChange();
     error EscrowInvalidIncidentReference();
+    error EscrowInvalidClearance();
+    error EscrowClearanceRequired();
+    error EscrowClearanceExpired();
+    error EscrowOnlyRecoveryEscrow();
+    error EscrowInvalidRecoveryPolicy();
     error EscrowInvalidDisputeStatus();
     error EscrowInvalidLaunchSettlementSchedule();
     error EscrowInvalidOracle();
@@ -77,7 +83,10 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     error EscrowNotEnoughApprovals();
     error EscrowMaximumAdminsReached();
     error EscrowNotPaused();
-    error EscrowNothingTreasuryClaimable();
+    error EscrowInvalidTreasurySweepAmount();
+    error EscrowTreasurySweepExpired();
+    error EscrowInvalidTreasuryBatch();
+    error EscrowTreasuryBatchAlreadyExecuted();
     error EscrowOnlyAdmin();
     error EscrowOnlyOracle();
     error EscrowOnlyOracleOrAdmin();
@@ -272,18 +281,6 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         uint256 epoch;
     }
 
-    struct UnpauseProposal {
-        PauseScope scope;
-        uint256 tradeId;
-        bytes32 incidentRef;
-        uint256 approvalCount;
-        bool executed;
-        uint256 createdAt;
-        address proposer;
-        uint256 epoch;
-        uint256 proposalNonce;
-    }
-
     // -----------------------------
     // Storage
     // -----------------------------
@@ -333,13 +330,10 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     uint256 public requiredApprovals;
     uint256 public governanceEpoch;
     mapping(address => uint256) public claimableUsdc;
+    mapping(bytes32 => bool) public treasurySweepExecuted;
     uint256 public totalClaimableUsdc;
 
-    // ---- Unpause multi-sig storage ----
-    UnpauseProposal public unpauseProposal;
-    uint256 private unpauseProposalNonce;
-    mapping(address => bool) public unpauseHasApproved;
-    bool public hasActiveUnpauseProposal;
+    EscrowRecoveryRegistry public immutable recoveryRegistry;
 
     // ---- Governance (timelocked) storage ----
     uint256 public governanceTimelock; // delay between approvals and execution for sensitive ops
@@ -430,6 +424,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
 
     event DisputeFinalized(uint256 indexed proposalId, uint256 indexed tradeId, DisputeStatus disputeStatus);
 
+
     // ---- Unpause multi-sig events ----
     event UnpauseProposed(
         address indexed proposer, PauseScope indexed scope, uint256 indexed tradeId, bytes32 incidentRef, uint256 epoch
@@ -489,6 +484,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     );
     event TreasuryPayoutAddressUpdated(address indexed oldPayoutReceiver, address indexed newPayoutReceiver);
     event TreasuryPayoutAddressUpdateProposalExpiredCancelled(uint256 indexed proposalId, address indexed cancelledBy);
+    event TreasurySweepExecuted(bytes32 indexed batchReference);
+
     event TreasuryClaimed(
         address indexed treasuryIdentity, address indexed payoutReceiver, uint256 amount, address triggeredBy
     );
@@ -533,7 +530,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         address _treasuryAddress,
         address _relayerAddress,
         address[] memory _admins,
-        uint256 _requiredApprovals
+        uint256 _requiredApprovals,
+        EscrowRecoveryRegistry.Policy memory recoveryPolicy
     ) {
         if (!(_usdcToken != address(0))) revert EscrowInvalidToken();
         if (!(_oracleAddress != address(0))) revert EscrowInvalidOracle();
@@ -574,6 +572,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         governanceTimelock = 24 hours;
         governanceEpoch = 1;
         oracleActive = true;
+        recoveryRegistry = new EscrowRecoveryRegistry(recoveryPolicy);
         DOMAIN_SEPARATOR = _buildDomainSeparator();
         emit RelayerUpdated(_relayerAddress, true, msg.sender);
     }
@@ -583,8 +582,8 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         _;
     }
 
-    modifier onlyTreasuryOrAdmin() {
-        if (!(msg.sender == treasuryAddress || isAdmin[msg.sender])) revert EscrowOnlyTreasuryOrAdmin();
+    modifier onlyTreasuryOrRecoveryRegistry() {
+        if (msg.sender != treasuryAddress && msg.sender != address(recoveryRegistry)) revert EscrowOnlyTreasuryOrAdmin();
         _;
     }
 
@@ -642,6 +641,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     function pause() external onlyAdmin {
         if (!(!paused())) revert EscrowAlreadyPaused();
         _pause();
+        _advanceProtection(PauseScope.GLOBAL, 0);
     }
 
     /**
@@ -649,6 +649,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
      */
     function pauseClaims() external onlyAdmin {
         if (!(!claimsPaused)) revert EscrowClaimsAlreadyPaused();
+        _advanceProtection(PauseScope.CLAIMS, 0);
         claimsPaused = true;
         emit ClaimsPaused(msg.sender);
     }
@@ -661,117 +662,54 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
     function pauseTrade(uint256 _tradeId) external onlyAdmin {
         if (!(_tradeId < tradeCounter)) revert EscrowTradeNotFound();
         if (!(!tradePaused[_tradeId])) revert EscrowTradeAlreadyPaused();
+        _advanceProtection(PauseScope.TRADE, _tradeId);
         tradePaused[_tradeId] = true;
         emit TradePaused(_tradeId, msg.sender);
     }
 
-    /**
-     * @notice Propose recovery for one paused scope. Pause remains immediate; recovery requires quorum.
-     */
-    function proposeUnpause(PauseScope scope, uint256 tradeId, bytes32 incidentRef) external onlyAdmin returns (bool) {
-        if (incidentRef == bytes32(0)) revert EscrowInvalidIncidentReference();
-        _validatePausedScope(scope, tradeId);
+    function _advanceProtection(PauseScope scope, uint256 tradeId) internal {
+        recoveryRegistry.protect(uint8(scope), tradeId);
+    }
 
-        if (hasActiveUnpauseProposal) {
-            bool staleOrExpired = unpauseProposal.epoch != governanceEpoch
-                || block.timestamp > unpauseProposal.createdAt + GOVERNANCE_PROPOSAL_TTL;
-            if (!staleOrExpired) revert EscrowActiveProposalExists();
-            _cancelUnpauseProposal();
+    /// @notice Only the immutable recovery module can change a pause through recovery.
+    function applyRecovery(uint8 scope, uint256 tradeId, bool protective, address actor) external {
+        if (msg.sender != address(recoveryRegistry)) revert EscrowOnlyRecoveryEscrow();
+        if (!isAdmin[actor]) revert EscrowOnlyAdmin();
+        if (protective) {
+            if (scope != uint8(PauseScope.TRADE) || tradeId >= tradeCounter) revert EscrowTradeNotFound();
+            tradePaused[tradeId] = true;
+            emit TradePaused(tradeId, actor);
+            return;
         }
-
-        unpauseProposal = UnpauseProposal({
-            scope: scope,
-            tradeId: tradeId,
-            incidentRef: incidentRef,
-            approvalCount: 1,
-            executed: false,
-            createdAt: block.timestamp,
-            proposer: msg.sender,
-            epoch: governanceEpoch,
-            proposalNonce: ++unpauseProposalNonce
-        });
-
-        unpauseHasApproved[msg.sender] = true;
-        hasActiveUnpauseProposal = true;
-
-        emit UnpauseProposed(msg.sender, scope, tradeId, incidentRef, governanceEpoch);
-        emit UnpauseProposalBound(unpauseProposal.proposalNonce, incidentRef);
-        emit UnpauseApproved(msg.sender, 1, governanceApprovals());
-
-        return true;
-    }
-
-    /**
-     * @notice Approve the unpause proposal.
-     */
-    function approveUnpause(uint256 expectedProposalNonce) external onlyAdmin {
-        if (!(hasActiveUnpauseProposal)) revert EscrowNoActiveProposal();
-        if (unpauseProposal.proposalNonce != expectedProposalNonce) revert EscrowStaleGovernanceProposal();
-        if (!(!unpauseProposal.executed)) revert EscrowAlreadyExecuted();
-        if (unpauseProposal.epoch != governanceEpoch) revert EscrowStaleGovernanceProposal();
-        if (block.timestamp > unpauseProposal.createdAt + GOVERNANCE_PROPOSAL_TTL) revert EscrowProposalExpired();
-        _validatePausedScope(unpauseProposal.scope, unpauseProposal.tradeId);
-        if (!(!unpauseHasApproved[msg.sender])) revert EscrowAlreadyApproved();
-
-        unpauseHasApproved[msg.sender] = true;
-        unpauseProposal.approvalCount++;
-
-        emit UnpauseApproved(msg.sender, unpauseProposal.approvalCount, governanceApprovals());
-
-        if (unpauseProposal.approvalCount >= governanceApprovals()) {
-            _executeUnpause();
-        }
-    }
-
-    /**
-     * @notice Cancel the current unpause proposal.
-     */
-    function cancelUnpauseProposal(uint256 expectedProposalNonce) external onlyAdmin {
-        if (!(hasActiveUnpauseProposal)) revert EscrowNoActiveProposal();
-        if (unpauseProposal.proposalNonce != expectedProposalNonce) revert EscrowStaleGovernanceProposal();
-        if (!(!unpauseProposal.executed)) revert EscrowAlreadyExecuted();
-        bool staleOrExpired = unpauseProposal.epoch != governanceEpoch
-            || block.timestamp > unpauseProposal.createdAt + GOVERNANCE_PROPOSAL_TTL;
-        if (msg.sender != unpauseProposal.proposer && !staleOrExpired) revert EscrowActiveProposalExists();
-
-        _cancelUnpauseProposal();
-    }
-
-    function _cancelUnpauseProposal() internal {
-        // Clear approvals
-        address[] memory adminList = admins;
-        for (uint256 i = 0; i < adminList.length; i++) {
-            unpauseHasApproved[adminList[i]] = false;
-        }
-
-        hasActiveUnpauseProposal = false;
-        delete unpauseProposal;
-
-        emit UnpauseProposalCancelled(msg.sender);
-    }
-
-    function _executeUnpause() internal {
-        if (!(!unpauseProposal.executed)) revert EscrowAlreadyExecuted();
-        if (unpauseProposal.epoch != governanceEpoch) revert EscrowStaleGovernanceProposal();
-        if (!(unpauseProposal.approvalCount >= governanceApprovals())) revert EscrowNotEnoughApprovals();
-
-        unpauseProposal.executed = true;
-        hasActiveUnpauseProposal = false;
-        if (unpauseProposal.scope == PauseScope.GLOBAL) {
+        _validatePausedScope(PauseScope(scope), tradeId);
+        if (scope == uint8(PauseScope.GLOBAL)) {
             _unpause();
-        } else if (unpauseProposal.scope == PauseScope.CLAIMS) {
+        } else if (scope == uint8(PauseScope.CLAIMS)) {
             claimsPaused = false;
-            emit ClaimsUnpaused(msg.sender);
+            emit ClaimsUnpaused(actor);
         } else {
-            tradePaused[unpauseProposal.tradeId] = false;
-            emit TradeUnpaused(unpauseProposal.tradeId, msg.sender);
+            tradePaused[tradeId] = false;
+            emit TradeUnpaused(tradeId, actor);
         }
+    }
 
-        // Clear approvals
-        address[] memory adminList = admins;
-        for (uint256 i = 0; i < adminList.length; i++) {
-            unpauseHasApproved[adminList[i]] = false;
-        }
+    /// @notice Preserve the escrow event origin used by existing cohort indexers.
+    function recordRecoveryProposal(address actor, uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 nonce, bool replaced) external {
+        if (msg.sender != address(recoveryRegistry)) revert EscrowOnlyRecoveryEscrow();
+        if (replaced) emit UnpauseProposalCancelled(actor);
+        emit UnpauseProposed(actor, PauseScope(scope), tradeId, incidentRef, governanceEpoch);
+        emit UnpauseProposalBound(nonce, incidentRef);
+        emit UnpauseApproved(actor, 1, governanceApprovals());
+    }
+
+    function recordRecoveryApproval(address actor, uint256 count, bool cancelled) external {
+        if (msg.sender != address(recoveryRegistry)) revert EscrowOnlyRecoveryEscrow();
+        if (cancelled) emit UnpauseProposalCancelled(actor);
+        else emit UnpauseApproved(actor, count, governanceApprovals());
+    }
+
+    function checkRecoveryScope(uint8 scope, uint256 tradeId) external view {
+        _validatePausedScope(PauseScope(scope), tradeId);
     }
 
     function _validatePausedScope(PauseScope scope, uint256 tradeId) internal view {
@@ -1180,22 +1118,33 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
         return _buyerRefundablePrincipalAmount(trade);
     }
 
-    /**
-     * @notice Treasury sweep that is destination-locked to treasuryPayoutAddress.
-     * @dev Uses treasuryAddress as immutable accounting identity; only treasury/admin callers can trigger it.
-     */
-    function claimTreasury() external onlyTreasuryOrAdmin whenClaimsNotPaused nonReentrant {
-        uint256 amount = claimableUsdc[treasuryAddress];
-        if (!(amount > 0)) revert EscrowNothingTreasuryClaimable();
+    /// @notice Collect an exact amount for one Treasury batch before its deadline.
+    /// @dev Additional accrual remains claimable. The immutable token and the current receiver fix the transfer rail.
+    /// The immutable recovery registry may call it after independent emergency approvals.
+    /// This cohort has no unbounded claimTreasury() selector.
+    function claimTreasuryExact(bytes32 batchReference, uint256 amount, address expectedReceiver, uint256 deadline)
+        external
+        onlyTreasuryOrRecoveryRegistry
+        whenClaimsNotPaused
+        nonReentrant
+    {
+        if (batchReference == bytes32(0)) revert EscrowInvalidTreasuryBatch();
+        if (treasurySweepExecuted[batchReference]) revert EscrowTreasuryBatchAlreadyExecuted();
+        if (block.timestamp >= deadline) revert EscrowTreasurySweepExpired();
+        if (expectedReceiver == address(0) || expectedReceiver != treasuryPayoutAddress) {
+            revert EscrowInvalidTreasuryPayoutReceiver();
+        }
 
-        address payoutReceiver = treasuryPayoutAddress;
-        if (!(payoutReceiver != address(0))) revert EscrowInvalidTreasuryPayoutReceiver();
+        uint256 available = claimableUsdc[treasuryAddress];
+        if (amount == 0 || amount > available) revert EscrowInvalidTreasurySweepAmount();
 
-        claimableUsdc[treasuryAddress] = 0;
+        treasurySweepExecuted[batchReference] = true;
+        claimableUsdc[treasuryAddress] = available - amount;
         totalClaimableUsdc -= amount;
-        usdcToken.safeTransfer(payoutReceiver, amount);
+        usdcToken.safeTransfer(expectedReceiver, amount);
 
-        emit TreasuryClaimed(treasuryAddress, payoutReceiver, amount, msg.sender);
+        emit TreasuryClaimed(treasuryAddress, expectedReceiver, amount, msg.sender);
+        emit TreasurySweepExecuted(batchReference);
     }
 
     // -----------------------------
@@ -1844,7 +1793,6 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
 
     function _removeAdmin(address oldAdmin) internal {
         isAdmin[oldAdmin] = false;
-        unpauseHasApproved[oldAdmin] = false;
         uint256 length = admins.length;
         for (uint256 i = 0; i < length; i++) {
             if (admins[i] == oldAdmin) {
@@ -1863,9 +1811,7 @@ contract AgroasysEscrow is ReentrancyGuard, Pausable {
                 admins[i] = newAdmin;
                 isAdmin[oldAdmin] = false;
                 isAdmin[newAdmin] = true;
-                unpauseHasApproved[oldAdmin] = false;
-                unpauseHasApproved[newAdmin] = false;
-                return;
+                        return;
             }
         }
         revert EscrowInvalidAdmin();

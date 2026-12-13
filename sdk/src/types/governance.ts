@@ -27,6 +27,7 @@ export interface UnpauseProposal {
   proposer: string;
   epoch: bigint;
   proposalNonce: bigint;
+  proposalHash: string;
 }
 
 export enum AdminChangeKind {

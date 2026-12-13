@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { createHash } from 'crypto';
+import { AgroasysEscrow__factory, resolveRecoveryRegistry } from '@agroasys/sdk';
 import { AbstractProvider } from 'ethers';
 import type { FinalityTagObservation, TransactionFinalityObservation } from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
@@ -21,6 +22,17 @@ export class RpcGovernanceTransactionVerifier implements GovernanceTransactionVe
     private readonly provider: AbstractProvider,
     private readonly providerIdentity: string,
   ) {}
+
+  async resolveRecoveryRegistryAddress(escrowAddress: string, chainId: number): Promise<string> {
+    if ((await this.provider.getNetwork()).chainId !== BigInt(chainId))
+      throw new Error('Recovery module chain mismatch');
+    const escrow = AgroasysEscrow__factory.connect(escrowAddress, this.provider);
+    const registry = await resolveRecoveryRegistry(escrow);
+    const address = await registry.getAddress();
+    if ((await this.provider.getCode(address)) === '0x')
+      throw new Error('Recovery module has no deployed code');
+    return address;
+  }
 
   async getTransactionCount(walletAddress: string): Promise<number> {
     return this.provider.getTransactionCount(walletAddress, 'pending');

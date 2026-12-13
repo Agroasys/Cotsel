@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { validateRecoveryModuleArchives } from './recovery-module-evidence.mjs';
 import { readCandidateSource, candidateSourceFile } from './release-candidate-source.mjs';
 import { candidateIdentityDigest } from './release-candidate-manifest.mjs';
 import { validateEvidenceIndex, assertEvidenceIndexComplete } from './release-evidence-index.mjs';
@@ -156,7 +157,7 @@ async function validateArchivedIndex(proofs, index, load) {
 }
 
 async function validateContractArchives(proofs, contract, load) {
-  exactKeys(proofs, ['abi', 'deployedBytecode'], 'Archived contract identity');
+  exactKeys(proofs, ['abi', 'deployedBytecode', ...(contract.recoveryModule ? ['recoveryModule'] : [])], 'Archived contract identity');
   assert.equal(proofs.abi.object.sha256, contract.abiSha256, 'Archived ABI digest differs');
   assert.equal(
     proofs.deployedBytecode.object.sha256,
@@ -165,6 +166,8 @@ async function validateContractArchives(proofs, contract, load) {
   );
   const abi = JSON.parse((await load(proofs.abi)).toString('utf8'));
   assert.ok(Array.isArray(abi) && abi.length > 0, 'Archived ABI must be a nonempty JSON array');
+  assert.equal(Boolean(contract.recoveryModule), abi.some(entry => entry.type === 'function' && entry.name === 'recoveryRegistry'), 'Archived recovery module identity is missing or unexpected');
+  if (contract.recoveryModule) await validateRecoveryModuleArchives(contract.recoveryModule, proofs.recoveryModule, load);
   const bytecode = (await load(proofs.deployedBytecode)).toString('utf8');
   assert.match(
     bytecode,

@@ -1,5 +1,15 @@
-import { AgroasysEscrow__factory, createManagedRpcProvider } from '@agroasys/sdk';
-import { ethers, type AbstractProvider } from 'ethers';
+import {
+  AgroasysEscrow__factory,
+  createManagedRpcProvider,
+  resolveRecoveryRegistry,
+} from '@agroasys/sdk';
+import {
+  ethers,
+  type AbstractProvider,
+  type Block,
+  type Log,
+  type TransactionReceipt,
+} from 'ethers';
 import { config } from '../config';
 import { GovernedApprovalError } from '../core/governedApproval';
 import type {
@@ -8,6 +18,18 @@ import type {
   OnchainUnpauseProposal,
   UnpauseLog,
 } from '../core/governedApproval';
+
+const legacyProposalOutputs =
+  'uint8 scope, uint256 tradeId, bytes32 incidentRef, uint256 approvalCount, bool executed, uint256 createdAt, address proposer, uint256 epoch';
+const legacyRecovery = new ethers.Interface([
+  'function approveUnpause()',
+  'function approveUnpause(uint256 expectedProposalNonce)',
+  `function unpauseProposal() view returns (${legacyProposalOutputs})`,
+  'function hasActiveUnpauseProposal() view returns (bool)',
+]);
+const nonceRecovery = new ethers.Interface([
+  `function unpauseProposal() view returns (${legacyProposalOutputs}, uint256 proposalNonce)`,
+]);
 
 /**
  * The escrow's control-plane read surface: the scoped pause, and the governance
@@ -44,14 +66,7 @@ export class EscrowGovernanceReader {
     return this.contract.tradePaused(BigInt(tradeId), { blockTag });
   }
 
-  /**
-   * Gather everything a candidate approval transaction can be judged on.
-   *
-   * The proposal is read back at the transaction's own block: `_executeUnpause`
-   * marks the slot executed without clearing it, so at that height the escrow
-   * still states which scope, trade and incident reference the quorum acted on.
-   * Reading it at the head instead would see whatever proposal came next.
-   */
+  /** Gather the canonical receipt and the proposal active when the recovery executed. */
   async readGovernedUnpause(txHash: string): Promise<GovernedUnpauseFacts> {
     const network = await this.provider.getNetwork();
     const chainId = Number(network.chainId);
@@ -75,7 +90,7 @@ export class EscrowGovernanceReader {
         finalityBlockNumber: 0,
         unpausedLogs: [],
         approvalLogs: [],
-        proposal: { scope: -1, tradeId: '', incidentRef: '', approvalCount: 0, executed: false },
+        proposal: null,
       };
     }
 
@@ -89,11 +104,20 @@ export class EscrowGovernanceReader {
         `Block ${receipt.blockNumber} carrying ${txHash} could not be read back`,
       );
     }
+    if (
+      receipt.hash.toLowerCase() !== txHash.toLowerCase() ||
+      block.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()
+    ) {
+      throw new GovernedApprovalError(
+        `Receipt ${txHash} no longer belongs to the canonical block at ${receipt.blockNumber}`,
+      );
+    }
 
     const unpausedLogs: UnpauseLog[] = [];
     const approvalLogs: ApprovalLog[] = [];
 
     for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== config.escrowAddress.toLowerCase()) continue;
       const parsed = this.parse(log);
       if (!parsed) {
         continue;
@@ -116,6 +140,15 @@ export class EscrowGovernanceReader {
       }
     }
 
+    if (unpausedLogs.length > 1) {
+      throw new GovernedApprovalError('The receipt contains multiple trade recoveries');
+    }
+    const [unpaused] = unpausedLogs;
+    const proposal =
+      unpaused && receipt.status === 1 && block.number <= (finalityBlock?.number ?? 0)
+        ? await this.readExecutingProposal(receipt, block, unpaused.logIndex)
+        : null;
+
     return {
       txHash,
       chainId,
@@ -127,19 +160,203 @@ export class EscrowGovernanceReader {
       finalityBlockNumber: finalityBlock?.number ?? 0,
       unpausedLogs,
       approvalLogs,
-      proposal: await this.readProposalAt(receipt.blockNumber),
+      proposal,
     };
   }
 
-  private async readProposalAt(blockTag: number): Promise<OnchainUnpauseProposal> {
-    const proposal = await this.contract.unpauseProposal({ blockTag });
+  private async readExecutingProposal(
+    receipt: TransactionReceipt,
+    block: Block,
+    unpauseIndex: number,
+  ): Promise<OnchainUnpauseProposal> {
+    const tx = await this.provider.getTransaction(receipt.hash);
+    if (
+      !tx ||
+      tx.hash !== receipt.hash ||
+      tx.blockHash !== receipt.blockHash ||
+      tx.chainId !== BigInt(config.chainId)
+    ) {
+      throw new GovernedApprovalError(
+        'Cannot identify the recovery transaction in its canonical block',
+      );
+    }
 
+    const escrow = config.escrowAddress.toLowerCase();
+    const selectors = ['approveUnpause()', 'approveUnpause(uint256)'] as const;
+    const legacyMethod = selectors.find((method) =>
+      tx.data.startsWith(legacyRecovery.getFunction(method)!.selector),
+    );
+    if (tx.to?.toLowerCase() === escrow && legacyMethod) {
+      const args = legacyRecovery.decodeFunctionData(legacyMethod, tx.data);
+      if (tx.data !== legacyRecovery.encodeFunctionData(legacyMethod, args)) {
+        throw new GovernedApprovalError('Legacy approval calldata is not canonical');
+      }
+      const expectedNonce = args.length ? (args[0] as bigint) : undefined;
+      return this.readLegacyExecutingProposal(receipt, block, unpauseIndex, expectedNonce);
+    }
+
+    const registry = await resolveRecoveryRegistry(this.contract);
+    const boundEvent = this.escrowInterface.getEvent('UnpauseProposalBound');
+    const bindings = await this.provider.getLogs({
+      address: config.escrowAddress,
+      blockHash: receipt.blockHash,
+      topics: [boundEvent.topicHash],
+    });
+    const direct = tx.to?.toLowerCase() === (await registry.getAddress()).toLowerCase();
+    const directApproval = direct ? registry.interface.parseTransaction({ data: tx.data }) : null;
+    if (direct && directApproval?.name !== 'approveUnpause') {
+      throw new GovernedApprovalError('Registry transaction does not execute a bound approval');
+    }
+    const expectedNonce: bigint | undefined = directApproval?.args[0];
+
+    // The slot may be overwritten later in the execution block. Read the
+    // nearest earlier proposal binding, or read the snapshot before the block.
+    const binding = bindings
+      .filter((entry) => entry.index < unpauseIndex)
+      .sort((first, second) => second.index - first.index)[0];
+    if (binding) return this.readSameBlockProposal(binding, receipt, expectedNonce);
+
+    const [parent, snapshot] = await Promise.all([
+      this.provider.getBlock(block.number - 1),
+      registry.recoverySnapshot({ blockTag: block.number - 1 }),
+    ]);
+    const [proposal, active, hash] = snapshot;
+    if (
+      parent?.hash !== block.parentHash ||
+      !active ||
+      proposal.executed ||
+      (directApproval &&
+        (proposal.proposalNonce !== expectedNonce || hash !== directApproval.args[1]))
+    ) {
+      throw new GovernedApprovalError(
+        'Active proposal before the recovery block cannot be verified',
+      );
+    }
     return {
       scope: Number(proposal.scope),
       tradeId: proposal.tradeId.toString(),
       incidentRef: proposal.incidentRef,
-      approvalCount: Number(proposal.approvalCount),
-      executed: proposal.executed,
+      executed: true,
+    };
+  }
+
+  private async readLegacyExecutingProposal(
+    receipt: TransactionReceipt,
+    block: Block,
+    unpauseIndex: number,
+    expectedNonce: bigint | undefined,
+  ): Promise<OnchainUnpauseProposal> {
+    const address = config.escrowAddress.toLowerCase();
+    const proposedEvent = this.escrowInterface.getEvent('UnpauseProposed');
+    const proposals = await this.provider.getLogs({
+      address,
+      blockHash: receipt.blockHash,
+      topics: [proposedEvent.topicHash],
+    });
+    const latest = proposals
+      .filter((log) => log.index < unpauseIndex)
+      .sort((first, second) => second.index - first.index)[0];
+    if (latest) {
+      const source = await this.provider.getTransactionReceipt(latest.transactionHash);
+      const logs = source?.logs ?? [];
+      const proposed = logs.find(
+        (log) => log.index === latest.index && log.address.toLowerCase() === address,
+      );
+      const decoded = proposed && this.parse(proposed);
+      const binding = logs.find(
+        (log) => log.index === latest.index + 1 && log.address.toLowerCase() === address,
+      );
+      const bound = binding && this.parse(binding);
+      if (
+        source?.status !== 1 ||
+        source.hash !== latest.transactionHash ||
+        source.blockHash !== receipt.blockHash ||
+        decoded?.name !== 'UnpauseProposed' ||
+        (expectedNonce !== undefined &&
+          (bound?.name !== 'UnpauseProposalBound' ||
+            bound.args.proposalNonce !== expectedNonce ||
+            bound.args.incidentRef !== decoded.args.incidentRef))
+      )
+        throw new GovernedApprovalError('Legacy proposal in the recovery block cannot be verified');
+      return {
+        scope: Number(decoded.args.scope),
+        tradeId: (decoded.args.tradeId as bigint).toString(),
+        incidentRef: decoded.args.incidentRef,
+        executed: true,
+        legacyApprovalOrder: true,
+      };
+    }
+
+    const blockTag = block.number - 1;
+    const [parent, encoded, activeEncoded] = await Promise.all([
+      this.provider.getBlock(blockTag),
+      this.provider.call({
+        to: address,
+        data: legacyRecovery.encodeFunctionData('unpauseProposal'),
+        blockTag,
+      }),
+      this.provider.call({
+        to: address,
+        data: legacyRecovery.encodeFunctionData('hasActiveUnpauseProposal'),
+        blockTag,
+      }),
+    ]);
+    const decoder = expectedNonce === undefined ? legacyRecovery : nonceRecovery;
+    const proposal = decoder.decodeFunctionResult('unpauseProposal', encoded);
+    const [active] = legacyRecovery.decodeFunctionResult('hasActiveUnpauseProposal', activeEncoded);
+    if (
+      parent?.hash !== block.parentHash ||
+      !active ||
+      proposal.executed ||
+      proposal.proposalNonce !== expectedNonce
+    ) {
+      throw new GovernedApprovalError(
+        'Legacy proposal before the recovery block cannot be verified',
+      );
+    }
+    return {
+      scope: Number(proposal.scope),
+      tradeId: (proposal.tradeId as bigint).toString(),
+      incidentRef: proposal.incidentRef,
+      executed: true,
+      legacyApprovalOrder: true,
+    };
+  }
+
+  private async readSameBlockProposal(
+    binding: Log,
+    execution: TransactionReceipt,
+    expectedNonce: bigint | undefined,
+  ): Promise<OnchainUnpauseProposal> {
+    const proposalReceipt =
+      binding.transactionHash === execution.hash
+        ? execution
+        : await this.provider.getTransactionReceipt(binding.transactionHash);
+    const proposalLogs =
+      proposalReceipt?.logs.filter(
+        (log) => log.address.toLowerCase() === config.escrowAddress.toLowerCase(),
+      ) ?? [];
+    const bound = proposalLogs.find((log) => log.index === binding.index);
+    const preceding = proposalLogs.find((log) => log.index === binding.index - 1);
+    const identity = bound && this.parse(bound);
+    const proposed = preceding && this.parse(preceding);
+    if (
+      proposalReceipt?.status !== 1 ||
+      proposalReceipt.hash !== binding.transactionHash ||
+      proposalReceipt.blockHash !== execution.blockHash ||
+      binding.blockHash !== execution.blockHash ||
+      identity?.name !== 'UnpauseProposalBound' ||
+      proposed?.name !== 'UnpauseProposed' ||
+      identity.args.incidentRef !== proposed.args.incidentRef ||
+      (expectedNonce !== undefined && identity.args.proposalNonce !== expectedNonce)
+    ) {
+      throw new GovernedApprovalError('Proposal created in the recovery block cannot be verified');
+    }
+    return {
+      scope: Number(proposed.args.scope),
+      tradeId: (proposed.args.tradeId as bigint).toString(),
+      incidentRef: proposed.args.incidentRef,
+      executed: true,
     };
   }
 

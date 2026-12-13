@@ -72,8 +72,8 @@ export interface OnchainUnpauseProposal {
   scope: number;
   tradeId: string;
   incidentRef: string;
-  approvalCount: number;
   executed: boolean;
+  legacyApprovalOrder?: true;
 }
 
 /** Everything read back from the chain about one candidate approval transaction. */
@@ -91,8 +91,8 @@ export interface GovernedUnpauseFacts {
   finalityBlockNumber: number;
   unpausedLogs: UnpauseLog[];
   approvalLogs: ApprovalLog[];
-  /** The escrow's proposal slot read at `blockNumber`, i.e. just after execution. */
-  proposal: OnchainUnpauseProposal;
+  /** The proposal active when the recovery executed, or null if there is no eligible receipt. */
+  proposal: OnchainUnpauseProposal | null;
 }
 
 export interface ContainmentUnderRelease {
@@ -157,6 +157,12 @@ export function evaluateGovernedUnpause(
   }
 
   const { proposal } = facts;
+  if (!proposal) {
+    throw new GovernedApprovalError(
+      `Transaction ${facts.txHash} has no verifiable recovery proposal`,
+    );
+  }
+
   if (proposal.scope !== PAUSE_SCOPE_TRADE) {
     throw new GovernedApprovalError(
       `The proposal executed by ${facts.txHash} has scope ${proposal.scope}, not a per-trade ` +
@@ -189,9 +195,10 @@ export function evaluateGovernedUnpause(
   const approvals = facts.approvalLogs.filter((log) =>
     sameAddress(log.address, facts.escrowAddress),
   );
-  // The contract emits one approval per approver and executes on the last, so
-  // the final log is the one that carries the counts the unpause ran under.
-  const finalApproval = approvals[approvals.length - 1];
+  // The authenticated legacy call emits approval before recovery. The registry
+  // emits it after recovery. A nonadjacent approval is a different action.
+  const approvalIndex = unpaused.logIndex + (proposal.legacyApprovalOrder ? -1 : 1);
+  const finalApproval = approvals.find((log) => log.logIndex === approvalIndex);
   if (!finalApproval) {
     throw new GovernedApprovalError(
       `Transaction ${facts.txHash} records no UnpauseApproved; the quorum it executed under cannot ` +

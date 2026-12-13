@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getAddress, isAddress } from 'ethers';
 import path from 'node:path';
+import { loadRecoveryPolicy, type RecoveryPolicy } from './recoveryPolicy';
 
 export type BaseDeploymentNetworkName = 'base-sepolia' | 'base-mainnet';
 
@@ -21,6 +22,7 @@ export interface BaseDeploymentConfig {
   readonly relayerAddress: string;
   readonly admins: string[];
   readonly requiredApprovals: number;
+  readonly recoveryPolicy: RecoveryPolicy;
   readonly confirmations: number;
   readonly verify: boolean;
   readonly evidenceOutDir: string;
@@ -271,6 +273,7 @@ export function loadBaseDeploymentConfig(
     relayerAddress,
     admins,
     requiredApprovals,
+    recoveryPolicy: loadRecoveryPolicy(env),
     confirmations,
     verify,
     evidenceOutDir:

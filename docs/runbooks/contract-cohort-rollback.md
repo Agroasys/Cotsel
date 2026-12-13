@@ -193,6 +193,19 @@ It rejects trade-number-only lookup and financial request forwarding. It keeps `
 Send eligible authorized actions directly to the original cohort's recorded service origin.
 Normal intake resumption uses the existing protected configuration and accepted decision, outside this incident discovery listener.
 
+### Service original-cohort recovery
+
+Use the accepted compatibility release recorded for an escrow that predates the recovery registry.
+The successor Gateway and SDK require the immutable registry for unpause operations.
+
+1. Verify the original chain ID and escrow address against the accepted cohort manifest.
+2. Verify that the compatibility release supports the original contract's unpause interface.
+3. Follow the [emergency disable and unpause procedure](emergency-disable-unpause.md) for that release.
+4. Record the proposal, quorum and final receipt against the original cohort.
+
+Keep the affected scope paused if the accepted compatibility release is unavailable.
+Escalate to the Incident Commander and Protocol.
+
 ### Collect observed financial reports
 
 Stop mutation workers while collecting a common observation. Preserve each cohort's indexer at that finalized block.
@@ -291,6 +304,44 @@ It restarts the application from compatibility source `ac89b34e6e72e32565b867756
 That source retains the seven-migration Oracle history and the cohort routing contract.
 The proof uses fixture keys and two loopback hostnames for one synthetic chain.
 It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
+
+### Local image rehearsal
+
+The optional image driver uses compiled Oracle modules from two different immutable image IDs.
+It replaces the current Oracle image with the compatibility image while retaining the original migrated database.
+The compiled Gateway and relayer modules read their startup configuration and reject new intake.
+The driver verifies cohort exposure through the real host indexer projection and local contracts.
+Only the test driver is mounted. Application modules and migration files remain inside each image.
+
+1. Start disposable local PostgreSQL and record its loopback connection URL.
+2. Build both reviewed Oracle source revisions with their respective `oracle/Dockerfile` files.
+3. Record the four local image IDs using `docker image inspect`.
+4. Export these test variables:
+
+   ```text
+   COHORT_TEST_POSTGRES_URL=postgresql://<fixture-user>:<fixture-password>@127.0.0.1:<port>/postgres
+   COHORT_ORACLE_CURRENT_IMAGE=sha256:<current-oracle-image-id>
+   COHORT_ORACLE_COMPATIBLE_IMAGE=sha256:<compatibility-oracle-image-id>
+   COHORT_GATEWAY_IMAGE=sha256:<gateway-image-id>
+   COHORT_RELAYER_IMAGE=sha256:<relayer-image-id>
+   COHORT_IMAGE_EVIDENCE_PATH=<new-absolute-evidence-file>
+   ```
+
+5. Run the contract integration test:
+
+   ```bash
+   pnpm --filter ./contracts exec hardhat test tests/CohortRecovery.integration.js
+   ```
+
+6. Retain the output log, image-to-source provenance, evidence JSON, and exact test-source commit.
+
+Missing image variables or PostgreSQL configuration fail the requested image rehearsal instead of skipping it.
+The evidence path must be new; the test refuses to overwrite earlier evidence.
+The host must support `host.docker.internal` and Docker's `host-gateway` mapping.
+Two hostnames reach one synthetic chain; they do not establish independent-provider acceptance.
+Fixture keys, reconciliation guarding, and finality acknowledgement remain test-driver boundaries.
+This rehearsal does not start the complete production HTTP stack or use managed signing custody.
+Intended-image staging, actual reconciliation readers, receiver compatibility, archive custody, and managed failover still require separate exercises.
 
 WP-1 owns this design and its automated contract and configuration tests.
 WP-8 owns the production-like incident and rollback drill.

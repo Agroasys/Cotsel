@@ -283,7 +283,7 @@ export interface TradeContainmentRow {
  * What one governed on-chain unpause transaction proves about one trade.
  *
  * Every field is read back from the chain — the receipt, the escrow's own logs,
- * and the executed proposal as it stood at that block — rather than supplied by
+ * and the proposal at the recovery transaction's position — rather than supplied by
  * whoever runs the release. An operator can name a transaction; they cannot
  * assert what it did.
  */

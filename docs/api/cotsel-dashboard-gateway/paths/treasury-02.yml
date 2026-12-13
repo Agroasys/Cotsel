@@ -1,4 +1,140 @@
 paths:
+  /treasury/sweep-batches/{batchId}/execution-capability:
+    get:
+      tags:
+        - Treasury
+      summary: Check whether the configured cohort supports exact sweeps
+      operationId: getTreasurySweepExecutionCapability
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: Whether exact sweep preparation is available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  data:
+                    type: object
+                    required: [available]
+                    properties:
+                      available:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          description: The execution rail could not be verified.
+  /treasury/sweep-batches/{batchId}/prepare-execution:
+    post:
+      tags:
+        - Treasury
+      summary: Prepare an exact sweep for an independently approved Treasury batch
+      description: |
+        Requires recent strong authentication. Ordinary preparation requires an active
+        treasury_execute signer binding.
+        Emergency preparation uses the governance capability and a registered governance signer
+        together with Treasury execution capability. An approval records consent without moving funds.
+        The audit requires at least one evidence reference.
+        Returns a simulated transaction on the configured exact-sweep cohort.
+        The immutable protocol verifies the Treasury caller, current receiver, eligible
+        balance, amount, expiry and single use of the batch reference.
+      operationId: prepareExactTreasurySweep
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+                - type: object
+                  properties:
+                    emergencyAction:
+                      enum: [approve, execute]
+      responses:
+        '200':
+          description: Exact unsigned Treasury sweep.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryExactSweepResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Batch, execution rail or cohort does not permit an exact sweep.
+  /treasury/sweep-batches/{batchId}/resolve-execution:
+    post:
+      tags: [Treasury]
+      summary: Verify an unresolved exact sweep at a finalized block
+      description: Requires Treasury execution capability and recent strong authentication. Records the verification in the Gateway audit log.
+      operationId: resolveExactTreasurySweep
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batchReference]
+              properties:
+                batchReference:
+                  type: string
+                  pattern: '^0x[0-9a-fA-F]{64}$'
+                approvalIntentHash:
+                  type: string
+                  pattern: '^0x[0-9a-fA-F]{64}$'
+                  description: Exact emergency approval prepared for the registered governance signer.
+                signerWallet:
+                  type: string
+                  description: Required when resolving an emergency approval.
+      responses:
+        '200':
+          description: Finalized execution outcome and canonical block identity.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    const: true
+                  data:
+                    type: object
+                    required: [status, blockNumber, blockHash]
+                    properties:
+                      status:
+                        enum: [pending, approved, executed, expired_unexecuted]
+                      blockNumber:
+                        type: integer
+                        minimum: 0
+                      blockHash:
+                        type: string
+                        pattern: '^0x[0-9a-fA-F]{64}$'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Matching preparation evidence is missing or inconsistent.
+        '503':
+          description: Finalized verification is unavailable.
   /treasury/sweep-batches/{batchId}/match-execution:
     post:
       tags:
@@ -8,6 +144,7 @@ paths:
         Matches an approved treasury sweep batch to indexed `TreasuryClaimed` evidence using the
         provided transaction hash. The batch only transitions to `EXECUTED` when the indexed claim
         evidence matches the expected payout receiver and allocated amount for the batch.
+        Exact-cohort receipts also carry the approved batch reference.
         Requires an approved `treasury_execute` operator signer binding in the active gateway
         environment.
       operationId: matchTreasurySweepBatchExecution

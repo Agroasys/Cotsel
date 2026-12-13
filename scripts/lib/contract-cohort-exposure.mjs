@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { observeRecoveryModule } from './recovery-module-evidence.mjs';
 import { Contract, getAddress } from 'ethers';
 import { COHORT_TRADE_STATES as STATUS } from './contract-cohort-protocol.mjs';
 import { sha256Bytes } from './cohort-archive-object.mjs';
@@ -168,6 +169,7 @@ async function observeCohort(provider, cohort, abiBytes, snapshot, block, maxTra
     provider,
   );
   const options = { blockTag: block.number };
+  await observeRecoveryModule(provider, escrow, manifest, block.number);
   assert.equal(
     getAddress(await escrow.oracleAddress(options)),
     getAddress(configuration.signers.oracle),

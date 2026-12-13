@@ -30,6 +30,14 @@ test('accepts only the independently accepted deployment evidence', () => {
   });
 });
 
+test('rejects a successor cohort before reviewed recovery registry intents are supported', () => {
+  const successor = { ...manifest, recoveryRegistry: '0x00000000000000000000000000000000000000c3' };
+  assert.throws(
+    () => validateBaseSepoliaSelection({ manifest: successor, deployment, requested: requested() }),
+    /reviewed recovery registry intents/,
+  );
+});
+
 test('rejects a historical runtime address or start block', () => {
   assert.throws(
     () =>

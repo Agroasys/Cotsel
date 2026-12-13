@@ -424,6 +424,19 @@
             },
             "deployedBytecode": {
               "$ref": "#/$defs/archive"
+            },
+            "recoveryModule": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["abi", "deployedBytecode"],
+              "properties": {
+                "abi": {
+                  "$ref": "#/$defs/archive"
+                },
+                "deployedBytecode": {
+                  "$ref": "#/$defs/archive"
+                }
+              }
             }
           }
         }

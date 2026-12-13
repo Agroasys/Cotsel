@@ -1,8 +1,12 @@
 'use strict';
 const { serviceVersion } = require('./serviceVersion');
+const fs = require('node:fs');
+const path = require('node:path');
 
 test('uses the local owner package without manufacturing release identity', () => {
-  const actual = require('../oracle/package.json');
+  const actual = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'oracle', 'package.json'), 'utf8'),
+  );
   expect(serviceVersion('oracle', {})).toEqual({
     service: 'oracle',
     version: { version: actual.version, commitSha: null, buildTime: null },

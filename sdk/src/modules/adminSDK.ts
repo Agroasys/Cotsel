@@ -1,37 +1,17 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { Client } from '../client';
-import { executeUnpauseProposalAction, readUnpauseProposal } from './adminRecovery';
+import { AdminRecoverySDK } from './adminRecoverySDK';
 import { ethers } from 'ethers';
 import { DisputeStatus, DisputeProposalResult, DisputeResult } from '../types/dispute';
-import {
-  AdminChangeKind,
-  GovernanceProposalResult,
-  GovernanceResult,
-  PauseScope,
-  UnpauseProposal,
-} from '../types/governance';
-import {
-  AuthorizationError,
-  ContractError,
-  getErrorMessage,
-  ValidationError,
-} from '../types/errors';
+import { AdminChangeKind, GovernanceProposalResult, GovernanceResult } from '../types/governance';
+import { ContractError, getErrorMessage, ValidationError } from '../types/errors';
 import { validateAddress } from '../utils/validation';
 
-export class AdminSDK extends Client {
-  private async verifyAdmin(adminSigner: ethers.Signer): Promise<void> {
-    await this.assertSignerCompatibility(adminSigner, 'Admin signer');
+/** The successor escrow has no claimTreasury() selector, so legacy cohorts use this fragment. */
+const LEGACY_TREASURY_SWEEP = new ethers.Interface(['function claimTreasury()']);
 
-    const adminAddress = await adminSigner.getAddress();
-    const isAdmin = await this.isAdmin(adminAddress);
-
-    if (!isAdmin) {
-      throw new AuthorizationError('Caller is not an authorized admin', { address: adminAddress });
-    }
-  }
-
+export class AdminSDK extends AdminRecoverySDK {
   private extractProposalIdFromReceipt(
     receipt: ethers.TransactionReceipt,
     expectedEventName: string,
@@ -90,93 +70,6 @@ export class AdminSDK extends Client {
         error: message,
       });
     }
-  }
-
-  async proposeUnpause(
-    scope: PauseScope,
-    tradeId: bigint,
-    incidentRef: string,
-    adminSigner: ethers.Signer,
-  ): Promise<GovernanceResult> {
-    await this.verifyAdmin(adminSigner);
-    if (!ethers.isHexString(incidentRef, 32) || incidentRef === ethers.ZeroHash) {
-      throw new ValidationError('incidentRef must be a non-zero bytes32 incident reference');
-    }
-    if (scope !== PauseScope.TRADE && tradeId !== 0n) {
-      throw new ValidationError('tradeId must be zero unless the trade pause scope is selected');
-    }
-
-    try {
-      const contractWithSigner = this.contract.connect(adminSigner);
-      const tx = await contractWithSigner.proposeUnpause(scope, tradeId, incidentRef);
-      const receipt = await tx.wait();
-
-      if (!receipt) {
-        throw new ContractError('Transaction receipt not available');
-      }
-
-      return {
-        txHash: receipt.hash,
-        blockNumber: receipt.blockNumber,
-      };
-    } catch (error: unknown) {
-      const message = getErrorMessage(error);
-      throw new ContractError(`Failed to propose unpause: ${message}`, {
-        error: message,
-      });
-    }
-  }
-
-  async proposeGlobalUnpause(
-    incidentRef: string,
-    adminSigner: ethers.Signer,
-  ): Promise<GovernanceResult> {
-    return this.proposeUnpause(PauseScope.GLOBAL, 0n, incidentRef, adminSigner);
-  }
-
-  async proposeClaimsUnpause(
-    incidentRef: string,
-    adminSigner: ethers.Signer,
-  ): Promise<GovernanceResult> {
-    return this.proposeUnpause(PauseScope.CLAIMS, 0n, incidentRef, adminSigner);
-  }
-
-  async proposeTradeUnpause(
-    tradeId: bigint,
-    incidentRef: string,
-    adminSigner: ethers.Signer,
-  ): Promise<GovernanceResult> {
-    return this.proposeUnpause(PauseScope.TRADE, tradeId, incidentRef, adminSigner);
-  }
-
-  async getUnpauseProposal(): Promise<UnpauseProposal> {
-    return readUnpauseProposal(this.contract);
-  }
-
-  async approveUnpause(
-    expectedProposalNonce: bigint,
-    adminSigner: ethers.Signer,
-  ): Promise<GovernanceResult> {
-    await this.verifyAdmin(adminSigner);
-    return executeUnpauseProposalAction(
-      this.contract,
-      'approveUnpause',
-      expectedProposalNonce,
-      adminSigner,
-    );
-  }
-
-  async cancelUnpauseProposal(
-    expectedProposalNonce: bigint,
-    adminSigner: ethers.Signer,
-  ): Promise<GovernanceResult> {
-    await this.verifyAdmin(adminSigner);
-    return executeUnpauseProposalAction(
-      this.contract,
-      'cancelUnpauseProposal',
-      expectedProposalNonce,
-      adminSigner,
-    );
   }
 
   async disableOracleEmergency(adminSigner: ethers.Signer): Promise<GovernanceResult> {
@@ -251,12 +144,15 @@ export class AdminSDK extends Client {
     }
   }
 
+  /** Legacy escrow cohorts only. Successor sweeps use the approved Treasury batch workflow. */
   async claimTreasury(triggerSigner: ethers.Signer): Promise<GovernanceResult> {
     await this.assertSignerCompatibility(triggerSigner);
 
     try {
-      const contractWithSigner = this.contract.connect(triggerSigner);
-      const tx = await contractWithSigner.claimTreasury();
+      const tx = await triggerSigner.sendTransaction({
+        to: this.config.escrowAddress,
+        data: LEGACY_TREASURY_SWEEP.encodeFunctionData('claimTreasury'),
+      });
       const receipt = await tx.wait();
 
       if (!receipt) {

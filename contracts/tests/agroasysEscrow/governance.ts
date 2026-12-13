@@ -8,6 +8,7 @@ import type { AgroasysEscrowHarness } from '../AgroasysEscrow';
 
 export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness): void {
   let escrow!: AgroasysEscrowHarness['escrow'];
+  let recovery!: AgroasysEscrowHarness['recovery'];
   let buyer!: AgroasysEscrowHarness['buyer'];
   let treasury!: AgroasysEscrowHarness['treasury'];
   let oracle!: AgroasysEscrowHarness['oracle'];
@@ -23,6 +24,7 @@ export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness)
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         buyer,
         treasury,
         oracle,
@@ -95,6 +97,7 @@ export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness)
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         buyer,
         treasury,
         oracle,
@@ -157,6 +160,7 @@ export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness)
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         buyer,
         treasury,
         oracle,
@@ -234,12 +238,17 @@ export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness)
 
       await escrow.connect(admin1).pauseClaims();
       await expect(
-        escrow.connect(admin1).proposeUnpause(1, 0, ethers.ZeroHash),
+        recovery.connect(admin1).proposeUnpause(1, 0, ethers.ZeroHash),
       ).to.be.revertedWithCustomError(escrow, 'EscrowInvalidIncidentReference');
 
-      await escrow.connect(admin1).proposeUnpause(1, 0, ethers.id('incident-2026-08-15'));
+      await recovery.connect(admin1).proposeUnpause(1, 0, ethers.id('incident-2026-08-15'));
       expect(await escrow.claimsPaused()).to.be.true;
-      await escrow.connect(admin2).approveUnpause((await escrow.unpauseProposal()).proposalNonce);
+      await recovery
+        .connect(admin2)
+        .approveUnpause(
+          (await recovery.unpauseProposal()).proposalNonce,
+          await recovery.proposalHash(),
+        );
       expect(await escrow.claimsPaused()).to.be.false;
     });
 
@@ -259,6 +268,7 @@ export function registerGovernanceTests(getHarness: () => AgroasysEscrowHarness)
     beforeEach(function () {
       ({
         escrow,
+        recovery,
         buyer,
         treasury,
         oracle,

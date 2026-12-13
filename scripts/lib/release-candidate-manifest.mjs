@@ -1,3 +1,4 @@
+import { validateRecoveryModuleIdentity } from './recovery-module-evidence.mjs';
 import {
   artifactIdentityDigests,
   assertCrossRepositoryManifestBinding,
@@ -143,6 +144,7 @@ function validateContract(contract) {
     'verified',
     'unverified',
   ]);
+  if (contract.recoveryModule !== undefined) validateRecoveryModuleIdentity(contract.recoveryModule, contract.address);
 }
 
 function validateLegacyInventory(manifest) {
@@ -350,6 +352,12 @@ export function validateCandidateManifest(manifest, { sourceContext } = {}) {
   }
 
   validateContract(manifest.contract);
+  if (manifest.contract.recoveryModule && manifest.schemaVersion !== 'cotsel.candidate-manifest.v2') {
+    failManifest('Recovery modules require the complete version 2 candidate inventory');
+  }
+  if (manifest.status === 'promoted' && manifest.contract.recoveryModule) {
+    failManifest('successor cohort promotion requires support for reviewed recovery registry intents');
+  }
   validateProviderMode(manifest.providerMode, failManifest, 'providerMode');
   if (!isPlainObject(manifest.configDigest)) {
     failManifest('configDigest is required');
