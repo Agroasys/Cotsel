@@ -47,6 +47,7 @@ async function main(): Promise<void> {
   const report = {
     schemaVersion: 'cotsel.reconciliation-clearance-review.v1',
     generatedAt: new Date().toISOString(),
+    deploymentBlock: input.deploymentBlock,
     asOfBlock: input.asOfBlock,
     asOfBlockHash: input.asOfBlockHash,
     ...review,

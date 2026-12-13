@@ -719,6 +719,9 @@ importers:
 
   shared-db:
     dependencies:
+      ethers:
+        specifier: ^6.17.0
+        version: 6.17.0(bufferutil@4.2.0)(utf-8-validate@6.0.6)
       pg:
         specifier: ^8.23.1
         version: 8.23.1

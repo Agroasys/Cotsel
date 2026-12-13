@@ -41,7 +41,20 @@ describe('dashboard gateway OpenAPI bundle', () => {
 
     const spec = loadOpenApiSpec();
     expect(Object.keys(spec.paths)).toHaveLength(105);
-    expect(Object.keys(spec.components?.schemas ?? {})).toHaveLength(256);
+    expect(Object.keys(spec.components?.schemas ?? {})).toHaveLength(257);
+    expect(spec.components?.schemas?.GovernanceUnpauseApprovalSignerRequest).toEqual(
+      expect.objectContaining({
+        allOf: expect.arrayContaining([
+          expect.objectContaining({
+            properties: {
+              clearanceReview: expect.objectContaining({
+                required: ['deploymentBlock', 'proposalHash', 'policy', 'evidence'],
+              }),
+            },
+          }),
+        ]),
+      }),
+    );
     expect(spec.components?.schemas?.SettlementUserActionInventory).toEqual(
       expect.objectContaining({ additionalProperties: false }),
     );

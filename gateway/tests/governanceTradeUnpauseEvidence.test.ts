@@ -1,10 +1,28 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { UnpauseProposalState } from '../src/core/governanceStatusService';
 import { createContainmentEvidenceService } from '../src/core/containmentEvidence';
-import { encodeBytes32String } from 'ethers';
+import {
+  AbiCoder,
+  decodeBytes32String,
+  encodeBytes32String,
+  keccak256,
+  toUtf8Bytes,
+  ZeroHash,
+} from 'ethers';
+import { clearanceCertificateHash } from '@agroasys/sdk';
+import {
+  episodePolicyDigest,
+  verifyReconciliationEpisode,
+  type EpisodeReviewPolicy,
+  type EpisodeReviewEvidence,
+  type EpisodeReviewState,
+} from '@agroasys/shared-db/reconciliationEpisode';
+import type { ClearanceEpisodeReader } from '../src/core/governanceClearanceReview';
 import {
   EVIDENCE_CONTEXT,
   EVIDENCE_KEYS,
+  EVIDENCE_PUBLIC_KEYS,
+  INCIDENT,
   INCIDENT_REF,
   recoveryBundle,
   attestResponse,
@@ -13,7 +31,7 @@ import {
 import { startGovernanceEvidenceServer as startServer } from './support/governanceEvidenceHarness';
 const SIGNER = '0x00000000000000000000000000000000000000aa';
 
-async function approve(baseUrl: string, key: string) {
+async function approve(baseUrl: string, key: string, clearanceReview?: unknown) {
   const response = await fetch(`${baseUrl}/governance/unpause/proposal/approve/prepare`, {
     method: 'POST',
     headers: {
@@ -23,6 +41,7 @@ async function approve(baseUrl: string, key: string) {
     },
     body: JSON.stringify({
       signerWallet: SIGNER,
+      clearanceReview,
       audit: {
         reason: 'Approve the governed unpause of a reconciled trade.',
         ticketRef: 'COTSEL-951',
@@ -60,7 +79,7 @@ function evidence(situation: Parameters<typeof recoveryBundle>[0]) {
 }
 
 describe('trade-scoped unpause approval is decided from signed reconciliation evidence (R02)', () => {
-  it('refuses certificate approval through the older single-incident evidence flow', async () => {
+  it('refuses certificate approval without complete evidence', async () => {
     const service = evidence('cleared');
     const spy = jest.spyOn(service, 'requireRecovery');
     const { server, baseUrl } = await startServer(
@@ -70,7 +89,7 @@ describe('trade-scoped unpause approval is decided from signed reconciliation ev
     try {
       const result = await approve(baseUrl, 'certificate-requires-complete-evidence');
       expect(result.status).toBe(409);
-      expect(result.body.error.details.reason).toBe('clearance_certificate_review_not_enabled');
+      expect(result.body.error.details.reason).toBe('clearance_review_required');
       expect(spy).not.toHaveBeenCalled();
     } finally {
       server.close();
@@ -222,6 +241,193 @@ describe('trade-scoped unpause approval is decided from signed reconciliation ev
     try {
       expect((await approve(baseUrl, 'global-unpause')).status).toBe(200);
       expect(spy).not.toHaveBeenCalled();
+    } finally {
+      server.close();
+    }
+  });
+});
+
+function completeEpisode() {
+  const time = Math.floor(Date.now() / 1000);
+  const policy: EpisodeReviewPolicy = {
+    schemaVersion: 'cotsel.reconciliation-clearance-policy.v1',
+    maxEvidenceAgeSeconds: 900,
+    maxCertificateLifetimeSeconds: 600,
+    rulesVersion: 'cotsel.reconciliation-risk-rules.v1',
+    publicKeys: EVIDENCE_PUBLIC_KEYS,
+  };
+  const chainId = BigInt(EVIDENCE_CONTEXT.chainId);
+  const escrowAddress = EVIDENCE_CONTEXT.escrowAddress;
+  const other = encodeBytes32String('RECON-OTHER');
+  const entries = [other, INCIDENT_REF, INCIDENT_REF].map((incidentRef, index) => ({
+    incidentRef,
+    generation: BigInt(index + 1),
+    observedAt: time - 360 + index,
+  }));
+  const incidentCommitment = entries.reduce(
+    (commitment, entry) =>
+      keccak256(
+        AbiCoder.defaultAbiCoder().encode(
+          ['bytes32', 'uint256', 'address', 'bytes32', 'uint256', 'bytes32', 'uint256', 'uint256'],
+          [
+            keccak256(toUtf8Bytes('agroasys.reconciliation-episode.v1')),
+            chainId,
+            escrowAddress,
+            commitment,
+            42n,
+            entry.incidentRef,
+            1n,
+            entry.generation,
+          ],
+        ),
+      ),
+    ZeroHash,
+  );
+  const state: EpisodeReviewState = {
+    chainId,
+    escrowAddress,
+    registryAddress: '0x0000000000000000000000000000000000000a01',
+    tradeId: 42n,
+    episode: 1n,
+    generation: 3n,
+    incidentCommitment,
+    governanceEpoch: 2n,
+    proposalNonce: 1n,
+    maxEvidenceAge: 900n,
+    maxCertificateLifetime: 600n,
+    verificationPolicyDigest: episodePolicyDigest(policy),
+    entries,
+  };
+  const evidence: EpisodeReviewEvidence = {
+    schemaVersion: 'cotsel.reconciliation-episode-review.v1',
+    records: entries.map((entry, i) => ({
+      incidentRef: entry.incidentRef,
+      generation: entry.generation.toString(),
+      bundle: recoveryBundle('cleared', decodeBytes32String(entry.incidentRef), `event-${i}`),
+    })),
+  };
+  const expiresAt = time + 60;
+  const hash = clearanceCertificateHash(
+    verifyReconciliationEpisode({
+      policy,
+      evidence,
+      state,
+      expiresAt,
+      incidentRef: INCIDENT_REF,
+    }).certificate,
+  );
+  const assertCurrent = jest.fn(async () => undefined);
+  const readEpisode = jest.fn<
+    ReturnType<ClearanceEpisodeReader>,
+    Parameters<ClearanceEpisodeReader>
+  >(async () => ({
+    state,
+    certificate: { hash, expiresAt },
+    assertCurrent,
+    block: { hash: INCIDENT_REF, number: 100, timestamp: time },
+  }));
+  const proposal = { ...TRADE_PROPOSAL, clearanceCertificateHash: hash };
+  const review = { proposalHash: proposal.proposalHash, deploymentBlock: 1, policy, evidence };
+  const fetchCurrent = jest.fn(servingFetch(evidence.records[evidence.records.length - 1].bundle));
+  const live = createContainmentEvidenceService(
+    {
+      baseUrl: 'http://reconciliation.test',
+      publicKeys: EVIDENCE_KEYS,
+      timeoutMs: 1000,
+      context: EVIDENCE_CONTEXT,
+      maxAgeSeconds: 900,
+    },
+    fetchCurrent,
+  );
+  return { readEpisode, assertCurrent, proposal, review, live, fetchCurrent };
+}
+
+describe('certificate-backed unpause approval', () => {
+  it('hands off an approval after verifying all entries, including repeated incidents', async () => {
+    const fixture = completeEpisode();
+    const { server, baseUrl, governanceActionStore } = await startServer(
+      fixture.proposal,
+      fixture.live,
+      undefined,
+      undefined,
+      fixture.readEpisode,
+    );
+    try {
+      const result = await approve(baseUrl, 'complete-episode', fixture.review);
+      expect(result.status).toBe(200);
+      const data = result.body.data;
+      expect(
+        (await governanceActionStore.get(data.actionId))?.audit.reconciliationEvidence,
+      ).toMatchObject({
+        decision: 'reconciliation_episode_verified',
+        certificateHash: fixture.proposal.clearanceCertificateHash,
+        incidents: [
+          { incidentRef: encodeBytes32String('RECON-OTHER'), generation: '1' },
+          { incidentRef: INCIDENT_REF, generation: '2' },
+          { incidentRef: INCIDENT_REF, generation: '3' },
+        ],
+      });
+      expect(fixture.assertCurrent).toHaveBeenCalledTimes(2);
+      expect(fixture.fetchCurrent).toHaveBeenCalledTimes(2);
+    } finally {
+      server.close();
+    }
+  });
+
+  it.each(['incomplete', 'stale', 'other proposal', 'other certificate'] as const)(
+    'refuses %s review before signing preparation',
+    async (scenario) => {
+      const fixture = completeEpisode();
+      if (scenario === 'incomplete') fixture.review.evidence.records.splice(0, 1);
+      if (scenario === 'stale')
+        fixture.review.evidence.records[0].bundle = recoveryBundle('stale', 'RECON-OTHER');
+      if (scenario === 'other proposal') fixture.review.proposalHash = ZeroHash;
+      if (scenario === 'other certificate') {
+        fixture.review.evidence.records[1].bundle = recoveryBundle(
+          'cleared',
+          INCIDENT,
+          'alternate',
+        );
+      }
+      const { server, baseUrl, verifier } = await startServer(
+        fixture.proposal,
+        fixture.live,
+        undefined,
+        undefined,
+        fixture.readEpisode,
+      );
+      try {
+        const result = await approve(baseUrl, `refuse-${scenario}`, fixture.review);
+        expect(result.status).toBe(409);
+        expect(result.body.data).toBeUndefined();
+        expect(verifier.simulateTransaction).not.toHaveBeenCalled();
+      } finally {
+        server.close();
+      }
+    },
+  );
+
+  it('refuses a newly recorded containment before handoff and on replay', async () => {
+    const fixture = completeEpisode();
+    const { server, baseUrl } = await startServer(
+      fixture.proposal,
+      fixture.live,
+      undefined,
+      undefined,
+      fixture.readEpisode,
+    );
+    try {
+      fixture.assertCurrent
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('generation advanced'));
+      const superseded = await approve(baseUrl, 'changed-before-handoff', fixture.review);
+      expect(superseded.status).toBe(409);
+      expect(superseded.body.error.details.reason).toBe('clearance_chain_state_changed');
+      expect((await approve(baseUrl, 'changed-on-replay', fixture.review)).status).toBe(200);
+      fixture.assertCurrent.mockRejectedValue(new Error('generation advanced'));
+      const replay = await approve(baseUrl, 'changed-on-replay', fixture.review);
+      expect(replay.status).toBe(409);
+      expect(replay.body.error.details.reason).toBe('clearance_chain_state_changed');
     } finally {
       server.close();
     }

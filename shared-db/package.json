@@ -11,6 +11,7 @@
     "test:staging-repair:postgres": "node --test repair-staging-baseline.postgres.test.js"
   },
   "dependencies": {
+    "ethers": "^6.17.0",
     "pg": "^8.23.1"
   },
   "files": [
@@ -35,6 +36,8 @@
     "containmentRecovery.js",
     "containmentRecovery.d.ts",
     "containmentRecovery.test.js",
+    "reconciliationEpisode.js",
+    "reconciliationEpisode.d.ts",
     "containmentSnapshot.js",
     "freezeRequests.js",
     "freezeRequests.d.ts",

@@ -3,6 +3,8 @@
  */
 import type { Pool } from 'pg';
 import { ZeroAddress } from 'ethers';
+import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
+import { createClearanceEpisodeReader } from './core/governanceClearanceReview';
 import type { ContainmentEvidenceService } from './core/containmentEvidence';
 import type { GatewayConfig } from './config/env';
 import type { AuthSessionClient } from './core/authSessionClient';
@@ -58,7 +60,13 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
       await scan?.();
     },
   });
-  const governanceStatusService = createGovernanceStatusService(config);
+  const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
+    chainId: config.chainId,
+    quorum: config.rpcQuorum,
+    stallTimeoutMs: Math.max(250, Math.floor(config.rpcReadTimeoutMs / 2)),
+  });
+  const governanceStatusService = createGovernanceStatusService(config, provider);
+  const readClearanceEpisode = createClearanceEpisodeReader(config, provider);
 
   return {
     governanceStatusService,
@@ -76,6 +84,7 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
         idempotencyStore,
         auditLogStore,
         containmentEvidence,
+        readClearanceEpisode,
         freezeReviewStore: createPostgresFreezeReviewStore(pool),
         registryProtection: createRegistryProtectionService(pool, config, verifier),
       }),

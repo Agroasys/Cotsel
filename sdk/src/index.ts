@@ -69,6 +69,7 @@ export {
   CLEARANCE_CERTIFICATE_TUPLE,
 } from './modules/reconciliationClearance';
 export type { ReconciliationClearanceCertificate } from './modules/reconciliationClearance';
+export { loadReconciliationEpisode } from './modules/reconciliationEpisode';
 
 // execution adapter interfaces, custody firewall and router (#942)
 export * from './execution';

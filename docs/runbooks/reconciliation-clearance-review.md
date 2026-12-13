@@ -75,8 +75,20 @@ A local file cannot establish that every external incident was registered or tha
 Revocation prevents recovery only when its transaction executes first.
 Later recontainment cannot reverse a financial effect that already executed.
 
-The older Gateway single-incident review path refuses certificate approvals.
-This procedure does not enable that path or replace independent review, custody proof, or witnessed recovery.
+## Prepare a Gateway approval
+
+Submit `clearanceReview` with the authorized signer and audit fields to
+`POST /governance/unpause/proposal/approve/prepare`.
+
+1. Copy `policy` and `evidence` from the unsigned review file.
+2. Set `deploymentBlock` to the same escrow creation block used for the review.
+3. Set `proposalHash` to the exact hash of the active proposal you reviewed.
+4. Verify that the prepared transaction uses the reviewed proposal nonce and hash.
+
+The Gateway reads the current episode and checks all signed records against the certificate.
+The Gateway requires the configured recovery registry and checks the latest signed state before wallet handoff.
+If another containment is recorded, review the new episode and obtain a new certificate.
+Independent review, custody proof, and witnessed recovery are still required.
 
 ## Record independent review of a protection action
 
@@ -95,4 +107,4 @@ The Gateway refuses the signer's own review and rechecks the registry, nonce, an
 The finalized monitor verifies the exact transaction against the review.
 Missing, altered, and late intent still raises a critical alert.
 Immediate protective authority remains available on the contract under the incident procedure.
-The staging selection guard and the certificate approval refusal remain active.
+Staging selection requires a separately accepted deployment manifest.
