@@ -26,9 +26,11 @@ import { registerGovernanceDirectSignRoutes } from './governanceDirectSignMutati
 import { requireRecentStepUp } from '../middleware/stepUp';
 import type { AuditLogStore } from '../core/auditLogStore';
 import type { FreezeReviewStore } from '../core/freezeReviewStore';
+import type { RegistryProtectionService } from '../core/governanceRegistryProtection';
 
 export interface GovernanceRouterOptions {
   freezeReviewStore?: FreezeReviewStore;
+  registryProtection?: RegistryProtectionService;
   authSessionClient: AuthSessionClient;
   config: GatewayConfig;
   governanceStatusService: GovernanceMutationPreflightReader;
@@ -165,6 +167,7 @@ export function createGovernanceRouter(options: GovernanceRouterOptions): Router
       mutationService: options.governanceMutationService,
       containmentEvidence: options.containmentEvidence,
       freezeReviewStore: options.freezeReviewStore,
+      registryProtection: options.registryProtection,
     },
   );
   router.use(mutationRouter);

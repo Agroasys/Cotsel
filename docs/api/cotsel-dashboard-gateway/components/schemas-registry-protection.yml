@@ -1,0 +1,83 @@
+components:
+  schemas:
+    RegistryProtectionAction:
+      oneOf:
+        - type: object
+          required: [method, tradeId, incidentRef]
+          properties:
+            method:
+              const: containReconciliation
+            tradeId:
+              type: string
+              pattern: '^(0|[1-9][0-9]{0,77})$'
+            incidentRef:
+              type: string
+              pattern: '^0x[0-9a-fA-F]{64}$'
+        - type: object
+          required: [method, tradeId, scope]
+          properties:
+            method:
+              const: refreshProtection
+            tradeId:
+              type: string
+              pattern: '^(0|[1-9][0-9]{0,77})$'
+            scope:
+              enum: [GLOBAL, CLAIMS, TRADE]
+    RegistryProtectionPreparedResponse:
+      type: object
+      required: [success, timestamp, data]
+      properties:
+        success:
+          const: true
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required:
+            [actionId, action, escrowAddress, txRequest, simulation, expiresAt, reviewHash, audit]
+          properties:
+            actionId:
+              type: string
+              format: uuid
+            action:
+              $ref: '#/components/schemas/RegistryProtectionAction'
+            escrowAddress:
+              type: string
+              pattern: '^0x[0-9a-fA-F]{40}$'
+            txRequest:
+              $ref: '#/components/schemas/GovernancePreparedTransactionRequest'
+            simulation:
+              $ref: '#/components/schemas/GovernanceSimulationEvidence'
+            expiresAt:
+              type: string
+              format: date-time
+            reviewHash:
+              type: string
+              pattern: '^[a-f0-9]{64}$'
+            audit:
+              $ref: '#/components/schemas/MutationAuditInput'
+    RegistryProtectionReviewedResponse:
+      type: object
+      required: [success, timestamp, data]
+      properties:
+        success:
+          const: true
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [actionId, reviewedAt, reviewHash, txRequest]
+          properties:
+            actionId:
+              type: string
+              format: uuid
+            reviewedAt:
+              type: string
+              format: date-time
+            reviewHash:
+              type: string
+              pattern: '^[a-f0-9]{64}$'
+            txRequest:
+              $ref: '#/components/schemas/GovernancePreparedTransactionRequest'

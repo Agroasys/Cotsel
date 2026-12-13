@@ -10,6 +10,7 @@ import { registerGovernanceFreezeRequests } from './governanceFreezeRequests';
 import { registerGovernanceOraclePrepareRoutes } from './governanceOraclePrepareRoutes';
 import { registerGovernanceTreasuryPrepareRoutes } from './governanceTreasuryPrepareRoutes';
 import type { GovernanceDirectSignRouterOptions } from './governanceDirectSignRouteTypes';
+import { registerRegistryProtectionRoutes } from './governanceRegistryProtectionRoutes';
 
 export type { GovernanceDirectSignRouterOptions } from './governanceDirectSignRouteTypes';
 
@@ -20,6 +21,7 @@ export function registerGovernanceDirectSignRoutes(
 ): void {
   registerGovernanceCorePrepareRoutes(router, idempotency, options);
   registerGovernanceFreezeRequests(router, idempotency, options);
+  registerRegistryProtectionRoutes(router, idempotency, options);
   registerGovernanceTreasuryPrepareRoutes(router, idempotency, options);
   registerGovernanceOraclePrepareRoutes(router, idempotency, options);
 

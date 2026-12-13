@@ -26,6 +26,7 @@ import { createGovernanceRouter } from './routes/governance';
 import { createPostgresAuditLogStore } from './core/auditLogStore';
 import { createPostgresFreezeReviewStore } from './core/freezeReviewStore';
 import { Logger } from './logging/logger';
+import { createRegistryProtectionService } from './core/governanceRegistryProtection';
 
 export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
   const governanceActionStore = createPostgresGovernanceActionStore(pool);
@@ -76,6 +77,7 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
         auditLogStore,
         containmentEvidence,
         freezeReviewStore: createPostgresFreezeReviewStore(pool),
+        registryProtection: createRegistryProtectionService(pool, config, verifier),
       }),
     start: () => {
       if (!scan && config.escrowAddress !== ZeroAddress) {
