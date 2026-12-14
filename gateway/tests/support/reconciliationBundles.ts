@@ -16,11 +16,10 @@ const RULES = 'cotsel.reconciliation-risk-rules.v1';
 const KEY_ID = 'gateway-test-key';
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
-export const EVIDENCE_KEYS = parsePublicKeys(
-  JSON.stringify({
-    [KEY_ID]: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
-  }),
-);
+export const EVIDENCE_PUBLIC_KEYS = {
+  [KEY_ID]: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+};
+export const EVIDENCE_KEYS = parsePublicKeys(JSON.stringify(EVIDENCE_PUBLIC_KEYS));
 export const EVIDENCE_CONTEXT = {
   chainId: 84532,
   escrowAddress: '0x1111111111111111111111111111111111111111',
@@ -77,26 +76,31 @@ function sealed(
 /** The recovery bundle reconciliation would serve for trade 42, in a given situation. */
 export function recoveryBundle(
   situation: 'cleared' | 'contained' | 'no_containment' | 'stale',
-): unknown {
-  const opening = sealed('run-a', 120, { findings: [drift('run-a', '42')] });
+  incident = INCIDENT,
+  prefix = 'run',
+) {
+  const openRun = `${prefix}-a`;
+  const clearRun = `${prefix}-c`;
+  const finding = drift(openRun, '42');
+  const opening = sealed(openRun, 120, { findings: [finding] });
   const entry = {
     tradeId: '42',
-    incidentReference: INCIDENT,
+    incidentReference: incident,
     episode: 1,
     state: situation === 'contained' ? 'CONTAINED' : 'RECONCILED_PENDING_APPROVAL',
-    openedRunKey: 'run-a',
-    clearedRunKey: situation === 'contained' ? null : 'run-c',
-    citedFindings: [{ runKey: 'run-a', digest: findingDigest(drift('run-a', '42')) }],
+    openedRunKey: openRun,
+    clearedRunKey: situation === 'contained' ? null : clearRun,
+    citedFindings: [{ runKey: openRun, digest: findingDigest(finding) }],
   };
   if (situation === 'no_containment') {
     return { tradeId: '42', latest: sealed('run-z', 2), runs: {} };
   }
-  const clearing = sealed('run-c', situation === 'stale' ? 60 * 24 : 5, {
+  const clearing = sealed(clearRun, situation === 'stale' ? 60 * 24 : 5, {
     containments: [entry],
     clearances:
-      situation === 'contained' ? [] : [{ tradeId: '42', incidentReference: INCIDENT, episode: 1 }],
+      situation === 'contained' ? [] : [{ tradeId: '42', incidentReference: incident, episode: 1 }],
   });
-  return { tradeId: '42', latest: clearing, runs: { 'run-a': opening, 'run-c': clearing } };
+  return { tradeId: '42', latest: clearing, runs: { [openRun]: opening, [clearRun]: clearing } };
 }
 
 /** A fetch that serves one recovery bundle, as reconciliation's internal port would. */

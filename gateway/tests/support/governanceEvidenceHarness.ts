@@ -24,6 +24,7 @@ import { createInMemoryIdempotencyStore } from '../../src/core/idempotencyStore'
 import { createInMemoryGovernanceTransitionStore } from '../../src/core/governanceTransitionStore';
 import { type ContainmentEvidenceService } from '../../src/core/containmentEvidence';
 import { freshStepUp } from './stepUp';
+import type { ClearanceEpisodeReader } from '../../src/core/governanceClearanceReview';
 
 import type { Pool } from 'pg';
 import { createPostgresGovernanceActionStore } from '../../src/core/governancePostgresStore';
@@ -80,6 +81,7 @@ export async function startGovernanceEvidenceServer(
   containmentEvidence: ContainmentEvidenceService | undefined,
   dbPool?: Pool,
   requestRateLimitMiddleware?: RequestHandler,
+  readClearanceEpisode?: ClearanceEpisodeReader,
 ) {
   const authSessionClient: AuthSessionClient = {
     resolveSession: jest.fn().mockResolvedValue({
@@ -178,6 +180,7 @@ export async function startGovernanceEvidenceServer(
       ),
       idempotencyStore: createInMemoryIdempotencyStore(),
       containmentEvidence,
+      readClearanceEpisode,
       freezeReviewStore: dbPool ? createPostgresFreezeReviewStore(dbPool) : undefined,
     }),
   );

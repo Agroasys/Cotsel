@@ -56,7 +56,7 @@ export function getMutationContext(req: MutationRequest): MutationContext {
   };
 }
 
-function getAuthorizedGovernanceSigner(
+export function getAuthorizedGovernanceSigner(
   req: MutationRequest,
   config: GatewayConfig,
   actionDescription: string,

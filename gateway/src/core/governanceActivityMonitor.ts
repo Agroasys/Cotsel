@@ -12,6 +12,10 @@ import { verifyObservedGovernanceTransaction } from './governanceDirectSignMonit
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
 import { classifyExactSweepActivity } from './treasuryPreparationEvidence';
 import type { GovernancePreparedSigningPayload } from './governanceStore';
+import {
+  classifyReviewedRegistryProtection,
+  isRegistryProtectionTransaction,
+} from './governanceRegistryProtection';
 
 type GovernanceScanFailureReason =
   | 'START_BLOCK_NOT_FINALIZED'
@@ -383,7 +387,9 @@ export function createGovernanceActivityMonitor(
                 }
               : undefined,
           )
-        : classifyFinalizedGovernanceActivity(action, observed, block.timestamp);
+        : isRegistryProtectionTransaction(registry, observed)
+          ? await classifyReviewedRegistryProtection(pool, address, observed, block.timestamp)
+          : classifyFinalizedGovernanceActivity(action, observed, block.timestamp);
       if (classification === 'matched') continue;
       const unrecordedDispute =
         classification === 'unmatched' &&

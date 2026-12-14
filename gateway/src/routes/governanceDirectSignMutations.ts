@@ -1,7 +1,9 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { RequestHandler, Router } from 'express';
+import { Router } from 'express';
+import type { IdempotencyStore } from '../core/idempotencyStore';
+import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { GatewayError } from '../errors';
 import { Logger } from '../logging/logger';
 import { confirmAndRespond, getPathParam } from './governanceMutationRouteSupport';
@@ -10,16 +12,19 @@ import { registerGovernanceFreezeRequests } from './governanceFreezeRequests';
 import { registerGovernanceOraclePrepareRoutes } from './governanceOraclePrepareRoutes';
 import { registerGovernanceTreasuryPrepareRoutes } from './governanceTreasuryPrepareRoutes';
 import type { GovernanceDirectSignRouterOptions } from './governanceDirectSignRouteTypes';
+import { registerRegistryProtectionRoutes } from './governanceRegistryProtectionRoutes';
 
 export type { GovernanceDirectSignRouterOptions } from './governanceDirectSignRouteTypes';
 
 export function registerGovernanceDirectSignRoutes(
   router: Router,
-  idempotency: RequestHandler,
+  idempotencyStore: IdempotencyStore,
   options: GovernanceDirectSignRouterOptions,
 ): void {
-  registerGovernanceCorePrepareRoutes(router, idempotency, options);
+  const idempotency = createIdempotencyMiddleware(idempotencyStore);
+  registerGovernanceCorePrepareRoutes(router, idempotency, idempotencyStore, options);
   registerGovernanceFreezeRequests(router, idempotency, options);
+  registerRegistryProtectionRoutes(router, idempotency, options);
   registerGovernanceTreasuryPrepareRoutes(router, idempotency, options);
   registerGovernanceOraclePrepareRoutes(router, idempotency, options);
 
@@ -72,10 +77,20 @@ async function recheckUnpauseEvidence(
     if (action?.contractMethod !== 'approveUnpause' || !options.containmentEvidence) return;
     const evidence = action.reconciliationEvidence;
     if (typeof evidence?.tradeId !== 'string' || typeof evidence.incidentRef !== 'string') return;
+    const incidentRef =
+      typeof evidence.currentIncidentRef === 'string'
+        ? evidence.currentIncidentRef
+        : evidence.incidentRef;
     const result = await options.containmentEvidence.requireRecovery({
       tradeId: evidence.tradeId,
-      incidentRef: evidence.incidentRef,
+      incidentRef,
     });
+    if (
+      evidence.decision === 'reconciliation_episode_verified' &&
+      result.decision !== 'reconciliation_recovery_verified'
+    ) {
+      throw new GatewayError(409, 'CONFLICT', 'Current reconciliation clearance is unavailable');
+    }
     return { status: 'verified', checkedAt: new Date().toISOString(), ...result };
   } catch (error) {
     Logger.error('Unpause approval confirmed after its reconciliation evidence stopped holding', {

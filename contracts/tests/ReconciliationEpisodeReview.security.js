@@ -122,6 +122,38 @@ describe('Complete signed reconciliation episode review', () => {
     );
     assert.equal(await f.escrow.tradePaused(0), true);
   });
+  it('rechecks the active certificate and rejects containment recorded after approval review', async () => {
+    const checked = review();
+    await f.registry
+      .connect(f.first)
+      .proposeReconciliationUnpause(0, secondIncident, checked.encodedCertificate);
+    const nonce = await f.registry.proposalNonce();
+    const hash = await f.registry.proposalHash();
+    const { loadReconciliationEpisode: readEpisode } = require('@agroasys/sdk');
+    const active = await readEpisode({
+      provider: ethers.provider,
+      chainId: 31337,
+      escrowAddress: state.escrowAddress,
+      tradeId: 0n,
+      deploymentBlock: (await f.escrow.deploymentTransaction().wait()).blockNumber,
+      activeProposal: {
+        nonce,
+        hash,
+        certificateHash: checked.certificateHash,
+        incidentRef: secondIncident,
+      },
+    });
+    assert.equal(active.certificate.hash, checked.certificateHash);
+    assert.equal(active.state.proposalNonce, nonce);
+    assert.equal(active.state.entries.length, 3);
+    await active.assertCurrent();
+
+    await f.registry.connect(f.first).containReconciliation(0, secondIncident);
+
+    await assert.rejects(active.assertCurrent(), /Recovery state changed/);
+    await assert.rejects(f.registry.connect(f.second).approveUnpause(nonce, hash));
+    assert.equal(await f.escrow.tradePaused(0), true);
+  });
   it('rejects a wrong deployment block or replaced canonical block', async () => {
     const deployment = await f.escrow.deploymentTransaction().wait();
     const block = await ethers.provider.getBlock('latest');

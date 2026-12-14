@@ -11,7 +11,6 @@ import {
   requireMutationWriteAccess,
   requireOperatorActionCapability,
 } from '../middleware/auth';
-import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { successResponse } from '../responses';
 import { GovernanceMutationPreflightReader } from '../core/governanceStatusService';
 import { GovernanceMutationService } from '../core/governanceMutationService';
@@ -26,9 +25,13 @@ import { registerGovernanceDirectSignRoutes } from './governanceDirectSignMutati
 import { requireRecentStepUp } from '../middleware/stepUp';
 import type { AuditLogStore } from '../core/auditLogStore';
 import type { FreezeReviewStore } from '../core/freezeReviewStore';
+import type { ClearanceEpisodeReader } from '../core/governanceClearanceReview';
+import type { RegistryProtectionService } from '../core/governanceRegistryProtection';
 
 export interface GovernanceRouterOptions {
   freezeReviewStore?: FreezeReviewStore;
+  registryProtection?: RegistryProtectionService;
+  readClearanceEpisode?: ClearanceEpisodeReader;
   authSessionClient: AuthSessionClient;
   config: GatewayConfig;
   governanceStatusService: GovernanceMutationPreflightReader;
@@ -155,18 +158,16 @@ export function createGovernanceRouter(options: GovernanceRouterOptions): Router
     requireOperatorActionCapability('governance:write'),
     requireRecentStepUp(options.config, { auditLogStore: options.auditLogStore }),
   );
-  registerGovernanceDirectSignRoutes(
-    mutationRouter,
-    createIdempotencyMiddleware(options.idempotencyStore),
-    {
-      authSessionClient: options.authSessionClient,
-      config: options.config,
-      governanceReader: options.governanceStatusService,
-      mutationService: options.governanceMutationService,
-      containmentEvidence: options.containmentEvidence,
-      freezeReviewStore: options.freezeReviewStore,
-    },
-  );
+  registerGovernanceDirectSignRoutes(mutationRouter, options.idempotencyStore, {
+    authSessionClient: options.authSessionClient,
+    config: options.config,
+    governanceReader: options.governanceStatusService,
+    mutationService: options.governanceMutationService,
+    containmentEvidence: options.containmentEvidence,
+    freezeReviewStore: options.freezeReviewStore,
+    registryProtection: options.registryProtection,
+    readClearanceEpisode: options.readClearanceEpisode,
+  });
   router.use(mutationRouter);
 
   return router;

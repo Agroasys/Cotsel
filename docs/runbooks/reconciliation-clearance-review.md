@@ -75,5 +75,36 @@ A local file cannot establish that every external incident was registered or tha
 Revocation prevents recovery only when its transaction executes first.
 Later recontainment cannot reverse a financial effect that already executed.
 
-The older Gateway single-incident review path refuses certificate approvals.
-This procedure does not enable that path or replace independent review, custody proof, or witnessed recovery.
+## Prepare a Gateway approval
+
+Submit `clearanceReview` with the authorized signer and audit fields to
+`POST /governance/unpause/proposal/approve/prepare`.
+
+1. Copy `policy` and `evidence` from the unsigned review file.
+2. Set `deploymentBlock` to the same escrow creation block used for the review.
+3. Set `proposalHash` to the exact hash of the active proposal you reviewed.
+4. Verify that the prepared transaction uses the reviewed proposal nonce and hash.
+
+The Gateway reads the current episode and checks all signed records against the certificate.
+The Gateway requires the configured recovery registry and checks the latest signed state before wallet handoff.
+If another containment is recorded, review the new episode and obtain a new certificate.
+Independent review, custody proof, and witnessed recovery are still required.
+
+## Record independent review of a protection action
+
+Use the Gateway review endpoints for `containReconciliation` and `refreshProtection` on the configured recovery registry.
+The Gateway simulates the exact unsigned transaction and records its signer, nonce, chain, registry, activity evidence, and expiration.
+
+1. Prepare the action with `POST /governance/registry-protection/prepare`.
+2. Give the action ID to a different registered governance operator through the restricted incident record.
+3. Retrieve the saved terms with `GET /governance/registry-protection/{actionId}`.
+4. Review the action, transaction fields, and incident evidence.
+5. Record the decision with `POST /governance/registry-protection/{actionId}/review` and the exact `reviewHash`.
+6. If execution is authorized, use the original signer's hardware wallet to broadcast the reviewed transaction before it expires.
+
+Use a fresh step-up and an idempotency key for each request.
+The Gateway refuses the signer's own review and rechecks the registry, nonce, and simulation at review.
+The finalized monitor verifies the exact transaction against the review.
+Missing, altered, and late intent still raises a critical alert.
+Immediate protective authority remains available on the contract under the incident procedure.
+Staging selection requires a separately accepted deployment manifest.

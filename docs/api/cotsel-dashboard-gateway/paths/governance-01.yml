@@ -156,7 +156,7 @@ paths:
       tags:
         - Governance
       summary: Prepare unpause approval for direct admin signing
-      description: Binds the current unexpired proposal nonce, scope, trade and incident. Rechecks its identity before wallet handoff. Trade recovery retains signed reconciliation clearance checks.
+      description: Binds the current unexpired proposal nonce, scope, trade and incident. Rechecks its identity before wallet handoff. A certificate-backed proposal requires the complete signed containment episode and the reviewed proposal hash.
       operationId: prepareApproveUnpause
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -167,7 +167,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GovernanceDirectSignPrepareRequest'
+              $ref: '#/components/schemas/GovernanceUnpauseApprovalSignerRequest'
       responses:
         '200':
           description: Canonical direct-sign payload prepared.
@@ -183,6 +183,15 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '409':
           $ref: '#/components/responses/ConflictError'
+        '429':
+          description: The operator exceeded the approval preparation request limit.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
   /governance/unpause/proposal/cancel/prepare:
     post:
       tags:

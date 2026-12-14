@@ -4,12 +4,14 @@ import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
 import type { GatewayConfig } from '../config/env';
 import { GovernanceStatusService, type GovernanceContractShape } from './governanceStatusService';
 
-export function createGovernanceStatusService(config: GatewayConfig): GovernanceStatusService {
-  const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
+export function createGovernanceStatusService(
+  config: GatewayConfig,
+  provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
     chainId: config.chainId,
     quorum: config.rpcQuorum,
     stallTimeoutMs: Math.max(250, Math.floor(config.rpcReadTimeoutMs / 2)),
-  });
+  }),
+): GovernanceStatusService {
   const contract = AgroasysEscrow__factory.connect(config.escrowAddress, provider);
   const recovery = {
     async recoverySnapshot() {

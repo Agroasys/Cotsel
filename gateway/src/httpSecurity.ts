@@ -16,7 +16,7 @@ const READ_RATE_LIMIT: RouteRateLimitPolicy = {
   sustained: { limit: 600, windowSeconds: 60 },
 };
 
-const WRITE_RATE_LIMIT: RouteRateLimitPolicy = {
+export const WRITE_RATE_LIMIT: RouteRateLimitPolicy = {
   name: 'write',
   burst: { limit: 20, windowSeconds: 10 },
   sustained: { limit: 120, windowSeconds: 60 },
