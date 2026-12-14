@@ -2,20 +2,34 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { RequestHandler, Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { validateGovernanceAuditInput } from '../core/governanceMutationValidation';
 import { UNCONFIGURED_CONTAINMENT_EVIDENCE } from '../core/containmentEvidence';
+import { requireClearanceReview } from '../core/governanceClearanceReview';
+import type { UnpauseProposalState } from '../core/governanceStatusService';
+import type { GovernanceActionPrepared } from '../core/governanceMutationTypes';
+import type { IdempotencyStore } from '../core/idempotencyStore';
+import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { GatewayError } from '../errors';
+import { WRITE_RATE_LIMIT } from '../httpSecurity';
+import { resolveGatewayActorKey } from '../middleware/auth';
 import {
   bindActiveUnpauseProposal,
+  type GovernanceUnpauseBinding,
   normalizeUnpauseBinding,
   sameUnpauseBinding,
 } from '../core/governanceUnpauseBinding';
-import { getMutationContext, prepareAndRespond } from './governanceMutationRouteSupport';
+import {
+  getAuthorizedGovernanceSigner,
+  getMutationContext,
+  prepareAndRespond,
+} from './governanceMutationRouteSupport';
 import type { GovernanceDirectSignRouterOptions } from './governanceDirectSignRouteTypes';
 
 export function registerGovernanceCorePrepareRoutes(
   router: Router,
   idempotency: RequestHandler,
+  idempotencyStore: IdempotencyStore,
   options: GovernanceDirectSignRouterOptions,
 ): void {
   router.post('/governance/pause/prepare', idempotency, (req, res, next) =>
@@ -84,92 +98,104 @@ export function registerGovernanceCorePrepareRoutes(
     }),
   );
 
-  router.post('/governance/unpause/proposal/approve/prepare', idempotency, (req, res, next) =>
-    prepareAndRespond(req, res, next, options, async (signerWallet, signerBinding) => {
-      const { principal, requestContext, idempotencyKey } = getMutationContext(req);
-      const audit = validateGovernanceAuditInput(req.body);
+  // Bound evidence checks and idempotent replays per authenticated operator.
+  // The shared Redis limiter at the Gateway edge also applies.
+  const approvalRateLimit = rateLimit({
+    windowMs: WRITE_RATE_LIMIT.burst.windowSeconds * 1000,
+    limit: WRITE_RATE_LIMIT.burst.limit,
+    keyGenerator: (req) => resolveGatewayActorKey(req.gatewayPrincipal!.session),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
+  const approvalIdempotency = createIdempotencyMiddleware(idempotencyStore, {
+    beforeSuccessfulReplay: async (req, result) => {
+      if (req.body?.clearanceReview === undefined) return;
+      const { signerWallet } = getAuthorizedGovernanceSigner(
+        req,
+        options.config,
+        'Handing off privileged governance approval',
+      );
+      const cached = (result as { data?: GovernanceActionPrepared } | null)?.data;
       const proposal = await options.governanceReader.getUnpauseProposalState();
+      const binding = bindActiveUnpauseProposal(proposal);
       if (
-        proposal.clearanceCertificateHash &&
-        !/^0x0{64}$/i.test(proposal.clearanceCertificateHash)
+        !cached?.signing.unpauseBinding ||
+        cached.signing.signerWallet.toLowerCase() !== signerWallet.toLowerCase() ||
+        !cached.expiresAt ||
+        Date.parse(cached.expiresAt) <= Date.now() ||
+        !sameUnpauseBinding(cached.signing.unpauseBinding, binding) ||
+        (await options.governanceReader.hasApprovedUnpause(signerWallet))
       ) {
         throw new GatewayError(
           409,
           'CONFLICT',
-          'Certificate recovery requires the reviewed complete-incident evidence workflow',
-          { reason: 'clearance_certificate_review_not_enabled' },
+          'The prepared unpause approval is no longer current',
         );
       }
-      const unpauseBinding = bindActiveUnpauseProposal(proposal);
+      await verifyApprovalEvidence(options, proposal, binding, req.body?.clearanceReview);
+    },
+  });
+  router.post(
+    '/governance/unpause/proposal/approve/prepare',
+    approvalRateLimit,
+    approvalIdempotency,
+    (req, res, next) =>
+      prepareAndRespond(req, res, next, options, async (signerWallet, signerBinding) => {
+        const { principal, requestContext, idempotencyKey } = getMutationContext(req);
+        const audit = validateGovernanceAuditInput(req.body);
+        const proposal = await options.governanceReader.getUnpauseProposalState();
+        const unpauseBinding = bindActiveUnpauseProposal(proposal);
+        const review = await verifyApprovalEvidence(
+          options,
+          proposal,
+          unpauseBinding,
+          req.body?.clearanceReview,
+        );
 
-      // A trade-scoped unpause is decided from signed reconciliation evidence
-      // (review R02): either reconciliation positively has no containment for
-      // the trade (Q1), or the proposal's exact incident has a verified, signed
-      // clearance (Q2). Each approver's prepare re-checks; this is where the
-      // gateway can still refuse. Missing, stale or invalid evidence refuses.
-      let reconciliationEvidence: Record<string, unknown> | undefined;
-      if (unpauseBinding.scope === 'TRADE') {
-        if (!proposal.tradeId || !proposal.incidentRef) {
+        if (await options.governanceReader.hasApprovedUnpause(signerWallet)) {
           throw new GatewayError(
             409,
             'CONFLICT',
-            'The trade-scoped proposal names no trade or incident',
+            'Caller has already approved the active unpause proposal',
           );
         }
-        const recovery = await (
-          options.containmentEvidence ?? UNCONFIGURED_CONTAINMENT_EVIDENCE
-        ).requireRecovery({ tradeId: proposal.tradeId, incidentRef: proposal.incidentRef });
-        reconciliationEvidence = {
-          decision: recovery.decision,
-          tradeId: proposal.tradeId,
-          incidentRef: proposal.incidentRef,
-          ...recovery.evidence,
-        };
-      }
 
-      if (await options.governanceReader.hasApprovedUnpause(signerWallet)) {
-        throw new GatewayError(
-          409,
-          'CONFLICT',
-          'Caller has already approved the active unpause proposal',
-        );
-      }
-
-      return options.mutationService.prepareAction({
-        category: 'unpause',
-        contractMethod: 'approveUnpause',
-        routePath: req.originalUrl || req.path,
-        reconciliationEvidence,
-        unpauseBinding,
-        tradeId: unpauseBinding.tradeId,
-        revalidateBeforeHandoff: async () => {
-          const current = bindActiveUnpauseProposal(
-            await options.governanceReader.getUnpauseProposalState(),
-          );
-          if (!sameUnpauseBinding(current, unpauseBinding)) {
-            throw new GatewayError(
-              409,
-              'CONFLICT',
-              'The unpause proposal changed before wallet handoff',
-            );
-          }
-          if (unpauseBinding.scope === 'TRADE') {
-            await (
-              options.containmentEvidence ?? UNCONFIGURED_CONTAINMENT_EVIDENCE
-            ).requireRecovery({
-              tradeId: unpauseBinding.tradeId,
-              incidentRef: unpauseBinding.incidentRef,
-            });
-          }
-        },
-        audit,
-        principal,
-        signerWallet,
-        requestContext,
-        signerBinding,
-        idempotencyKey,
-      });
-    }),
+        return options.mutationService.prepareAction({
+          category: 'unpause',
+          contractMethod: 'approveUnpause',
+          routePath: req.originalUrl || req.path,
+          reconciliationEvidence: review?.evidence,
+          unpauseBinding,
+          tradeId: unpauseBinding.tradeId,
+          revalidateBeforeHandoff: async () => {
+            const current = await options.governanceReader.getUnpauseProposalState();
+            if (
+              !sameUnpauseBinding(bindActiveUnpauseProposal(current), unpauseBinding) ||
+              current.clearanceCertificateHash !== proposal.clearanceCertificateHash
+            ) {
+              throw new GatewayError(
+                409,
+                'CONFLICT',
+                'The unpause proposal changed before wallet handoff',
+              );
+            }
+            await review?.revalidate();
+          },
+          audit,
+          principal,
+          signerWallet,
+          requestContext,
+          signerBinding,
+          idempotencyKey,
+        });
+      }),
   );
 
   router.post('/governance/unpause/proposal/cancel/prepare', idempotency, (req, res, next) =>
@@ -272,4 +298,48 @@ export function registerGovernanceCorePrepareRoutes(
       );
     }),
   );
+}
+
+async function verifyApprovalEvidence(
+  options: GovernanceDirectSignRouterOptions,
+  proposal: UnpauseProposalState,
+  binding: GovernanceUnpauseBinding,
+  clearanceReview: unknown,
+) {
+  const live = options.containmentEvidence ?? UNCONFIGURED_CONTAINMENT_EVIDENCE;
+  const certificateHash = proposal.clearanceCertificateHash;
+  if (certificateHash && !/^0x0{64}$/i.test(certificateHash)) {
+    return requireClearanceReview({
+      raw: clearanceReview,
+      binding,
+      certificateHash,
+      live,
+      readEpisode: options.readClearanceEpisode,
+      timeoutMs: options.config.rpcReadTimeoutMs,
+    });
+  }
+  if (clearanceReview !== undefined) {
+    throw new GatewayError(
+      409,
+      'CONFLICT',
+      'The active proposal does not bind a clearance certificate',
+    );
+  }
+  if (binding.scope !== 'TRADE') return;
+
+  const revalidate = () =>
+    live.requireRecovery({
+      tradeId: binding.tradeId,
+      incidentRef: binding.incidentRef,
+    });
+  const recovery = await revalidate();
+  return {
+    evidence: {
+      decision: recovery.decision,
+      tradeId: binding.tradeId,
+      incidentRef: binding.incidentRef,
+      ...recovery.evidence,
+    },
+    revalidate,
+  };
 }

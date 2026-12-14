@@ -4,7 +4,13 @@ import { GatewayError } from '../errors';
 import type { GovernanceTransactionVerifier } from './governanceMutationTypes';
 
 export function isRecoveryMethod(method: string): boolean {
-  return ['proposeUnpause', 'approveUnpause', 'cancelUnpauseProposal'].includes(method);
+  return [
+    'proposeUnpause',
+    'approveUnpause',
+    'cancelUnpauseProposal',
+    'containReconciliation',
+    'refreshProtection',
+  ].includes(method);
 }
 
 export async function resolveGovernanceTarget(

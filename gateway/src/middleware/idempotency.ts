@@ -189,7 +189,10 @@ function isTerminalFinancialOutcome(outcome: IdempotencyFinancialOutcome): boole
   return outcome.outcomeStatus === 'confirmed' || outcome.outcomeStatus === 'reverted';
 }
 
-export function createIdempotencyMiddleware(store: IdempotencyStore) {
+export function createIdempotencyMiddleware(
+  store: IdempotencyStore,
+  options: { beforeSuccessfulReplay?: (req: Request, body: unknown) => Promise<void> } = {},
+) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const idempotencyKey = req.header('Idempotency-Key')?.trim();
     if (!idempotencyKey) {
@@ -238,6 +241,9 @@ export function createIdempotencyMiddleware(store: IdempotencyStore) {
       }
 
       if (existing.completedAt && existing.responseStatus !== null) {
+        if (existing.responseStatus >= 200 && existing.responseStatus < 300) {
+          await options.beforeSuccessfulReplay?.(req, existing.responseBody);
+        }
         await store.markReplay({ actorId, endpoint, idempotencyKey });
         res.setHeader('x-idempotent-replay', 'true');
         if (existing.responseHeaders['content-type']) {
