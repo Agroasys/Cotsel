@@ -1,44 +1,28 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
-const HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
-const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
-const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+import {
+  ACCEPTANCE_ISSUE,
+  COMMIT_PATTERN,
+  HASH_PATTERN,
+  LEGACY_ACCEPTANCE_EVIDENCE,
+  SUCCESSOR_SCHEMA,
+  fail,
+  requireAddress,
+  requireEqual,
+  requirePositiveInteger,
+  requireRecoveryRegistry,
+  requireSha256,
+  requireString,
+  requireVerified,
+  validateSuccessorSelection,
+} from './lib/base-sepolia-deployment-selection.mjs';
 
-function fail(message) {
-  throw new Error(message);
-}
-
-function requireString(value, label) {
-  if (typeof value !== 'string' || value.trim() === '') fail(`${label} is required`);
-  return value;
-}
-
-function requireAddress(value, label) {
-  const address = requireString(value, label);
-  if (!ADDRESS_PATTERN.test(address)) fail(`${label} must be an EVM address`);
-  return address.toLowerCase();
-}
-
-function requirePositiveInteger(value, label) {
-  if (!Number.isSafeInteger(value) || value < 1) fail(`${label} must be a positive integer`);
-  return value;
-}
-
-function requireEqual(actual, expected, label) {
-  if (actual !== expected) fail(`${label} does not match the accepted contract selection`);
-}
-
-function requireSha256(value, label) {
-  const hash = requireString(value, label);
-  if (!SHA256_PATTERN.test(hash)) fail(`${label} must be a SHA-256 digest`);
-  return hash;
-}
+export { requireRecoveryRegistry };
 
 function normalizedAddresses(values, label) {
   if (!Array.isArray(values) || values.length === 0) fail(`${label} must be a non-empty array`);
@@ -48,11 +32,13 @@ function normalizedAddresses(values, label) {
 export function validateBaseSepoliaSelection({
   manifest,
   deployment,
+  deploymentEvidenceSha256,
   preparation,
   requested,
   demoExplicit,
 }) {
-  if (manifest.recoveryRegistry !== undefined && manifest.recoveryRegistry !== null) {
+  const successor = manifest.schemaVersion === SUCCESSOR_SCHEMA;
+  if (!successor && manifest.recoveryRegistry !== undefined && manifest.recoveryRegistry !== null) {
     fail('successor cohort selection requires support for reviewed recovery registry intents');
   }
   const demo = manifest.schemaVersion === 'cotsel.base-sepolia-staging-demo.v1';
@@ -136,27 +122,29 @@ export function validateBaseSepoliaSelection({
       'expected demo address',
     );
   } else {
-    requireEqual(
-      manifest.schemaVersion,
-      'cotsel.base-sepolia-staging-contract.v1',
-      'schemaVersion',
-    );
+    if (!successor) {
+      requireEqual(
+        manifest.schemaVersion,
+        'cotsel.base-sepolia-staging-contract.v1',
+        'schemaVersion',
+      );
+    } else if (demoExplicit) {
+      fail('successor selection requires the independently accepted staging mode');
+    }
     requireEqual(manifest.status, 'accepted-for-staging-promotion', 'status');
     requireEqual(manifest.environment, 'aws-staging', 'environment');
     requireEqual(manifest.chainId, 84532, 'chainId');
     requireEqual(manifest.acceptance?.decision, 'ACCEPTED', 'acceptance decision');
-    requireEqual(
-      manifest.acceptance?.issue,
-      'https://github.com/Agroasys/Cotsel/issues/639',
-      'acceptance issue',
-    );
+    requireEqual(manifest.acceptance?.issue, ACCEPTANCE_ISSUE, 'acceptance issue');
     requireEqual(manifest.acceptance?.acceptedBy, 'czpyioe', 'acceptance actor');
-    requireEqual(manifest.acceptance?.acceptedAt, '2026-08-26T14:26:59Z', 'acceptance timestamp');
-    requireEqual(
-      manifest.acceptance?.evidence,
-      'https://github.com/Agroasys/Cotsel/issues/639#issuecomment-5426793276',
-      'acceptance evidence',
-    );
+    if (!successor) {
+      requireEqual(manifest.acceptance?.acceptedAt, '2026-08-26T14:26:59Z', 'acceptance timestamp');
+      requireEqual(
+        manifest.acceptance?.evidence,
+        LEGACY_ACCEPTANCE_EVIDENCE,
+        'acceptance evidence',
+      );
+    }
   }
 
   const address = requireAddress(manifest.address, 'address');
@@ -225,8 +213,12 @@ export function validateBaseSepoliaSelection({
 
   requireEqual(deployment.network?.chainId, manifest.chainId, 'deployment chainId');
   requireEqual(deployment.worktreeClean, true, 'deployment worktreeClean');
-  requireEqual(deployment.verification?.requested, true, 'explorer verification request');
-  requireEqual(deployment.verification?.status, 'verified', 'explorer verification status');
+  if (successor) {
+    requireVerified(deployment.verification, 'escrow explorer verification');
+  } else {
+    requireEqual(deployment.verification?.requested, true, 'explorer verification request');
+    requireEqual(deployment.verification?.status, 'verified', 'explorer verification status');
+  }
   requireEqual(
     deployment.commitSha,
     demo ? manifest.finalizerCommit : manifest.sourceCommit,
@@ -337,25 +329,16 @@ export function validateBaseSepoliaSelection({
     'requested USDC',
   );
 
+  if (successor) {
+    validateSuccessorSelection({
+      manifest,
+      deployment,
+      deploymentEvidenceSha256,
+      requested,
+      address,
+    });
+  }
   return { address: manifest.address, deploymentBlock, chainId: manifest.chainId };
-}
-
-/**
- * The governance scan's expected recovery registry follows the accepted cohort: the manifest's
- * `recoveryRegistry`, or `none` when the accepted escrow has no registry.
- */
-export function requireRecoveryRegistry(manifest, requestedRegistry) {
-  const expected =
-    manifest.recoveryRegistry === undefined || manifest.recoveryRegistry === null
-      ? 'none'
-      : requireAddress(manifest.recoveryRegistry, 'recoveryRegistry');
-  const requested = requireString(requestedRegistry, '--recovery-registry');
-  requireEqual(
-    requested === 'none' ? 'none' : requireAddress(requested, 'requested recovery registry'),
-    expected,
-    'requested recovery registry',
-  );
-  return expected;
 }
 
 function parseArguments(argv) {
@@ -380,7 +363,8 @@ export function run(argv = process.argv.slice(2)) {
     path.resolve(requireString(manifest.deploymentEvidence, 'deploymentEvidence')),
     'deployment evidence path',
   );
-  const deployment = JSON.parse(readFileSync(deploymentPath, 'utf8'));
+  const deploymentSource = readFileSync(deploymentPath);
+  const deployment = JSON.parse(deploymentSource.toString('utf8'));
   const preparation =
     manifest.schemaVersion === 'cotsel.base-sepolia-staging-demo.v1'
       ? JSON.parse(
@@ -393,12 +377,17 @@ export function run(argv = process.argv.slice(2)) {
   const result = validateBaseSepoliaSelection({
     manifest,
     deployment,
+    deploymentEvidenceSha256: createHash('sha256').update(deploymentSource).digest('hex'),
     preparation,
     demoExplicit: options['demo-mode'] === 'true',
     requested: {
       address: options.address,
       deploymentBlock: options['start-block'],
       usdcAddress: options.usdc,
+      recoveryRegistry: options['recovery-registry'],
+      gatewayImageTag: options['gateway-image-tag'],
+      runtimeCodehash: options['runtime-codehash'],
+      indexerAbiFingerprint: options['abi-fingerprint'],
     },
   });
   const recoveryRegistry = requireRecoveryRegistry(manifest, options['recovery-registry']);
@@ -408,7 +397,9 @@ export function run(argv = process.argv.slice(2)) {
 }
 
 const invokedAsScript =
-  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
 
 if (invokedAsScript) {
   try {

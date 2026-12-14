@@ -28,6 +28,7 @@ contract address. Existing trades and balances remain on the previous contract.
 - The deployer is a separate hardware wallet with no runtime role.
 - The deployer, Oracle, treasury, relayer, and administrator addresses are all different.
 - An independent reviewer approved the role inventory for the rehearsal window.
+- An independent reviewer approved the reconciliation clearance policy.
 - The source commit is clean and contains all generated artifacts.
 
 ## Build a bundle for the existing demo escrow
@@ -117,10 +118,44 @@ The workflow uses these protected values:
 - Variables: `COTSEL_STAGING_RELAYER_KMS_EXPECTED_ADDRESS`.
 - Variables: `COTSEL_STAGING_ADMIN_1_ADDRESS` through
   `COTSEL_STAGING_ADMIN_3_ADDRESS`.
+- Variables: `COTSEL_STAGING_RECOVERY_EVIDENCE_MAX_AGE_SECONDS`,
+  `COTSEL_STAGING_RECOVERY_CERTIFICATE_MAX_LIFETIME_SECONDS`, and
+  `COTSEL_STAGING_RECOVERY_POLICY_DIGEST`.
+
+Use the exact durations and digest from the approved policy for both workflow actions.
+See [Prepare a reconciliation clearance review](reconciliation-clearance-review.md).
 
 The workflow rejects a non-`main` ref or commit mismatch. It verifies that the Oracle and
 relayer addresses match their KMS public keys. The workflow cannot sign or broadcast the
 deployment transaction.
+
+## Select the successor for staging
+
+Audience: the release owner and independent staging reviewer.
+
+After deployment verification, record the acceptance of this exact deployment
+on [issue #639](https://github.com/Agroasys/Cotsel/issues/639).
+Use the successful workflow artifact for the evidence below.
+
+1. Retain the verification report as `contracts/reports/deploy/base-sepolia/successor-deployment.json`.
+2. Record the accepted selection in `integration/base-sepolia-staging-successor-contract.json`.
+3. Review both files through the protected branch process.
+4. Plan staging with the verified registry address and the exact deployment source commit as the Gateway image tag.
+
+Use schema `cotsel.base-sepolia-staging-contract.v2` and the existing staging manifest's
+field layout. Set `deploymentEvidence` to the successor report path.
+Record the reviewer, acceptance time, and new issue comment under `acceptance`.
+Add these fields to the manifest:
+
+- `deploymentEvidenceSha256` contains the SHA-256 of the exact report file.
+- `recoveryRegistry` contains the verified registry address.
+- `recoveryModule` contains the report's registry ABI and deployed bytecode SHA-256 values.
+- `recoveryModule.policy` contains the evidence age, certificate lifetime, and policy digest.
+- `runtimeCodehash` and `indexerAbiFingerprint` come from the report's `artifact` fields.
+
+Use `abiSha256` and `deployedBytecodeSha256` for the two registry SHA-256 fields.
+Use the policy field names from `contract.constructorArguments.recoveryPolicy`.
+Select the reviewed staging mode for the successor.
 
 ## Hardware-wallet signing
 

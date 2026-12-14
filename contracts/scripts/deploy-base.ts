@@ -312,6 +312,10 @@ async function main(): Promise<void> {
     );
   }
 
+  const eventSignatures = new ethers.Interface(artifact.abi).fragments
+    .filter((fragment) => fragment.type === 'event')
+    .map((fragment) => fragment.format('sighash'))
+    .sort();
   const bundle = {
     generatedAt: new Date().toISOString(),
     commitSha: sourceIdentity.commitSha,
@@ -367,6 +371,8 @@ async function main(): Promise<void> {
       bytecodeSha256: sha256Hex(artifact.bytecode),
       localRuntimeBytecodeSha256: sha256Hex(localRuntimeBytecode),
       liveRuntimeBytecodeSha256: sha256Hex(deployedBytecode),
+      runtimeCodehash: ethers.keccak256(deployedBytecode),
+      indexerAbiFingerprint: sha256Hex(eventSignatures.join('\n')),
       normalizedLocalRuntimeBytecodeSha256: sha256Hex(normalizedLocalRuntimeBytecode),
       normalizedRuntimeBytecodeSha256: sha256Hex(normalizedLiveRuntimeBytecode),
       runtimeBytecodeMatches: true,
