@@ -33,6 +33,8 @@ overrides:
   pbkdf2@<=3.1.6: 3.1.7
   proxy-addr@<2.0.8: 2.0.8
   qs: 6.16.1
+  semver@>=6 <6.3.2: 6.3.2
+  semver@>=7 <7.8.6: 7.8.6
   serialize-javascript: 7.1.3
   socket.io-parser: 4.2.7
   tmp: 0.2.7
@@ -9739,34 +9741,11 @@ packages:
       }
     hasBin: true
 
-  semver@6.3.1:
-    resolution:
-      {
-        integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==,
-      }
-    hasBin: true
-
   semver@6.3.2:
     resolution:
       {
         integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==,
       }
-    hasBin: true
-
-  semver@7.7.4:
-    resolution:
-      {
-        integrity: sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA==,
-      }
-    engines: { node: '>=10' }
-    hasBin: true
-
-  semver@7.8.5:
-    resolution:
-      {
-        integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==,
-      }
-    engines: { node: '>=10' }
     hasBin: true
 
   semver@7.8.6:
@@ -16207,7 +16186,7 @@ snapshots:
       picocolors: 1.1.1
       raw-body: 2.5.3
       resolve: 1.17.0
-      semver: 6.3.1
+      semver: 6.3.2
       solc: 0.8.26(debug@4.4.3)
       source-map-support: 0.5.13
       stacktrace-parser: 0.1.11
@@ -17364,7 +17343,7 @@ snapshots:
       ignore-by-default: 1.0.1
       minimatch: 10.2.5(patch_hash=0410e39dfe660c801bc825487ab7c3c5175e935d226484bfbff39639a2094681)
       pstree.remy: 1.1.8
-      semver: 7.7.4
+      semver: 7.8.6
       simple-update-notifier: 2.0.0
       supports-color: 5.5.0
       touch: 3.1.1
@@ -18015,13 +17994,7 @@ snapshots:
 
   semver@5.7.3: {}
 
-  semver@6.3.1: {}
-
   semver@6.3.2: {}
-
-  semver@7.7.4: {}
-
-  semver@7.8.5: {}
 
   semver@7.8.6: {}
 
@@ -18219,7 +18192,7 @@ snapshots:
       pify: 4.0.1
       recursive-readdir: 2.2.3
       sc-istanbul: 0.4.6
-      semver: 7.7.4
+      semver: 7.8.6
       shelljs: 0.8.5
       web3-utils: 1.10.4
 
@@ -18451,7 +18424,7 @@ snapshots:
       json5: 2.2.3
       lodash.memoize: 4.1.2
       make-error: 1.3.6
-      semver: 7.8.5
+      semver: 7.8.6
       type-fest: 4.41.0
       typescript: 6.0.3
       yargs-parser: 21.1.1
@@ -18471,7 +18444,7 @@ snapshots:
       json5: 2.2.3
       lodash.memoize: 4.1.2
       make-error: 1.3.6
-      semver: 7.8.5
+      semver: 7.8.6
       type-fest: 4.41.0
       typescript: 6.0.3
       yargs-parser: 21.1.1
