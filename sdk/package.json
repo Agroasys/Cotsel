@@ -62,7 +62,7 @@
   },
   "dependencies": {
     "ethers": "^6.17.0",
-    "ox": "^1.9.1"
+    "ox": "^1.10.4"
   },
   "devDependencies": {
     "dotenv": "^18.0.10",
