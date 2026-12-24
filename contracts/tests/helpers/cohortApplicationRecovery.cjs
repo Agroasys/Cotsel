@@ -6,6 +6,30 @@ const path = require('node:path');
 const { fork, execFileSync } = require('node:child_process');
 const { createServer } = require('node:http');
 
+const finalizedDispatches = async (database) =>
+  (
+    await database.pools.oracle.query(
+      'SELECT * FROM oracle_triggers WHERE dispatch_finality_evidence IS NOT NULL ORDER BY id',
+    )
+  ).rows;
+
+/** The start check of every service with new migrations, from the given source, on the migrated databases. */
+async function assertServicesAccept(source, database) {
+  const { assertMigrationHistory } = require(path.join(source, 'shared-db/migrate'));
+  for (const service of ['gateway', 'oracle', 'reconciliation', 'relayer'])
+    await assertMigrationHistory({
+      pool: database.pools[service],
+      serviceName: service,
+      manifestPath: path.join(source, service, 'src/database/migrations.json'),
+    });
+  const indexer = require(path.join(source, 'indexer/migrate'));
+  indexer.validateIndexerHistory(
+    indexer.loadIndexerMigrationManifest(path.join(source, 'indexer/db/migrations.json')),
+    await indexer.loadIndexerHistory(database.pools.indexer),
+    { requireAll: true },
+  );
+}
+
 module.exports = async function exerciseApplicationRecovery({
   root,
   provider,
@@ -14,7 +38,8 @@ module.exports = async function exerciseApplicationRecovery({
   binding,
   onProgress,
 }) {
-  const compatibleCommit = 'ac89b34e6e72e32565b867756e5156f0f09dbf6e';
+  // The recovery release: the preceding main with the migration files of this release, and nothing else.
+  const compatibleCommit = '0f9d4610871fca541124fb5ad25dc843aa15ab0b';
   // Squash merges retain the tested source without making the fixture commit an ancestor.
   try {
     execFileSync('git', ['cat-file', '-e', `${compatibleCommit}^{commit}`], {
@@ -101,7 +126,41 @@ module.exports = async function exerciseApplicationRecovery({
     );
     const identity = { chainId: 31337, contractAddress: binding.escrowAddress, tradeId: '1' };
     const outcomes = [];
-    for (const [position, source] of [root, checkout].entries()) {
+    // This release pays first, the recovery release takes over the same trade, then this release returns.
+    const steps = [
+      { source: root, triggerType: 'RELEASE_STAGE_1', binding },
+      {
+        source: checkout,
+        triggerType: 'CONFIRM_INSPECTION_AVAILABLE_STANDARD',
+        binding: {
+          ...binding,
+          phase: 'inspection_available_standard',
+          supplierPayoutAmount: '0',
+          treasuryAccrualAmount: '0',
+        },
+      },
+      {
+        source: root,
+        triggerType: 'FINALIZE_TRADE',
+        waitSeconds: 72 * 3600 + 1,
+        binding: {
+          ...binding,
+          phase: 'final_release_after_notice_deadline',
+          supplierPayoutAmount: binding.supplierSecondTranche,
+          treasuryAccrualAmount: '0',
+        },
+      },
+    ];
+    for (const [
+      position,
+      { source, triggerType, binding: instruction, waitSeconds },
+    ] of steps.entries()) {
+      if (waitSeconds) {
+        await provider.send('evm_increaseTime', [waitSeconds]);
+        await provider.send('evm_mine', []);
+      }
+      await assertServicesAccept(source, database);
+      const finalized = await finalizedDispatches(database);
       child = fork(path.join(__dirname, 'cohortOracleApplication.cjs'), [source], {
         cwd: root,
         execArgv: [],
@@ -144,23 +203,18 @@ module.exports = async function exerciseApplicationRecovery({
       child.send({
         operation: 'execute',
         commandId: `old-cohort-service-${position}`,
-        triggerType: position === 0 ? 'RELEASE_STAGE_1' : 'CONFIRM_INSPECTION_AVAILABLE_STANDARD',
-        binding:
-          position === 0
-            ? binding
-            : {
-                ...binding,
-                phase: 'inspection_available_standard',
-                supplierPayoutAmount: '0',
-                treasuryAccrualAmount: '0',
-              },
+        triggerType,
+        binding: instruction,
       });
       const observed = await result;
       outcomes.push(observed);
       await onProgress(observed, position);
       await stop();
+      // No version may change the record of a payment that is already final.
+      assert.deepEqual((await finalizedDispatches(database)).slice(0, finalized.length), finalized);
+      assert.equal((await finalizedDispatches(database)).length, position + 1);
     }
-    assert.notEqual(outcomes[0].result.txHash, outcomes[1].result.txHash);
+    assert.equal(new Set(outcomes.map(({ result }) => result.txHash)).size, steps.length);
     return outcomes;
   } finally {
     await stop();
