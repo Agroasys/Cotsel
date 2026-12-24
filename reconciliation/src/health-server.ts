@@ -6,7 +6,7 @@ import http from 'http';
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import { config } from './config';
 import { readFinancialCoverage } from './core/financialCoverage';
-import { serveContainmentEvidence } from './containmentEvidenceHttp';
+import { serveContainmentEvidence, serveOrderContainment } from './containmentEvidenceHttp';
 import { pool, testConnection } from './database/connection';
 import { serviceNotifications } from './core/notifications';
 
@@ -35,17 +35,25 @@ interface LastRunRow {
 async function queryControlCounts(): Promise<{
   abandonedRuns: number;
   blockingContainments: number;
+  blockingOrderContainments: number;
 }> {
-  const result = await pool.query<{ abandoned_runs: string; blocking_containments: string }>(`
+  const result = await pool.query<{
+    abandoned_runs: string;
+    blocking_containments: string;
+    blocking_orders: string;
+  }>(`
     SELECT
       (SELECT COUNT(*) FROM reconcile_runs WHERE status = 'ABANDONED') AS abandoned_runs,
       (SELECT COUNT(*) FROM reconcile_trade_containments WHERE state <> 'RELEASED')
-        AS blocking_containments
+        AS blocking_containments,
+      (SELECT COUNT(*) FROM reconcile_order_containments WHERE state <> 'RELEASED')
+        AS blocking_orders
   `);
 
   return {
     abandonedRuns: Number(result.rows[0].abandoned_runs),
     blockingContainments: Number(result.rows[0].blocking_containments),
+    blockingOrderContainments: Number(result.rows[0].blocking_orders),
   };
 }
 
@@ -98,10 +106,14 @@ export function startHealthServer(): http.Server {
       const path = new URL(req.url ?? '/', 'http://reconciliation.internal');
       if (
         path.pathname.startsWith('/containments') ||
+        path.pathname.startsWith('/order-containments/') ||
         path.pathname.startsWith('/freeze-requests/')
       ) {
         try {
-          const served = await serveContainmentEvidence(pool, path.pathname, path.searchParams);
+          const serve = path.pathname.startsWith('/order-containments/')
+            ? serveOrderContainment
+            : serveContainmentEvidence;
+          const served = await serve(pool, path.pathname, path.searchParams);
           json(res, served?.status ?? 404, served?.body ?? { error: 'not_found' });
         } catch {
           json(res, 503, { error: 'containment_evidence_unavailable' });

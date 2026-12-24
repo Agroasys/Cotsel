@@ -17,6 +17,7 @@ import { incrementOracleExhaustedRetries } from '../src/metrics/counters';
 jest.mock('../src/core/containment-guard', () => ({
   createContainmentGuard: () => ({
     assertMayProgress: jest.fn().mockResolvedValue(undefined),
+    assertOrderMayProgress: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue(undefined),
   }),
 }));

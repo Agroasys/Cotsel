@@ -335,28 +335,28 @@
     },
     {
       "component": "gateway",
-      "headIdentity": "202612100024_governance_alert_outbox",
-      "checksumSha256": "8fa35d57b382e885bf9d86e15ccfb66f2ba7e93b942de105ec7506b4d69e655b"
+      "headIdentity": "202612230026_order_v2_managed_signing",
+      "checksumSha256": "5a264c9eca46018d74dc4b12880bbd441a369ad71e7150a3153b0e73dcd5e9d3"
     },
     {
       "component": "indexer",
-      "headIdentity": "1785800000000_notification_outbox_envelope",
-      "checksumSha256": "ff043bbd83c1485ddccf5b50ae1b06978619b4f0ac29a8a2cf6634d48d80e229"
+      "headIdentity": "1797831899023_order_escrow_v2_events",
+      "checksumSha256": "cb909960e0091e8430a08258b0609985c3fafbdeae1ef6fcbf3acdb1daab9f1a"
     },
     {
       "component": "oracle",
-      "headIdentity": "202612040001_signing_request_policy",
-      "checksumSha256": "94e5b58ce2b0fc2905ae0ee36f83113791029c6d85612e69d7259c0e9a0f3372"
+      "headIdentity": "202612230001_order_v2_instructions",
+      "checksumSha256": "42244f1bb41f74db155751485769edd9ba0301e905cdb49453c85290a6bc54e2"
     },
     {
       "component": "reconciliation",
-      "headIdentity": "202611290001_run_alert_envelope",
-      "checksumSha256": "081e0febdf3b04dd61efd2c922a4837f21a448a00bd59fe73ea8fd14515d9d1b"
+      "headIdentity": "202612230001_order_containments",
+      "checksumSha256": "14d039569f5bdf9f00ca8384ccfbaf774e6eda0a14800b9e0deac3213c7ac7fe"
     },
     {
       "component": "relayer",
-      "headIdentity": "202612030001_signing_request_ledger",
-      "checksumSha256": "889020a6480b5a395f2b851fc04de7eb9b8e35780521a3e5d75b023bab059d1f"
+      "headIdentity": "202612230002_order_v2_operations",
+      "checksumSha256": "e61d983709d98728ad1cd6b0271483b17337185a1a4916d6576bb695d4c8a30a"
     },
     {
       "component": "ricardian",

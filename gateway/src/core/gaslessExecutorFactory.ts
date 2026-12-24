@@ -6,6 +6,7 @@ import type { LoadUserActionHandoff } from './gaslessExecutionValidation';
  */
 import type { GaslessExecutorConfig } from './gaslessExecutorConfig';
 import type { GaslessSettlementExecutor } from './gaslessExecutionTypes';
+import type { GaslessRelayerBroadcastLock } from './gaslessSettlementExecutionService';
 import { GatewayError } from '../errors';
 import { createManagedSignerGaslessSettlementExecutor } from './gaslessManagedSignerExecutor';
 import { createRawPrivateKeyGaslessSettlementExecutor } from './gaslessRawPrivateKeyExecutor';
@@ -22,6 +23,7 @@ export function createEthersGaslessSettlementExecutor(
     recordValidationEvidence?: ManagedSignerValidationRecorder;
     recordTransactionOutcome: GaslessTransactionOutcomeRecorder;
     nonceReservationStore: GaslessNonceReservationStore;
+    signingLock?: GaslessRelayerBroadcastLock;
   },
 ): GaslessSettlementExecutor {
   if (config.gaslessSignerCustodyMode && config.gaslessSignerCustodyMode !== 'raw_private_key') {
@@ -41,5 +43,6 @@ export function createEthersGaslessSettlementExecutor(
     dependencies.loadUserActionHandoff,
     dependencies.verifyUserActionFunding,
     { adapter: dependencies.userActionAdapter, nonces: dependencies.nonceReservationStore },
+    dependencies.signingLock,
   );
 }

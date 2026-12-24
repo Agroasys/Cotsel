@@ -1,3 +1,4 @@
+import { ORDER_ESCROW_V2_ABI_FINGERPRINT } from './preflight';
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import type { IndexerConfig } from './config';
 import type { IndexerAlerts } from './alerts';
@@ -44,6 +45,8 @@ export async function runStartupGates(deps: StartupGateDeps): Promise<void> {
       timeoutMs,
       expectedCodehash: config.expectedContractCodehash,
       expectedAbiFingerprint: config.expectedAbiFingerprint,
+      abiFingerprint:
+        config.protocolVersion === 'order_v2' ? ORDER_ESCROW_V2_ABI_FINGERPRINT : undefined,
       verifyStartBlockCode: config.verifyStartBlockCode,
     },
     {

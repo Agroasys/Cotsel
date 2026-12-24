@@ -45,6 +45,42 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '503':
           description: Finalized matching evidence is not available yet.
+  /settlement/handoffs/{handoffId}/create-trade-signing:
+    get:
+      tags: [Settlement]
+      summary: Read whether this Gateway ever began to sign a create-trade handoff
+      description: Service-authenticated read for the issuing service. True means the authorization has ended and this Gateway never started signing. It is one input to retirement and never replaces finalized chain evidence.
+      operationId: getCreateTradeSigningHistory
+      security: []
+      parameters:
+        - name: handoffId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Signing history of the owned handoff.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data, timestamp]
+                properties:
+                  success: { const: true }
+                  timestamp: { type: string, format: date-time }
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [handoffId, neverSigned]
+                    properties:
+                      handoffId: { type: string }
+                      neverSigned: { type: boolean }
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No create-trade handoff belongs to the authenticated service.
+        '503':
+          description: Durable signing history is not configured.
   /settlement/gasless-executions/user-action/operations/{sourceOperationId}:
     get:
       tags: [Settlement]

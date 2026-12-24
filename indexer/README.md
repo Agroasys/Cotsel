@@ -101,3 +101,17 @@ matches the chain, or a checkpoint more than
 `head - FINALITY_CONFIRMATION_BLOCKS`. Startup also fails when the RPC cannot
 serve the `finalized` block tag or the stored checkpoint is not on the
 configured chain. See [service-readiness](../docs/runbooks/service-readiness.md).
+
+## Order escrow V2 observations
+
+The default escrow protocol remains `legacy_v1`. To index a reviewed V2 deployment, set
+`ESCROW_PROTOCOL_VERSION=order_v2` and supply its exact chain, address, start block, runtime
+bytecode hash, and V2 ABI fingerprint. Apply the checksum-verified database migrations before
+starting the processor. Use a fresh database for a V2 deployment. Startup binds the database to
+the observed escrow identity and refuses to reuse its checkpoint for a different chain, address,
+start block, or protocol.
+
+V2 records its escrow events in `OrderEscrowV2Event` with the order key, exact amount
+strings, block and transaction references, and event position. A consumer can read these records
+through GraphQL. The coverage response includes `protocolVersion: order_v2`. It certifies the
+indexer's checkpoint. Financial reconciliation requires a separate chain and token check.

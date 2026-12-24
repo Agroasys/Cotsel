@@ -9,15 +9,25 @@ import {
   sendInternalFailure,
   success,
 } from '@agroasys/shared-http';
-import { createDocument, getDocument, getTenantDocument } from '../database/documentStore';
+import {
+  createDocument,
+  getDocument,
+  getTenantDocument,
+  getUntenantedDocument,
+} from '../database/documentStore';
 import { DocumentConflictError, DocumentNotFoundError, DocumentStoreError } from '../errors';
 import {
   RicardianHashAttestation,
   RicardianHashResponse,
   RicardianHashRow,
+  RicardianUntenantedReference,
   RicardianRegistrationRequest,
 } from '../types';
-import { resolveTenant, type TenantResolutionOptions } from '../auth/tenantBinding';
+import {
+  requireDelegate,
+  resolveTenant,
+  type TenantResolutionOptions,
+} from '../auth/tenantBinding';
 import { buildRicardianHash } from '../utils/hash';
 import { Logger } from '../utils/logger';
 
@@ -40,6 +50,15 @@ function mapRowToAttestation(row: RicardianHashRow): RicardianHashAttestation {
     hash: row.hash,
     rulesVersion: row.rules_version,
     registeredAt: row.created_at.toISOString(),
+  };
+}
+
+function mapRowToUntenantedReference(row: RicardianHashRow): RicardianUntenantedReference {
+  const { terms } = JSON.parse(row.canonical_json) as { terms: Record<string, unknown> };
+  return {
+    ...mapRowToAttestation(row),
+    documentRef: row.document_ref,
+    termKeys: Object.keys(terms).sort(),
   };
 }
 
@@ -173,11 +192,25 @@ export class RicardianController {
     });
   }
 
+  /**
+   * Lets a delegating service match a pre-tenant registration to an order it already holds. It
+   * names the document and its sections, so nobody can read terms that have no recorded owner.
+   */
+  async getUntenantedReference(req: Request<{ hash: string }>, res: Response): Promise<void> {
+    await this.respondWithRow(req, res, 'getUntenantedReference', async () => {
+      const hash = parseHashParam(req.params.hash);
+      requireDelegate(req, this.tenantOptions);
+      return mapRowToUntenantedReference(await getUntenantedDocument(hash));
+    });
+  }
+
   private async respondWithRow(
     req: Request<{ hash: string }>,
     res: Response,
     operation: string,
-    load: () => Promise<RicardianHashAttestation | RicardianHashResponse>,
+    load: () => Promise<
+      RicardianHashAttestation | RicardianHashResponse | RicardianUntenantedReference
+    >,
   ): Promise<void> {
     try {
       res.status(200).json(success(await load()));

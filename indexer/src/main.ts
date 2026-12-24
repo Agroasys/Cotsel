@@ -54,7 +54,10 @@ import {
   type PoisonLogDeps,
   type PoisonLogInput,
 } from './poisonLog';
-import { ESCROW_ABI_FINGERPRINT } from './preflight';
+import { ESCROW_ABI_FINGERPRINT, ORDER_ESCROW_V2_ABI_FINGERPRINT } from './preflight';
+import { orderEscrowV2Observation } from './orderEscrowV2Projection';
+import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
+import type { OrderEscrowV2Event } from './model';
 import { readProcessorCheckpoint } from './chainReadiness';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
@@ -936,6 +939,52 @@ export async function processBatch(
   );
 }
 
+export async function processOrderEscrowV2Batch(
+  ctx: IndexerContext,
+  poisonDeps: PoisonLogDeps = poisonLogDeps(ctx),
+): Promise<void> {
+  const events: OrderEscrowV2Event[] = [];
+  const logs: Omit<PoisonLogInput, 'reason' | 'error'>[] = [];
+  for (const block of ctx.blocks) {
+    for (const log of block.logs) {
+      if (log.address.toLowerCase() !== ESCROW_ADDRESS) continue;
+      const raw = {
+        abiFingerprint: ORDER_ESCROW_V2_ABI_FINGERPRINT,
+        blockNumber: block.header.height,
+        blockHash: block.header.hash,
+        txHash: safeTransactionHash(log),
+        log,
+      };
+      try {
+        const event = orderEscrowV2Observation(
+          config.chainId,
+          ESCROW_ADDRESS,
+          block.header,
+          log,
+          raw.txHash,
+        );
+        events.push(event);
+        logs.push({ ...raw, eventName: event.eventName });
+      } catch (error) {
+        return haltOnPoisonLog(poisonDeps, { ...raw, reason: 'UNDECODABLE', error });
+      }
+    }
+  }
+
+  try {
+    if (events.length) await ctx.store.upsert(events);
+  } catch (error) {
+    if (isNonRetryablePersistenceError(error)) {
+      const failure = new Error(
+        `Order escrow V2 batch persistence failed: ${describeError(error)}`,
+      );
+      for (const log of logs)
+        await reportPoisonLog(poisonDeps, { ...log, reason: 'HANDLER_FAILURE', error: failure });
+    }
+    throw error;
+  }
+}
+
 let selectedRpcUrl: string | null = null;
 let startupComplete = false;
 
@@ -956,9 +1005,13 @@ export async function bootstrap(
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
     })
   ).url;
+  await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
 
-  await processor.run(database, processBatch);
+  await processor.run(
+    database,
+    config.protocolVersion === 'order_v2' ? processOrderEscrowV2Batch : processBatch,
+  );
 }
 
 if (require.main === module) {

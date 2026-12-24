@@ -28,6 +28,9 @@ import {
 } from '../core/settlementAmount';
 import { OracleSettlementProgressionService } from '../core/oracleSettlementProgressionService';
 import type { RicardianClient } from '../core/ricardianClient';
+import { assertRicardianOrderSettlementPolicy } from '../core/ricardianOrderSettlementPolicy';
+import { createOrderV2Router } from './orderV2';
+import { getServiceApiKeyId, registerCreateTradeSigningRoute } from './createTradeSigningRoute';
 import {
   SettlementStore,
   SETTLEMENT_EVENT_TYPES,
@@ -44,6 +47,7 @@ export interface SettlementRouterOptions {
   gaslessTransactionOutcomes?: Pick<GaslessTransactionOutcomeStore, 'listWalletTransferOutcomes'>;
   oracleSettlementProgressionService?: OracleSettlementProgressionService | null;
   ricardianClient?: RicardianClient | null;
+  orderV2?: Parameters<typeof createOrderV2Router>[0];
   nonceStore: { consume(apiKey: string, nonce: string, ttlSeconds: number): Promise<boolean> };
   idempotencyStore: IdempotencyStore;
   lookupServiceApiKey: (
@@ -158,10 +162,6 @@ function getRequestId(req: Request): string {
   return req.requestContext?.requestId || 'unknown';
 }
 
-function getServiceApiKeyId(req: Request): string | null {
-  return req.serviceAuth?.apiKeyId ?? null;
-}
-
 async function handleRequest(
   handler: () => Promise<unknown>,
   res: Response,
@@ -202,6 +202,7 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
   });
 
   router.use('/settlement', serviceAuth);
+  router.use(createOrderV2Router(options.orderV2 ?? { service: null }));
   router.use(createUserActionInventoryRouter(options.readUserActionInventory));
   router.use('/wallet/usdc/gasless-transfers', (req, _res, next) => {
     if (req.method !== 'GET' && !options.config.settlementIngressEnabled) {
@@ -321,11 +322,13 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
           );
         }
 
+        const terms = requireObject(body.terms, 'terms');
+        assertRicardianOrderSettlementPolicy(terms);
         return options.ricardianClient.registerDocument({
           requestId: requireString(body.requestId, 'requestId'),
           tenantId,
           documentRef: requireString(body.documentRef, 'documentRef'),
-          terms: requireObject(body.terms, 'terms'),
+          terms,
           metadata: optionalMetadata(body.metadata),
         });
       },
@@ -579,6 +582,8 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
       next(error);
     }
   });
+
+  registerCreateTradeSigningRoute(router, options.gaslessSettlementService?.createTradeCommands);
 
   return router;
 }

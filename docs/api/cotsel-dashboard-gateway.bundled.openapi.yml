@@ -1468,6 +1468,300 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
+  /settlement/order-v2/fundings:
+    post:
+      tags:
+        - Settlement
+      summary: Fund one order in the version 2 escrow
+      description: Settlement is held in every deployed configuration, so this answers 409 with reason ORDER_EXECUTION_HELD. When it is open, it records one signed funding request and moves it forward as far as is safe. Repeating it never funds twice.
+      operationId: fundOrderV2
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - operationId
+                - request
+              properties:
+                operationId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                request:
+                  type: object
+                  description: agroasys.order-funding-request.v2
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/instructions:
+    post:
+      tags:
+        - Settlement
+      summary: Record one instruction for a funded order
+      description: A recorded dispute or correction stops every payment of the order from that moment, before the chain confirms it. The response shows whether the instruction waits, may be on chain, or is final.
+      operationId: instructOrderV2
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - operationId
+                - instruction
+              properties:
+                operationId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                instruction:
+                  type: object
+                  description: The funding binding and one action.
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/instructions/withdraw:
+    post:
+      tags:
+        - Settlement
+      summary: Take back an instruction, also when it has not arrived yet
+      description: Send the same operation id and instruction as before. The state `withdrawn` says that it can never run, and a late copy is then refused. Any other state says what happened to it instead.
+      operationId: withdrawOrderV2Instruction
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - operationId
+                - instruction
+              properties:
+                operationId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                instruction:
+                  type: object
+                  description: The funding binding and one action.
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/commands/{commandId}/refresh:
+    post:
+      tags:
+        - Settlement
+      summary: Move an instruction forward and read its state
+      description: Safe to repeat. The service sends again only when the earlier attempt certainly cannot run as well.
+      operationId: refreshOrderV2Command
+      security: []
+      parameters:
+        - name: commandId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/order-state:
+    post:
+      tags:
+        - Settlement
+      summary: Read the finalized state of one order
+      description: Two independent endpoints must agree. A settlement transaction hash is only a hint. It counts after the service verified its events and token movements.
+      operationId: readOrderV2State
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - binding
+              properties:
+                binding:
+                  type: object
+                  description: agroasys.order-funding-binding.v2
+                settlementTransactionHash:
+                  type: string
+                  pattern: ^0x[0-9a-f]{64}$
+      responses:
+        '200':
+          description: The finalized escrow state and the protection this service recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    required:
+                      - orderPaused
+                      - incident
+                      - protectionRecorded
+                      - leftoverHolds
+                    properties:
+                      orderPaused:
+                        type: boolean
+                        description: The escrow itself holds the payments of this order.
+                      incident:
+                        type: object
+                        description: A reconciliation incident stops new payments in these services, not in the escrow. UNKNOWN means that nobody could answer, and it also stops payments.
+                        required:
+                          - state
+                          - incidentReference
+                        properties:
+                          state:
+                            type: string
+                            enum:
+                              - CLEAR
+                              - CONTAINED
+                              - RECONCILED_PENDING_APPROVAL
+                              - UNKNOWN
+                          incidentReference:
+                            type:
+                              - string
+                              - 'null'
+                      protectionRecorded:
+                        type: boolean
+                        description: This service recorded a dispute or a hold. It can still be on its way to the escrow.
+                      leftoverHolds:
+                        type: array
+                        description: Holds whose dispute ended. The marketplace must review them.
+                        items:
+                          type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
   /settlement/transactions/{transactionHash}/finality:
     get:
       tags:
@@ -1518,6 +1812,55 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '503':
           description: Finalized matching evidence is not available yet.
+  /settlement/handoffs/{handoffId}/create-trade-signing:
+    get:
+      tags:
+        - Settlement
+      summary: Read whether this Gateway ever began to sign a create-trade handoff
+      description: Service-authenticated read for the issuing service. True means the authorization has ended and this Gateway never started signing. It is one input to retirement and never replaces finalized chain evidence.
+      operationId: getCreateTradeSigningHistory
+      security: []
+      parameters:
+        - name: handoffId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Signing history of the owned handoff.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - handoffId
+                      - neverSigned
+                    properties:
+                      handoffId:
+                        type: string
+                      neverSigned:
+                        type: boolean
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No create-trade handoff belongs to the authenticated service.
+        '503':
+          description: Durable signing history is not configured.
   /settlement/gasless-executions/user-action/operations/{sourceOperationId}:
     get:
       tags:

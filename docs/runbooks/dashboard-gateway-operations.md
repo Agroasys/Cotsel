@@ -107,6 +107,7 @@ Optional downstream service-auth contract:
 - `GATEWAY_TREASURY_SERVICE_API_SECRET`
 - `GATEWAY_RICARDIAN_SERVICE_API_KEY`
 - `GATEWAY_RICARDIAN_SERVICE_API_SECRET`
+- `GATEWAY_RICARDIAN_HISTORICAL_OWNERS_JSON` (optional: the retired ids of a renamed platform service, so its earlier terms are found. An id still in use is refused. List `untenanted` under the one service that registered the terms with no recorded owner. Without it those terms are refused.)
 
 Gateway-owned downstream policy knobs:
 

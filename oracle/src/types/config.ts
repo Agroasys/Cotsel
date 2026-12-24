@@ -22,6 +22,8 @@ export interface OracleConfig {
   chainId: number;
   escrowAddress: string;
   usdcAddress: string;
+  /** Order escrow V2 beside the V1 escrow. Naming it does not activate it. */
+  orderEscrowV2Address?: string;
   settlementRuntimeKey?: string;
   networkName?: string;
   explorerBaseUrl?: string | null;

@@ -1,3 +1,4 @@
+import type { RicardianHistoricalOwners } from './ricardianHistoricalOwners';
 import type { RetainedSettlementRail } from './retainedSettlementRails';
 /**
  * SPDX-License-Identifier: Apache-2.0
@@ -62,6 +63,8 @@ export interface GatewayConfig {
   governanceQueueTtlSeconds?: number;
   settlementIngressEnabled: boolean;
   newTradeIntakePaused?: boolean;
+  /** Version 2 order escrow. Its use also needs the activation gate, which no setting can open. */
+  orderEscrowV2Address?: string;
   immediateInspectionAcceptanceEnabled?: boolean;
   settlementServiceAuthApiKeysJson: string;
   settlementServiceAuthSharedSecret?: string;
@@ -114,6 +117,7 @@ export interface GatewayConfig {
   treasuryServiceApiSecret?: string;
   reconciliationBaseUrl?: string;
   ricardianBaseUrl?: string;
+  ricardianHistoricalOwners?: RicardianHistoricalOwners;
   ricardianServiceApiKey?: string;
   ricardianServiceApiSecret?: string;
   notificationsBaseUrl?: string;

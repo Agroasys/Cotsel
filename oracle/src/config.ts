@@ -213,6 +213,9 @@ export function loadConfig(): OracleConfig {
       usdcAddress: runtime.usdcAddress
         ? ethers.getAddress(runtime.usdcAddress)
         : validateEnvAddress('USDC_ADDRESS'),
+      orderEscrowV2Address: optionalEnv('ORDER_ESCROW_V2_ADDRESS')
+        ? validateEnvAddress('ORDER_ESCROW_V2_ADDRESS')
+        : undefined,
       settlementRuntimeKey: runtime.runtimeKey,
       networkName: runtime.networkName,
       explorerBaseUrl: runtime.explorerBaseUrl,

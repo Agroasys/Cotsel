@@ -44,7 +44,7 @@ interface OracleSignerBinding {
   probe: () => Promise<void>;
 }
 
-function createOracleSigner(
+export function createOracleSigner(
   signerConfig: OracleSignerConfig,
   provider: ethers.Provider,
   chainId: number,

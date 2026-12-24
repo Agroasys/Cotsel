@@ -84,3 +84,14 @@ export function resolveTenant(
 
   return claimed;
 }
+
+/** Only a caller trusted to act for tenants may ask about a registration that has none. */
+export function requireDelegate(
+  req: TenantAuthenticatedRequest,
+  options: TenantResolutionOptions,
+): void {
+  const principal = req.serviceAuth?.apiKeyId;
+  if (!principal || !options.delegationApiKeyIds.includes(principal)) {
+    throw new HttpError(403, 'DelegationRequired', 'This lookup needs a delegating service');
+  }
+}

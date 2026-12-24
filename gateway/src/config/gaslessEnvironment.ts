@@ -10,6 +10,7 @@ import {
   validateGaslessSignerCustodyConfig,
 } from './gaslessSignerCustodyMode';
 import {
+  assertAddress,
   assertPrivateKey,
   envBigInt,
   envBool,
@@ -21,6 +22,7 @@ import {
 type GaslessGatewayConfig = Pick<
   GatewayConfig,
   | 'newTradeIntakePaused'
+  | 'orderEscrowV2Address'
   | 'gaslessExecutionEnabled'
   | 'gaslessExecutorPrivateKey'
   | 'gaslessSignerCustodyMode'
@@ -210,7 +212,11 @@ export function loadGaslessEnvironment({
     }
   }
 
+  const orderEscrowV2Address = optionalEnv('GATEWAY_ORDER_ESCROW_V2_ADDRESS');
   return {
+    orderEscrowV2Address: orderEscrowV2Address
+      ? assertAddress('GATEWAY_ORDER_ESCROW_V2_ADDRESS', orderEscrowV2Address)
+      : undefined,
     newTradeIntakePaused: envBool('GATEWAY_NEW_TRADE_INTAKE_PAUSED', true),
     gaslessExecutionEnabled,
     gaslessExecutorPrivateKey,

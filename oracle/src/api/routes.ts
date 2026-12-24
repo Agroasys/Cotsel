@@ -5,6 +5,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, hmacMiddleware } from '../middleware/middleware';
 import type { ReadinessResult } from '@agroasys/shared-edge';
 import { OracleController } from './controller';
+import { OrderActionController } from '../order-v2/order-routes';
 
 function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -15,6 +16,7 @@ function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => P
 export function createRouter(
   controller: OracleController,
   readinessCheck?: () => Promise<ReadinessResult>,
+  orderActions: OrderActionController = new OrderActionController(null),
 ): Router {
   const router = Router();
 
@@ -116,6 +118,27 @@ export function createRouter(
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.redriveTrigger(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions',
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.execute(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions/status',
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.observe(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions/cancel',
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.cancel(req, res)),
   );
 
   router.post(

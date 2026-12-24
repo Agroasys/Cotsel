@@ -2,7 +2,7 @@
 // Opt-in local test process. Runs retained indexer/GraphQL/reconciliation against disposable databases.
 const { spawn } = require('node:child_process');
 const { createRequire } = require('node:module');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, generateKeyPairSync } = require('node:crypto');
 const path = require('node:path');
 
 // Same source as testPostgresPort() in userActionEnginePostgres.ts: CI uses 5432,
@@ -254,6 +254,12 @@ async function project(input) {
       DB_USER: runtime.reconRole,
       INDEXER_GRAPHQL_URL: runtime.graphqlUrl,
       RECONCILIATION_COVERAGE_BOUNDARY: 'finalized',
+      // Findings are never published unsigned. This key exists only for this process.
+      COTSEL_ENVIRONMENT: 'local',
+      RECONCILIATION_FINDING_SIGNER: 'local:paired-projection',
+      RECONCILIATION_FINDING_SIGNING_KEY: generateKeyPairSync('ec', { namedCurve: 'P-256' })
+        .privateKey.export({ type: 'pkcs8', format: 'der' })
+        .toString('base64'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
