@@ -303,12 +303,12 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery release is commit `7ac61286120197c1ba660567a9d7b9449c3a32dd`.
+The recovery release is commit `a9a486aecf1e5e343f5350139dfb5fcda66ac6a2`.
 It is `faaefea6` (`main`) with the V2 migration files and manifests, and newer axios and es-toolkit versions. It has no V2 behavior.
 
 | Deployed release   | Databases it accepts             |
 | ------------------ | -------------------------------- |
-| Staging `1b483b9b` | Its own migrations only          |
+| Staging `7904a777` | Its own migrations only          |
 | `main` `faaefea6`  | Its own migrations only          |
 | Recovery release   | All migrations of the V2 release |
 | V2 release         | All migrations of the V2 release |

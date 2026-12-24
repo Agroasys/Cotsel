@@ -65,7 +65,7 @@ module.exports = async function exerciseApplicationRecovery({
   onProgress,
 }) {
   // The recovery release: the preceding main with the migration files and two dependency versions of this release.
-  const compatibleCommit = '7ac61286120197c1ba660567a9d7b9449c3a32dd';
+  const compatibleCommit = 'a9a486aecf1e5e343f5350139dfb5fcda66ac6a2';
   // Squash merges retain the tested source without making the fixture commit an ancestor.
   try {
     execFileSync('git', ['cat-file', '-e', `${compatibleCommit}^{commit}`], {
