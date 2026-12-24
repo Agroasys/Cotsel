@@ -12,7 +12,7 @@
     "start": "node dist/server.js",
     "test": "jest --runInBand",
     "typecheck": "tsc --noEmit",
-    "copy-files": "mkdir -p dist/database && cp src/database/schema.sql src/database/migrations.json dist/database/"
+    "copy-files": "mkdir -p dist/database && cp src/database/*.sql src/database/migrations.json dist/database/"
   },
   "dependencies": {
     "@agroasys/sdk": "workspace:*",
