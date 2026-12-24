@@ -351,6 +351,7 @@ While the V2 execution hold is in the code, every count must be zero.
 
 The local `CohortRecovery.integration.js` proof runs the Oracle workflow, SDK and PostgreSQL dispatch records against two contracts.
 It rejects intake through the running discovery application before each progression.
+The recovery release runs with its own SDK and shared packages. It shares only the installed external packages.
 It services one funded trade in three steps on the same databases:
 
 1. The release under test pays the first tranche.

@@ -30,6 +30,32 @@ async function assertServicesAccept(source, database) {
   );
 }
 
+const LINKED_PACKAGES = [
+  'notifications',
+  'sdk',
+  'shared-db',
+  'shared-edge',
+  'shared-http',
+  'shared-telemetry',
+];
+
+/** Shares the installed external packages. The packages of this repository come from the checkout. */
+function linkDependencies(root, checkout, name) {
+  const installed = path.join(root, name, 'node_modules');
+  const target = path.join(checkout, name, 'node_modules');
+  if (!fs.existsSync(installed)) return;
+  fs.mkdirSync(target);
+  for (const entry of fs.readdirSync(installed)) {
+    if (entry !== '@agroasys') {
+      fs.symlinkSync(path.join(installed, entry), path.join(target, entry));
+      continue;
+    }
+    fs.mkdirSync(path.join(target, entry));
+    for (const own of fs.readdirSync(path.join(installed, entry)))
+      fs.symlinkSync(path.join(checkout, own), path.join(target, entry, own), 'dir');
+  }
+}
+
 module.exports = async function exerciseApplicationRecovery({
   root,
   provider,
@@ -119,11 +145,19 @@ module.exports = async function exerciseApplicationRecovery({
     });
     added = true;
     fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
-    fs.symlinkSync(
-      path.join(root, 'oracle/node_modules'),
-      path.join(checkout, 'oracle/node_modules'),
-      'dir',
-    );
+    for (const name of ['oracle', ...LINKED_PACKAGES]) linkDependencies(root, checkout, name);
+    for (const name of ['sdk', 'notifications'])
+      execFileSync(
+        process.execPath,
+        [require.resolve('typescript/bin/tsc'), '-p', path.join(checkout, name, 'tsconfig.json')],
+        { cwd: checkout, stdio: 'inherit' },
+      );
+    // Otherwise the packages of this release would hide a defect of the recovery release.
+    for (const name of LINKED_PACKAGES)
+      assert.equal(
+        fs.realpathSync(path.join(checkout, 'oracle/node_modules/@agroasys', name)),
+        fs.realpathSync(path.join(checkout, name)),
+      );
     const identity = { chainId: 31337, contractAddress: binding.escrowAddress, tradeId: '1' };
     const outcomes = [];
     // This release pays first, the recovery release takes over the same trade, then this release returns.
