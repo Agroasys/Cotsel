@@ -33,6 +33,15 @@ export function createRouter(
     res.status(200).json(serviceVersion('oracle')),
   );
 
+  // Order instructions move money, so they stay bounded in this process as well.
+  const orderPolicy = oracleRateLimitPolicy({ path: '/order-v2/actions' })!;
+  const orderLimiter = rateLimit({
+    windowMs: orderPolicy.sustained.windowSeconds * 1000,
+    limit: orderPolicy.sustained.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
+
   router.get('/health', (_req, res) => {
     res.json({
       success: true,
@@ -122,6 +131,7 @@ export function createRouter(
 
   router.post(
     '/order-v2/actions',
+    orderLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => orderActions.execute(req, res)),
@@ -129,6 +139,7 @@ export function createRouter(
 
   router.post(
     '/order-v2/actions/status',
+    orderLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => orderActions.observe(req, res)),
@@ -136,6 +147,7 @@ export function createRouter(
 
   router.post(
     '/order-v2/actions/cancel',
+    orderLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => orderActions.cancel(req, res)),

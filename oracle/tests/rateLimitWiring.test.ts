@@ -34,6 +34,21 @@ async function request(baseUrl: string, path: string, init?: RequestInit) {
 }
 
 describe('oracle rate-limit wiring', () => {
+  test('order instructions stay bounded without the shared limiter', async () => {
+    const app = express();
+    app.use('/api/oracle', createRouter({} as never));
+    await withServer(app, async (baseUrl) => {
+      const paths = ['', '/status', '/cancel'].map((end) => `/api/oracle/order-v2/actions${end}`);
+      for (let sent = 0; sent < 120; sent += 1) {
+        const { status } = await request(baseUrl, paths[sent % 3], { method: 'POST' });
+        expect(status).toBe(401);
+      }
+      for (const path of paths) {
+        expect((await request(baseUrl, path, { method: 'POST' })).status).toBe(429);
+      }
+    });
+  });
+
   test('mutation routes are throttled more tightly than health routes', async () => {
     const limiter = await createHttpRateLimiter({
       enabled: true,
