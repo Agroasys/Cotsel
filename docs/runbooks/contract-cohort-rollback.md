@@ -303,8 +303,8 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery release is commit `0f9d4610871fca541124fb5ad25dc843aa15ab0b`.
-It is `faaefea6` (`main`) with the V2 migration files and manifests. It has no V2 behavior.
+The recovery release is commit `7ac61286120197c1ba660567a9d7b9449c3a32dd`.
+It is `faaefea6` (`main`) with the V2 migration files and manifests, and newer axios and es-toolkit versions. It has no V2 behavior.
 
 | Deployed release   | Databases it accepts             |
 | ------------------ | -------------------------------- |
@@ -314,6 +314,10 @@ It is `faaefea6` (`main`) with the V2 migration files and manifests. It has no V
 | V2 release         | All migrations of the V2 release |
 
 The migration history of each release is an exact prefix of the next one.
+
+This procedure is accepted for an isolated rehearsal with V1 trades only. A deployment needs its own approval.
+Before that approval, rehearse it with the images, service configuration and managed signing of staging.
+Record the image digests and the configuration that the rehearsal starts from.
 
 ### Deploy
 
@@ -339,13 +343,17 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
    SELECT count(*) FROM reconcile_order_containments;                   -- reconciliation
    ```
 
-4. If each count is zero, deploy the recovery release. Do not run an older migration job.
-5. Verify readiness and reconciliation. Continue the settlement of the open trades.
-6. Return to a corrected V2 release later with the ordinary deployment steps.
+4. Check the backend funding agreements, command, outcome, governed settlement and authorization records for V2 obligations. Include pending reservations and uncertain submissions.
+5. Reconcile every registered V2 escrow from deployment through a common finalized block on independent approved witnesses. Include enrollments, funding, protected balances and unresolved movements.
+6. Match chain identities to backend records and reconcile the relayer signing journal, including pending nonces. Record block hashes, database snapshot identifiers and worker fences.
+7. Stop if records are missing, disagree, change during the check, or show obligations. Keep V2 servicing available with intake paused and repair forward.
+8. If each count is zero and these checks agree, deploy the recovery release. Do not run an older migration job.
+9. Verify readiness and reconciliation. Continue the settlement of the open trades.
+10. Return to a corrected V2 release later with the ordinary deployment steps.
 
 If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
 Keep the V2 release with intake paused and correct it forward.
-While the V2 execution hold is in the code, every count must be zero.
+Record the observed counts even while the V2 execution hold is active.
 
 ## Drill ownership
 

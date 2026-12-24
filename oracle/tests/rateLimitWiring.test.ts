@@ -130,3 +130,58 @@ test.each(['actions', 'actions/status', 'actions/cancel'])(
     }
   },
 );
+
+test('production rejects an enabled limiter without Redis', async () => {
+  await expect(
+    createHttpRateLimiter({
+      enabled: true,
+      nodeEnv: 'production',
+      keyPrefix: 'oracle',
+      classifyRoute: oracleRateLimitPolicy,
+    }),
+  ).rejects.toThrow('ORACLE_RATE_LIMIT_REDIS_URL is required');
+});
+
+const redisUrl = process.env.ORACLE_RATE_LIMIT_TEST_REDIS_URL;
+const productionRedisTest = redisUrl ? test : test.skip;
+productionRedisTest.each(['actions', 'actions/status', 'actions/cancel'])(
+  'production Redis shares the order-v2/%s limit across replicas',
+  async (route) => {
+    const keyPrefix = `oracle-production-test-${route.replace('/', '-')}-${Date.now()}`;
+    const options = {
+      enabled: true,
+      nodeEnv: 'production',
+      redisUrl,
+      keyPrefix,
+      classifyRoute: oracleRateLimitPolicy,
+    };
+    const first = await createHttpRateLimiter(options);
+    const second = await createHttpRateLimiter(options);
+    expect(first.mode).toBe('redis');
+    expect(second.mode).toBe('redis');
+    const makeApp = (middleware: typeof first.middleware) => {
+      const app = express();
+      app.use('/api/oracle', middleware, createRouter({} as never));
+      return app;
+    };
+    try {
+      await withServer(makeApp(first.middleware), async (firstUrl) => {
+        await withServer(makeApp(second.middleware), async (secondUrl) => {
+          for (let index = 0; index < 20; index += 1) {
+            const url = index % 2 === 0 ? firstUrl : secondUrl;
+            expect(
+              (await request(url, `/api/oracle/order-v2/${route}`, { method: 'POST' })).status,
+            ).toBe(401);
+          }
+          expect(
+            (await request(secondUrl, `/api/oracle/order-v2/${route}`, { method: 'POST' })).status,
+          ).toBe(429);
+        });
+      });
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  },
+  20_000,
+);

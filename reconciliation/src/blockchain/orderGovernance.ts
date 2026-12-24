@@ -103,6 +103,7 @@ async function readFrom(
           scope: Number(proposal.scope),
           tradeId: String(proposal.tradeId),
           incidentRef: proposal.incidentRef,
+          createdAt: Number(proposal.createdAt),
           executed: proposal.executed,
         }
       : null,

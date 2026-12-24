@@ -57,9 +57,12 @@ export async function main(
     const evidence = evaluateGovernedUnpause(await readOrderRecovery(witnesses, order, txHash), {
       tradeId: String(BigInt(orderKey)),
       incidentReference,
-      openedAt: incident.opened_at,
+      lastDivergenceAt: new Date(
+        Math.max(...incident.findings.map(({ observedAt }) => Date.parse(observedAt))),
+      ),
+      pauseObservedBlock: Number(incident.pause_observed_block),
     });
-    const released = await containments.release(incidentReference, evidence);
+    const released = await containments.release(incident, evidence);
     if (!released) throw new Error(`${incidentReference} changed during its release. Start again`);
     return released;
   } finally {

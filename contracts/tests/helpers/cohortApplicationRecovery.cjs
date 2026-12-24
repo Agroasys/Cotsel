@@ -64,8 +64,8 @@ module.exports = async function exerciseApplicationRecovery({
   binding,
   onProgress,
 }) {
-  // The recovery release: the preceding main with the migration files of this release, and nothing else.
-  const compatibleCommit = '0f9d4610871fca541124fb5ad25dc843aa15ab0b';
+  // The recovery release: the preceding main with the migration files and two dependency versions of this release.
+  const compatibleCommit = '7ac61286120197c1ba660567a9d7b9449c3a32dd';
   // Squash merges retain the tested source without making the fixture commit an ancestor.
   try {
     execFileSync('git', ['cat-file', '-e', `${compatibleCommit}^{commit}`], {
@@ -145,7 +145,8 @@ module.exports = async function exerciseApplicationRecovery({
     });
     added = true;
     fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
-    for (const name of ['oracle', ...LINKED_PACKAGES]) linkDependencies(root, checkout, name);
+    for (const name of ['oracle', 'indexer', ...LINKED_PACKAGES])
+      linkDependencies(root, checkout, name);
     for (const name of ['sdk', 'notifications'])
       execFileSync(
         process.execPath,

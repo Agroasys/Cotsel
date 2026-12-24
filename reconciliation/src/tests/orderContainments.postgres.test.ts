@@ -72,19 +72,17 @@ test(
 
         await scenario('a clean review alone releases nothing', async (pool) => {
           const containments = store(pool);
-          const { incident_reference: reference } = await containments.contain(
-            order,
-            wrongAmount,
-            at(10),
-          );
-          assert.equal(await containments.release(reference, approval()), null);
+          await containments.contain(order, wrongAmount, at(10));
+          const release = async (evidence = approval()) =>
+            containments.release((await containments.open(order))!, evidence);
+          assert.equal(await release(), null);
           assert.equal(await containments.recordClean(order, at(9)), null, 'an older review');
           assert.equal(
             (await containments.recordClean(order, at(11)))?.state,
             'RECONCILED_PENDING_APPROVAL',
           );
           assert.notEqual(await containments.open(order), null);
-          assert.equal(await containments.release(reference, approval()), null, 'never paused');
+          assert.equal(await release(), null, 'never paused');
           await assert.rejects(
             pool.query(
               `UPDATE reconcile_order_containments SET state='RELEASED', released_at=NOW()`,
@@ -92,36 +90,90 @@ test(
           );
           await containments.contain(order, wrongAmount, at(12));
           await containments.recordPause(order, at(12));
-          assert.equal(await containments.release(reference, approval()), null, 'wrong again');
+          assert.equal(await release(), null, 'wrong again');
         });
 
         await scenario('one recovery releases one incident and keeps its history', async (pool) => {
           const containments = store(pool);
           const prepare = async (block: number) => {
-            const row = await containments.contain(order, wrongAmount, at(block));
+            await containments.contain(order, wrongAmount, at(block));
             await containments.recordPause(order, at(block));
             await containments.recordClean(order, at(block + 1));
-            return row;
+            return (await containments.open(order))!;
           };
           const first = await prepare(10);
-          assert.equal(
-            (await containments.release(first.incident_reference, approval()))?.state,
-            'RELEASED',
-          );
+          assert.equal((await containments.release(first, approval()))?.state, 'RELEASED');
           assert.equal(await containments.open(order), null);
           const second = await prepare(20);
           assert.equal(second.episode, 2);
           assert.notEqual(second.incident_reference, first.incident_reference);
-          assert.equal(await containments.release(first.incident_reference, approval()), null);
-          await assert.rejects(
-            containments.release(second.incident_reference, approval()),
-            /approval_tx_hash/,
-          );
+          assert.equal(await containments.release(first, approval()), null);
+          await assert.rejects(containments.release(second, approval()), /approval_tx_hash/);
           await assert.rejects(
             pool.query(`UPDATE reconcile_order_containments SET codes=ARRAY['x'] WHERE episode=1`),
             /immutable/,
           );
           await assert.rejects(pool.query('DELETE FROM reconcile_order_containments'), /immutable/);
+        });
+
+        await scenario('a new difference needs a new pause and a new decision', async (pool) => {
+          const containments = store(pool);
+          const current = async () => (await containments.open(order))!;
+          await containments.contain(order, wrongAmount, at(10));
+          await containments.recordPause(order, at(10));
+          await containments.recordClean(order, at(11));
+          const stale = await current();
+          // The same review again says nothing new.
+          assert.deepEqual(await containments.contain(order, wrongAmount, at(10)), stale);
+
+          await containments.contain(order, wrongAmount, at(12));
+          await containments.recordClean(order, at(13));
+          assert.equal(await containments.release(await current(), approval()), null, 'old pause');
+          assert.equal(await containments.recordPause(order, at(12)), null, 'an older review');
+          await containments.recordPause(order, at(4310));
+          assert.equal(
+            await containments.release(await current(), approval()),
+            null,
+            'old unpause',
+          );
+          const later = approval({ blockNumber: 4320 });
+          assert.equal(await containments.release(stale, later), null, 'read before the change');
+          const row = await current();
+          const answers = await Promise.all([
+            containments.release(row, later),
+            containments.release(row, later),
+          ]);
+          assert.deepEqual(answers.map((answer) => answer?.state ?? null).sort(), [
+            'RELEASED',
+            null,
+          ]);
+        });
+
+        await scenario(
+          'a finding that returns at the same block withdraws the clean review',
+          async (pool) => {
+            const containments = store(pool);
+            await containments.contain(order, wrongAmount, at(10));
+            await containments.recordPause(order, at(10));
+            await containments.recordClean(order, at(10));
+            const stale = (await containments.open(order))!;
+            const again = await containments.contain(order, wrongAmount, at(10));
+            assert.equal(again.state, 'CONTAINED');
+            assert.equal(again.pause_observed_block, null);
+            assert.equal(await containments.release(stale, approval()), null);
+            // The incident already says so, so one more repeat adds nothing.
+            assert.deepEqual(await containments.contain(order, wrongAmount, at(10)), again);
+          },
+        );
+
+        await scenario('a clean review after the unpause does not withdraw it', async (pool) => {
+          const containments = store(pool);
+          await containments.contain(order, wrongAmount, at(10));
+          await containments.recordPause(order, at(10));
+          await containments.recordClean(order, at(4305));
+          await containments.recordClean(order, at(4306));
+          const row = (await containments.open(order))!;
+          assert.equal((await containments.release(row, approval()))?.state, 'RELEASED');
         });
 
         await scenario('the service signs its answer for one order', async (pool) => {

@@ -288,7 +288,11 @@ export async function applyContainment(
     // evidence, and a trade diverging in this very run supplies none.
     if (!divergingNow.has(containment.trade_id) && input.cleanTradeIds.has(containment.trade_id)) {
       const cleared = await recordCleanReconciliation(
-        { tradeId: containment.trade_id, runKey: input.runKey },
+        {
+          tradeId: containment.trade_id,
+          runKey: input.runKey,
+          boundaryBlock: input.boundary.blockNumber,
+        },
         client,
       );
 

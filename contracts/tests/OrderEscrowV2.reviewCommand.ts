@@ -179,6 +179,7 @@ describe('OrderEscrowV2 review command', () => {
       { escrow, admins }: Local,
       orderKey: string,
       incident: string,
+      beforeApproval?: () => Promise<unknown>,
     ): Promise<string> => {
       const registry = await ethers.getContractAt(
         'EscrowRecoveryRegistry',
@@ -188,6 +189,7 @@ describe('OrderEscrowV2 review command', () => {
       await registry
         .connect(admins[0])
         .proposeUnpause(2, BigInt(orderKey), ethers.encodeBytes32String(incident));
+      await beforeApproval?.();
       const approval = await registry
         .connect(admins[1])
         .approveUnpause(await registry.proposalNonce(), await registry.proposalHash());
@@ -206,6 +208,7 @@ describe('OrderEscrowV2 review command', () => {
         state: 'RECONCILED_PENDING_APPROVAL',
         pause_observed_block: '1',
         opened_at: new Date(0),
+        findings: [{ observedAt: new Date(0).toISOString() }],
         ...incident,
       } as OrderContainmentRow;
       const flags = {
@@ -244,8 +247,13 @@ describe('OrderEscrowV2 review command', () => {
       expect(await release(local, orderKey, wrongOrder)).to.include('not the governed recovery');
       expect(await release(local, orderKey, order.receipt.hash)).to.include('not the governed');
       expect(await release(local, orderKey, ethers.id('unknown'))).to.include('No transaction');
-      const later = { opened_at: new Date(((await time.latest()) + 60) * 1000) };
+      const foundAt = (seconds: number) => ({
+        findings: [0, seconds].map((at) => ({ observedAt: new Date(at * 1000).toISOString() })),
+      });
+      const later = foundAt((await time.latest()) + 60);
       expect(await release(local, orderKey, approved, later)).to.include('earlier approval');
+      const pausedLater = { pause_observed_block: String((await time.latestBlock()) + 1) };
+      expect(await release(local, orderKey, approved, pausedLater)).to.include('current pause');
       expect(await release(local, orderKey, approved, { state: 'CONTAINED' })).to.include(
         'clean review',
       );
@@ -258,9 +266,19 @@ describe('OrderEscrowV2 review command', () => {
       expect(await release(local, orderKey, approved, {}, blind)).to.include('disagree');
       const released = await release(local, orderKey, approved);
       expect(released).to.have.length(1);
-      const [reference, evidence] = (released as [string, object][])[0];
-      expect(reference).to.equal(REFERENCE);
+      const [incident, evidence] = (released as [OrderContainmentRow, object][])[0];
+      expect(incident.incident_reference).to.equal(REFERENCE);
       expect(evidence).to.include({ approvalCount: 2, requiredApprovals: 2, txHash: approved });
+
+      // The order stays paused, a review finds it wrong again, and an older proposal is completed.
+      let renewed = 0;
+      const overtaken = await recover(local, orderKey, REFERENCE, async () => {
+        renewed = (await time.latest()) + 60;
+        await time.increase(120);
+      });
+      expect(await release(local, orderKey, overtaken, foundAt(renewed))).to.include(
+        'new proposal',
+      );
     });
   });
 });
