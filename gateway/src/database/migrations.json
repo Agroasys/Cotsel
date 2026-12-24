@@ -162,6 +162,20 @@
       "file": "schema/024_governance_alert_outbox.sql",
       "sha256": "9578f2aa8609543a23f15a6d35fb9ce894c375b0abe06572643f5fc0f6ed80d8",
       "schema_sha256": "04742322f9fde9a6612d223c1828745c4bc958442f9a27395dab9968c7882320"
+    },
+    {
+      "version": "202612230025",
+      "name": "order_v2_commands",
+      "file": "schema/025_order_v2_commands.sql",
+      "sha256": "9368d75f18197984a57167d038800abd0a005cb4a9abc8b452545bb36256b027",
+      "schema_sha256": "bdd9bed7ccd86f1cc73ea52ec5eb2b82b00eb6c3acc7efe7ea298218da6d7493"
+    },
+    {
+      "version": "202612230026",
+      "name": "order_v2_managed_signing",
+      "file": "schema/026_order_v2_managed_signing.sql",
+      "sha256": "fe813ae63d99c373c79baa9602ff363ca112f985dfc78abca8905ca4db7e4738",
+      "schema_sha256": "2e0300facb97832aec3dc325e68d5279b46b86c2945c5891717642a061402ffe"
     }
   ]
 }
