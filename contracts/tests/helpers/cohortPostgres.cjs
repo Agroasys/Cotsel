@@ -29,7 +29,7 @@ async function createCohortDatabases(label) {
     }
   }
   try {
-    for (const component of ['indexer', 'gateway', 'oracle', 'relayer']) {
+    for (const component of ['indexer', 'gateway', 'oracle', 'relayer', 'reconciliation']) {
       const database = `${prefix}_${component}`;
       const role = `${database}_app`;
       databases[component] = database;
@@ -97,7 +97,7 @@ async function createCohortDatabases(label) {
       });
     }
     // Remaining services are isolated by the rendered runtime model; this proof opens only financial observation databases.
-    for (const component of ['auth', 'treasury', 'ricardian', 'reconciliation'])
+    for (const component of ['auth', 'treasury', 'ricardian'])
       databases[component] = `${prefix}_${component}`;
     return { pools, databases, url, close };
   } catch (error) {

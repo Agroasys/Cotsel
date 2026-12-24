@@ -103,3 +103,30 @@ test('version polling cannot exhaust the financial-action rate bucket', async ()
     await limiter.close();
   }
 });
+
+test.each(['actions', 'actions/status', 'actions/cancel'])(
+  'order-v2/%s is throttled before authentication',
+  async (route) => {
+    const limiter = await createHttpRateLimiter({
+      enabled: true,
+      nodeEnv: 'development',
+      keyPrefix: `order-v2-${route}`,
+      classifyRoute: oracleRateLimitPolicy,
+    });
+    const app = express();
+    app.use('/api/oracle', limiter.middleware, createRouter({} as never));
+    try {
+      await withServer(app, async (baseUrl) => {
+        const statuses: number[] = [];
+        for (let index = 0; index < 21; index += 1)
+          statuses.push(
+            (await request(baseUrl, `/api/oracle/order-v2/${route}`, { method: 'POST' })).status,
+          );
+        // 401 comes from authentication, so the last request never reached it.
+        expect(statuses).toEqual([...Array<number>(20).fill(401), 429]);
+      });
+    } finally {
+      await limiter.close();
+    }
+  },
+);

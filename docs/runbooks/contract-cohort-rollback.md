@@ -296,12 +296,70 @@ Do not close the incident until all of these conditions are met:
 Retire an old address from consumers only after its active trade count and financial exposure are zero.
 Retire it only after the evidence-retention period is approved.
 
+## Recovery release for order escrow V2
+
+A service refuses a database that has a migration missing from its manifest.
+The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliation, relayer and indexer databases.
+An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
+A snapshot would lose the payments that became final after it.
+
+The recovery release is commit `0f9d4610871fca541124fb5ad25dc843aa15ab0b`.
+It is `faaefea6` (`main`) with the V2 migration files and manifests. It has no V2 behavior.
+
+| Deployed release   | Databases it accepts             |
+| ------------------ | -------------------------------- |
+| Staging `1b483b9b` | Its own migrations only          |
+| `main` `faaefea6`  | Its own migrations only          |
+| Recovery release   | All migrations of the V2 release |
+| V2 release         | All migrations of the V2 release |
+
+The migration history of each release is an exact prefix of the next one.
+
+### Deploy
+
+1. Keep intake paused as described in [Containment](#containment).
+2. Stop the Oracle and relayer mutation workers.
+3. Deploy the recovery release. Its migration jobs prepare the databases.
+4. Verify readiness, reconciliation and one read of each open trade.
+5. Accept the recovery release before you continue.
+6. Deploy the V2 release with intake paused. It has no pending migration.
+
+A failure in step 3 cannot return to an earlier release after the migrations commit.
+Each migration is one transaction, so a failed migration changes nothing. Correct it forward with intake paused.
+
+### Recover
+
+1. Pause intake and stop the mutation workers of the V2 release.
+2. Resolve each ambiguous signing or broadcast outcome under its original identity.
+3. Confirm that no V2 instruction or incident exists:
+
+   ```sql
+   SELECT count(*) FROM order_v2_commands;                              -- Gateway
+   SELECT count(*) FROM oracle_triggers WHERE order_action IS NOT NULL; -- Oracle
+   SELECT count(*) FROM reconcile_order_containments;                   -- reconciliation
+   ```
+
+4. If each count is zero, deploy the recovery release. Do not run an older migration job.
+5. Verify readiness and reconciliation. Continue the settlement of the open trades.
+6. Return to a corrected V2 release later with the ordinary deployment steps.
+
+If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
+Keep the V2 release with intake paused and correct it forward.
+While the V2 execution hold is in the code, every count must be zero.
+
 ## Drill ownership
 
 The local `CohortRecovery.integration.js` proof runs the Oracle workflow, SDK and PostgreSQL dispatch records against two contracts.
 It rejects intake through the running discovery application before each progression.
-It restarts the application from compatibility source `ac89b34e6e72e32565b867756e5156f0f09dbf6e` and continues servicing the original funded trade.
-That source retains the seven-migration Oracle history and the cohort routing contract.
+The recovery release runs with its own SDK and shared packages. It shares only the installed external packages.
+It services one funded trade in three steps on the same databases:
+
+1. The release under test pays the first tranche.
+2. The recovery release replaces it and opens the inspection window.
+3. The release under test returns and makes the final payment.
+
+After each step the test compares every finalized dispatch record with its earlier content.
+Before each step the release checks the migration history of the Gateway, Oracle, reconciliation, relayer and indexer databases.
 The proof uses fixture keys and two loopback hostnames for one synthetic chain.
 It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
 
