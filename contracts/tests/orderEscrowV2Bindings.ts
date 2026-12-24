@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { artifacts, ethers } from 'hardhat';
+import hre, { artifacts, ethers } from 'hardhat';
 import {
   buildOrderAcceptanceTypedDataV2,
   buildOrderDisputeTypedDataV2,
@@ -22,11 +22,15 @@ describe('OrderEscrowV2 bindings', () => {
       await readFile(path.resolve(__dirname, '../../indexer/src/abi/OrderEscrowV2.json'), 'utf8'),
     );
     expect(bundled.abi).to.deep.equal(artifact.abi);
-    expect(bundled.deployedBytecode).to.equal(artifact.deployedBytecode);
+    // The coverage tool adds its own code to the contract. The ordinary test run compares the bytes.
+    const coverageRunning = '__SOLIDITY_COVERAGE_RUNNING' in hre && hre.__SOLIDITY_COVERAGE_RUNNING;
+    if (!coverageRunning) {
+      expect(bundled.deployedBytecode).to.equal(artifact.deployedBytecode);
+      expect((artifact.deployedBytecode.length - 2) / 2).to.be.lessThan(24_576);
+    }
     expect(OrderEscrowV2__factory.createInterface().format(true)).to.deep.equal(
       new ethers.Interface(artifact.abi).format(true),
     );
-    expect((artifact.deployedBytecode.length - 2) / 2).to.be.lessThan(24_576);
   });
 
   it('matches policy, order identity, bilateral funding and buyer acceptance encodings', async () => {
