@@ -120,9 +120,10 @@ export class OrderCommandService {
 
   /**
    * The Oracle asks this right before it signs a payment and right before it sends one, because only this
-   * service knows every recorded dispute. Anything unclear means no.
+   * service knows every recorded dispute. Anything unclear means no. Newer facts that wait stop only a payment
+   * without a signature. A signed one that stayed here would keep the nonce of the Oracle for nothing.
    */
-  async mayPay(requestId: string, digest: string): Promise<boolean> {
+  async mayPay(requestId: string, digest: string, signed = false): Promise<boolean> {
     const { gate, store, isPaused, containment } = this.dependencies;
     gate.assertEnabled('every order instruction');
     const command = await store.byId(requestId.slice(0, UUID_LENGTH));
@@ -135,7 +136,7 @@ export class OrderCommandService {
       (await isPaymentContained(containment, command))
     )
       return false;
-    return store.mayPay(command);
+    return store.mayPay(command, signed);
   }
 
   private async takeBack(command: OrderCommand, reason: string): Promise<OrderCommand> {

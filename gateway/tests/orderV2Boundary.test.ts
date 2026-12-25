@@ -1,4 +1,5 @@
 /** SPDX-License-Identifier: Apache-2.0 */
+import { SERVICE_ROUTES_PER_MINUTE } from '../src/httpSecurity';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { id, Wallet } from 'ethers';
@@ -85,17 +86,35 @@ describe('order escrow V2 boundary of the Gateway', () => {
       }
     };
     const permits = '/settlement/order-v2/payment-permits';
-    const question = { requestId: `${COMMAND}:1`, instructionDigest: id('payment') };
+    const question = { requestId: `${COMMAND}:1`, instructionDigest: id('payment'), signed: false };
+
+    test('stays bounded without the shared limiter', async () => {
+      const { server, baseUrl } = await startServer({}, {}, {});
+      try {
+        const answers = new Set<number>();
+        for (let sent = 0; sent < SERVICE_ROUTES_PER_MINUTE; sent += 1)
+          answers.add((await fetch(`${baseUrl}${permits}`, { method: 'POST' })).status);
+        expect([...answers]).toEqual([401]);
+        expect((await fetch(`${baseUrl}${permits}`, { method: 'POST' })).status).toBe(429);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
 
     test('answers only the key of the Oracle', async () => {
       const allowed = await ask('oracle', permits, question);
       expect(allowed).toMatchObject({ status: 200, body: { data: { allowed: true } } });
-      expect(allowed.mayPay).toHaveBeenCalledWith(question.requestId, question.instructionDigest);
+      expect(allowed.mayPay).toHaveBeenCalledWith(
+        question.requestId,
+        question.instructionDigest,
+        question.signed,
+      );
       const refused = await ask('platform-main', permits, question);
       expect(refused.status).toBe(403);
       expect(refused.mayPay).not.toHaveBeenCalled();
       expect((await ask('oracle', permits, question, '')).status).toBe(403);
       expect((await ask('oracle', permits, { ...question, more: 1 })).status).toBe(400);
+      expect((await ask('oracle', permits, { ...question, signed: 'no' })).status).toBe(400);
       expect((await ask('oracle', permits, { ...question, instructionDigest: 1 })).status).toBe(
         400,
       );

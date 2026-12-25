@@ -1,3 +1,5 @@
+import { rateLimit } from 'express-rate-limit';
+import { SERVICE_ROUTES_PER_MINUTE } from '../httpSecurity';
 import { parseOwnedUserAction } from '../core/userActionEngine/ingress';
 import { createUserActionInventoryRouter } from './settlementUserActionInventory';
 import type { ReadUserActionInventory } from '../core/userActionEngine/inventory';
@@ -5,7 +7,7 @@ import type { ReadUserActionInventory } from '../core/userActionEngine/inventory
  * SPDX-License-Identifier: Apache-2.0
  */
 import { createSettlementObservationRouter } from './settlementObservation';
-import { NextFunction, Request, Response, Router, type RequestHandler } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { GatewayError } from '../errors';
 import { createIdempotencyMiddleware } from '../middleware/idempotency';
@@ -29,7 +31,7 @@ import {
 import { OracleSettlementProgressionService } from '../core/oracleSettlementProgressionService';
 import type { RicardianClient } from '../core/ricardianClient';
 import { assertRicardianOrderSettlementPolicy } from '../core/ricardianOrderSettlementPolicy';
-import { createOrderV2Router, ORDER_PAYMENT_PERMITS_PATH } from './orderV2';
+import { createOrderV2Router, limitOracleKeyToPermits } from './orderV2';
 import { getServiceApiKeyId, registerCreateTradeSigningRoute } from './createTradeSigningRoute';
 import {
   SettlementStore,
@@ -188,6 +190,15 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     consumeNonce: options.nonceStore.consume.bind(options.nonceStore),
   });
 
+  // Checking a service key costs work, so these routes stay bounded in this process as well. The shared
+  // Redis limiter at the edge still applies.
+  const serviceLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: SERVICE_ROUTES_PER_MINUTE,
+    skip: () => !options.config.rateLimitEnabled,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
   router.use('/settlement', (req, _res, next) => {
     if (req.method !== 'GET' && !options.config.settlementIngressEnabled) {
       next(
@@ -202,15 +213,8 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
   });
 
   const { orderV2OracleServiceId: oracleServiceId } = options.config;
-  const limitOracleKey: RequestHandler = (req, _res, next) => {
-    const permitted = `${req.baseUrl}${req.path}`.endsWith(ORDER_PAYMENT_PERMITS_PATH);
-    next(
-      oracleServiceId && req.serviceAuth?.apiKeyId === oracleServiceId && !permitted
-        ? new GatewayError(403, 'FORBIDDEN', 'This service key can only ask for payment permits')
-        : undefined,
-    );
-  };
-  router.use('/settlement', serviceAuth, limitOracleKey);
+  const limitOracleKey = limitOracleKeyToPermits(oracleServiceId);
+  router.use('/settlement', serviceLimiter, serviceAuth, limitOracleKey);
   router.use(createOrderV2Router({ service: null, ...options.orderV2, oracleServiceId }));
   router.use(createUserActionInventoryRouter(options.readUserActionInventory));
   router.use('/wallet/usdc/gasless-transfers', (req, _res, next) => {
@@ -224,7 +228,7 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     }
     next();
   });
-  router.use('/wallet/usdc/gasless-transfers', serviceAuth, limitOracleKey);
+  router.use('/wallet/usdc/gasless-transfers', serviceLimiter, serviceAuth, limitOracleKey);
 
   router.use(createSettlementObservationRouter(options));
 

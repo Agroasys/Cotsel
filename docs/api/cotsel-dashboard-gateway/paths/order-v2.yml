@@ -162,7 +162,7 @@ paths:
       tags: [Settlement]
       summary: Ask whether an order payment may be sent now
       description: >-
-        Only the service key of the Oracle can ask, and that key can use no other settlement route. The Oracle asks before it signs a payment, before the first broadcast and before every repeat. The answer is false once a dispute, a correction, an incident or a pause is recorded, or when the request is not the current attempt.
+        Only the service key of the Oracle can ask, and that key can use no other settlement route. The Oracle asks before it signs a payment, before the first broadcast and before every repeat. The answer is false once a dispute, a correction, an incident or a pause is recorded, when newer facts wait to replace an unsigned payment, or when the request is not the current attempt.
       operationId: readOrderV2PaymentPermit
       security: []
       requestBody:
@@ -172,10 +172,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [requestId, instructionDigest]
+              required: [requestId, instructionDigest, signed]
               properties:
                 requestId: { type: string, pattern: '^[A-Za-z0-9:_-]{1,128}$' }
                 instructionDigest: { type: string, pattern: '^0x[0-9a-f]{64}$' }
+                signed:
+                  type: boolean
+                  description: The payment has its signature already. Newer facts that wait then do not stop it.
       responses:
         '200':
           description: The decision for this moment. It must not be stored.

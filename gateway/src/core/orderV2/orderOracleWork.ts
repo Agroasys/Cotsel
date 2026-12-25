@@ -34,12 +34,14 @@ export class OrderOracleWork {
 
   async askAgain(command: OrderCommand): Promise<OrderCommand> {
     const { store, oracle } = this.dependencies;
-    if (!(await this.mayOnlyAsk(command)))
+    // The first request may never have arrived. Then asking again would send the old facts.
+    const overtaken = command.effect === 'payout' && (await store.isReplacementReserved(command));
+    if (!overtaken && !(await this.mayOnlyAsk(command)))
       return this.apply(command, await oracle.execute(command));
     const reply = await oracle.observe(command);
     // The request that asked for it can still be at work, so `unsent` proves nothing here.
     return reply.kind === 'answer' && reply.answer.outcome === 'unsent'
-      ? store.note(command, 'Not sent yet, and stopped by a protection or a pause')
+      ? store.note(command, 'Not sent yet, and stopped by a protection, newer facts or a pause')
       : this.apply(command, reply);
   }
 

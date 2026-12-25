@@ -58,7 +58,11 @@ suite('what stops a payment that the Oracle was asked to send', () => {
       const stopped = service({ requirePermit });
       expect((await stopped.execute(release)).outcome).toBe('submitted');
       expect((await stopped.execute(release)).outcome).toBe('submitted');
-      expect(requirePermit).toHaveBeenCalledTimes(3);
+      expect(requirePermit.mock.calls.map(([, signed]) => signed as boolean)).toEqual([
+        false,
+        true,
+        true,
+      ]);
       expect(broadcast).not.toHaveBeenCalled();
       // The hold of the same order still goes out. It takes the nonce of the payment.
       await settle(await stopped.execute(request(binding, hold('protected'))));

@@ -1,4 +1,5 @@
 /** SPDX-License-Identifier: Apache-2.0 */
+import { id } from 'ethers';
 import type { Pool } from 'pg';
 import type { OrderFundingBindingV2 } from '@agroasys/sdk';
 import type { OrderActionResult } from '../../oracle/src/order-v2/order-action-service';
@@ -40,8 +41,8 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
 
   beforeAll(async () => {
     const orders = f.service({
-      requirePermit: async (row) => {
-        if (!(await fixture.service.mayPay(row.request_id, row.order_instruction_digest)))
+      requirePermit: async (row, signed) => {
+        if (!(await fixture.service.mayPay(row.request_id, row.order_instruction_digest, signed)))
           throw new Error('The Gateway refused this payment');
       },
     });
@@ -285,6 +286,48 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
     expect((await service.withdraw(OWNER, 'new facts', newer)).state).toBe('withdrawn');
     await follow(await service.refresh(OWNER, first.commandId));
     expect(await phase(binding)).toBe(2n);
+  });
+
+  describe('a payment on its way when newer facts wait', () => {
+    /** The newer facts are reserved, but the Oracle gave no answer about the older ones. */
+    const reserve = async (binding: OrderFundingBindingV2, name: string) => {
+      const { actions, dependencies, service } = fixture;
+      const newer = { binding, action: { ...(await actions.origin()), evidence: id(name) } };
+      const lost = jest.spyOn(dependencies.oracle, 'cancel');
+      lost.mockResolvedValueOnce({ kind: 'unknown' });
+      await expect(service.instruct(OWNER, name, newer)).rejects.toMatchObject({
+        code: 'UPSTREAM_UNAVAILABLE',
+      });
+      return () => service.instruct(OWNER, name, newer);
+    };
+
+    test('a request that never arrived does not go out with the old facts', async () => {
+      const { actions, dependencies, fund, instruct, refresh } = fixture;
+      const binding = await fund();
+      jest.spyOn(dependencies.oracle, 'execute').mockResolvedValueOnce({ kind: 'unknown' });
+      const first = await instruct(binding, await actions.origin());
+      expect(first.state).toBe('sending');
+      const again = await reserve(binding, 'newer after a lost request');
+      expect((await refresh(first)).state).toBe('sending');
+      expect(await phase(binding)).toBe(1n);
+      await follow(await again());
+      expect((await refresh(first)).state).toBe('withdrawn');
+      expect(await phase(binding)).toBe(2n);
+    });
+
+    test('a payment that the Oracle still prepares is not signed', async () => {
+      const { binding, finish, payment } = await slowPayment('slow and overtaken');
+      patience = 60_000;
+      const again = await reserve(binding, 'newer while it is prepared');
+      const signed = jest.spyOn(f.client, 'sign');
+      const answer = again();
+      finish();
+      const newer = await answer;
+      expect(signed).toHaveBeenCalledTimes(1);
+      expect((await fixture.refresh(payment)).state).toBe('withdrawn');
+      await follow(newer);
+      expect(await phase(binding)).toBe(2n);
+    });
   });
 
   test('a request that arrives after it was taken back is refused', async () => {

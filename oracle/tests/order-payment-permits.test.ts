@@ -6,7 +6,7 @@ const row = { request_id: 'command:1', order_instruction_digest: id('payment') }
 const config = { gatewayUrl: 'http://gateway.internal', apiKey: 'oracle', apiSecret: 'secret' };
 const ask = (answer: () => Promise<Response>, given: typeof config | undefined = config) => {
   const send = jest.fn(answer);
-  return { send, result: createPaymentPermitClient(given, send as never)(row) };
+  return { send, result: createPaymentPermitClient(given, send as never)(row, false) };
 };
 const reply =
   (body: unknown, status = 200) =>
@@ -24,6 +24,7 @@ describe('the permit for an order payment', () => {
     expect(JSON.parse(String(request.body))).toEqual({
       requestId: 'command:1',
       instructionDigest: id('payment'),
+      signed: false,
     });
     expect(request.headers).toMatchObject({ 'X-Api-Key': 'oracle' });
   });
@@ -43,7 +44,7 @@ describe('the permit for an order payment', () => {
   });
 
   test('without a configured Gateway nothing is paid', async () => {
-    await expect(createPaymentPermitClient(undefined)(row)).rejects.toThrow('no Gateway');
+    await expect(createPaymentPermitClient(undefined)(row, false)).rejects.toThrow('no Gateway');
   });
 
   describe('the settings of the Gateway', () => {

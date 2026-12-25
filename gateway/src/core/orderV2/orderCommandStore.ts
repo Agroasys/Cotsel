@@ -261,15 +261,20 @@ export function createOrderCommandStore(pool: Pool) {
      * Whether the Oracle may send this payment now. A dispute that is recorded takes the same lock, so either
      * the payment is refused or it was allowed before the dispute arrived.
      */
-    mayPay: (command: OrderCommand): Promise<boolean> =>
+    mayPay: (command: OrderCommand, signed: boolean): Promise<boolean> =>
       withOrder(command, async (client) => {
         const current = await one(client, 'command_id=$1', [command.commandId]);
         return (
           current?.attemptToken === command.attemptToken &&
           (current.state === 'sending' || current.state === 'submitted') &&
-          !(await client.query(OPEN_PROTECTION, scope(command))).rowCount
+          !(await client.query(OPEN_PROTECTION, scope(command))).rowCount &&
+          (signed || !(await client.query(REPLACEMENT_RESERVED, [command.commandId])).rowCount)
         );
       }),
+
+    async isReplacementReserved({ commandId }: OrderCommand): Promise<boolean> {
+      return (await pool.query(REPLACEMENT_RESERVED, [commandId])).rowCount === 1;
+    },
 
     /** Stores the hash before any broadcast. It fails if the attempt was taken back in the meantime. */
     async recordSubmitted(

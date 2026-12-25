@@ -278,7 +278,7 @@ export class OrderActionService {
         Logger.error(NONCE_NEEDS_RECOVERY, { nonce: transaction.nonce });
         throw new ValidationError(NONCE_NEEDS_RECOVERY);
       }
-      if (isPayment(row)) await this.dependencies.requirePermit(row);
+      if (isPayment(row)) await this.dependencies.requirePermit(row, false);
       if (!(await claimTriggerDispatch(key, signerScope, displaced?.key)))
         throw new ValidationError('Oracle signer dispatch is reserved; new sends are blocked');
     } catch (error: unknown) {
@@ -332,7 +332,7 @@ export class OrderActionService {
     if (storedInstruction(row).action.type === 'hold_correction') return false;
     if (await this.isContained(row)) return true;
     if (!isPayment(row)) return false;
-    return this.dependencies.requirePermit(row).then(
+    return this.dependencies.requirePermit(row, true).then(
       () => false,
       () => true,
     );

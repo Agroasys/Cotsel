@@ -33,7 +33,19 @@ function commandId(value: unknown): string {
   return value;
 }
 
-export const ORDER_PAYMENT_PERMITS_PATH = '/settlement/order-v2/payment-permits';
+const ORDER_PAYMENT_PERMITS_PATH = '/settlement/order-v2/payment-permits';
+
+/** The key of the Oracle can ask for payment permits and nothing else. */
+export function limitOracleKeyToPermits(oracleServiceId: string | undefined): RequestHandler {
+  return (req, _res, next) => {
+    const permitted = `${req.baseUrl}${req.path}`.endsWith(ORDER_PAYMENT_PERMITS_PATH);
+    next(
+      oracleServiceId && req.serviceAuth?.apiKeyId === oracleServiceId && !permitted
+        ? new GatewayError(403, 'FORBIDDEN', 'This service key can only ask for payment permits')
+        : undefined,
+    );
+  };
+}
 
 /**
  * The version 2 boundary for the owning service. The settlement router authenticates it first. With the held gate, or without a configured deployment,
@@ -108,10 +120,16 @@ export function createOrderV2Router(options: {
     answer(async (orders, owner, req) => {
       if (owner !== oracleServiceId)
         throw new GatewayError(403, 'FORBIDDEN', 'Only the Oracle can ask for a payment permit');
-      const { requestId, instructionDigest } = body(req, ['requestId', 'instructionDigest']);
+      const { requestId, instructionDigest, signed } = body(req, [
+        'requestId',
+        'instructionDigest',
+        'signed',
+      ]);
       if (typeof instructionDigest !== 'string' || !/^0x[0-9a-f]{64}$/.test(instructionDigest))
         throw new GatewayError(400, 'VALIDATION_ERROR', 'instructionDigest is invalid');
-      return { allowed: await orders.mayPay(operationId(requestId), instructionDigest) };
+      if (typeof signed !== 'boolean')
+        throw new GatewayError(400, 'VALIDATION_ERROR', 'signed is invalid');
+      return { allowed: await orders.mayPay(operationId(requestId), instructionDigest, signed) };
     }),
   );
   return router;
