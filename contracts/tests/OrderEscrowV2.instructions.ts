@@ -129,11 +129,11 @@ describe('OrderEscrowV2 instructions', () => {
       }),
     );
     const at = String(await time.latest());
-    // This weight is outside the recorded range, so only the signed delivery evidence can pay.
+    // Nobody weighed the sealed containers. The signed delivery evidence pays, not a weight.
     await steps.oracle({
       type: 'release_origin',
       evidence: word('delivered'),
-      netGrams: '1',
+      netGrams: '0',
       handedOverAt: at,
     });
     await steps.oracle({

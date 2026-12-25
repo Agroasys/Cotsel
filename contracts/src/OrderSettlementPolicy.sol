@@ -93,10 +93,10 @@ library OrderSettlementPolicy {
         if (afterDelivery < terms.inspectionSeconds || afterDelivery < terms.cureSeconds) revert InvalidPolicy();
     }
 
-    /// @dev Whether the verified weight allows payment. An order with a delivery term needs a recorded weight,
-    ///      but its evidence says whether the agreed scope is complete, so a weight never decides it.
+    /// @dev Whether the verified weight allows payment. With a delivery term the evidence says whether the
+    ///      agreed scope is complete, so a weight never decides it. Zero means that nobody recorded one.
     function covers(Terms storage terms, uint64 verifiedNetGrams) internal view returns (bool) {
-        if (terms.deliveryTerm != 0) return verifiedNetGrams != 0;
+        if (terms.deliveryTerm != 0) return true;
         return verifiedNetGrams >= terms.minimumNetGrams && verifiedNetGrams <= terms.maximumNetGrams;
     }
 

@@ -46,18 +46,19 @@ contract OrderEscrowDeliveryTermsTest is OrderEscrowFixture {
         }
     }
 
-    function testStillNeedsTheSignedEvidenceAndARecordedWeight() public {
+    function testStillNeedsTheSignedEvidenceFromTheOracleWithoutAWeight() public {
         bytes32 key = fundWithTerm(1, 0, false);
         vm.startPrank(escrow.ORACLE());
-        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
-        escrow.releaseOrigin(key, policy.originEvidenceHash, keccak256("delivered"), 0, uint64(vm.getBlockTimestamp()));
         vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.releaseOrigin(
             key, policy.destinationEvidenceHash, keccak256("delivered"), 1, uint64(vm.getBlockTimestamp())
         );
         vm.stopPrank();
         vm.expectRevert(OrderEscrowFundingHarness.EnrollmentNotApproved.selector);
-        escrow.releaseOrigin(key, policy.originEvidenceHash, keccak256("delivered"), 1, uint64(vm.getBlockTimestamp()));
+        escrow.releaseOrigin(key, policy.originEvidenceHash, keccak256("delivered"), 0, uint64(vm.getBlockTimestamp()));
+        // Nobody weighed the sealed containers. The signed evidence says that the agreed scope was delivered.
+        vm.prank(escrow.ORACLE());
+        escrow.releaseOrigin(key, policy.originEvidenceHash, keccak256("delivered"), 0, uint64(vm.getBlockTimestamp()));
     }
 
     function testAnEarlierPolicyStillPaysOnlyInsideItsSignedWeight() public {
