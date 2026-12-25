@@ -6,6 +6,90 @@ const path = require('node:path');
 const { fork, execFileSync } = require('node:child_process');
 const { createServer } = require('node:http');
 
+const finalizedDispatches = async (database) =>
+  (
+    await database.pools.oracle.query(
+      'SELECT * FROM oracle_triggers WHERE dispatch_finality_evidence IS NOT NULL ORDER BY id',
+    )
+  ).rows;
+
+/** The start check of every service with new migrations, from the given source, on the migrated databases. */
+async function assertServicesAccept(source, database) {
+  const { assertMigrationHistory } = require(path.join(source, 'shared-db/migrate'));
+  for (const service of ['gateway', 'oracle', 'reconciliation', 'relayer'])
+    await assertMigrationHistory({
+      pool: database.pools[service],
+      serviceName: service,
+      manifestPath: path.join(source, service, 'src/database/migrations.json'),
+    });
+  const indexer = require(path.join(source, 'indexer/migrate'));
+  indexer.validateIndexerHistory(
+    indexer.loadIndexerMigrationManifest(path.join(source, 'indexer/db/migrations.json')),
+    await indexer.loadIndexerHistory(database.pools.indexer),
+    { requireAll: true },
+  );
+}
+
+/** Squash merges retain the tested source without making the fixture commit an ancestor. */
+function requireCommit(root, commit) {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: root, stdio: 'ignore' });
+  } catch {
+    execFileSync('git', ['fetch', '--no-tags', 'origin', commit], { cwd: root });
+  }
+}
+
+/** A release from before the order migrations must refuse the migrated database, whatever it holds. */
+async function assertEarlierReleaseRefuses(root, database) {
+  const earlierCommit = 'ac89b34e6e72e32565b867756e5156f0f09dbf6e';
+  requireCommit(root, earlierCommit);
+  const read = (file) =>
+    execFileSync('git', ['show', `${earlierCommit}:oracle/src/database/${file}`], { cwd: root });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-earlier-'));
+  try {
+    const manifest = read('migrations.json');
+    const manifestPath = path.join(folder, 'migrations.json');
+    fs.writeFileSync(manifestPath, manifest);
+    for (const { file } of JSON.parse(manifest).migrations) {
+      fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+      fs.writeFileSync(path.join(folder, file), read(file));
+    }
+    const { assertMigrationHistory } = require(path.join(root, 'shared-db/migrate'));
+    await assert.rejects(
+      assertMigrationHistory({ pool: database.pools.oracle, serviceName: 'oracle', manifestPath }),
+      /Applied migration 202612230001 is missing from the manifest/,
+    );
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const LINKED_PACKAGES = [
+  'notifications',
+  'sdk',
+  'shared-db',
+  'shared-edge',
+  'shared-http',
+  'shared-telemetry',
+];
+
+/** Shares the installed external packages. The packages of this repository come from the checkout. */
+function linkDependencies(root, checkout, name) {
+  const installed = path.join(root, name, 'node_modules');
+  const target = path.join(checkout, name, 'node_modules');
+  if (!fs.existsSync(installed)) return;
+  fs.mkdirSync(target);
+  for (const entry of fs.readdirSync(installed)) {
+    if (entry !== '@agroasys') {
+      fs.symlinkSync(path.join(installed, entry), path.join(target, entry));
+      continue;
+    }
+    fs.mkdirSync(path.join(target, entry));
+    for (const own of fs.readdirSync(path.join(installed, entry)))
+      fs.symlinkSync(path.join(checkout, own), path.join(target, entry, own), 'dir');
+  }
+}
+
 module.exports = async function exerciseApplicationRecovery({
   root,
   provider,
@@ -14,16 +98,10 @@ module.exports = async function exerciseApplicationRecovery({
   binding,
   onProgress,
 }) {
-  const compatibleCommit = 'ac89b34e6e72e32565b867756e5156f0f09dbf6e';
-  // Squash merges retain the tested source without making the fixture commit an ancestor.
-  try {
-    execFileSync('git', ['cat-file', '-e', `${compatibleCommit}^{commit}`], {
-      cwd: root,
-      stdio: 'ignore',
-    });
-  } catch {
-    execFileSync('git', ['fetch', '--no-tags', 'origin', compatibleCommit], { cwd: root });
-  }
+  // The recovery release: the preceding main with the migration files and two dependency versions of this release.
+  const compatibleCommit = '0fab371cdc2e2724b7a2b302177e762a9e20db42';
+  requireCommit(root, compatibleCommit);
+  await assertEarlierReleaseRefuses(root, database);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-application-'));
   const checkout = path.join(temporary, 'compatible');
   let added = false;
@@ -94,14 +172,57 @@ module.exports = async function exerciseApplicationRecovery({
     });
     added = true;
     fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
-    fs.symlinkSync(
-      path.join(root, 'oracle/node_modules'),
-      path.join(checkout, 'oracle/node_modules'),
-      'dir',
-    );
+    for (const name of ['oracle', 'indexer', ...LINKED_PACKAGES])
+      linkDependencies(root, checkout, name);
+    for (const name of ['sdk', 'notifications'])
+      execFileSync(
+        process.execPath,
+        [require.resolve('typescript/bin/tsc'), '-p', path.join(checkout, name, 'tsconfig.json')],
+        { cwd: checkout, stdio: 'inherit' },
+      );
+    // Otherwise the packages of this release would hide a defect of the recovery release.
+    for (const name of LINKED_PACKAGES)
+      assert.equal(
+        fs.realpathSync(path.join(checkout, 'oracle/node_modules/@agroasys', name)),
+        fs.realpathSync(path.join(checkout, name)),
+      );
     const identity = { chainId: 31337, contractAddress: binding.escrowAddress, tradeId: '1' };
     const outcomes = [];
-    for (const [position, source] of [root, checkout].entries()) {
+    // This release pays first, the recovery release takes over the same trade, then this release returns.
+    const steps = [
+      { source: root, triggerType: 'RELEASE_STAGE_1', binding },
+      {
+        source: checkout,
+        triggerType: 'CONFIRM_INSPECTION_AVAILABLE_STANDARD',
+        binding: {
+          ...binding,
+          phase: 'inspection_available_standard',
+          supplierPayoutAmount: '0',
+          treasuryAccrualAmount: '0',
+        },
+      },
+      {
+        source: root,
+        triggerType: 'FINALIZE_TRADE',
+        waitSeconds: 72 * 3600 + 1,
+        binding: {
+          ...binding,
+          phase: 'final_release_after_notice_deadline',
+          supplierPayoutAmount: binding.supplierSecondTranche,
+          treasuryAccrualAmount: '0',
+        },
+      },
+    ];
+    for (const [
+      position,
+      { source, triggerType, binding: instruction, waitSeconds },
+    ] of steps.entries()) {
+      if (waitSeconds) {
+        await provider.send('evm_increaseTime', [waitSeconds]);
+        await provider.send('evm_mine', []);
+      }
+      await assertServicesAccept(source, database);
+      const finalized = await finalizedDispatches(database);
       child = fork(path.join(__dirname, 'cohortOracleApplication.cjs'), [source], {
         cwd: root,
         execArgv: [],
@@ -144,23 +265,18 @@ module.exports = async function exerciseApplicationRecovery({
       child.send({
         operation: 'execute',
         commandId: `old-cohort-service-${position}`,
-        triggerType: position === 0 ? 'RELEASE_STAGE_1' : 'CONFIRM_INSPECTION_AVAILABLE_STANDARD',
-        binding:
-          position === 0
-            ? binding
-            : {
-                ...binding,
-                phase: 'inspection_available_standard',
-                supplierPayoutAmount: '0',
-                treasuryAccrualAmount: '0',
-              },
+        triggerType,
+        binding: instruction,
       });
       const observed = await result;
       outcomes.push(observed);
       await onProgress(observed, position);
       await stop();
+      // No version may change the record of a payment that is already final.
+      assert.deepEqual((await finalizedDispatches(database)).slice(0, finalized.length), finalized);
+      assert.equal((await finalizedDispatches(database)).length, position + 1);
     }
-    assert.notEqual(outcomes[0].result.txHash, outcomes[1].result.txHash);
+    assert.equal(new Set(outcomes.map(({ result }) => result.txHash)).size, steps.length);
     return outcomes;
   } finally {
     await stop();
