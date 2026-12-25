@@ -689,8 +689,8 @@ importers:
         specifier: ^6.17.0
         version: 6.17.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)
       ox:
-        specifier: ^1.9.1
-        version: 1.9.1(typescript@6.0.3)
+        specifier: ^1.10.4
+        version: 1.10.4(typescript@6.0.3)
     devDependencies:
       '@types/jest':
         specifier: ^30.0.0
@@ -2248,17 +2248,10 @@ packages:
       }
     engines: { node: ^14.21.3 || >=16 }
 
-  '@noble/ciphers@2.2.0':
+  '@noble/ciphers@2.5.0':
     resolution:
       {
-        integrity: sha512-Z6pjIZ/8IJcCGzb2S/0Px5J81yij85xASuk1teLNeg75bfT07MV3a/O2Mtn1I2se43k3lkVEcFaR10N4cgQcZA==,
-      }
-    engines: { node: '>= 20.19.0' }
-
-  '@noble/ciphers@2.4.0':
-    resolution:
-      {
-        integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==,
+        integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==,
       }
     engines: { node: '>= 20.19.0' }
 
@@ -2309,17 +2302,10 @@ packages:
       }
     engines: { node: ^14.21.3 || >=16 }
 
-  '@noble/curves@2.2.0':
+  '@noble/curves@2.5.0':
     resolution:
       {
-        integrity: sha512-T/BoHgFXirb0ENSPBquzX0rcjXeM6Lo892a2jlYJkqk83LqZx0l1Of7DzlKJ6jkpvMrkHSnAcgb5JegL8SeIkQ==,
-      }
-    engines: { node: '>= 20.19.0' }
-
-  '@noble/curves@2.4.0':
-    resolution:
-      {
-        integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==,
+        integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==,
       }
     engines: { node: '>= 20.19.0' }
 
@@ -2364,24 +2350,24 @@ packages:
       }
     engines: { node: ^14.21.3 || >=16 }
 
-  '@noble/hashes@2.2.0':
+  '@noble/hashes@1.8.2':
     resolution:
       {
-        integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==,
+        integrity: sha512-VikVyIydzTgljeRv24Tm3dC6OlUzV9maz6WNtXgNsXXqSWsLggZ5SiVRjnIOuPIscCxpV/8PszvRW2mpsVgKBA==,
+      }
+    engines: { node: ^14.21.3 || >=16 }
+
+  '@noble/hashes@2.5.0':
+    resolution:
+      {
+        integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==,
       }
     engines: { node: '>= 20.19.0' }
 
-  '@noble/hashes@2.4.0':
+  '@noble/post-quantum@0.8.0':
     resolution:
       {
-        integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==,
-      }
-    engines: { node: '>= 20.19.0' }
-
-  '@noble/post-quantum@0.6.1':
-    resolution:
-      {
-        integrity: sha512-+pormrDZwjRw05U8ADK4JpHejo87+gBd+muRBB/ozztH5yhDLMDF4jHQWN3NQQAsu1zBNPWTG0ZwVI0CR29H0A==,
+        integrity: sha512-9ce7fJde2iItyW7zUS4GH3d3xhOshmLs9+a7Lv1nKyNELuLs0ylq9+wT6ASuERGjac0wH0MqaNlMcCAJRDYAtw==,
       }
     engines: { node: '>= 20.19.0' }
 
@@ -2856,10 +2842,10 @@ packages:
         integrity: sha512-g/nm5FgUa//MCj1gV09zTJTaM6KBAHqLN907YVQqf7zC49+DcO4B1so4ZX07Ef10Twr6nuqYEH9GEggFXA4Fmg==,
       }
 
-  '@scure/base@2.4.0':
+  '@scure/base@2.5.1':
     resolution:
       {
-        integrity: sha512-thZ1TuJwFwBblOhgsjDKvvGirBxNp+wSvY/DR6tJBJOTDhdAAcHJ8Vbr2eFnqaxeca4+t0i9KBf+uHYGWwZORg==,
+        integrity: sha512-pi38Cjk4fPUzffos11L3gf7w5WQMcY1PUG96T7FNb7OOdUxpvJaKg/SCSU/O8xaDqoJdcfDj1w3bz75wYW6fqQ==,
       }
 
   '@scure/bip32@1.1.5':
@@ -2880,10 +2866,10 @@ packages:
         integrity: sha512-E4FFX/N3f4B80AKWp5dP6ow+flD1LQZo/w8UnLGYZO674jS6YnYeepycOOksv+vLPSpgN35wgKgy+ybfTb2SMw==,
       }
 
-  '@scure/bip32@2.4.0':
+  '@scure/bip32@2.5.0':
     resolution:
       {
-        integrity: sha512-i3DS0CptAocyvqE4n3SUkpzeQK4vJMFwWLofTwRiiKo2aWojBOfyMCgfKw9HVpO6fSY5AK86sHS/Uzn8kK9Few==,
+        integrity: sha512-ZdQ3fO9XtSEu1iyJLMAmR3r0Io7UYqIXrOod+SJnlYqtTaWNXqcuVOFanSIGXQ5C6a8ZjkunHWu8be5X7eAElg==,
       }
 
   '@scure/bip39@1.1.1':
@@ -2904,10 +2890,10 @@ packages:
         integrity: sha512-+lF0BbLiJNwVlev4eKelw1WWLaiKXw7sSl8T6FvBlWkdX+94aGJ4o8XjUdlyhTCjd8c+B3KT3JfS8P0bLRNU6A==,
       }
 
-  '@scure/bip39@2.4.0':
+  '@scure/bip39@2.5.0':
     resolution:
       {
-        integrity: sha512-82dxFbZUYboyOf0AXiydsQrFQ5Q4h9mX+O2UkE91ROYmsc0BKMGZLwDmy96Jpa2+vrtoxomjUhy1RPIgH/r2nA==,
+        integrity: sha512-xkr8ksnPEvrofXL/xO/hPejbGKQgWY7+trEyCOdV7ZcY+mZFbTHCgZEcEaRg73gU8UXXl1NxAlNRKwalsksLnA==,
       }
 
   '@segment/analytics-core@1.8.3':
@@ -8890,14 +8876,17 @@ packages:
       typescript:
         optional: true
 
-  ox@1.9.1:
+  ox@1.10.4:
     resolution:
       {
-        integrity: sha512-2BEH77h+zFXyqQD8kvuPkYL34SZvy/Ol4EtClR3Q8A4KMw355xPXp6u3UQ8xhlb3NH8PTdKf0MllJCYGei6yuw==,
+        integrity: sha512-Eli5JKJRUv8EwKWs7jhsXq2+zAZoy1o5M8Ra0iVF3DXvONsiZbAdttDID8PxNvue3zHhrhG1TuG2DHE2FQv6qA==,
       }
     peerDependencies:
-      typescript: '>=5.4.0'
+      fastslhdsa: ^0.1.0
+      typescript: '>=5.7.0'
     peerDependenciesMeta:
+      fastslhdsa:
+        optional: true
       typescript:
         optional: true
 
@@ -11797,8 +11786,8 @@ snapshots:
       '@ethereumjs/common': 10.1.1
       '@ethereumjs/rlp': 10.1.1
       '@ethereumjs/util': 10.1.1
-      '@noble/curves': 2.4.0
-      '@noble/hashes': 2.4.0
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
 
   '@ethereumjs/tx@4.2.0':
     dependencies:
@@ -11810,8 +11799,8 @@ snapshots:
   '@ethereumjs/util@10.1.1':
     dependencies:
       '@ethereumjs/rlp': 10.1.1
-      '@noble/curves': 2.4.0
-      '@noble/hashes': 2.4.0
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
 
   '@ethereumjs/util@8.1.0':
     dependencies:
@@ -12340,7 +12329,7 @@ snapshots:
     dependencies:
       '@metamask/abi-utils': 3.0.0
       '@metamask/utils': 11.11.0
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
     transitivePeerDependencies:
       - supports-color
 
@@ -12468,7 +12457,7 @@ snapshots:
     dependencies:
       '@ethereumjs/tx': 4.2.0
       '@metamask/superstruct': 3.2.1
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/base': 1.2.6
       '@types/debug': 4.1.13
       '@types/lodash': 4.17.24
@@ -12484,7 +12473,7 @@ snapshots:
     dependencies:
       '@ethereumjs/tx': 4.2.0
       '@metamask/superstruct': 3.2.1
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/base': 1.2.6
       '@types/debug': 4.1.13
       debug: 4.4.3(supports-color@8.1.1)
@@ -12498,7 +12487,7 @@ snapshots:
     dependencies:
       '@ethereumjs/tx': 4.2.0
       '@metamask/superstruct': 3.2.1
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/base': 1.2.6
       '@types/debug': 4.1.13
       debug: 4.4.3(supports-color@8.1.1)
@@ -12519,9 +12508,7 @@ snapshots:
 
   '@noble/ciphers@1.3.0': {}
 
-  '@noble/ciphers@2.2.0': {}
-
-  '@noble/ciphers@2.4.0': {}
+  '@noble/ciphers@2.5.0': {}
 
   '@noble/curves@1.2.0':
     dependencies:
@@ -12551,13 +12538,9 @@ snapshots:
     dependencies:
       '@noble/hashes': 1.8.0
 
-  '@noble/curves@2.2.0':
+  '@noble/curves@2.5.0':
     dependencies:
-      '@noble/hashes': 2.2.0
-
-  '@noble/curves@2.4.0':
-    dependencies:
-      '@noble/hashes': 2.4.0
+      '@noble/hashes': 2.5.0
 
   '@noble/hashes@1.2.0': {}
 
@@ -12571,15 +12554,14 @@ snapshots:
 
   '@noble/hashes@1.8.0': {}
 
-  '@noble/hashes@2.2.0': {}
+  '@noble/hashes@1.8.2': {}
 
-  '@noble/hashes@2.4.0': {}
+  '@noble/hashes@2.5.0': {}
 
-  '@noble/post-quantum@0.6.1':
+  '@noble/post-quantum@0.8.0':
     dependencies:
-      '@noble/ciphers': 2.2.0
-      '@noble/curves': 2.2.0
-      '@noble/hashes': 2.2.0
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
 
   '@noble/secp256k1@1.7.1': {}
 
@@ -12850,7 +12832,7 @@ snapshots:
 
   '@scure/base@1.2.6': {}
 
-  '@scure/base@2.4.0': {}
+  '@scure/base@2.5.1': {}
 
   '@scure/bip32@1.1.5':
     dependencies:
@@ -12867,14 +12849,14 @@ snapshots:
   '@scure/bip32@1.7.0':
     dependencies:
       '@noble/curves': 1.9.7
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/base': 1.2.6
 
-  '@scure/bip32@2.4.0':
+  '@scure/bip32@2.5.0':
     dependencies:
-      '@noble/curves': 2.4.0
-      '@noble/hashes': 2.4.0
-      '@scure/base': 2.4.0
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
+      '@scure/base': 2.5.1
 
   '@scure/bip39@1.1.1':
     dependencies:
@@ -12888,12 +12870,12 @@ snapshots:
 
   '@scure/bip39@1.6.0':
     dependencies:
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/base': 1.2.6
 
-  '@scure/bip39@2.4.0':
+  '@scure/bip39@2.5.0':
     dependencies:
-      '@noble/hashes': 2.4.0
+      '@noble/hashes': 2.5.0
 
   '@segment/analytics-core@1.8.3':
     dependencies:
@@ -13071,7 +13053,7 @@ snapshots:
     dependencies:
       '@babel/runtime': 7.28.6
       '@noble/curves': 1.9.7
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@solana/buffer-layout': 4.0.1
       '@solana/codecs-numbers': 2.3.0(typescript@6.0.3)
       agentkeepalive: 4.6.0
@@ -14485,7 +14467,7 @@ snapshots:
 
   '@xrplf/isomorphic@1.0.1(bufferutil@4.2.0)(utf-8-validate@6.1.0)':
     dependencies:
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       eventemitter3: 5.0.1
       ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)
     transitivePeerDependencies:
@@ -14800,7 +14782,7 @@ snapshots:
 
   bip39@3.1.0:
     dependencies:
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
 
   blakejs@1.2.1: {}
 
@@ -15348,7 +15330,7 @@ snapshots:
       '@ecies/ciphers': 0.2.6(@noble/ciphers@1.3.0)
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.7
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
 
   ee-first@1.1.1: {}
 
@@ -15573,7 +15555,7 @@ snapshots:
 
   ethereum-bloom-filters@1.2.0:
     dependencies:
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
 
   ethereum-cryptography@0.1.3:
     dependencies:
@@ -17448,7 +17430,7 @@ snapshots:
       '@adraffy/ens-normalize': 1.11.1
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.1
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.3.0(typescript@6.0.3)(zod@4.6.6)
@@ -17463,7 +17445,7 @@ snapshots:
       '@adraffy/ens-normalize': 1.11.1
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.1
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.3.0(typescript@6.0.3)(zod@4.6.6)
@@ -17478,7 +17460,7 @@ snapshots:
       '@adraffy/ens-normalize': 1.11.1
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.1
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.3.0(typescript@6.0.3)(zod@4.6.6)
@@ -17488,15 +17470,15 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  ox@1.9.1(typescript@6.0.3):
+  ox@1.10.4(typescript@6.0.3):
     dependencies:
       '@adraffy/ens-normalize.ts': 1.0.1
-      '@noble/ciphers': 2.4.0
-      '@noble/curves': 2.4.0
-      '@noble/hashes': 2.4.0
-      '@noble/post-quantum': 0.6.1
-      '@scure/bip32': 2.4.0
-      '@scure/bip39': 2.4.0
+      '@noble/ciphers': 2.5.0
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
+      '@noble/post-quantum': 0.8.0
+      '@scure/bip32': 2.5.0
+      '@scure/bip39': 2.5.0
       abitype: 1.3.0(typescript@6.0.3)(zod@4.6.6)
       eventemitter3: 5.0.1
       zod: 4.6.6
@@ -18756,7 +18738,7 @@ snapshots:
   webauthn-p256@0.0.10:
     dependencies:
       '@noble/curves': 1.9.7
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
 
   webextension-polyfill@0.10.0: {}
 
