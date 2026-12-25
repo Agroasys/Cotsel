@@ -1,0 +1,14 @@
+name: Prepare the payment suites on a local chain
+description: Install the toolchain and the local chain, and build what the order suites run.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/node-pnpm
+    - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf
+      with:
+        version: v1.5.1
+    - shell: bash
+      run: |
+        pnpm --filter ./contracts run compile
+        pnpm --filter ./sdk run build
+        pnpm --filter ./notifications run build

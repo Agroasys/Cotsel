@@ -1,12 +1,18 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { Pool } from 'pg';
-import { id } from 'ethers';
-import { EscrowRecoveryRegistry__factory, type OrderFundingBindingV2 } from '@agroasys/sdk';
+import { id, Wallet } from 'ethers';
+import {
+  AgroasysEscrow__factory,
+  EscrowRecoveryRegistry__factory,
+  type OrderFundingBindingV2,
+} from '@agroasys/sdk';
 import {
   createOracleTransactionAuthority,
   parseOracleSigningPolicy,
 } from '../src/blockchain/oracle-signing-policy';
 import { createPostgresOracleSigningClaim } from '../src/database/oracle-signing-claim';
+import { createOracleDispatchWitnesses } from '../src/blockchain/dispatch-finality';
+import { OrderEscrowClient } from '../src/order-v2/order-escrow-client';
 import { setupOrderActions } from './helpers/orderActions';
 
 /** Needs a local PostgreSQL, a local `anvil` and compiled contracts. */
@@ -191,6 +197,90 @@ suite('what stops a payment that the Oracle was asked to send', () => {
       expect(await service().execute(wanted)).toMatchObject(needsRecovery);
       expect(await service().execute(wanted)).toMatchObject(needsRecovery);
       expect(signed).not.toHaveBeenCalled();
+      // The next test needs a free signer, so the bytes that nobody received use their nonce here.
+      await f.chain.provider.send('anvil_setNonce', [
+        f.chain.oracle.address,
+        `0x${((await f.chain.oracleTransactions()) + 1).toString(16)}`,
+      ]);
+    });
+
+    describe('the recovery of a payment without a known transaction', () => {
+      const received = ({ orderKey }: OrderFundingBindingV2) =>
+        f.chain.escrow
+          .queryFilter(f.chain.escrow.filters.OriginReleased(orderKey))
+          .then((payments) => payments.length);
+      /** The signer signed, and its answer was lost. Only this test knows the bytes. */
+      const loseAnswer = async () => {
+        const binding = await f.chain.fund();
+        const signed = useManagedSigner();
+        const managed = signed.getMockImplementation()!;
+        let raw = '';
+        signed.mockImplementationOnce(async (transaction) => {
+          ({ raw } = await managed(transaction));
+          throw new Error('connection closed');
+        });
+        const payment = request(binding, await handover());
+        expect((await service().execute(payment)).transactionHash).toBeNull();
+        return { binding, payment, raw };
+      };
+
+      test('a payment that ran without a record here is never paid again', async () => {
+        const { binding, payment, raw } = await loseAnswer();
+        await (await f.chain.provider.broadcastTransaction(raw)).wait();
+        await f.chain.finalize();
+        const again = await service().execute({ ...payment, requestId: 'after the payment' });
+        expect(again).toMatchObject({ outcome: 'unsent', transactionHash: null });
+        expect(again.refusal).not.toBeNull();
+        expect(await received(binding)).toBe(1);
+      });
+
+      test('only the quorum retires the signer, then the old payment is dead and one new one runs', async () => {
+        const { binding, payment, raw } = await loseAnswer();
+        expect(
+          await service().execute({ ...payment, requestId: 'before the recovery' }),
+        ).toMatchObject(needsRecovery);
+
+        const successor = new Wallet(id('local order chain next oracle'), f.chain.provider);
+        await f.chain.provider.send('anvil_setBalance', [successor.address, '0x56BC75E2D63100000']);
+        const [one, two] = f.chain.admins;
+        const governance = AgroasysEscrow__factory.connect(
+          await f.chain.escrow.governanceSource(),
+          one,
+        );
+        const proposal = await governance.oracleUpdateCounter();
+        await (await governance.proposeOracleUpdate(successor.address)).wait();
+        await f.chain.advance(Number(await governance.governanceTimelock()) + 1);
+        const revertsWith = (name: string) => ({
+          data: governance.interface.getError(name)!.selector,
+        });
+        await expect(governance.executeOracleUpdate.staticCall(proposal)).rejects.toMatchObject(
+          revertsWith('EscrowNotEnoughApprovals'),
+        );
+        await (await governance.connect(two).approveOracleUpdate(proposal)).wait();
+        await (await governance.executeOracleUpdate(proposal)).wait();
+        await f.chain.finalize();
+
+        // The lost bytes can still arrive. The escrow refuses them now.
+        const { hash } = await f.chain.provider.broadcastTransaction(raw);
+        await f.chain.finalize();
+        expect((await f.chain.provider.getTransactionReceipt(hash))?.status).toBe(0);
+        expect(await received(binding)).toBe(0);
+
+        const client = new OrderEscrowClient(
+          f.chain.deployment,
+          f.chain.provider,
+          successor,
+          createOracleDispatchWitnesses([
+            `http://127.0.0.1:${f.chain.port}`,
+            `http://localhost:${f.chain.port}`,
+          ]),
+        );
+        const replacement = { ...payment, requestId: 'after the recovery' };
+        await settle(await service({ client }).execute(replacement));
+        expect(await received(binding)).toBe(1);
+        expect((await service({ client }).execute(replacement)).outcome).toBe('finalized');
+        expect(await received(binding)).toBe(1);
+      });
     });
   });
 });
