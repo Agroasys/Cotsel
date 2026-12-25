@@ -331,13 +331,13 @@ Record these four values separately in the incident evidence:
 | Source trees             | `git rev-parse '<commit>^{tree}'` for each of the two       |
 | Image digests            | The immutable digest of every image from the release record |
 
-1. Run `git diff --stat <reviewed-source> <main-commit>`. Only documents, tests and files in `.github/workflows/` may differ. Review any other difference as a new recovery release.
+1. Run `git diff --name-status --no-renames <reviewed-source> <main-commit>`. Only documents, tests and files in `.github/workflows/` may differ. Review any other difference as a new recovery release.
    Read each difference in a workflow, because the release workflow builds the images.
 2. Run `git merge-base --is-ancestor <reviewed-source> <main-commit>` and record the result. It succeeds after a merge commit and fails after a squash merge. The comparison in step 1 decides.
 3. Verify that the release record of each image digest names the `main` commit.
 4. Run the recovery drill with exactly these image digests before you accept them.
 
-Stop if a value is missing or the relationship does not hold. A tag or a branch name is no identity.
+Stop if a value is missing or step 1 finds any other difference. A tag or a branch name is no identity.
 
 ### Deploy
 
