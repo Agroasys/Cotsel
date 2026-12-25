@@ -6,6 +6,7 @@ import type { OrderCommand } from './orderCommandRow';
 export type OrderCommandView = Omit<
   OrderCommand,
   | 'ownerServiceId'
+  | 'aliasOf'
   | 'attemptToken'
   | 'signedTransaction'
   | 'instruction'
@@ -20,6 +21,7 @@ export const invalidRequest = (error: unknown) =>
 export function viewOrderCommand(command: OrderCommand): OrderCommandView {
   const {
     ownerServiceId: _owner,
+    aliasOf: _alias,
     attemptToken: _token,
     signedTransaction: _raw,
     instruction: _instruction,

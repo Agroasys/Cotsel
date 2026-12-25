@@ -94,6 +94,7 @@ export {
   encodeOrderEnrollmentV2,
   encodeOrderFundingV2,
   orderFundingIdentityV2,
+  orderRelayExpiriesV2,
   parseOrderFundingRequestV2,
   verifyOrderFundingReceiptV2,
 } from './modules/orderFundingRequestV2';

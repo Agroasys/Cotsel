@@ -30,6 +30,40 @@ async function assertServicesAccept(source, database) {
   );
 }
 
+/** Squash merges retain the tested source without making the fixture commit an ancestor. */
+function requireCommit(root, commit) {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: root, stdio: 'ignore' });
+  } catch {
+    execFileSync('git', ['fetch', '--no-tags', 'origin', commit], { cwd: root });
+  }
+}
+
+/** A release from before the order migrations must refuse the migrated database, whatever it holds. */
+async function assertEarlierReleaseRefuses(root, database) {
+  const earlierCommit = 'ac89b34e6e72e32565b867756e5156f0f09dbf6e';
+  requireCommit(root, earlierCommit);
+  const read = (file) =>
+    execFileSync('git', ['show', `${earlierCommit}:oracle/src/database/${file}`], { cwd: root });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-earlier-'));
+  try {
+    const manifest = read('migrations.json');
+    const manifestPath = path.join(folder, 'migrations.json');
+    fs.writeFileSync(manifestPath, manifest);
+    for (const { file } of JSON.parse(manifest).migrations) {
+      fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+      fs.writeFileSync(path.join(folder, file), read(file));
+    }
+    const { assertMigrationHistory } = require(path.join(root, 'shared-db/migrate'));
+    await assert.rejects(
+      assertMigrationHistory({ pool: database.pools.oracle, serviceName: 'oracle', manifestPath }),
+      /Applied migration 202612230001 is missing from the manifest/,
+    );
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 const LINKED_PACKAGES = [
   'notifications',
   'sdk',
@@ -65,16 +99,9 @@ module.exports = async function exerciseApplicationRecovery({
   onProgress,
 }) {
   // The recovery release: the preceding main with the migration files and two dependency versions of this release.
-  const compatibleCommit = 'a9a486aecf1e5e343f5350139dfb5fcda66ac6a2';
-  // Squash merges retain the tested source without making the fixture commit an ancestor.
-  try {
-    execFileSync('git', ['cat-file', '-e', `${compatibleCommit}^{commit}`], {
-      cwd: root,
-      stdio: 'ignore',
-    });
-  } catch {
-    execFileSync('git', ['fetch', '--no-tags', 'origin', compatibleCommit], { cwd: root });
-  }
+  const compatibleCommit = '0fab371cdc2e2724b7a2b302177e762a9e20db42';
+  requireCommit(root, compatibleCommit);
+  await assertEarlierReleaseRefuses(root, database);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-application-'));
   const checkout = path.join(temporary, 'compatible');
   let added = false;

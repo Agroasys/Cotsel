@@ -15,6 +15,8 @@ export type OrderTrigger = Omit<Trigger, 'trigger_type' | 'funded_binding'> & {
   order_instruction_digest: string;
   order_signed_transaction: string | null;
   displaced_by: string | null;
+  /** Set once the managed signer was asked. It never signs a second transaction for the same nonce. */
+  signing_request_id?: string | null;
   dispatch_finality_evidence?: { receiptStatus?: number } | null;
 };
 

@@ -11,6 +11,8 @@ export interface OrderCommand {
   commandId: string;
   ownerServiceId: string;
   sourceOperationId: string;
+  /** The command that does the work, when this operation asked for the same instruction again. */
+  aliasOf: string | null;
   chainId: number;
   escrowAddress: string;
   orderKey: string;
@@ -36,6 +38,13 @@ export interface OrderCommand {
   evidence: OrderCommandEvidence | null;
 }
 
+export type OrderScope = Pick<OrderCommand, 'chainId' | 'escrowAddress' | 'orderKey'>;
+export const orderScope = (order: OrderScope) => [
+  order.chainId,
+  order.escrowAddress,
+  order.orderKey,
+];
+
 export type OrderCommandRow = Omit<
   OrderCommand,
   'chainId' | 'receivedAtChainTime' | 'transactionNonce'
@@ -46,7 +55,7 @@ export type OrderCommandRow = Omit<
 };
 
 export const ORDER_COMMAND_COLUMNS = `command_id AS "commandId", owner_service_id AS "ownerServiceId",
- source_operation_id AS "sourceOperationId", chain_id AS "chainId", escrow_address AS "escrowAddress",
+ source_operation_id AS "sourceOperationId", alias_of AS "aliasOf", chain_id AS "chainId", escrow_address AS "escrowAddress",
  order_key AS "orderKey", action, action_key AS "actionKey", executor, effect, instruction,
  instruction_digest AS digest, received_at_chain_time AS "receivedAtChainTime", state, refusal, reason,
  attempt_token AS "attemptToken", signer_address AS "signerAddress",

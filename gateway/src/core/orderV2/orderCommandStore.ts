@@ -2,23 +2,24 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { GatewayError } from '../../errors';
-import type {
-  OrderCommandDescription,
-  OrderCommandEffect,
-  OrderCommandEvidence,
-  OrderCommandState,
-} from './orderCommand';
+import type { OrderCommandEffect, OrderCommandEvidence, OrderCommandState } from './orderCommand';
 import {
   ORDER_COMMAND_COLUMNS,
+  orderScope as scope,
   readOrderCommand,
   type OrderCommand,
   type OrderCommandRow,
+  type OrderScope,
 } from './orderCommandRow';
-import { HELD_ON_CHAIN, OPEN_PROTECTION, openProtection, REVIEWED } from './orderProtection';
-
-const FUNDED_BY = `SELECT 1 FROM order_v2_commands WHERE chain_id=$1 AND escrow_address=$2 AND order_key=$3
- AND owner_service_id=$4 AND action='fund_order' AND state='finalized'
- AND evidence->'binding'->>'agreementDigest'=$5 LIMIT 1`;
+import { createOrderCommandIntake, FUNDED_BY } from './orderCommandIntake';
+import type { NonceUser } from './orderNonceUser';
+import {
+  HELD_ON_CHAIN,
+  OPEN_PROTECTION,
+  openProtection,
+  REPLACEMENT_RESERVED,
+  REVIEWED,
+} from './orderProtection';
 
 export interface NonceHolder {
   holder: 'v1' | OrderCommandEffect;
@@ -32,9 +33,6 @@ export interface NonceHolder {
 
 const conflict = (message: string) => new GatewayError(409, 'CONFLICT', message);
 const LIVE: readonly OrderCommandState[] = ['waiting', 'sending', 'submitted'];
-
-type OrderScope = Pick<OrderCommand, 'chainId' | 'escrowAddress' | 'orderKey'>;
-const scope = (order: OrderScope) => [order.chainId, order.escrowAddress, order.orderKey];
 
 export function createOrderCommandStore(pool: Pool) {
   /** Serializes everything that decides about one order. No chain or service call happens inside it. */
@@ -99,7 +97,7 @@ export function createOrderCommandStore(pool: Pool) {
 
     byId: (commandId: string) => one(pool, 'command_id=$1', [commandId]),
 
-    byOperation: (ownerServiceId: string, sourceOperationId: string) =>
+    byOperationId: (ownerServiceId: string, sourceOperationId: string) =>
       one(pool, 'owner_service_id=$1 AND source_operation_id=$2', [
         ownerServiceId,
         sourceOperationId,
@@ -189,96 +187,7 @@ export function createOrderCommandStore(pool: Pool) {
       );
     },
 
-    /**
-     * Records an instruction once. Newer facts replace an instruction that was never signed. They cannot
-     * replace one that may already be on chain. An unsent Oracle instruction must be cancelled there first.
-     * With `withdrawn` nothing is replaced and an unknown request is stored as already taken back.
-     */
-    submit(
-      described: OrderCommandDescription,
-      request: {
-        ownerServiceId: string;
-        sourceOperationId: string;
-        chainTime: number;
-        withdrawn?: boolean;
-      },
-    ): Promise<OrderCommand> {
-      const { ownerServiceId, sourceOperationId, chainTime, withdrawn = false } = request;
-      return withOrder(described, async (client) => {
-        const same = await one(client, 'owner_service_id=$1 AND source_operation_id=$2', [
-          ownerServiceId,
-          sourceOperationId,
-        ]);
-        if (same) {
-          if (same.digest !== described.digest)
-            throw conflict('This operation id already belongs to a different instruction');
-          return same;
-        }
-        const { instruction } = described;
-        if (!('request' in instruction)) {
-          const funded = await client.query(FUNDED_BY, [
-            ...scope(described),
-            ownerServiceId,
-            instruction.binding.agreementDigest,
-          ]);
-          if (!funded.rowCount)
-            throw conflict('This service has no finalized funding of this order');
-        }
-
-        const current = await one(
-          client,
-          `owner_service_id=$1 AND action_key=$2 AND (state IN ('waiting','sending','submitted')
-            OR (state='finalized' AND action<>'approve_enrollment'))`,
-          [ownerServiceId, described.actionKey],
-        );
-        let receivedAt = chainTime;
-        if (current?.digest === described.digest) return current;
-        if (current && !withdrawn) {
-          if (current.state !== 'waiting' || current.executor === 'oracle')
-            throw conflict('A different instruction for this action was already sent');
-          await client.query(
-            `UPDATE order_v2_commands SET state='withdrawn', updated_at=NOW(),
-             reason='Replaced by a newer instruction before it was signed' WHERE command_id=$1`,
-            [current.commandId],
-          );
-          // A company that signs again keeps the time of its first report.
-          if (described.action === 'protect_dispute')
-            receivedAt = Math.min(receivedAt, current.receivedAtChainTime);
-        }
-        // The same report can come again after its earlier request was taken back.
-        if ('evidence' in instruction.action && described.action === 'protect_dispute') {
-          const { rows: earlier } = await client.query<{ first: string | null }>(
-            `SELECT min(received_at_chain_time) AS first FROM order_v2_commands
-             WHERE owner_service_id=$1 AND action_key=$2 AND instruction->'action'->>'evidence'=$3`,
-            [ownerServiceId, described.actionKey, instruction.action.evidence],
-          );
-          if (earlier[0]?.first) receivedAt = Math.min(receivedAt, Number(earlier[0].first));
-        }
-        const { rows } = await client.query<OrderCommandRow>(
-          `INSERT INTO order_v2_commands (command_id,owner_service_id,source_operation_id,chain_id,
-            escrow_address,order_key,action,action_key,executor,effect,instruction,instruction_digest,
-            received_at_chain_time,state,reason)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-           RETURNING ${ORDER_COMMAND_COLUMNS}`,
-          [
-            randomUUID(),
-            ownerServiceId,
-            sourceOperationId,
-            ...scope(described),
-            described.action,
-            described.actionKey,
-            described.executor,
-            described.effect,
-            JSON.stringify(described.instruction),
-            described.digest,
-            receivedAt,
-            withdrawn ? 'withdrawn' : 'waiting',
-            withdrawn ? 'Taken back before it arrived' : null,
-          ],
-        );
-        return readOrderCommand(rows[0]);
-      });
-    },
+    ...createOrderCommandIntake({ withOrder, one }),
 
     /**
      * Takes the right to use a key for this instruction. A payment gets it only while no protection is
@@ -303,6 +212,11 @@ export function createOrderCommandStore(pool: Pool) {
           )
             blocked = 'A dispute or correction is recorded for this order';
           else if (other.rowCount) blocked = 'Another payment of this order is unresolved';
+          else if (
+            command.effect === 'payout' &&
+            (await client.query(REPLACEMENT_RESERVED, [command.commandId])).rowCount
+          )
+            blocked = 'Newer facts wait to replace this payment';
         }
         if (command.effect === 'fund') {
           const other = await client.query(
@@ -343,6 +257,20 @@ export function createOrderCommandStore(pool: Pool) {
       });
     },
 
+    /**
+     * Whether the Oracle may send this payment now. A dispute that is recorded takes the same lock, so either
+     * the payment is refused or it was allowed before the dispute arrived.
+     */
+    mayPay: (command: OrderCommand): Promise<boolean> =>
+      withOrder(command, async (client) => {
+        const current = await one(client, 'command_id=$1', [command.commandId]);
+        return (
+          current?.attemptToken === command.attemptToken &&
+          (current.state === 'sending' || current.state === 'submitted') &&
+          !(await client.query(OPEN_PROTECTION, scope(command))).rowCount
+        );
+      }),
+
     /** Stores the hash before any broadcast. It fails if the attempt was taken back in the meantime. */
     async recordSubmitted(
       command: OrderCommand,
@@ -375,6 +303,7 @@ export function createOrderCommandStore(pool: Pool) {
       reason: string,
       refusal: string | null = null,
       attemptEnded = command.transactionHash !== null,
+      replacedBy: NonceUser | null = null,
     ) =>
       change(
         command,
@@ -383,8 +312,25 @@ export function createOrderCommandStore(pool: Pool) {
          transaction_nonce=NULL, signed_transaction=NULL, gives_way=FALSE,
          earlier_hashes=CASE WHEN transaction_hash IS NULL THEN earlier_hashes
           ELSE array_append(earlier_hashes, transaction_hash) END,
-         transaction_hash=NULL, reason=$4, refusal=$5, ended_attempts=ended_attempts+$6::int`,
-        [reason, refusal, attemptEnded ? 1 : 0],
+         transaction_hash=NULL, reason=$4, refusal=$5, ended_attempts=ended_attempts+$6::int,
+         nonce_replacements=nonce_replacements || $7::jsonb`,
+        [
+          reason,
+          refusal,
+          attemptEnded ? 1 : 0,
+          JSON.stringify(
+            replacedBy
+              ? [
+                  {
+                    transactionHash: command.transactionHash,
+                    signerAddress: command.signerAddress,
+                    nonce: command.transactionNonce,
+                    replacedBy,
+                  },
+                ]
+              : [],
+          ),
+        ],
       ),
 
     /** Whether this attempt got as far as the managed signer. The reservation comes before the signature. */

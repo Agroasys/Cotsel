@@ -5,7 +5,7 @@ import type { ReadUserActionInventory } from '../core/userActionEngine/inventory
  * SPDX-License-Identifier: Apache-2.0
  */
 import { createSettlementObservationRouter } from './settlementObservation';
-import { NextFunction, Request, Response, Router } from 'express';
+import { NextFunction, Request, Response, Router, type RequestHandler } from 'express';
 import { GatewayConfig } from '../config/env';
 import { GatewayError } from '../errors';
 import { createIdempotencyMiddleware } from '../middleware/idempotency';
@@ -29,7 +29,7 @@ import {
 import { OracleSettlementProgressionService } from '../core/oracleSettlementProgressionService';
 import type { RicardianClient } from '../core/ricardianClient';
 import { assertRicardianOrderSettlementPolicy } from '../core/ricardianOrderSettlementPolicy';
-import { createOrderV2Router } from './orderV2';
+import { createOrderV2Router, ORDER_PAYMENT_PERMITS_PATH } from './orderV2';
 import { getServiceApiKeyId, registerCreateTradeSigningRoute } from './createTradeSigningRoute';
 import {
   SettlementStore,
@@ -47,7 +47,7 @@ export interface SettlementRouterOptions {
   gaslessTransactionOutcomes?: Pick<GaslessTransactionOutcomeStore, 'listWalletTransferOutcomes'>;
   oracleSettlementProgressionService?: OracleSettlementProgressionService | null;
   ricardianClient?: RicardianClient | null;
-  orderV2?: Parameters<typeof createOrderV2Router>[0];
+  orderV2?: Omit<Parameters<typeof createOrderV2Router>[0], 'oracleServiceId'>;
   nonceStore: { consume(apiKey: string, nonce: string, ttlSeconds: number): Promise<boolean> };
   idempotencyStore: IdempotencyStore;
   lookupServiceApiKey: (
@@ -201,8 +201,17 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     next();
   });
 
-  router.use('/settlement', serviceAuth);
-  router.use(createOrderV2Router(options.orderV2 ?? { service: null }));
+  const { orderV2OracleServiceId: oracleServiceId } = options.config;
+  const limitOracleKey: RequestHandler = (req, _res, next) => {
+    const permitted = `${req.baseUrl}${req.path}`.endsWith(ORDER_PAYMENT_PERMITS_PATH);
+    next(
+      oracleServiceId && req.serviceAuth?.apiKeyId === oracleServiceId && !permitted
+        ? new GatewayError(403, 'FORBIDDEN', 'This service key can only ask for payment permits')
+        : undefined,
+    );
+  };
+  router.use('/settlement', serviceAuth, limitOracleKey);
+  router.use(createOrderV2Router({ service: null, ...options.orderV2, oracleServiceId }));
   router.use(createUserActionInventoryRouter(options.readUserActionInventory));
   router.use('/wallet/usdc/gasless-transfers', (req, _res, next) => {
     if (req.method !== 'GET' && !options.config.settlementIngressEnabled) {
@@ -215,7 +224,7 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     }
     next();
   });
-  router.use('/wallet/usdc/gasless-transfers', serviceAuth);
+  router.use('/wallet/usdc/gasless-transfers', serviceAuth, limitOracleKey);
 
   router.use(createSettlementObservationRouter(options));
 

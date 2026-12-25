@@ -303,7 +303,7 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery release is commit `a9a486aecf1e5e343f5350139dfb5fcda66ac6a2`.
+The reviewed recovery source is commit `0fab371cdc2e2724b7a2b302177e762a9e20db42`.
 It is `faaefea6` (`main`) with the V2 migration files and manifests, and newer axios and es-toolkit versions. It has no V2 behavior.
 
 | Deployed release   | Databases it accepts             |
@@ -318,6 +318,25 @@ The migration history of each release is an exact prefix of the next one.
 This procedure is accepted for an isolated rehearsal with V1 trades only. A deployment needs its own approval.
 Before that approval, rehearse it with the images, service configuration and managed signing of staging.
 Record the image digests and the configuration that the rehearsal starts from.
+
+### Identify the recovery release
+
+The images are built from the commit that the merge creates on `main`. That is a different commit than the reviewed source, and its content can differ too.
+Record these four values separately in the incident evidence:
+
+| Value                    | How to get it                                               |
+| ------------------------ | ----------------------------------------------------------- |
+| Reviewed recovery source | The commit named above                                      |
+| Resulting `main` commit  | The commit that the release workflow built                  |
+| Source trees             | `git rev-parse '<commit>^{tree}'` for each of the two       |
+| Image digests            | The immutable digest of every image from the release record |
+
+1. Run `git merge-base --is-ancestor <reviewed-source> <main-commit>`. It must succeed.
+2. Run `git diff --stat <reviewed-source> <main-commit>`. Only documents and tests may differ. Review any other difference as a new recovery release.
+3. Verify that the release record of each image digest names the `main` commit.
+4. Run the recovery drill with exactly these image digests before you accept them.
+
+Stop if a value is missing or the relationship does not hold. A tag or a branch name is no identity.
 
 ### Deploy
 
@@ -335,14 +354,7 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 
 1. Pause intake and stop the mutation workers of the V2 release.
 2. Resolve each ambiguous signing or broadcast outcome under its original identity.
-3. Confirm that no V2 instruction or incident exists:
-
-   ```sql
-   SELECT count(*) FROM order_v2_commands;                              -- Gateway
-   SELECT count(*) FROM oracle_triggers WHERE order_action IS NOT NULL; -- Oracle
-   SELECT count(*) FROM reconcile_order_containments;                   -- reconciliation
-   ```
-
+3. Confirm that no V2 instruction or incident exists, as described in [Count V2 obligations](#count-v2-obligations).
 4. Check the backend funding agreements, command, outcome, governed settlement and authorization records for V2 obligations. Include pending reservations and uncertain submissions.
 5. Reconcile every registered V2 escrow from deployment through a common finalized block on independent approved witnesses. Include enrollments, funding, protected balances and unresolved movements.
 6. Match chain identities to backend records and reconcile the relayer signing journal, including pending nonces. Record block hashes, database snapshot identifiers and worker fences.
@@ -354,6 +366,74 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
 Keep the V2 release with intake paused and correct it forward.
 Record the observed counts even while the V2 execution hold is active.
+
+### Count V2 obligations
+
+Row-level security hides every row from a session without the right service name. A plain count then returns a false zero.
+Keep row-level security enabled, and do not use an owner, superuser or `BYPASSRLS` role for these counts.
+
+Each count needs its own connection:
+
+| Service        | Database                    | Role                                   | `app.service_name` |
+| -------------- | --------------------------- | -------------------------------------- | ------------------ |
+| Gateway        | The Gateway database        | Runtime role of the Gateway            | `gateway`          |
+| Oracle         | The Oracle database         | Runtime role of the Oracle             | `oracle`           |
+| Reconciliation | The reconciliation database | Runtime role of the reconciliation job | `reconciliation`   |
+
+Connect with `PGOPTIONS='-c app.service_name=<service>' psql -v ON_ERROR_STOP=1` and run the block of that service.
+Each block first checks the identity. It then requires one V1 record under the same rule, so a zero can be believed.
+
+```sql
+-- Gateway
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'gateway'
+    OR NOT row_security_active('order_v2_commands') THEN
+    RAISE EXCEPTION 'STOP: this session has no gateway identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM settlement_handoffs) THEN
+    RAISE EXCEPTION 'STOP: no known gateway record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT count(*) AS obligations FROM order_v2_commands;
+COMMIT;
+```
+
+```sql
+-- Oracle
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'oracle'
+    OR NOT row_security_active('oracle_triggers') THEN
+    RAISE EXCEPTION 'STOP: this session has no oracle identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM oracle_triggers WHERE order_action IS NULL) THEN
+    RAISE EXCEPTION 'STOP: no known oracle record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT count(*) AS obligations FROM oracle_triggers WHERE order_action IS NOT NULL;
+COMMIT;
+```
+
+```sql
+-- Reconciliation
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'reconciliation'
+    OR NOT row_security_active('reconcile_order_containments') THEN
+    RAISE EXCEPTION 'STOP: this session has no reconciliation identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM reconcile_runs) THEN
+    RAISE EXCEPTION 'STOP: no known reconciliation record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT count(*) AS obligations FROM reconcile_order_containments;
+COMMIT;
+```
+
+A `STOP` error or a missing table is no count. Correct the connection and run the block again.
+If the database really holds no V1 record, treat the count as unknown and repair forward.
+Record the database, role, service name and result of every block.
 
 ## Drill ownership
 

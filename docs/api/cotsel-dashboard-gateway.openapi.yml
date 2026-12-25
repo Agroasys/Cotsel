@@ -78,6 +78,7 @@ paths:
   /settlement/order-v2/instructions: {$ref: ./cotsel-dashboard-gateway/paths/order-v2.yml#/paths/~1settlement~1order-v2~1instructions}
   /settlement/order-v2/instructions/withdraw: {$ref: ./cotsel-dashboard-gateway/paths/order-v2.yml#/paths/~1settlement~1order-v2~1instructions~1withdraw}
   /settlement/order-v2/commands/{commandId}/refresh: {$ref: './cotsel-dashboard-gateway/paths/order-v2.yml#/paths/~1settlement~1order-v2~1commands~1{commandId}~1refresh'}
+  /settlement/order-v2/payment-permits: {$ref: ./cotsel-dashboard-gateway/paths/order-v2.yml#/paths/~1settlement~1order-v2~1payment-permits}
   /settlement/order-v2/order-state: {$ref: ./cotsel-dashboard-gateway/paths/order-v2.yml#/paths/~1settlement~1order-v2~1order-state}
   /settlement/transactions/{transactionHash}/finality: {$ref: './cotsel-dashboard-gateway/paths/settlement-observation.yml#/paths/~1settlement~1transactions~1{transactionHash}~1finality'}
   /settlement/handoffs/{handoffId}/create-trade-signing: {$ref: './cotsel-dashboard-gateway/paths/settlement-observation.yml#/paths/~1settlement~1handoffs~1{handoffId}~1create-trade-signing'}

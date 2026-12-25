@@ -14,6 +14,7 @@ import {
   type StoredOrderInstruction,
 } from './orderCommand';
 import type { OrderCommand } from './orderCommandRow';
+import { findNonceUser, type NonceOwner, type NonceUser } from './orderNonceUser';
 import { OrderNotSignedError, type OrderSigner, type SignableTransaction } from './orderSigner';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
@@ -43,8 +44,8 @@ export type OrderTransactionObservation =
   | { state: 'finalized' | 'reverted'; evidence: OrderCommandEvidence }
   /** Known to a witness but not final yet, or the two witnesses do not agree yet. */
   | { state: 'pending' }
-  /** No witness knows it. It may still arrive, unless `replaced` proves that it never can. */
-  | { state: 'absent'; replaced: boolean };
+  /** No witness knows it. It may still arrive, unless both saw which transaction used its nonce. */
+  | { state: 'absent'; replacedBy: NonceUser | null };
 
 export interface OrderChainState {
   blockNumber: number;
@@ -170,38 +171,47 @@ export class OrderRelayer {
   async observe(
     instruction: StoredOrderInstruction,
     hash: string,
-    sender: { address: string; nonce: number } | null,
+    sender: NonceOwner | null,
   ): Promise<OrderTransactionObservation> {
     const seen = await this.ask(async (witness) => {
-      // The nonce is read first. If it is used at finality and the transaction is still unknown after
-      // that, another transaction took its place.
-      const used = sender
-        ? (await witness.getTransactionCount(sender.address, 'finalized')) > sender.nonce
-        : false;
       const [transaction, receipt, finalized] = await Promise.all([
         witness.getTransaction(hash),
         witness.getTransactionReceipt(hash),
         witness.getBlock('finalized'),
       ]);
       const canonical = receipt && (await witness.getBlock(receipt.blockNumber));
-      return { used, transaction, receipt, finalized, canonical };
+      return { transaction, receipt, finalized, canonical };
     });
     if (seen.every(({ transaction, receipt }) => !transaction && !receipt))
-      return { state: 'absent', replaced: seen.every(({ used }) => used) };
+      return {
+        state: 'absent',
+        replacedBy: sender ? await this.findReplacement(hash, sender) : null,
+      };
 
+    const wanted = hash.toLowerCase();
     const outcomes = seen.map(({ transaction, receipt, finalized, canonical }) => {
       if (
-        !transaction ||
-        !receipt ||
+        transaction?.hash.toLowerCase() !== wanted ||
+        receipt?.hash.toLowerCase() !== wanted ||
+        (receipt.status !== 0 && receipt.status !== 1) ||
         !finalized ||
         finalized.number < receipt.blockNumber ||
         canonical?.hash !== receipt.blockHash
       )
         return null;
+      const different = () =>
+        new Error('The finalized transaction differs from the order instruction');
+      // A reverted transaction has no events, so only its own content says that it was this instruction.
+      if (
+        !this.isCallOf(instruction, transaction) ||
+        (sender &&
+          (transaction.from.toLowerCase() !== sender.address.toLowerCase() ||
+            transaction.nonce !== sender.nonce))
+      )
+        throw different();
       const verified =
         receipt.status === 1 ? verifyOrderCommandReceipt(instruction, transaction, receipt) : null;
-      if (receipt.status === 1 && !verified)
-        throw new Error('The finalized transaction differs from the order instruction');
+      if (receipt.status === 1 && !verified) throw different();
       return {
         status: receipt.status,
         transactionHash: receipt.hash.toLowerCase(),
@@ -221,6 +231,26 @@ export class OrderRelayer {
         finalizedBlockNumber: Math.min(...seen.map(({ finalized }) => finalized!.number)),
       },
     };
+  }
+
+  private isCallOf(instruction: StoredOrderInstruction, transaction: TransactionResponse): boolean {
+    const { chainId, escrowAddress } = this.deployment;
+    return (
+      transaction.chainId === BigInt(chainId) &&
+      transaction.to?.toLowerCase() === escrowAddress.toLowerCase() &&
+      transaction.value === 0n &&
+      transaction.data.toLowerCase() === encodeOrderCommand(instruction).toLowerCase()
+    );
+  }
+
+  /**
+   * The different transaction that used this nonce, when both witnesses show the same one. That a nonce is
+   * used proves nothing by itself, because a node can lack the history of the transaction that is wanted.
+   */
+  private async findReplacement(hash: string, sender: NonceOwner): Promise<NonceUser | null> {
+    const users = await this.ask((witness) => findNonceUser(witness, sender).catch(() => null));
+    const agreed = users.every(Boolean) ? sameWitness(users) : null;
+    return agreed && agreed.hash !== hash.toLowerCase() ? agreed : null;
   }
 
   /** The state of one funded order at a block that both witnesses call final. */
@@ -274,8 +304,8 @@ export class OrderRelayer {
       ]);
       const canonical = receipt && (await witness.getBlock(receipt.blockNumber));
       if (
-        !transaction ||
-        !receipt ||
+        transaction?.hash.toLowerCase() !== hash.toLowerCase() ||
+        receipt?.hash.toLowerCase() !== hash.toLowerCase() ||
         !finalized ||
         finalized.number < receipt.blockNumber ||
         canonical?.hash !== receipt.blockHash

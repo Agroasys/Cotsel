@@ -73,8 +73,9 @@ describe('OrderEscrowV2 instructions', () => {
     const steps = session(local, order);
     const deliveredAt = await deliver(steps);
     const review = { review: word('review'), netGrams: GRAMS, deliveredAt };
-    await steps.oracle({ type: 'hold_correction', correction: word('first') });
-    await steps.oracle({ type: 'hold_correction', correction: word('second') });
+    const raisedAt = deliveredAt;
+    await steps.oracle({ type: 'hold_correction', correction: word('first'), raisedAt });
+    await steps.oracle({ type: 'hold_correction', correction: word('second'), raisedAt });
     await steps.oracle({
       ...review,
       type: 'resolve_correction',
@@ -180,6 +181,7 @@ describe('OrderEscrowV2 instructions', () => {
     const hold = (name: string): OrderOracleActionV2 => ({
       type: 'hold_correction',
       correction: word(name),
+      raisedAt: '1',
     });
     const notice = (milestone: 'dispatch' | 'delivery'): OrderOracleActionV2 => ({
       type: 'record_notice',

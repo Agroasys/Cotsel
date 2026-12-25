@@ -1,6 +1,12 @@
 import type { PostgresSslMode } from '@agroasys/shared-db';
 import type { OracleSigningPolicy } from '../blockchain/oracle-signing-policy';
 
+export interface OrderPaymentPermitConfig {
+  gatewayUrl: string;
+  apiKey: string;
+  apiSecret: string;
+}
+
 export interface OracleConfig {
   nodeEnv: string;
   /** Deployment profile (`COTSEL_ENVIRONMENT`, falling back to `NODE_ENV`). */
@@ -24,6 +30,8 @@ export interface OracleConfig {
   usdcAddress: string;
   /** Order escrow V2 beside the V1 escrow. Naming it does not activate it. */
   orderEscrowV2Address?: string;
+  /** Without it this service sends no payment of a version 2 order. */
+  orderPaymentPermits?: OrderPaymentPermitConfig;
   settlementRuntimeKey?: string;
   networkName?: string;
   explorerBaseUrl?: string | null;

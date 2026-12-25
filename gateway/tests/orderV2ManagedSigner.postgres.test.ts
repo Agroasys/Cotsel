@@ -161,11 +161,11 @@ jest.setTimeout(90_000);
   test('a request that the relayer refuses does not stop other orders', async () => {
     const { actions, chain, deliver, instruct, operation, refresh, service, settle } = fixture;
     const binding = await deliver();
-    // It expires before the shortest signing window ends, so the policy refuses its enrollment.
+    // Too little time is left to sign and mine it, so nothing asks the relayer and no nonce is taken.
     const expiring = await service.fund(
       OWNER,
       operation(),
-      await chain.signedRequest({ fundingExpiresAt: BigInt(await chain.now()) + 120n }),
+      await chain.signedRequest({ fundingExpiresAt: BigInt(await chain.now()) + 25n }),
     );
     expect(expiring.state).toBe('waiting');
     await refresh(expiring);
@@ -174,10 +174,47 @@ jest.setTimeout(90_000);
        ORDER BY created_at DESC LIMIT 1`,
     );
     expect(rows).toEqual([
-      { state: 'waiting', reason: 'The relayer policy refuses this instruction' },
+      { state: 'waiting', reason: 'The authorization of this instruction ends too soon' },
     ]);
     await settle(await instruct(binding, await actions.acceptance(binding)));
     expect(await remaining(binding)).toBe(0n);
+  });
+
+  test('a policy refusal of the relayer takes no nonce and does not stop other orders', async () => {
+    const { actions, deliver, instruct, refresh, settle } = fixture;
+    const [refused, other] = [await deliver(), await deliver()];
+    const check = relayerService.transport.checkTransaction!;
+    const policy = jest
+      .spyOn(relayerService.transport, 'checkTransaction')
+      .mockImplementation((request) =>
+        check({
+          ...request,
+          policyContext: { ...request.policyContext, signBefore: '1' } as never,
+        }),
+      );
+    const waiting = await instruct(refused, await actions.acceptance(refused));
+    expect(waiting).toMatchObject({
+      state: 'waiting',
+      reason: 'The relayer policy refuses this instruction',
+    });
+    policy.mockRestore();
+    await settle(await instruct(other, await actions.acceptance(other)));
+    await settle(await refresh(waiting));
+  });
+
+  test('a funding that ends within the signing window is still signed and funded', async () => {
+    const { chain, operation, relayer, service, settle } = fixture;
+    // The contract can allow an approval that is shorter than the usual signing window.
+    jest
+      .spyOn(relayer, 'enrollmentExpiry')
+      .mockImplementation(async () => BigInt(await chain.now()) + 120n);
+    const fundingExpiresAt = BigInt(await chain.now()) + 200n;
+    const request = await chain.signedRequest({ fundingExpiresAt });
+    await settle(await service.fund(OWNER, operation(), request));
+    for (const { policyContext } of relayerService.control.signed)
+      expect(BigInt((policyContext as { signBefore: string }).signBefore)).toBeLessThanOrEqual(
+        fundingExpiresAt,
+      );
   });
 
   test('an attempt that stopped before it reached the signer starts again', async () => {

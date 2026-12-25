@@ -33,7 +33,7 @@ contract OrderEscrowEligibilityTest is OrderEscrowProtectionFixture {
         _hold(key);
         vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(escrow.ORACLE());
-        escrow.holdForCorrection(key, second);
+        escrow.holdForCorrection(key, second, uint64(vm.getBlockTimestamp()));
         vm.warp(vm.getBlockTimestamp() + 1 days);
         _resolve(key, bytes32(0));
         vm.warp(vm.getBlockTimestamp() + 1 days);

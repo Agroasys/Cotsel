@@ -1674,6 +1674,65 @@ paths:
           description: Order settlement is held, or a different instruction may already be on chain.
         '503':
           description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/payment-permits:
+    post:
+      tags:
+        - Settlement
+      summary: Ask whether an order payment may be sent now
+      description: Only the service key of the Oracle can ask, and that key can use no other settlement route. The Oracle asks before it signs a payment, before the first broadcast and before every repeat. The answer is false once a dispute, a correction, an incident or a pause is recorded, or when the request is not the current attempt.
+      operationId: readOrderV2PaymentPermit
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - requestId
+                - instructionDigest
+              properties:
+                requestId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                instructionDigest:
+                  type: string
+                  pattern: ^0x[0-9a-f]{64}$
+      responses:
+        '200':
+          description: The decision for this moment. It must not be stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    required:
+                      - allowed
+                    properties:
+                      allowed:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '403':
+          description: The key is not the configured key of the Oracle.
+        '409':
+          description: Order settlement is held.
+        '503':
+          description: No version 2 order escrow is configured.
   /settlement/order-v2/order-state:
     post:
       tags:

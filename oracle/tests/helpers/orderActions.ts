@@ -97,6 +97,7 @@ export function setupOrderActions(usePool: (pool: Pool) => void) {
         checkReadiness: async () => undefined,
         close: async () => undefined,
       },
+      requirePermit: async () => undefined,
       manualApproval: false,
       ...options,
     });
@@ -144,6 +145,7 @@ export function setupOrderActions(usePool: (pool: Pool) => void) {
   const hold = (name: string): OrderOracleActionV2 => ({
     type: 'hold_correction',
     correction: id(name),
+    raisedAt: '1',
   });
 
   return {

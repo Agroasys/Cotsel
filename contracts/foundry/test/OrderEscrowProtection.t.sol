@@ -253,10 +253,11 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _expire(key);
     }
 
-    function testLateDisputeIsPossibleWhileACorrectionIsReviewed() public {
+    function testATimelyIssueThatIsRecordedLateStillOpensADispute() public {
         bytes32 key = _inspecting(true, 0);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds + 1 days);
-        _hold(key);
+        // The issue was raised in time and only its record on chain is late.
+        _hold(key, CORRECTION, escrow.getTrade(key).inspectionEndsAt - 1);
         _expireRefused(key, OrderEscrowLifecycle.OrderUnderReview.selector);
         vm.prank(agreement.buyer);
         escrow.protectDispute(key, keccak256("the corrected weight is short"));
@@ -271,7 +272,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         address oracle = escrow.ORACLE();
         vm.prank(oracle);
         vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
-        escrow.holdForCorrection(key, CORRECTION);
+        escrow.holdForCorrection(key, CORRECTION, uint64(vm.getBlockTimestamp()));
         vm.prank(agreement.buyer);
         vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
         escrow.protectDispute(key, keccak256("late correction"));
@@ -331,7 +332,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         vm.warp(endsAt);
         bytes32 second = keccak256("second correction");
         vm.startPrank(escrow.ORACLE());
-        escrow.holdForCorrection(key, second);
+        escrow.holdForCorrection(key, second, endsAt - 1);
         escrow.resolveCorrection(key, second, REVIEW, keccak256("second corrected delivery"), GRAMS, endsAt - 72 hours);
         vm.stopPrank();
         _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
@@ -361,7 +362,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         escrow.resolveCorrection(key, CORRECTION, REVIEW, corrected, GRAMS, deliveredAt);
         // A finished review is final. A new problem needs its own correction.
         vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
-        escrow.holdForCorrection(key, CORRECTION);
+        escrow.holdForCorrection(key, CORRECTION, uint64(vm.getBlockTimestamp()));
         vm.stopPrank();
     }
 
@@ -369,7 +370,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         bytes32 key = _inspecting(true, 0);
         vm.prank(agreement.buyer);
         vm.expectRevert(OrderEscrowFundingHarness.EnrollmentNotApproved.selector);
-        escrow.holdForCorrection(key, CORRECTION);
+        escrow.holdForCorrection(key, CORRECTION, uint64(vm.getBlockTimestamp()));
         vm.prank(escrow.ADMIN_ONE());
         escrow.pauseTrade(uint256(key));
         _hold(key);

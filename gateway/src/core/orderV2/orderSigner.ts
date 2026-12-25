@@ -9,6 +9,7 @@ import {
 } from 'ethers';
 import {
   buildManagedSignerIntentHash,
+  orderRelayExpiriesV2,
   type ManagedSignerPolicyContext,
   type OrderRelayRequestV2,
 } from '@agroasys/sdk';
@@ -25,7 +26,9 @@ import {
 } from '../managedSignerTransport';
 import type { OrderCommand } from './orderCommandRow';
 
-const SIGNING_WINDOW_SECONDS = 300;
+const SIGNING_WINDOW_SECONDS = 300n;
+/** Less time than this is not enough to sign, send and mine a transaction. */
+const SHORTEST_SIGNING_WINDOW_SECONDS = 30n;
 
 export type SignableTransaction = TransactionLike<string> & { nonce: number; gasLimit: bigint };
 type OrderContext = Extract<ManagedSignerPolicyContext, { kind: 'order_v2' }>;
@@ -97,6 +100,14 @@ export function createManagedOrderSigner(dependencies: {
 
     async sign(transaction, command, inspectionOpenedAt) {
       const { commandId, chainId, attemptToken, instruction } = command;
+      const relayed = instruction as OrderRelayRequestV2;
+      const time = BigInt(Math.floor(now() / 1000));
+      // The relayer signs nothing that can outlive the authorization behind it.
+      const signBefore = [time + SIGNING_WINDOW_SECONDS, ...orderRelayExpiriesV2(relayed)].reduce(
+        (first, end) => (end < first ? end : first),
+      );
+      if (signBefore < time + SHORTEST_SIGNING_WINDOW_SECONDS)
+        throw new OrderNotSignedError('The authorization of this instruction ends too soon');
       const operation = `order_v2_${command.action}` as ManagedSignerRequest['operation'];
       const serialized = serializeManagedSignerTransaction(transaction);
       const requestId = keccak256(
@@ -109,8 +120,8 @@ export function createManagedOrderSigner(dependencies: {
       const policyContext: OrderContext = {
         kind: 'order_v2',
         resourceId: commandId,
-        signBefore: String(Math.floor(now() / 1000) + SIGNING_WINDOW_SECONDS),
-        instruction: instruction as OrderRelayRequestV2,
+        signBefore: String(signBefore),
+        instruction: relayed,
         ...(inspectionOpenedAt ? { inspectionOpenedAt } : {}),
       };
       const request: ManagedSignerRequest = {

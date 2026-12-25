@@ -26,6 +26,7 @@ import {
 import { SDKClient, type OracleSignerConfig } from './blockchain/sdk-client';
 import { createOrderEscrowClient } from './order-v2/create-order-escrow-client';
 import { OrderActionService } from './order-v2/order-action-service';
+import { createPaymentPermitClient } from './order-v2/payment-permits';
 import { OrderActionController } from './order-v2/order-routes';
 import { IndexerClient } from './blockchain/indexer-client';
 import { ConfirmationWorker } from './worker/confirmation-worker';
@@ -160,6 +161,7 @@ export async function startOracle(orderGate: OrderExecutionGate): Promise<void> 
             gate: orderGate,
             lock: actionLock,
             containment: containmentGuard,
+            requirePermit: createPaymentPermitClient(config.orderPaymentPermits),
             manualApproval: config.manualApprovalEnabled,
           })
         : null,
@@ -238,7 +240,7 @@ export async function startOracle(orderGate: OrderExecutionGate): Promise<void> 
       Logger.info('Oracle service started', {
         port: config.port,
         environment: process.env.NODE_ENV || 'development',
-        oracleAddress: config.escrowAddress,
+        escrowAddress: config.escrowAddress,
         indexerGraphqlUrl: config.indexerGraphqlUrl,
       });
     });

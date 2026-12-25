@@ -38,7 +38,8 @@ export const GRAMS = '2000000000';
 export class LocalOracle implements OrderOracleClient {
   mode: 'normal' | 'lose_request' | 'lose_answer' | 'decline' = 'normal';
   readonly asked: string[] = [];
-  private readonly sent = new Map<string, OrderOracleAnswer>();
+  /** What happened to each request. The real Oracle also remembers a request that it cancelled. */
+  private readonly known = new Map<string, OrderOracleAnswer>();
 
   constructor(private readonly chain: OrderChain) {}
 
@@ -46,7 +47,7 @@ export class LocalOracle implements OrderOracleClient {
     this.asked.push(`execute:${command.action}`);
     if (this.mode === 'lose_request') return { kind: 'unknown' };
     if (this.mode === 'decline') return { kind: 'declined', reason: 'declined' };
-    const known = this.sent.get(oracleRequestId(command));
+    const known = this.known.get(oracleRequestId(command));
     if (known) return { kind: 'answer', answer: known };
     const answer = await this.send(command);
     return this.mode === 'lose_answer' ? { kind: 'unknown' } : { kind: 'answer', answer };
@@ -54,24 +55,22 @@ export class LocalOracle implements OrderOracleClient {
 
   async observe(command: OrderCommand): Promise<OrderOracleReply> {
     this.asked.push(`observe:${command.action}`);
-    const answer = this.sent.get(oracleRequestId(command));
+    const answer = this.known.get(oracleRequestId(command));
     return answer ? { kind: 'answer', answer } : { kind: 'unknown' };
   }
 
   async cancel(command: OrderCommand): Promise<OrderOracleReply> {
     this.asked.push(`cancel:${command.action}`);
     if (this.mode !== 'normal') return { kind: 'unknown' };
-    const known = this.sent.get(oracleRequestId(command));
-    return {
-      kind: 'answer',
-      answer: known ?? {
-        idempotencyKey: `${command.actionKey}:${oracleRequestId(command)}`,
-        outcome: 'rejected',
-        transactionHash: null,
-        refusal: null,
-        reason: 'cancelled',
-      },
+    const answer: OrderOracleAnswer = this.known.get(oracleRequestId(command)) ?? {
+      idempotencyKey: `${command.actionKey}:${oracleRequestId(command)}`,
+      outcome: 'rejected',
+      transactionHash: null,
+      refusal: null,
+      reason: 'cancelled',
     };
+    this.known.set(oracleRequestId(command), answer);
+    return { kind: 'answer', answer };
   }
 
   private async send(command: OrderCommand): Promise<OrderOracleAnswer> {
@@ -98,7 +97,7 @@ export class LocalOracle implements OrderOracleClient {
     const gasLimit = (estimate * 12n) / 10n;
     const { hash } = await this.chain.oracle.sendTransaction({ ...call, gasLimit });
     const submitted = { ...answer, outcome: 'submitted' as const, transactionHash: hash };
-    this.sent.set(oracleRequestId(command), submitted);
+    this.known.set(oracleRequestId(command), submitted);
     return submitted;
   }
 }
@@ -209,7 +208,12 @@ export async function createOrderV2Fixture(
         signature: await chain.buyer.signTypedData(d, types, value),
       };
     },
-    hold: (name: string) => ({ type: 'hold_correction', correction: id(name) }),
+    /** Raised before every deadline, unless a test names a later time. */
+    hold: (name: string, raisedAt = 1) => ({
+      type: 'hold_correction',
+      correction: id(name),
+      raisedAt: String(raisedAt),
+    }),
     resolve: async (name: string) => ({
       type: 'resolve_correction',
       correction: id(name),

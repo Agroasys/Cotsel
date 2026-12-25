@@ -59,6 +59,16 @@ export type OrderRelayRequestV2 =
   | { action: { type: 'approve_enrollment'; expiresAt: string }; request: OrderFundingRequestV2 }
   | OrderInstructionV2<OrderRelayActionV2>;
 
+/** Every time after which this request can no longer run. A signature for it must be made before all of them. */
+export function orderRelayExpiriesV2(instruction: OrderRelayRequestV2): bigint[] {
+  return [
+    ...('expiresAt' in instruction.action ? [instruction.action.expiresAt] : []),
+    ...('request' in instruction
+      ? [instruction.request.transferValidBefore, instruction.request.policy.fundingExpiresAt]
+      : []),
+  ].map(BigInt);
+}
+
 function agreementOf(request: OrderFundingRequestV2): OrderFundingAgreementV2 {
   return {
     orderId: request.orderId,

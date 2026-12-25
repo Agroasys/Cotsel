@@ -32,7 +32,7 @@ describe('OrderEscrowV2 review command', () => {
   });
   after(() => rm(folder, { recursive: true }));
 
-  type Indexer = { rows?: IndexedOrderObservation[]; checkpoint?: object };
+  type Indexer = { rows?: IndexedOrderObservation[]; checkpoint?: object; ready?: unknown };
   const REFERENCE = 'RECON-20261223-0A1B2C3D';
   /** What the command records. The PostgreSQL suite of reconciliation proves the storage itself. */
   let recorded: [string, ...unknown[]][] = [];
@@ -54,7 +54,13 @@ describe('OrderEscrowV2 review command', () => {
   const run = async (
     local: Local,
     order: Funded,
-    { rows, checkpoint, funding }: Indexer & { funding?: object } = {},
+    {
+      rows,
+      checkpoint,
+      funding,
+      ready = true,
+      block,
+    }: Indexer & { funding?: object; block?: number } = {},
     witness = rpc(),
   ) => {
     const scope = await scopeOf(local, order);
@@ -67,7 +73,7 @@ describe('OrderEscrowV2 review command', () => {
       ),
     );
     const coverage = await listen(async () => ({
-      ready: true,
+      ready,
       checkpoint: {
         protocolVersion: 'order_v2',
         escrowAddress: scope.escrow,
@@ -104,7 +110,7 @@ describe('OrderEscrowV2 review command', () => {
       'governance-source': scope.governanceSource,
       'governance-code-hash': scope.governanceCodehash,
       'order-key': scope.orderKey,
-      'funding-block': String(scope.fundingBlock),
+      'funding-block': String(block ?? scope.fundingBlock),
       'funding-binding': file,
     };
     return main(
@@ -135,6 +141,27 @@ describe('OrderEscrowV2 review command', () => {
     expect(await run(local, order, { funding: { logisticsFee: '1' } })).to.include(
       'both companies signed',
     );
+    // Where the funding happened is not part of what the companies signed, so a wrong value is a mistake.
+    const { fundingBlock } = await scopeOf(local, order);
+    for (const wrong of [
+      { block: fundingBlock - 1 },
+      { funding: { fundingBlockHash: ethers.id('another block') } },
+      { funding: { fundingTxHash: ethers.id('another transaction') } },
+    ])
+      expect(await run(local, order, wrong)).to.include('not in the given block');
+    for (const ready of ['false', 'true', 1, null])
+      expect(await run(local, order, { ready })).to.include('no finalized coverage');
+    const observed = await observe(local, order);
+    for (const change of [{ blockNumber: '5' }, { parameters: null }, { txHash: 'unknown' }])
+      expect(
+        await run(local, order, { rows: [observed[0], { ...observed[1], ...change } as never] }),
+      ).to.include('invalid order event');
+    // The state says that the origin payment happened, and the history of this witness lacks it.
+    const partial = () =>
+      rpc(({ method }, result) =>
+        method === 'eth_getLogs' ? (result as unknown[]).slice(0, 1) : result,
+      );
+    expect(await run(local, order, {}, partial())).to.include('incomplete event history');
     // None of these prove a difference, so none of them may open or clear an incident.
     expect(recorded).to.deep.equal([]);
     expect(await run(local, order)).to.include({ supplierPaid: '59500000', orderPaused: false });
@@ -155,14 +182,47 @@ describe('OrderEscrowV2 review command', () => {
       escrowAddress: local.deployment.escrow.toLowerCase(),
       orderKey: order.orderKey,
     };
-    const failing = rpc(({ method }, result) =>
-      method === 'eth_getTransactionReceipt' ? null : result,
-    );
-    expect(await run(local, order, { rows }, failing)).to.include('do not match the chain');
-    const offline = Promise.resolve('http://127.0.0.1:9');
-    expect(await run(local, order, { rows }, offline)).to.be.a('string');
-    expect(recorded.filter(([kind]) => kind !== 'contain')).to.deep.equal([]);
-    recorded = [];
+    const paid = rows.find(({ eventName }) => eventName === 'OriginReleased')!;
+    type Reply = { transactionHash: string; data: string; topics: string[]; logs: Reply[] };
+    /** One witness that answers differently about the payment only. */
+    const about = (method: string, alter: (given: Reply) => unknown) =>
+      rpc((call, result) => {
+        if (call.method !== method) return result;
+        if (Array.isArray(result))
+          return (result as Reply[]).map((log) =>
+            log.transactionHash === paid.txHash ? alter(log) : log,
+          );
+        return call.params[0] === paid.txHash ? alter(result as Reply) : result;
+      });
+    const otherAmount = (log: Reply) => ({
+      ...log,
+      data: `0x${(2).toString(16).padStart(64, '0')}${log.data.slice(66)}`,
+    });
+    const changedReceipt = (change: (log: Reply, index: number) => Reply) =>
+      about('eth_getTransactionReceipt', (given) => ({ ...given, logs: given.logs.map(change) }));
+    let finalityChecks = 0;
+    const witnesses = [
+      about('eth_getTransactionReceipt', () => null),
+      about('eth_getTransactionReceipt', (given) => ({ ...given, status: '0x0' })),
+      about('eth_getLogs', otherAmount),
+      // The event is the same, but the token movement or the event in the receipt is another one.
+      changedReceipt((log, index) => (index === 0 ? { ...log, data: ethers.ZeroHash } : log)),
+      changedReceipt((log) =>
+        log.topics.includes(order.orderKey) ? { ...log, data: ethers.ZeroHash } : log,
+      ),
+      // The checkpoint stops being final while the evidence is read.
+      rpc((call, result) => {
+        if (call.params[0] !== 'finalized') return result;
+        finalityChecks += 1;
+        return finalityChecks > 1 ? { ...(result as object), number: '0x1' } : result;
+      }),
+      Promise.resolve('http://127.0.0.1:9'),
+    ];
+    for (const [index, witness] of witnesses.entries()) {
+      const answer: unknown = await run(local, order, { rows }, witness);
+      expect(answer, String(index)).to.be.a('string').and.not.include(REFERENCE);
+      expect(recorded, String(index)).to.deep.equal([]);
+    }
     expect(await run(local, order, { rows })).to.include(`stopped by ${REFERENCE}`);
     expect(recorded).to.deep.equal([['contain', identity, 'AMOUNT_MISMATCH']]);
     recorded = [];

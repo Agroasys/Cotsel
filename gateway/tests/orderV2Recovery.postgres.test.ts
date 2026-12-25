@@ -37,8 +37,24 @@ jest.setTimeout(90_000);
     expect((await chain.escrow.getTrade(stopped.orderKey)).remaining).toBe(40_000_000n);
     // The nonce is used, so the stopped payment is free again and runs after the review.
     expect((await refresh(lost)).state).toBe('waiting');
+    // What proved it stays with the payment, also when it is sent again.
+    const proof = async () => {
+      const { rows } = await fixture.database.owner.query<{ proof: unknown[] }>(
+        'SELECT nonce_replacements AS proof FROM order_v2_commands WHERE command_id=$1',
+        [lost.commandId],
+      );
+      return rows[0].proof;
+    };
+    const [replaced, ...more] = await proof();
+    expect(more).toEqual([]);
+    expect(replaced).toMatchObject({
+      transactionHash: lost.transactionHash,
+      nonce: lost.transactionNonce,
+      replacedBy: { hash: expect.stringMatching(/^0x/), blockNumber: expect.any(Number) },
+    });
     await settle(await instruct(stopped, await actions.resolve('review')));
     await settle(lost);
+    expect(await proof()).toEqual([replaced]);
   });
 
   test('two lost payments with one nonce do not wait for each other', async () => {
@@ -124,7 +140,7 @@ jest.setTimeout(90_000);
     await chain.finalize();
     expect(await remaining()).toBe(40_000_000n);
 
-    await settle(await instruct(binding, actions.hold('late report')));
+    await settle(await instruct(binding, actions.hold('late report', await chain.now())));
     const review = await instruct(binding, await actions.resolve('late report'));
     expect(review).toMatchObject({
       state: 'waiting',

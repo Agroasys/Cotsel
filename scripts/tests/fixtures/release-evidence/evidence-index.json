@@ -3,12 +3,12 @@
   "candidateId": "cotsel-2026-08-05-fixture",
   "manifest": {
     "path": "scripts/tests/fixtures/release-evidence/candidate-manifest.json",
-    "sha256": "2a2aabf6ffa24cbe21af5aa7451d9644d2e4f1037b19ed7444958cd8195fa570"
+    "sha256": "6eab82d94026ef1dbbf90c528dc88beca1e43e09a545d8775a0baa22582a8802"
   },
   "environmentReport": {
     "path": "ci-reports/environment-report.json",
     "sha256": "66d51889f1ac4eeee3064c44ab784d5039216adf53c0b1ae073f1c61a5f4e2e1",
-    "manifestSha256": "2a2aabf6ffa24cbe21af5aa7451d9644d2e4f1037b19ed7444958cd8195fa570",
+    "manifestSha256": "6eab82d94026ef1dbbf90c528dc88beca1e43e09a545d8775a0baa22582a8802",
     "configDigestSha256": "ec9d52dbc40c92b82e4610bcf07d164b31e92da0f59717f9fd5bc1ebbc24a517"
   },
   "generatedAt": "2026-08-05T10:00:00.000Z",
@@ -50,7 +50,7 @@
         "contractDeployedBytecodeSha256": "8ae6bd40151f975007997152aa60a5421b1fccc59e2fc866da27f8467af7b61a",
         "migrationIdentities": [
           "auth@202611230006_session_authentication_assurance#sha256:f6544887a54ee862c1632ed12349fa15d89d76f31a8a9b768dd798881520b48e",
-          "gateway@202612230026_order_v2_managed_signing#sha256:5a264c9eca46018d74dc4b12880bbd441a369ad71e7150a3153b0e73dcd5e9d3",
+          "gateway@202612230026_order_v2_managed_signing#sha256:a7ab65b079fe90fc1ff0272f71f9919b6e0e852d89f94ef9e773fe1e1c20091e",
           "indexer@1797831899023_order_escrow_v2_events#sha256:cb909960e0091e8430a08258b0609985c3fafbdeae1ef6fcbf3acdb1daab9f1a",
           "oracle@202612230001_order_v2_instructions#sha256:42244f1bb41f74db155751485769edd9ba0301e905cdb49453c85290a6bc54e2",
           "reconciliation@202612230001_order_containments#sha256:14d039569f5bdf9f00ca8384ccfbaf774e6eda0a14800b9e0deac3213c7ac7fe",
@@ -109,7 +109,7 @@
         "contractDeployedBytecodeSha256": "8ae6bd40151f975007997152aa60a5421b1fccc59e2fc866da27f8467af7b61a",
         "migrationIdentities": [
           "auth@202611230006_session_authentication_assurance#sha256:f6544887a54ee862c1632ed12349fa15d89d76f31a8a9b768dd798881520b48e",
-          "gateway@202612230026_order_v2_managed_signing#sha256:5a264c9eca46018d74dc4b12880bbd441a369ad71e7150a3153b0e73dcd5e9d3",
+          "gateway@202612230026_order_v2_managed_signing#sha256:a7ab65b079fe90fc1ff0272f71f9919b6e0e852d89f94ef9e773fe1e1c20091e",
           "indexer@1797831899023_order_escrow_v2_events#sha256:cb909960e0091e8430a08258b0609985c3fafbdeae1ef6fcbf3acdb1daab9f1a",
           "oracle@202612230001_order_v2_instructions#sha256:42244f1bb41f74db155751485769edd9ba0301e905cdb49453c85290a6bc54e2",
           "reconciliation@202612230001_order_containments#sha256:14d039569f5bdf9f00ca8384ccfbaf774e6eda0a14800b9e0deac3213c7ac7fe",

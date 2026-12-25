@@ -33,6 +33,8 @@ function commandId(value: unknown): string {
   return value;
 }
 
+export const ORDER_PAYMENT_PERMITS_PATH = '/settlement/order-v2/payment-permits';
+
 /**
  * The version 2 boundary for the owning service. The settlement router authenticates it first. With the held gate, or without a configured deployment,
  * every route refuses before it reads the request.
@@ -40,8 +42,10 @@ function commandId(value: unknown): string {
 export function createOrderV2Router(options: {
   service: OrderCommandService | null;
   gate?: OrderExecutionGate;
+  /** Without it nobody can get a payment permit, so the Oracle sends no payment. */
+  oracleServiceId?: string;
 }): Router {
-  const { service, gate = HELD_ORDER_EXECUTION } = options;
+  const { service, gate = HELD_ORDER_EXECUTION, oracleServiceId } = options;
   const router = Router();
   const answer =
     (work: (orders: OrderCommandService, owner: string, req: Request) => Promise<unknown>) =>
@@ -97,6 +101,17 @@ export function createOrderV2Router(options: {
       if (hash !== undefined && (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/.test(hash)))
         throw new GatewayError(400, 'VALIDATION_ERROR', 'settlementTransactionHash is invalid');
       return orders.orderState(owner, binding, hash);
+    }),
+  );
+  router.post(
+    ORDER_PAYMENT_PERMITS_PATH,
+    answer(async (orders, owner, req) => {
+      if (owner !== oracleServiceId)
+        throw new GatewayError(403, 'FORBIDDEN', 'Only the Oracle can ask for a payment permit');
+      const { requestId, instructionDigest } = body(req, ['requestId', 'instructionDigest']);
+      if (typeof instructionDigest !== 'string' || !/^0x[0-9a-f]{64}$/.test(instructionDigest))
+        throw new GatewayError(400, 'VALIDATION_ERROR', 'instructionDigest is invalid');
+      return { allowed: await orders.mayPay(operationId(requestId), instructionDigest) };
     }),
   );
   return router;

@@ -15,6 +15,8 @@ import {
 import { ContractError, ValidationError } from '../utils/errors';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
+/** Only in this phase can the escrow pay from the origin or refund. Each later phase is permanent. */
+const PHASE_LOCKED = 1n;
 const WITNESS_TIMEOUT_MS = 10_000;
 
 type Instruction = OrderInstructionV2<OrderOracleActionV2>;
@@ -119,6 +121,32 @@ export class OrderEscrowClient {
     transactionHash: string,
   ): Promise<OracleDispatchFinality> {
     return verifyOracleDispatchFinality(this.witnesses, signerScope, transactionHash);
+  }
+
+  /**
+   * Whether the escrow can never again pay this order from the origin. Both witnesses must show it at a final
+   * block. A pause does not count: once it is lifted, a transaction that still waits in a node would pay.
+   */
+  async isOriginPaymentStopped({ binding }: Instruction): Promise<boolean> {
+    const stopped = await Promise.all(
+      this.witnesses.map(({ provider }) =>
+        withTimeout(async () => {
+          const escrow = OrderEscrowV2__factory.connect(
+            binding.escrowAddress,
+            provider as Provider,
+          );
+          const at = { blockTag: 'finalized' };
+          const [network, trade] = await Promise.all([
+            provider.getNetwork(),
+            escrow.getTrade(binding.orderKey, at),
+          ]);
+          if (network.chainId !== BigInt(this.deployment.chainId))
+            throw new Error('A chain witness serves a different chain');
+          return trade.phase > PHASE_LOCKED || BigInt(trade.disputeEvidence) !== 0n;
+        }),
+      ),
+    );
+    return stopped.length === 2 && stopped.every(Boolean);
   }
 
   /** Requires both witnesses to show this exact call, its events and its token movements. */

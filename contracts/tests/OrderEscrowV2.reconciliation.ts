@@ -193,6 +193,25 @@ describe('OrderEscrowV2 reconciliation', () => {
     expect(await review(scope, [...rows].reverse())).to.include({ supplierPaid: '59500000' });
   });
 
+  it('refuses the history of a closed order without its first release', async () => {
+    const local = await loadFixture(remedies);
+    const order = await fundOrder(local);
+    await releaseOrigin(local, order);
+    await accept(local, order);
+    const released = local.escrow.interface.getEvent('OriginReleased').topicHash;
+    const url = await rpc(({ method }, result) =>
+      method === 'eth_getLogs'
+        ? (result as { topics: string[] }[]).filter(({ topics }) => topics[0] !== released)
+        : result,
+    );
+    const outcome = await review(
+      await scopeOf(local, order),
+      await observe(local, order),
+      url,
+    ).catch((error: Error) => error.message);
+    expect(outcome).to.include('incomplete event history');
+  });
+
   it('refuses a checkpoint that the chain replaced', async () => {
     const local = await loadFixture(remedies);
     const order = await fundOrder(local);

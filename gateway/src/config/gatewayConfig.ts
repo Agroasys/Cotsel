@@ -65,6 +65,8 @@ export interface GatewayConfig {
   newTradeIntakePaused?: boolean;
   /** Version 2 order escrow. Its use also needs the activation gate, which no setting can open. */
   orderEscrowV2Address?: string;
+  /** The service key of the Oracle. It can only ask whether an order payment may be sent. */
+  orderV2OracleServiceId?: string;
   immediateInspectionAcceptanceEnabled?: boolean;
   settlementServiceAuthApiKeysJson: string;
   settlementServiceAuthSharedSecret?: string;

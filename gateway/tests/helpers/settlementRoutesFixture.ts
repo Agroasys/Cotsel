@@ -90,7 +90,10 @@ export async function startServer(
     }>;
     executeWalletUsdcTransfer: () => Promise<GaslessExecutionSubmission>;
   }> = {},
-  serverOptions: Partial<{ includeProtectedRouterBeforeSettlement: boolean }> = {},
+  serverOptions: Partial<{
+    includeProtectedRouterBeforeSettlement: boolean;
+    orderV2: Parameters<typeof createSettlementRouter>[0]['orderV2'];
+  }> = {},
   ricardianClient?: RicardianClient,
 ) {
   const runtimeConfig: GatewayConfig = { ...config, ...overrides };
@@ -173,6 +176,7 @@ export async function startServer(
   router.use(
     createSettlementRouter({
       config: runtimeConfig,
+      orderV2: serverOptions.orderV2,
       settlementService,
       settlementStore,
       gaslessSettlementService,

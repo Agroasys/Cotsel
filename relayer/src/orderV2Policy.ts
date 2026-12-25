@@ -6,6 +6,7 @@ import {
   encodeOrderEnrollmentV2,
   encodeOrderFundingV2,
   encodeOrderInstructionV2,
+  orderRelayExpiriesV2,
   parseOrderFundingRequestV2,
   parseOrderRelayInstructionV2,
   type ManagedSignerPolicyContext,
@@ -132,13 +133,8 @@ export function validateOrderV2Policy(
   const nowSeconds = BigInt(Math.floor(now.getTime() / 1000));
   if (signBefore <= nowSeconds || signBefore > nowSeconds + LONGEST_SIGNING_WINDOW_SECONDS)
     reject('the signing time is not valid');
-  const ends = [
-    ...('expiresAt' in instruction.action ? [instruction.action.expiresAt] : []),
-    ...('request' in instruction
-      ? [instruction.request.transferValidBefore, instruction.request.policy.fundingExpiresAt]
-      : []),
-  ];
-  if (ends.some((end) => BigInt(end) < signBefore)) reject('the authorization ends too soon');
+  if (orderRelayExpiriesV2(instruction).some((end) => end < signBefore))
+    reject('the authorization ends too soon');
   requireCompanySignature(instruction, context.inspectionOpenedAt);
 
   return {

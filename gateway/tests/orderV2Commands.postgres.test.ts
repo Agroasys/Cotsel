@@ -302,7 +302,9 @@ jest.setTimeout(90_000);
       lost.mockRestore();
       // The order is held directly on chain before the signed payment arrives there.
       await (
-        await chain.escrow.connect(chain.oracle).holdForCorrection(binding.orderKey, id('direct'))
+        await chain.escrow
+          .connect(chain.oracle)
+          .holdForCorrection(binding.orderKey, id('direct'), 1)
       ).wait();
       await chain.provider.send('evm_setAutomine', [false]);
       await refresh(payment);

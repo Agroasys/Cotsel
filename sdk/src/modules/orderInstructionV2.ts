@@ -96,7 +96,8 @@ export type OrderOracleActionV2 =
       /** False when the verified record ended silence. The escrow never starts silence on this word alone. */
       silenceAgreed: boolean;
     }
-  | { type: 'hold_correction'; correction: string }
+  /** `raisedAt` is when the issue was raised. After the inspection ended it only delays an earned payment. */
+  | { type: 'hold_correction'; correction: string; raisedAt: string }
   | {
       type: 'resolve_correction';
       correction: string;
@@ -131,7 +132,7 @@ const oracleActions: Record<OrderOracleActionV2['type'], Record<string, FieldKin
     deliveredAt: 'uint64',
     silenceAgreed: 'flag',
   },
-  hold_correction: { correction: 'word' },
+  hold_correction: { correction: 'word', raisedAt: 'uint64' },
   resolve_correction: {
     correction: 'word',
     review: 'word',
@@ -306,7 +307,11 @@ export function encodeOrderInstructionV2({ binding, action }: OrderInstructionV2
         action.silenceAgreed,
       ]);
     case 'hold_correction':
-      return escrow.encodeFunctionData('holdForCorrection', [orderKey, action.correction]);
+      return escrow.encodeFunctionData('holdForCorrection', [
+        orderKey,
+        action.correction,
+        action.raisedAt,
+      ]);
     case 'resolve_correction':
       return escrow.encodeFunctionData('resolveCorrection', [
         orderKey,

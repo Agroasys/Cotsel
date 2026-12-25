@@ -35,9 +35,16 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
   let fixture: OrderV2Fixture;
   /** The Gateway stops waiting after this time, and the Oracle goes on. */
   let patience = 60_000;
+  /** A cancel that reaches the Oracle long after the Gateway sent it. */
+  let lateCancel: (command: OrderCommand) => Promise<OrderActionResult>;
 
   beforeAll(async () => {
-    const orders = f.service();
+    const orders = f.service({
+      requirePermit: async (row) => {
+        if (!(await fixture.service.mayPay(row.request_id, row.order_instruction_digest)))
+          throw new Error('The Gateway refused this payment');
+      },
+    });
     const reply = async (work: Promise<OrderActionResult | null>): Promise<OrderOracleReply> => {
       let timer: NodeJS.Timeout | undefined;
       const timeout = new Promise<OrderOracleReply>((resolve) => {
@@ -55,6 +62,7 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
       requestHash: null,
       instruction: command.instruction,
     });
+    lateCancel = (command) => orders.cancel(input(command));
     const oracle: OrderOracleClient = {
       execute: (command) => reply(orders.execute(input(command))),
       observe: (command) => reply(orders.observe(input(command))),
@@ -79,8 +87,9 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
     expect(current.state).toBe('finalized');
   };
 
-  test('a payment that the Oracle still works on is not reported as taken back', async () => {
-    const { actions, fund, instruct, refresh, service } = fixture;
+  /** The Oracle is still preparing this payment when the Gateway stops waiting for it. */
+  const slowPayment = async (name: string) => {
+    const { actions, fund, instruct, service } = fixture;
     const binding = await fund();
     const action = await actions.origin();
     let finish: () => void = () => undefined;
@@ -93,16 +102,16 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
       return prepare(instruction);
     });
     patience = 300;
-    const payment = await instruct(binding, action, 'slow payment');
+    const payment = await instruct(binding, action, name);
     expect(payment.state).toBe('sending');
-    const outage = jest
-      .spyOn(fixture.relayer, 'prepare')
-      .mockRejectedValue(new Error('no connection'));
-    const dispute = await instruct(binding, await actions.dispute(binding));
-    expect(dispute.state).toBe('waiting');
+    const takeBack = () => service.withdraw(OWNER, name, { binding, action });
+    return { binding, finish, payment, takeBack };
+  };
+
+  test('a payment that the Oracle still works on is not reported as taken back', async () => {
+    const { binding, finish, payment, takeBack } = await slowPayment('slow payment');
     // The Oracle has not sent it yet, but that is no proof while the first request is at work.
-    expect((await refresh(payment)).state).toBe('sending');
-    const takeBack = () => service.withdraw(OWNER, 'slow payment', { binding, action });
+    expect((await fixture.refresh(payment)).state).toBe('sending');
     await expect(takeBack()).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
     patience = 60_000;
     const answer = takeBack();
@@ -112,8 +121,170 @@ jest.mock('../../oracle/src/config', () => ({ config: {} }));
     expect(known.state).toBe('submitted');
     await follow(known);
     expect(await phase(binding)).toBe(2n);
+  });
+
+  // Before the audit of 25 December this payment was still sent, although the dispute was recorded.
+  test('a dispute that is recorded before the Oracle signs stops its payment', async () => {
+    const { actions, instruct } = fixture;
+    const { binding, finish, payment, takeBack } = await slowPayment('disputed while prepared');
+    const sent = jest.spyOn(f.client, 'broadcast');
+    const signed = jest.spyOn(f.client, 'sign');
+    const outage = jest
+      .spyOn(fixture.relayer, 'prepare')
+      .mockRejectedValue(new Error('no connection'));
+    const dispute = await instruct(binding, await actions.dispute(binding));
+    expect(dispute.state).toBe('waiting');
+    patience = 60_000;
+    const answer = takeBack();
+    finish();
+    expect(await answer).toMatchObject({ commandId: payment.commandId, state: 'withdrawn' });
+    expect(signed).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
     outage.mockRestore();
     await fixture.settle(dispute);
+    expect(await phase(binding)).toBe(1n);
+  });
+
+  test('a dispute that is recorded while the Oracle signs keeps the payment here', async () => {
+    const { actions, fund, instruct, refresh, relayer } = fixture;
+    const binding = await fund();
+    const action = await actions.dispute(binding);
+    const outage = jest.spyOn(relayer, 'prepare').mockRejectedValue(new Error('no connection'));
+    const sign = f.client.sign.bind(f.client);
+    let dispute: OrderCommandView | undefined;
+    jest.spyOn(f.client, 'sign').mockImplementationOnce(async (transaction) => {
+      dispute = await instruct(binding, action);
+      return sign(transaction);
+    });
+    const sent = jest.spyOn(f.client, 'broadcast');
+    const payment = await instruct(binding, await actions.origin());
+    expect(payment.state).toBe('submitted');
+    await refresh(payment);
+    expect(sent).not.toHaveBeenCalled();
+    outage.mockRestore();
+    await fixture.settle(dispute!);
+    expect(await phase(binding)).toBe(1n);
+  });
+
+  describe('newer facts while the Oracle works on a payment', () => {
+    /** The payment may still go out, and the Oracle can send no hold for now. */
+    const underWay = async (name: string) => {
+      const { actions, service, store } = fixture;
+      const slow = await slowPayment(`${name} pay`);
+      patience = 60_000;
+      const prepare = f.client.prepare.bind(f.client);
+      jest.spyOn(f.client, 'prepare').mockImplementation(async (instruction) => {
+        if (instruction.action.type === 'hold_correction') throw new Error('no connection');
+        return prepare(instruction);
+      });
+      const row = async (id: string) => (await store.byOperationId(OWNER, `${name} ${id}`))!;
+      const hold = (id: string, raisedAt: number) =>
+        service.instruct(OWNER, `${name} ${id}`, {
+          binding: slow.binding,
+          action: actions.hold(`${name} issue`, raisedAt),
+        });
+      /** The slow payment asks the Gateway one last time. It must not go out. */
+      const staysUnpaid = async () => {
+        const payment = await row('pay');
+        expect(await service.mayPay(oracleRequestId(payment), payment.digest)).toBe(false);
+        slow.finish();
+        expect((await slow.takeBack()).state).toBe('withdrawn');
+        expect(await phase(slow.binding)).toBe(1n);
+      };
+      return { ...slow, row, hold, staysUnpaid };
+    };
+
+    test('a stop between the cancel and its record keeps the protection', async () => {
+      const { hold, row, staysUnpaid } = await underWay('stopped');
+      const { service, store } = fixture;
+      const first = await hold('h1', 1);
+      const stop = jest.spyOn(store, 'end').mockRejectedValueOnce(new Error('process stopped'));
+      await expect(hold('h2', 2)).rejects.toThrow('process stopped');
+      stop.mockRestore();
+      expect((await service.refresh(OWNER, first.commandId)).state).toBe('refused');
+      expect(await row('h2')).toBeNull();
+      await staysUnpaid();
+      expect((await hold('h2', 2)).state).toBe('waiting');
+    });
+
+    test('a check of the old hold that crosses its replacement keeps the protection', async () => {
+      const { hold, row, staysUnpaid } = await underWay('crossed');
+      const { service, dependencies } = fixture;
+      const { oracle } = dependencies;
+      const first = await hold('h1', 1);
+      const [execute, cancel] = [oracle.execute.bind(oracle), oracle.cancel.bind(oracle)];
+      let goOn: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (goOn = resolve));
+      let poll: Promise<OrderCommandView> | undefined;
+      jest.spyOn(oracle, 'cancel').mockImplementationOnce(async (command) => {
+        const answer = await cancel(command);
+        await new Promise<void>((claimed) => {
+          jest.spyOn(oracle, 'execute').mockImplementationOnce(async (asked) => {
+            claimed();
+            await gate;
+            return execute(asked);
+          });
+          poll = service.refresh(OWNER, first.commandId);
+        });
+        return answer;
+      });
+      await expect(hold('h2', 2)).rejects.toMatchObject({ code: 'CONFLICT' });
+      goOn();
+      expect((await poll)?.state).toBe('refused');
+      expect(await row('h2')).toBeNull();
+      await staysUnpaid();
+      expect((await hold('h2', 2)).state).toBe('waiting');
+    });
+
+    test('a late cancel does not end a newer hold with the same facts', async () => {
+      const { binding, hold, row, staysUnpaid } = await underWay('late');
+      const { actions, service } = fixture;
+      await hold('h1', 1);
+      const old = await row('h1');
+      const same = { binding, action: actions.hold('late issue', 1) };
+      expect((await service.withdraw(OWNER, 'late h1', same)).state).toBe('withdrawn');
+      const newest = await hold('h2', 1);
+      expect((await lateCancel(old)).outcome).toBe('rejected');
+      expect((await service.refresh(OWNER, newest.commandId)).state).toBe('waiting');
+      await staysUnpaid();
+    });
+
+    test('the newest hold stays when it asks for the first facts again', async () => {
+      const { hold, row, staysUnpaid } = await underWay('again');
+      const { service, dependencies } = fixture;
+      const { oracle } = dependencies;
+      await hold('A', 1);
+      const cancel = oracle.cancel.bind(oracle);
+      let newest: OrderCommandView | undefined;
+      jest.spyOn(oracle, 'cancel').mockImplementationOnce(async (command) => {
+        newest = await hold('A again', 1);
+        return cancel(command);
+      });
+      expect((await hold('B', 2)).state).toBe('withdrawn');
+      expect((await service.refresh(OWNER, newest!.commandId)).state).toBe('waiting');
+      expect((await row('A')).state).toBe('withdrawn');
+      await staysUnpaid();
+    });
+  });
+
+  test('a payment waits while newer facts for it are on their way', async () => {
+    const { actions, dependencies, fund, service } = fixture;
+    const binding = await fund();
+    const action = await actions.origin();
+    jest.spyOn(f.client, 'prepare').mockRejectedValueOnce(new Error('no connection'));
+    const first = await service.instruct(OWNER, 'old facts', { binding, action });
+    expect(first.state).toBe('waiting');
+    const newer = { binding, action: { ...action, netGrams: '1999999999' } };
+    jest.spyOn(dependencies.oracle, 'cancel').mockResolvedValueOnce({ kind: 'unknown' });
+    await expect(service.instruct(OWNER, 'new facts', newer)).rejects.toMatchObject({
+      code: 'UPSTREAM_UNAVAILABLE',
+    });
+    expect((await service.refresh(OWNER, first.commandId)).state).toBe('waiting');
+    expect(await phase(binding)).toBe(1n);
+    // Taking the newer facts back frees the payment. It never has to wait for a service that is gone.
+    expect((await service.withdraw(OWNER, 'new facts', newer)).state).toBe('withdrawn');
+    await follow(await service.refresh(OWNER, first.commandId));
+    expect(await phase(binding)).toBe(2n);
   });
 
   test('a request that arrives after it was taken back is refused', async () => {

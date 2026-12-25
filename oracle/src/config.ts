@@ -84,6 +84,15 @@ function parseUrlList(raw: string | undefined): string[] {
     .map((value) => value.replace(/\/$/, ''));
 }
 
+/** All three belong together. Without them the service starts, and it sends no version 2 payment. */
+function readPaymentPermitConfig(): OracleConfig['orderPaymentPermits'] {
+  const names = ['BASE_URL', 'API_KEY', 'API_SECRET'].map((name) => `ORACLE_GATEWAY_${name}`);
+  const [url, apiKey, apiSecret] = names.map(optionalEnv);
+  if (!url && !apiKey && !apiSecret) return undefined;
+  assert(url && apiKey && apiSecret, `${names.join(', ')} must be set together`);
+  return { gatewayUrl: validateEnvUrl(names[0]), apiKey, apiSecret };
+}
+
 export function loadConfig(): OracleConfig {
   try {
     const nodeEnv = process.env.NODE_ENV || 'development';
@@ -216,6 +225,7 @@ export function loadConfig(): OracleConfig {
       orderEscrowV2Address: optionalEnv('ORDER_ESCROW_V2_ADDRESS')
         ? validateEnvAddress('ORDER_ESCROW_V2_ADDRESS')
         : undefined,
+      orderPaymentPermits: readPaymentPermitConfig(),
       settlementRuntimeKey: runtime.runtimeKey,
       networkName: runtime.networkName,
       explorerBaseUrl: runtime.explorerBaseUrl,

@@ -182,6 +182,7 @@ Copy `oracle/.env.example` to `.env` and fill in the values for each section bel
 | `ORACLE_MANAGED_SIGNER_URL`, `ORACLE_MANAGED_SIGNER_API_KEY`, `ORACLE_MANAGED_SIGNER_REQUEST_TIMEOUT_MS` | Managed signer endpoint, bearer token, and request timeout — required only when custody mode is `mpc`                |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`                                                | Postgres configuration                                                                                               |
 | `INDEXER_GRAPHQL_URL`                                                                                    | Read-only backend indexer endpoint                                                                                   |
+| `ORACLE_GATEWAY_BASE_URL`, `ORACLE_GATEWAY_API_KEY`, `ORACLE_GATEWAY_API_SECRET`                         | Gateway that permits version 2 order payments. Set all three or none. Without them no version 2 payment is sent      |
 | `RETRY_ATTEMPTS`, `RETRY_DELAY`                                                                          | Retry configuration for failed blockchain calls                                                                      |
 | `NOTIFICATIONS_*`                                                                                        | Optional notification webhooks & cooldowns listed in `.env.example`                                                  |
 

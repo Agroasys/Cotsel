@@ -428,7 +428,7 @@ export interface OrderEscrowV2Interface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "holdForCorrection",
-    values: [BytesLike, BytesLike]
+    values: [BytesLike, BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "isAdmin",
@@ -1381,7 +1381,7 @@ export interface OrderEscrowV2 extends BaseContract {
   governanceSource: TypedContractMethod<[], [string], "view">;
 
   holdForCorrection: TypedContractMethod<
-    [key: BytesLike, correction: BytesLike],
+    [key: BytesLike, correction: BytesLike, raisedAt: BigNumberish],
     [void],
     "nonpayable"
   >;
@@ -1709,7 +1709,7 @@ export interface OrderEscrowV2 extends BaseContract {
   getFunction(
     nameOrSignature: "holdForCorrection"
   ): TypedContractMethod<
-    [key: BytesLike, correction: BytesLike],
+    [key: BytesLike, correction: BytesLike, raisedAt: BigNumberish],
     [void],
     "nonpayable"
   >;

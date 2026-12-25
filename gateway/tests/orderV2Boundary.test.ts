@@ -15,6 +15,7 @@ import {
 import { createOrderOracleClient } from '../src/core/orderV2/orderOracleClient';
 import { createOrderSignedTermsCheck } from '../src/core/orderV2/orderSignedTerms';
 import type { OrderCommand } from '../src/core/orderV2/orderCommandRow';
+import { createServiceAuthHeaders } from '../src/core/serviceAuth';
 import { config, startServer, withServiceAuth } from './helpers/settlementRoutesFixture';
 
 const COMMAND = '00000000-0000-4000-8000-000000000001';
@@ -29,6 +30,7 @@ describe('order escrow V2 boundary of the Gateway', () => {
         `commands/${COMMAND}/refresh`,
         'instructions/withdraw',
         'order-state',
+        'payment-permits',
       ]) {
         const path = `/settlement/order-v2/${route}`;
         const send = (headers: Record<string, string>) =>
@@ -47,6 +49,67 @@ describe('order escrow V2 boundary of the Gateway', () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  describe('payment permits', () => {
+    const keys = [
+      { id: 'platform-main', secret: 'super-secret', active: true },
+      { id: 'oracle', secret: 'oracle-secret', active: true },
+    ];
+    const ask = async (
+      apiKey: string,
+      route: string,
+      given: Record<string, unknown> = {},
+      orderV2OracleServiceId = 'oracle',
+    ) => {
+      const mayPay = jest.fn(async () => true);
+      const { server, baseUrl } = await startServer(
+        { orderV2OracleServiceId, settlementServiceAuthApiKeysJson: JSON.stringify(keys) },
+        {},
+        { orderV2: { service: { mayPay } as never, gate: { assertEnabled: () => undefined } } },
+      );
+      try {
+        const { secret: apiSecret } = keys.find(({ id: key }) => key === apiKey)!;
+        const path = `/api/dashboard-gateway/v1${route}`;
+        const response = await fetch(`${baseUrl}${route}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...createServiceAuthHeaders({ apiKey, apiSecret, method: 'POST', path, body: given }),
+          },
+          body: JSON.stringify(given),
+        });
+        return { status: response.status, body: await response.json(), mayPay };
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    };
+    const permits = '/settlement/order-v2/payment-permits';
+    const question = { requestId: `${COMMAND}:1`, instructionDigest: id('payment') };
+
+    test('answers only the key of the Oracle', async () => {
+      const allowed = await ask('oracle', permits, question);
+      expect(allowed).toMatchObject({ status: 200, body: { data: { allowed: true } } });
+      expect(allowed.mayPay).toHaveBeenCalledWith(question.requestId, question.instructionDigest);
+      const refused = await ask('platform-main', permits, question);
+      expect(refused.status).toBe(403);
+      expect(refused.mayPay).not.toHaveBeenCalled();
+      expect((await ask('oracle', permits, question, '')).status).toBe(403);
+      expect((await ask('oracle', permits, { ...question, more: 1 })).status).toBe(400);
+      expect((await ask('oracle', permits, { ...question, instructionDigest: 1 })).status).toBe(
+        400,
+      );
+    });
+
+    test.each([
+      '/settlement/order-v2/fundings',
+      '/settlement/order-v2/instructions',
+      '/settlement/order-v2/order-state',
+      '/settlement/handoffs',
+      '/wallet/usdc/gasless-transfers',
+    ])('the key of the Oracle cannot use %s', async (route) => {
+      expect(await ask('oracle', route)).toMatchObject({ status: 403 });
+    });
   });
 
   test('exists only for a configured escrow and the reviewed key mode', () => {

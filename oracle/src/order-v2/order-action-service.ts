@@ -24,9 +24,11 @@ import { ErrorType, TriggerStatus } from '../types/trigger';
 import { classifyError, publicFailureMessage, ValidationError } from '../utils/errors';
 import { Logger } from '../utils/logger';
 import { OrderActionRefusedError, type OrderEscrowClient } from './order-escrow-client';
+import type { RequirePaymentPermit } from './payment-permits';
 import { isOrderTrigger, storedInstruction, type OrderTrigger } from './order-trigger';
 import {
   insertOrderTrigger,
+  isNonceSigned,
   latestOrderTrigger,
   orderTriggerByKey,
   recordSigned,
@@ -91,6 +93,9 @@ function view(row: OrderTrigger, refusal: string | null = null): OrderActionResu
 }
 
 const PAYMENTS: ReadonlySet<string> = new Set(['release_origin', 'refund_unperformed']);
+const isPayment = (row: OrderTrigger) => PAYMENTS.has(storedInstruction(row).action.type);
+const NONCE_NEEDS_RECOVERY =
+  'An earlier signed transaction still has the nonce of the managed signer. It needs recovery';
 const ENDED: ReadonlySet<OrderActionOutcome> = new Set(['rejected', 'reverted']);
 
 export class OrderActionService {
@@ -100,6 +105,8 @@ export class OrderActionService {
       gate: OrderExecutionGate;
       lock: OracleActionLock;
       containment: ContainmentGuard;
+      /** Asked for payments only. A hold and a record never depend on the Gateway. */
+      requirePermit: RequirePaymentPermit;
       manualApproval: boolean;
     },
   ) {}
@@ -153,6 +160,11 @@ export class OrderActionService {
     const digest = hashOrderInstructionV2(instruction);
     return this.dependencies.lock.withLock(actionKey, async () => {
       const key = `${actionKey}:${input.requestId}`;
+      const same = await orderTriggerByKey(key);
+      if (same && same.order_instruction_digest !== digest)
+        throw new ValidationError('This request id already belongs to a different instruction');
+      // A repeated or late cancel must not end a newer request that asks for the same.
+      if (same && ENDED.has(orderActionOutcome(same))) return view(same);
       const latest = await latestOrderTrigger(actionKey);
       if (latest?.order_instruction_digest === digest && !ENDED.has(orderActionOutcome(latest))) {
         if (latest.tx_hash) return view(latest);
@@ -160,11 +172,8 @@ export class OrderActionService {
         if (latest.dispatch_started_at) await endUnsignedOrderDispatch(latest.idempotency_key, 0);
         else await this.rejectUnsent(latest, 'Taken back before it was sent');
       }
-      const same = await orderTriggerByKey(key);
-      if (same && same.order_instruction_digest !== digest)
-        throw new ValidationError('This request id already belongs to a different instruction');
       return view(
-        same ??
+        (await orderTriggerByKey(key)) ??
           (await insertOrderTrigger({
             ...input,
             actionKey,
@@ -218,9 +227,7 @@ export class OrderActionService {
       const current = await this.required(idempotencyKey);
       // The Gateway knows the recorded disputes and this service does not. It asks for an approved
       // payment again only while none is recorded, so an approval alone never sends a payment.
-      return PAYMENTS.has(storedInstruction(current).action.type)
-        ? view(current)
-        : this.advance(current);
+      return isPayment(current) ? view(current) : this.advance(current);
     });
   }
 
@@ -249,7 +256,7 @@ export class OrderActionService {
         await endUnsignedOrderDispatch(key, 0);
         return view(await this.required(key));
       }
-      if (!protective && (await this.isContained(row))) return view(row);
+      if (await this.isStopped(row)) return view(row);
       await this.repeatBroadcast(row);
       return view(row);
     }
@@ -267,6 +274,11 @@ export class OrderActionService {
       // The lost payment may have arrived in the meantime. Then this is not the same nonce.
       if (displaced && transaction.nonce !== displaced.nonce)
         throw new ValidationError('The earlier payment is no longer lost; new sends are blocked');
+      if (await isNonceSigned(signerScope, transaction.nonce!)) {
+        Logger.error(NONCE_NEEDS_RECOVERY, { nonce: transaction.nonce });
+        throw new ValidationError(NONCE_NEEDS_RECOVERY);
+      }
+      if (isPayment(row)) await this.dependencies.requirePermit(row);
       if (!(await claimTriggerDispatch(key, signerScope, displaced?.key)))
         throw new ValidationError('Oracle signer dispatch is reserved; new sends are blocked');
     } catch (error: unknown) {
@@ -294,8 +306,8 @@ export class OrderActionService {
       // The hash is stored first. If the broadcast answer is lost, the worker still knows what to look for.
       await recordSigned(key, { hash, raw });
       stored = true;
-      // An incident may have been recorded while this was being signed. Then it waits here unsent.
-      if (!protective && (await this.isContained(row))) return view(await this.required(key));
+      // An incident or a dispute may have been recorded while this was being signed. Then it waits unsent.
+      if (await this.isStopped(row)) return view(await this.required(key));
       await client.broadcast(raw);
       Logger.audit('ORDER_INSTRUCTION_SUBMITTED', row.trade_id, {
         actionKey: row.action_key,
@@ -313,6 +325,17 @@ export class OrderActionService {
       Logger.error('Order instruction outcome is unknown', { actionKey: row.action_key });
     }
     return view(await this.required(key));
+  }
+
+  /** Whether something that was recorded by now stops a signed instruction. A hold always goes on. */
+  private async isStopped(row: OrderTrigger): Promise<boolean> {
+    if (storedInstruction(row).action.type === 'hold_correction') return false;
+    if (await this.isContained(row)) return true;
+    if (!isPayment(row)) return false;
+    return this.dependencies.requirePermit(row).then(
+      () => false,
+      () => true,
+    );
   }
 
   private async isContained(row: OrderTrigger): Promise<boolean> {
@@ -343,6 +366,9 @@ export class OrderActionService {
    * lost payment is not, because a dispute may be recorded by now. Nor is an instruction of an order that
    * an incident stops. The next instruction takes that nonce instead, so the lost one can then never run.
    * The result names it.
+   *
+   * The managed signer never signs a nonce twice, so there a lost payment has to use its nonce itself. It is
+   * sent for that only once the escrow is certain to refuse it, and then no permit is needed.
    */
   private async freeSigner(
     signerScope: string,
@@ -355,10 +381,19 @@ export class OrderActionService {
     } catch (error: unknown) {
       const earlier = await getUnresolvedSignerDispatch(signerScope);
       if (!earlier || !isOrderTrigger(earlier) || !earlier.order_signed_transaction) throw error;
-      const { type } = storedInstruction(earlier).action;
+      const instruction = storedInstruction(earlier);
+      const { type } = instruction.action;
       const staysUnsent =
         PAYMENTS.has(type) || (type !== 'hold_correction' && (await this.isContained(earlier)));
       if (!staysUnsent) {
+        await this.repeatBroadcast(earlier);
+        throw error;
+      }
+      if (
+        PAYMENTS.has(type) &&
+        earlier.signing_request_id &&
+        (await client.isOriginPaymentStopped(instruction).catch(() => false))
+      ) {
         await this.repeatBroadcast(earlier);
         throw error;
       }

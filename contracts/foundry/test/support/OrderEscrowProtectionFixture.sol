@@ -57,8 +57,12 @@ abstract contract OrderEscrowProtectionFixture is OrderEscrowFixture {
     }
 
     function _hold(bytes32 key) internal {
+        _hold(key, CORRECTION, uint64(vm.getBlockTimestamp()));
+    }
+
+    function _hold(bytes32 key, bytes32 correction, uint64 raisedAt) internal {
         vm.prank(escrow.ORACLE());
-        escrow.holdForCorrection(key, CORRECTION);
+        escrow.holdForCorrection(key, correction, raisedAt);
     }
 
     function _resolve(bytes32 key, bytes32 correctedDelivery) internal {
@@ -100,6 +104,4 @@ abstract contract OrderEscrowProtectionFixture is OrderEscrowFixture {
             3 * TOTAL
         );
     }
-
-    // Performance is judged by when it happened.
 }

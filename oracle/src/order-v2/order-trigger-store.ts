@@ -75,6 +75,15 @@ export async function recordSigned(
   if (stored.rowCount !== 1) throw new Error('The order instruction has no open dispatch');
 }
 
+/** Whether the managed signer was already asked for this nonce. It never signs for the same nonce again. */
+export async function isNonceSigned(signerScope: string, nonce: number): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    'SELECT 1 FROM oracle_triggers WHERE dispatch_signer_scope=$1 AND signing_transaction_nonce=$2',
+    [signerScope, nonce],
+  );
+  return rowCount === 1;
+}
+
 /** Records why an instruction was not sent. It never touches a row that may have reached the signer. */
 export async function recordUnsent(
   idempotencyKey: string,

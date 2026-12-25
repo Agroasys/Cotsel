@@ -17,12 +17,15 @@ import { isLive, type NonceHolder, type OrderCommandStore } from './orderCommand
 import { invalidRequest, viewOrderCommand, type OrderCommandView } from './orderCommandView';
 import { isPaymentContained, type OrderContainmentReader } from './orderContainment';
 import type { OrderOracleClient } from './orderOracleClient';
+import { OrderChainOutcome } from './orderChainOutcome';
+import { oracleRequestId } from './orderOracleClient';
 import { OrderOracleWork } from './orderOracleWork';
 import { OrderCallRefusedError, type OrderRelayer } from './orderRelayer';
 import { OrderNonceTakenError, OrderNotSignedError } from './orderSigner';
 import { readOrderState } from './orderState';
 
 const ABANDONED_AFTER_SECONDS = 300;
+const UUID_LENGTH = 36;
 
 export interface OrderCommandServiceDependencies {
   gate: OrderExecutionGate;
@@ -44,11 +47,17 @@ export class OrderCommandService {
 
   private readonly oracleWork: OrderOracleWork;
 
+  private readonly outcome: OrderChainOutcome;
+
   constructor(private readonly dependencies: OrderCommandServiceDependencies) {
+    this.outcome = new OrderChainOutcome(dependencies, {
+      oracleGaveUp: (command, lost) => this.oracleWork.gaveUp(command, lost),
+      inRelayQueue: (work) => this.inRelayQueue(work),
+    });
     this.oracleWork = new OrderOracleWork(dependencies, {
-      confirm: (command) => this.confirm(command),
+      confirm: (command) => this.outcome.confirm(command),
       settlePayment: (command) => this.takeBack(command, 'A correction of this order was reviewed'),
-      endIfDecided: (command, refusal) => this.endIfDecided(command, refusal),
+      endIfDecided: (command, refusal) => this.outcome.endIfDecided(command, refusal),
     });
   }
 
@@ -109,9 +118,29 @@ export class OrderCommandService {
     return viewOrderCommand(await this.takeBack(command, 'Taken back by the owning service'));
   }
 
+  /**
+   * The Oracle asks this right before it signs a payment and right before it sends one, because only this
+   * service knows every recorded dispute. Anything unclear means no.
+   */
+  async mayPay(requestId: string, digest: string): Promise<boolean> {
+    const { gate, store, isPaused, containment } = this.dependencies;
+    gate.assertEnabled('every order instruction');
+    const command = await store.byId(requestId.slice(0, UUID_LENGTH));
+    if (
+      command?.executor !== 'oracle' ||
+      command.effect !== 'payout' ||
+      command.digest !== digest ||
+      oracleRequestId(command) !== requestId ||
+      isPaused(command.effect) ||
+      (await isPaymentContained(containment, command))
+    )
+      return false;
+    return store.mayPay(command);
+  }
+
   private async takeBack(command: OrderCommand, reason: string): Promise<OrderCommand> {
     const { store } = this.dependencies;
-    if (command.state === 'submitted') return this.confirm(command, 'observe');
+    if (command.state === 'submitted') return this.outcome.confirm(command, 'observe');
     if (command.state !== 'waiting' && command.state !== 'sending') return command;
     if (command.executor === 'relayer') {
       const current = command.state === 'sending' ? await this.returnAbandoned(command) : command;
@@ -152,24 +181,20 @@ export class OrderCommandService {
   ): Promise<OrderCommandView> {
     const { store } = this.dependencies;
     const described = this.describe(() => instruction);
+    const operation = { ownerServiceId, sourceOperationId };
+    // A repeat asks about the instruction that it named first. It never changes a newer one.
+    const repeated = await store.byOperation(described, operation);
+    if (repeated) return viewOrderCommand(await this.advance(repeated));
     const chainTime = await this.chainTime();
     const { action } = instruction;
-    if (
-      'expiresAt' in action &&
-      Number(action.expiresAt) <= chainTime &&
-      !(await store.byOperation(ownerServiceId, sourceOperationId))
-    )
+    if ('expiresAt' in action && Number(action.expiresAt) <= chainTime)
       throw new GatewayError(400, 'VALIDATION_ERROR', 'The signature of this instruction expired');
     // Newer facts replace an unsent instruction. The Oracle must rule out the earlier request first.
-    const live = await store.live(ownerServiceId, described.actionKey);
-    if (live?.executor === 'oracle' && live.digest !== described.digest)
-      await this.takeBack(live, 'Replaced by a newer instruction before it was signed');
-    const command = await store.submit(described, {
-      ownerServiceId,
-      sourceOperationId,
-      chainTime,
-    });
-    return viewOrderCommand(await this.advance(command));
+    const request = { ...operation, chainTime };
+    const { known, replaces } = await store.prepareReplacement(described, request);
+    if (replaces)
+      await this.takeBack(replaces, 'Replaced by a newer instruction before it was signed');
+    return viewOrderCommand(await this.advance(known ?? (await store.submit(described, request))));
   }
 
   private describe(read: () => StoredOrderInstruction): OrderCommandDescription {
@@ -212,7 +237,7 @@ export class OrderCommandService {
         return command.executor === 'oracle'
           ? await this.oracleWork.askAgain(command)
           : await this.returnAbandoned(command);
-      return command.state === 'submitted' ? await this.confirm(command) : command;
+      return command.state === 'submitted' ? await this.outcome.confirm(command) : command;
     } catch (error) {
       Logger.warn('Order instruction could not advance', {
         commandId: command.commandId,
@@ -264,16 +289,16 @@ export class OrderCommandService {
         givesWay &&
         blocker.state === 'submitted' &&
         blocker.effect === 'payout' &&
-        !(await this.paysNobody(blocker))
+        !(await this.outcome.paysNobody(blocker))
       ) {
         const hold = await store.openHold(blocker);
         await (hold ? this.advance(hold) : this.placeHold(blocker));
       }
       // Only its own service knows whether a lost payment is still wanted.
       if (blocker.state === 'submitted')
-        await this.confirm(blocker, blocker.effect === 'payout' ? 'observe' : 'resend').catch(
-          () => undefined,
-        );
+        await this.outcome
+          .confirm(blocker, blocker.effect === 'payout' ? 'observe' : 'resend')
+          .catch(() => undefined);
     }
     return relayed;
   }
@@ -354,7 +379,7 @@ export class OrderCommandService {
       return store.note(command, 'Waiting for the enrollment approval', refusal);
     }
     if (instruction.action.type === 'protect_dispute' && !('request' in instruction)) {
-      if (refusal === 'InvalidOrderState') return this.endIfDecided(command, refusal);
+      if (refusal === 'InvalidOrderState') return this.outcome.endIfDecided(command, refusal);
       if (refusal === 'InspectionPeriodEnded') {
         const { inspectionEndsAt } = await relayer.finalizedState(instruction.binding);
         // Zero means that the opening of the inspection is not final yet.
@@ -376,46 +401,28 @@ export class OrderCommandService {
 
   /** The contract accepts a correction id once, so a hold after a reviewed one needs a new id. */
   private async placeHold(command: OrderCommand): Promise<void> {
-    const { store } = this.dependencies;
+    const { store, relayer } = this.dependencies;
     const { instruction, commandId, ownerServiceId } = command;
     if ('request' in instruction) return;
-    const hold = `${commandId}:hold:${await store.endedHolds(commandId)}`;
+    const sourceOperationId = `${commandId}:hold:${await store.endedHolds(commandId)}`;
+    const placed = await store.byOperationId(ownerServiceId, sourceOperationId);
+    if (placed) return void (await this.advance(placed));
+    // A dispute was raised when it arrived here. A hold that only uses up a nonce is not about any issue.
+    const now = await relayer.chainTime();
+    const raisedAt =
+      command.action === 'protect_dispute' ? Math.min(command.receivedAtChainTime, now) : now;
     const described = describeOrderInstruction({
       binding: instruction.binding,
-      action: { type: 'hold_correction', correction: keccak256(toUtf8Bytes(hold)) },
+      action: {
+        type: 'hold_correction',
+        correction: keccak256(toUtf8Bytes(sourceOperationId)),
+        raisedAt: String(raisedAt),
+      },
     });
+    const operation = { ownerServiceId, sourceOperationId };
     await this.advance(
-      await store.submit(described, {
-        ownerServiceId,
-        sourceOperationId: hold,
-        chainTime: command.receivedAtChainTime,
-      }),
+      await store.submit(described, { ...operation, chainTime: command.receivedAtChainTime }),
     );
-  }
-
-  /** Whether the contract certainly refuses this payment now, so that sending it only uses up its nonce. */
-  private async paysNobody(command: OrderCommand): Promise<boolean> {
-    const { store, relayer } = this.dependencies;
-    if (await store.isHeldOnChain(command)) return true;
-    if (relayer.replacesNonces || 'request' in command.instruction) return false;
-    return (await relayer.finalizedState(command.instruction.binding)).phase === 'closed';
-  }
-
-  /**
-   * A protection ends only on final evidence. The refusal may come from a payment that is not final yet,
-   * and that payment can still fail.
-   */
-  private async endIfDecided(command: OrderCommand, refusal: string): Promise<OrderCommand> {
-    const { store, relayer } = this.dependencies;
-    const { instruction } = command;
-    if ('request' in instruction) return command;
-    const state = await relayer.finalizedState(instruction.binding);
-    const decided =
-      state.phase === 'closed' ||
-      (command.action === 'protect_dispute' && BigInt(state.disputeEvidence) !== 0n);
-    return decided
-      ? store.end(command, 'refused', 'The order is closed or already disputed', refusal)
-      : store.note(command, 'Waiting for an earlier transaction of this order', refusal);
   }
 
   private async approveEnrollment(command: OrderCommand): Promise<void> {
@@ -439,60 +446,5 @@ export class OrderCommandService {
           });
     // It waits in the relay queue behind this call. The next refresh of the funding finds the approval.
     void this.advance(pending).catch(() => undefined);
-  }
-
-  /**
-   * Reads what the chain says. With `resend` a lost transaction is sent again. With `observe` that happens
-   * only while the contract refuses the payment, because it then uses up its nonce and pays nobody.
-   */
-  private async confirm(
-    command: OrderCommand,
-    lost: 'resend' | 'observe' = 'resend',
-  ): Promise<OrderCommand> {
-    const { store, relayer } = this.dependencies;
-    const sender =
-      command.signerAddress !== null && command.transactionNonce !== null
-        ? { address: command.signerAddress, nonce: command.transactionNonce }
-        : null;
-    const seen = await relayer.observe(command.instruction, command.transactionHash!, sender);
-    if (seen.state === 'pending') return command;
-    // A reverted protection protects nothing. It keeps its time of report and keeps payments stopped
-    // until the contract accepts it, or the order is proven to be decided.
-    if (seen.state === 'reverted' && command.effect === 'protect')
-      return store.returnToWaiting(command, 'The escrow reverted this protection. Trying again');
-    if (seen.state !== 'absent') return store.settle(command, seen.state, seen.evidence);
-    if (seen.replaced || (await this.oracleWork.gaveUp(command, lost)))
-      return store.returnToWaiting(command, 'Another transaction used this nonce, so it never ran');
-    if (lost === 'resend' || (await this.paysNobody(command))) await this.repeatBroadcast(command);
-    return store.note(command, 'No witness knows this transaction yet');
-  }
-
-  /** The same signed bytes can run only once. They still need the pause, the fence and a free nonce. */
-  private async repeatBroadcast(command: OrderCommand): Promise<void> {
-    const { store, relayer, broadcastLock, isPaused } = this.dependencies;
-    const { signedTransaction, signerAddress, transactionNonce, effect } = command;
-    if (!signedTransaction || signerAddress === null || transactionNonce === null) return;
-    const contained = await isPaymentContained(this.dependencies.containment, command);
-    // Its nonce must not block the protections of other orders.
-    if (contained) await store.giveUpNonce(command);
-    const repeat = async () => {
-      if (isPaused(effect)) return;
-      if (
-        effect === 'payout' &&
-        (contained ||
-          (await isPaymentContained(this.dependencies.containment, command)) ||
-          (await store.isProtected(command))) &&
-        !(await this.paysNobody(command))
-      )
-        return;
-      const others = (await store.nonceHolders(signerAddress, transactionNonce)).filter(
-        ({ commandId }) => commandId !== command.commandId,
-      );
-      if (others.some(({ givesWay }) => !givesWay) && effect !== 'protect') return;
-      // Another transaction can hold this nonce by now. Sending this one again could push it out.
-      if ((await relayer.nextNonce()) !== transactionNonce) return;
-      await relayer.broadcast(signedTransaction).catch(() => undefined);
-    };
-    await this.inRelayQueue(() => broadcastLock.runExclusive(repeat));
   }
 }

@@ -6,10 +6,12 @@ import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import {
   isOrderPausedAt,
   orderFinancialEvents,
+  type OriginalOrderFunding,
+} from './core/orderEscrowV2Evidence';
+import {
   OrderDiscrepancyError,
   reconcileOrderEscrowV2,
   type IndexedOrderObservation,
-  type OriginalOrderFunding,
 } from './core/orderEscrowV2Reconciliation';
 import type { OrderContainments } from './database/orderContainments';
 
@@ -56,6 +58,25 @@ function requireOriginalFunding(
     firstTranche: BigInt(get('firstTranche', /^[1-9][0-9]{0,77}$/)),
     finalTranche: BigInt(get('finalTranche', /^[1-9][0-9]{0,77}$/)),
   };
+}
+
+/** Whether the indexer gave this row in its own format. Any other row is no statement about the order. */
+function isObservation(value: unknown): value is IndexedOrderObservation {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Record<string, unknown>;
+  const text = (name: string, pattern: RegExp) =>
+    typeof row[name] === 'string' && pattern.test(row[name]);
+  const { parameters } = row;
+  return (
+    text('chainId', /^[1-9][0-9]{0,15}$/) &&
+    text('escrowAddress', /^0x[a-f0-9]{40}$/) &&
+    ['orderKey', 'blockHash', 'txHash'].every((name) => text(name, /^0x[a-f0-9]{64}$/)) &&
+    orderFinancialEvents.some((name) => name === row.eventName) &&
+    [row.blockNumber, row.logIndex].every((at) => Number.isSafeInteger(at) && Number(at) >= 0) &&
+    typeof parameters === 'object' &&
+    parameters !== null &&
+    Object.values(parameters).every((given) => ['string', 'boolean'].includes(typeof given))
+  );
 }
 
 function safeEndpoint(value: string | undefined, name: string): URL {
@@ -137,7 +158,7 @@ export async function main(
   const indexedCoverage = await fetchWithTimeout(coverage.href, { redirect: 'error' }, 10_000);
   if (!indexedCoverage.ok) throw new Error('Finalized indexer coverage is unavailable');
   const report = (await indexedCoverage.json()) as {
-    ready?: boolean;
+    ready?: unknown;
     checkpoint?: {
       protocolVersion?: string;
       escrowAddress?: string;
@@ -145,10 +166,10 @@ export async function main(
       blockNumber?: string;
       blockHash?: string;
     };
-  };
-  const checkpoint = report.checkpoint;
+  } | null;
+  const checkpoint = report?.checkpoint;
+  if (report?.ready !== true) throw new Error('The indexer has no finalized coverage yet');
   if (
-    !report.ready ||
     checkpoint?.protocolVersion !== 'order_v2' ||
     checkpoint.escrowAddress !== escrow ||
     checkpoint.chainId !== String(chainId)
@@ -176,12 +197,12 @@ export async function main(
   );
   if (!response.ok) throw new Error('Order event observations are unavailable');
   const result = (await response.json()) as {
-    data?: { orderEscrowV2Events?: IndexedOrderObservation[] };
-    errors?: unknown[];
-  };
-  const rows = result.data?.orderEscrowV2Events;
+    data?: { orderEscrowV2Events?: unknown };
+    errors?: unknown;
+  } | null;
+  const rows = result?.data?.orderEscrowV2Events;
   // Funding, origin release, protection and resolution are the longest V2 financial path.
-  if (result.errors?.length || !Array.isArray(rows) || rows.length > 4)
+  if (result?.errors || !Array.isArray(rows) || rows.length > 4 || !rows.every(isObservation))
     throw new Error('The indexer returned invalid order event observations');
 
   const scope = {
