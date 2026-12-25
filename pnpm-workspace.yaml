@@ -76,6 +76,7 @@ overrides:
   '@humanfs/node': 0.16.8
   '@protobufjs/utf8': 1.1.1
   adm-zip: 0.6.1
+  # Patched Axios release for GHSA-6746-99mh-37fc and GHSA-26pv-57r2-4g6r.
   axios: 1.22.0
   bn.js: 4.12.3
   # GHSA-27r3-jxmh-p828 affects body-parser <1.20.9 and 2.x <2.4.0.
@@ -88,7 +89,7 @@ overrides:
   cookie: 0.7.0
   # Mocha 11 (Hardhat 2.29) uses diff 7, affected by GHSA-73rr-hh4g-fpgx.
   diff@>=6 <8.0.3: 8.0.3
-  # GHSA-mc5p-3gj7-h877 (development dependency of the SDK, through @walletconnect).
+  # WalletConnect resolves a vulnerable release through its pinned dependency.
   es-toolkit@>=1.26.0 <1.53.1: 1.53.1
   fast-uri: 3.1.9
   follow-redirects: 1.16.2
