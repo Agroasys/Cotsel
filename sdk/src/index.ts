@@ -65,6 +65,8 @@ export { EscrowRecoveryRegistry__factory } from './types/typechain-types/factori
 export { OrderEscrowV2__factory } from './types/typechain-types/factories/src/OrderEscrowV2.sol/OrderEscrowV2__factory';
 export type { OrderEscrowV2 } from './types/typechain-types/src/OrderEscrowV2.sol/OrderEscrowV2';
 export {
+  escrowPolicyV2,
+  ORDER_DELIVERY_TERMS_V2,
   buildOrderAcceptanceTypedDataV2,
   buildOrderDisputeTypedDataV2,
   buildOrderFundingTypedDataV2,
@@ -77,17 +79,17 @@ export {
   encodeOrderInstructionV2,
   hashOrderInstructionV2,
   orderActionKeyV2,
-  orderPolicyOfBindingV2,
   parseOrderFundingBindingV2,
   parseOrderOracleInstructionV2,
   parseOrderRelayInstructionV2,
   verifyOrderInstructionReceiptV2,
 } from './modules/orderInstructionV2';
+export { orderPolicyOfBindingV2 } from './modules/orderPolicyRecordV2';
+export type { OrderPolicyRecordV2 } from './modules/orderPolicyRecordV2';
 export type {
   OrderFundingBindingV2,
   OrderInstructionV2,
   OrderOracleActionV2,
-  OrderPolicyRecordV2,
   OrderRelayActionV2,
 } from './modules/orderInstructionV2';
 export {

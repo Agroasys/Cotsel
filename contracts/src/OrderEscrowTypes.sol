@@ -5,6 +5,17 @@ import {OrderSettlementPolicy} from "./OrderSettlementPolicy.sol";
 
 /// @dev Recorded state and events of one funded order.
 abstract contract OrderEscrowTypes {
+    error InvalidOrderState();
+    error InvalidOrderEvidence();
+    error InvalidAcceptance();
+    error InvalidDisputeAuthorization();
+    error InspectionPeriodEnded();
+    error OrderDisputed();
+    error OrderUnderReview();
+    error InvalidAllocation();
+    error ActiveResolutionExists();
+    error RefundNotAvailable();
+
     enum Phase {
         Unfunded,
         Locked,
@@ -82,6 +93,15 @@ abstract contract OrderEscrowTypes {
         bytes32 evidence,
         bytes32 notice,
         uint64 deliveredAt,
+        bool silenceCounts
+    );
+    event LossReviewOpened(
+        bytes32 indexed key,
+        uint256 openedAt,
+        uint256 expiresAt,
+        bytes32 evidence,
+        bytes32 notice,
+        uint64 lostAt,
         bool silenceCounts
     );
     event CorrectionHeld(bytes32 indexed key, bytes32 correction);

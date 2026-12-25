@@ -32,6 +32,7 @@ export type ExpectedOrderEvent = FundedParties &
     | { action: 'confirm_dispatch'; evidence: string; dispatchedAt: bigint }
     | { action: 'record_notice'; milestone: bigint; evidence: string }
     | { action: 'open_inspection'; evidence: string; notice: string; deliveredAt: bigint }
+    | { action: 'open_loss_review'; evidence: string; notice: string; lostAt: bigint }
     | { action: 'hold_correction'; correction: string }
     | {
         action: 'resolve_correction';
@@ -62,6 +63,7 @@ export const orderEventNameV2 = {
   confirm_dispatch: 'DispatchConfirmed',
   record_notice: 'DeadlineNoticeProved',
   open_inspection: 'InspectionOpened',
+  open_loss_review: 'LossReviewOpened',
   hold_correction: 'CorrectionHeld',
   resolve_correction: 'CorrectionResolved',
 } as const;
@@ -187,6 +189,14 @@ export function verifyOrderEscrowV2Receipt(
         !sameHex(event.args.evidence, expected.evidence) ||
         !sameHex(event.args.notice, expected.notice) ||
         event.args.deliveredAt !== expected.deliveredAt
+      )
+        return null;
+      break;
+    case 'open_loss_review':
+      if (
+        !sameHex(event.args.evidence, expected.evidence) ||
+        !sameHex(event.args.notice, expected.notice) ||
+        event.args.lostAt !== expected.lostAt
       )
         return null;
       break;

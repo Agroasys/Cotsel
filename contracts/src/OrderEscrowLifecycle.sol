@@ -15,17 +15,6 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
     using SafeERC20 for IERC20;
     using OrderSettlementPolicy for OrderSettlementPolicy.Terms;
 
-    error InvalidOrderState();
-    error InvalidOrderEvidence();
-    error InvalidAcceptance();
-    error InvalidDisputeAuthorization();
-    error InspectionPeriodEnded();
-    error OrderDisputed();
-    error OrderUnderReview();
-    error InvalidAllocation();
-    error ActiveResolutionExists();
-    error RefundNotAvailable();
-
     uint256 private constant RESOLUTION_APPROVAL_LIFETIME = 7 days;
     mapping(bytes32 => Trade) private trades;
     mapping(bytes32 => mapping(PerformanceMilestone => DeadlineNotice)) public deadlineNotices;
@@ -186,15 +175,7 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
                 || !trade.policy.covers(verifiedNetGrams) || deliveredAt < trade.dispatchedAt
         ) revert InvalidOrderEvidence();
 
-        ++evidenceRevision[key];
-        trade.phase = Phase.InspectionOpen;
-        trade.inspectionOpenedAt = uint64(block.timestamp);
-        trade.inspectionEndsAt = uint64(block.timestamp + trade.policy.inspectionSeconds);
-        trade.deliveryEvidence = deliveryEvidence;
-        usedDeliveryEvidence[key][deliveryEvidence] = true;
-        // After a late delivery only the buyer's own acceptance or a governed resolution can pay.
-        trade.silenceCounts = _onTime(key, PerformanceMilestone.Delivery, trade.policy.deliveryBy, deliveredAt)
-            && trade.policy.allowsDeemedAcceptance && silenceAgreed;
+        _openReview(key, trade, trade.policy.inspectionSeconds, deliveryEvidence, deliveredAt, silenceAgreed);
         emit InspectionOpened(
             key,
             block.timestamp,
@@ -204,6 +185,25 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
             deliveredAt,
             trade.silenceCounts
         );
+    }
+
+    function _openReview(
+        bytes32 key,
+        Trade storage trade,
+        uint32 reviewSeconds,
+        bytes32 evidence,
+        uint64 happenedAt,
+        bool silenceAgreed
+    ) internal {
+        ++evidenceRevision[key];
+        trade.phase = Phase.InspectionOpen;
+        trade.inspectionOpenedAt = uint64(block.timestamp);
+        trade.inspectionEndsAt = uint64(block.timestamp + reviewSeconds);
+        trade.deliveryEvidence = evidence;
+        usedDeliveryEvidence[key][evidence] = true;
+        // After a late delivery only the buyer's own acceptance or a governed resolution can pay.
+        trade.silenceCounts = _onTime(key, PerformanceMilestone.Delivery, trade.policy.deliveryBy, happenedAt)
+            && trade.policy.allowsDeemedAcceptance && silenceAgreed;
     }
 
     /// @notice Stops payment while a correction or an issue is reviewed. It moves no money. The inspection
@@ -474,7 +474,7 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
         return noticedAt != 0 && cureSeconds != 0 && performedAt >= noticedAt && performedAt <= noticedAt + cureSeconds;
     }
 
-    function _requireOrdinary(bytes32 key, Phase phase) private view returns (Trade storage trade) {
+    function _requireOrdinary(bytes32 key, Phase phase) internal view returns (Trade storage trade) {
         _requireDisbursementAllowed(key);
         trade = trades[key];
         if (trade.disputeEvidence != bytes32(0)) revert OrderDisputed();

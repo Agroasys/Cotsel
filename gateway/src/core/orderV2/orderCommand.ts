@@ -52,6 +52,7 @@ const effects: Record<ActionType, OrderCommandEffect> = {
   confirm_dispatch: 'record',
   record_notice: 'record',
   open_inspection: 'record',
+  open_loss_review: 'record',
   resolve_correction: 'record',
 };
 const relayed: ReadonlySet<ActionType> = new Set<ActionType>([

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.28;
 
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
 import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {OrderEscrowFixture, OrderEscrowFundingHarness} from "./support/OrderEscrowFixture.sol";
@@ -16,7 +15,7 @@ contract OrderEscrowInspectionExpiryTest is OrderEscrowFixture {
         escrow.confirmDispatch(key, keccak256("dispatch"), uint64(vm.getBlockTimestamp()));
         vm.warp(36 days);
         bytes32 notice = keccak256("delivered deadline notice");
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.recordDeadlineNotice(key, OrderEscrowTypes.PerformanceMilestone.Delivery, notice);
 
         vm.warp(policy.deliveryBy + 1 days);
@@ -28,7 +27,7 @@ contract OrderEscrowInspectionExpiryTest is OrderEscrowFixture {
         assertEq(
             escrow.recordDeadlineNotice(key, OrderEscrowTypes.PerformanceMilestone.Delivery, notice), expectedCureEnd
         );
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderEvidence.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.recordDeadlineNotice(key, OrderEscrowTypes.PerformanceMilestone.Delivery, keccak256("replacement"));
         vm.stopPrank();
         assertEq(escrow.totalProtected(), agreement.finalTranche);
@@ -54,7 +53,7 @@ contract OrderEscrowInspectionExpiryTest is OrderEscrowFixture {
         vm.stopPrank();
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds + 1);
         vm.prank(escrow.RELAYER());
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAcceptance.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
         escrow.releaseAfterInspectionExpiry(key);
         assertEq(escrow.getTrade(key).remaining, agreement.finalTranche);
     }
@@ -85,7 +84,7 @@ contract OrderEscrowInspectionExpiryTest is OrderEscrowFixture {
         uint256 deadline = vm.getBlockTimestamp() + policy.inspectionSeconds;
         vm.warp(deadline - 1);
         vm.prank(escrow.RELAYER());
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAcceptance.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
         escrow.releaseAfterInspectionExpiry(key);
         vm.warp(deadline);
         vm.prank(escrow.RELAYER());
@@ -119,7 +118,7 @@ contract OrderEscrowInspectionExpiryTest is OrderEscrowFixture {
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds);
         escrow.stopOracleForTesting();
         vm.prank(escrow.RELAYER());
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAcceptance.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
         escrow.releaseAfterInspectionExpiry(key);
         assertEq(escrow.totalProtected(), agreement.finalTranche);
     }

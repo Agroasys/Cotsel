@@ -4,41 +4,21 @@ import {
   isHexString,
   keccak256,
   toUtf8Bytes,
+  ZeroHash,
   type TransactionReceipt,
   type TransactionResponse,
 } from 'ethers';
 import { OrderEscrowV2__factory } from '../types/typechain-types/factories/src/OrderEscrowV2.sol/OrderEscrowV2__factory';
 import { verifyOrderEscrowV2Receipt, type ExpectedOrderEvent } from './orderEscrowV2Receipt';
+import { hashOrderFundingV2, hashOrderSettlementPolicyV2 } from './orderEscrowV2';
 import {
-  hashOrderFundingV2,
-  hashOrderSettlementPolicyV2,
-  type OrderSettlementPolicyV2,
-} from './orderEscrowV2';
+  orderPolicyOfBindingV2,
+  parseOrderPolicyV2,
+  type OrderPolicyRecordV2,
+} from './orderPolicyRecordV2';
 import { address, invalid, record, uint, UINT256, UINT64, word } from './orderFieldsV2';
 
 const escrow = OrderEscrowV2__factory.createInterface();
-
-const policyNumbers = [
-  'fundingExpiresAt',
-  'originHandoverBy',
-  'dispatchBy',
-  'deliveryBy',
-  'longStopAt',
-  'minimumNetGrams',
-  'maximumNetGrams',
-  'inspectionSeconds',
-  'cureSeconds',
-  'reinspectionSeconds',
-  'feesKeptBeforeOrigin',
-] as const;
-const policyFlags = ['allowsDeemedAcceptance', 'allowsOriginRefund'] as const;
-const policyHashes = ['originEvidenceHash', 'destinationEvidenceHash'] as const;
-
-export type OrderPolicyRecordV2 = Record<
-  (typeof policyNumbers)[number] | (typeof policyHashes)[number],
-  string
-> &
-  Record<(typeof policyFlags)[number], boolean>;
 
 const bindingWords = [
   'orderKey',
@@ -96,6 +76,14 @@ export type OrderOracleActionV2 =
       /** False when the verified record ended silence. The escrow never starts silence on this word alone. */
       silenceAgreed: boolean;
     }
+  /** The signed review of loss documents, when all goods were lost after risk passed to the buyer. */
+  | {
+      type: 'open_loss_review';
+      evidence: string;
+      notice: string;
+      lostAt: string;
+      silenceAgreed: boolean;
+    }
   /** `raisedAt` is when the issue was raised. After the inspection ended it only delays an earned payment. */
   | { type: 'hold_correction'; correction: string; raisedAt: string }
   | {
@@ -132,6 +120,12 @@ const oracleActions: Record<OrderOracleActionV2['type'], Record<string, FieldKin
     deliveredAt: 'uint64',
     silenceAgreed: 'flag',
   },
+  open_loss_review: {
+    evidence: 'word',
+    notice: 'word',
+    lostAt: 'uint64',
+    silenceAgreed: 'flag',
+  },
   hold_correction: { correction: 'word', raisedAt: 'uint64' },
   resolve_correction: {
     correction: 'word',
@@ -146,26 +140,6 @@ const relayActions: Record<OrderRelayActionV2['type'], Record<string, FieldKind>
   release_expired: {},
   protect_dispute: { evidence: 'word', expiresAt: 'uint64', signature: 'signature' },
 };
-
-export function parseOrderPolicyV2(value: unknown): OrderPolicyRecordV2 {
-  const row = record(value, [...policyNumbers, ...policyFlags, ...policyHashes], 'policy');
-  const flag = (key: string) => {
-    const given = row[key];
-    return typeof given === 'boolean' ? given : invalid(`policy ${key}`);
-  };
-  return Object.fromEntries([
-    ...policyNumbers.map((key) => [key, uint(row[key], UINT64, `policy ${key}`)]),
-    ...policyFlags.map((key) => [key, flag(key)]),
-    ...policyHashes.map((key) => [key, word(row[key], `policy ${key}`)]),
-  ]) as OrderPolicyRecordV2;
-}
-
-export function orderPolicyOfBindingV2({
-  policy,
-}: Pick<OrderFundingBindingV2, 'policy'>): OrderSettlementPolicyV2 {
-  const numbers = Object.fromEntries(policyNumbers.map((key) => [key, BigInt(policy[key])]));
-  return { ...policy, ...numbers } as unknown as OrderSettlementPolicyV2;
-}
 
 /** Accepts a binding only if its own fields reproduce the policy hash and the signed agreement digest. */
 export function parseOrderFundingBindingV2(value: unknown): OrderFundingBindingV2 {
@@ -306,6 +280,15 @@ export function encodeOrderInstructionV2({ binding, action }: OrderInstructionV2
         action.deliveredAt,
         action.silenceAgreed,
       ]);
+    case 'open_loss_review':
+      return escrow.encodeFunctionData('openLossReview', [
+        orderKey,
+        policy.lossEvidenceHash ?? ZeroHash,
+        action.evidence,
+        action.notice,
+        action.lostAt,
+        action.silenceAgreed,
+      ]);
     case 'hold_correction':
       return escrow.encodeFunctionData('holdForCorrection', [
         orderKey,
@@ -396,6 +379,14 @@ function expectedEvent({ binding, action }: OrderInstructionV2): ExpectedOrderEv
         evidence: action.evidence,
         notice: action.notice,
         deliveredAt: BigInt(action.deliveredAt),
+      };
+    case 'open_loss_review':
+      return {
+        ...parties,
+        action: 'open_loss_review',
+        evidence: action.evidence,
+        notice: action.notice,
+        lostAt: BigInt(action.lostAt),
       };
     case 'hold_correction':
       return { ...parties, action: 'hold_correction', correction: action.correction };

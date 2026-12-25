@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {OrderEscrowFunding} from "./OrderEscrowFunding.sol";
 import {OrderEscrowLifecycle} from "./OrderEscrowLifecycle.sol";
+import {OrderEscrowLossReview} from "./OrderEscrowLossReview.sol";
 import {EscrowRecoveryRegistry} from "./EscrowRecoveryRegistry.sol";
 import {OrderSettlementPolicy} from "./OrderSettlementPolicy.sol";
 
@@ -21,7 +22,7 @@ interface ICotselGovernanceSource {
 /// @notice Prospective order escrow with one funded identity and two ordinary releases.
 /// @dev The immutable role source supplies current Cotsel governance and custody roles. This escrow
 ///      owns its own funds, order state, protection generations and approval records.
-contract OrderEscrowV2 is OrderEscrowLifecycle {
+contract OrderEscrowV2 is OrderEscrowLossReview {
     error InvalidGovernanceSource();
     error UnauthorizedOracle();
     error UnauthorizedRelayer();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.28;
 
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
 import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {OrderEscrowFixture, OrderEscrowFundingHarness} from "./OrderEscrowFixture.sol";
@@ -93,7 +92,7 @@ abstract contract OrderEscrowProtectionFixture is OrderEscrowFixture {
     function _settleRefused(bytes32 key, uint256 supplierAmount, uint256 buyerAmount) internal {
         address admin = escrow.ADMIN_ONE();
         vm.prank(admin);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAllocation.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAllocation.selector);
         escrow.proposeResolution(key, supplierAmount, buyerAmount, keccak256("award"));
     }
 

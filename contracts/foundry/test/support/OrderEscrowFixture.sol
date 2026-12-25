@@ -6,11 +6,13 @@ import {OrderEscrowFunding} from "cotsel-contracts/OrderEscrowFunding.sol";
 import {OrderEscrowV2, ICotselGovernanceSource} from "cotsel-contracts/OrderEscrowV2.sol";
 import {AgroasysEscrow} from "cotsel-contracts/AgroasysEscrow.sol";
 import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
+import {OrderEscrowLossReview} from "cotsel-contracts/OrderEscrowLossReview.sol";
+import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {EscrowRecoveryRegistry} from "cotsel-contracts/EscrowRecoveryRegistry.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {MockUSDC} from "cotsel-contracts/MockUSDC.sol";
 
-contract OrderEscrowFundingHarness is OrderEscrowLifecycle {
+contract OrderEscrowFundingHarness is OrderEscrowLossReview {
     error EnrollmentNotApproved();
 
     address private immutable enrollmentOperator;
@@ -129,8 +131,11 @@ abstract contract OrderEscrowFixture is Test {
             reinspectionSeconds: 0,
             allowsOriginRefund: false,
             feesKeptBeforeOrigin: 0,
+            deliveryTerm: 0,
+            lossReviewSeconds: 0,
             originEvidenceHash: keccak256("origin requirements"),
-            destinationEvidenceHash: keccak256("destination requirements")
+            destinationEvidenceHash: keccak256("destination requirements"),
+            lossEvidenceHash: bytes32(0)
         });
         agreement = OrderEscrowFunding.Agreement({
             orderId: bytes32(uint256(1957)),

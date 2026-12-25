@@ -1,4 +1,4 @@
-import { AbiCoder, id, keccak256, TypedDataEncoder, type TypedDataField } from 'ethers';
+import { AbiCoder, id, keccak256, TypedDataEncoder, type TypedDataField, ZeroHash } from 'ethers';
 
 export type OrderSettlementPolicyV2 = {
   fundingExpiresAt: bigint;
@@ -19,7 +19,14 @@ export type OrderSettlementPolicyV2 = {
   feesKeptBeforeOrigin: bigint;
   originEvidenceHash: string;
   destinationEvidenceHash: string;
+  /** FCA, FOB, CIP and CIF, in this order from 1. Left out by an order that was signed before terms existed. */
+  deliveryTerm?: bigint;
+  /** Time to challenge the documents of a total loss. Zero when the companies agreed no loss review. */
+  lossReviewSeconds?: bigint;
+  lossEvidenceHash?: string;
 };
+
+export const ORDER_DELIVERY_TERMS_V2 = ['FCA', 'FOB', 'CIP', 'CIF'] as const;
 
 export type OrderFundingAgreementV2 = {
   orderId: string;
@@ -66,11 +73,35 @@ function domainFor({ chainId, escrow }: OrderEscrowDomainV2) {
   return { name: 'Cotsel Order Escrow', version: '2', chainId, verifyingContract: escrow };
 }
 
+/** The policy with the fields that the escrow call always needs. */
+export function escrowPolicyV2(policy: OrderSettlementPolicyV2): Required<OrderSettlementPolicyV2> {
+  return { deliveryTerm: 0n, lossReviewSeconds: 0n, lossEvidenceHash: ZeroHash, ...policy };
+}
+
+/** An order without a delivery term keeps its original hash, so its signatures stay valid. */
 export function hashOrderSettlementPolicyV2(policy: OrderSettlementPolicyV2): string {
-  return TypedDataEncoder.hashStruct(
+  const { deliveryTerm, lossReviewSeconds, lossEvidenceHash } = escrowPolicyV2(policy);
+  const basePolicyHash = TypedDataEncoder.hashStruct(
     'OrderSettlementPolicy',
     { OrderSettlementPolicy: policyFields() },
     policy,
+  );
+  if (deliveryTerm === 0n) {
+    if (lossReviewSeconds !== 0n || lossEvidenceHash !== ZeroHash)
+      throw new Error('A loss review needs a delivery term');
+    return basePolicyHash;
+  }
+  return TypedDataEncoder.hashStruct(
+    'OrderSettlementDeliveryPolicy',
+    {
+      OrderSettlementDeliveryPolicy: [
+        { name: 'basePolicyHash', type: 'bytes32' },
+        { name: 'deliveryTerm', type: 'uint8' },
+        { name: 'lossReviewSeconds', type: 'uint32' },
+        { name: 'lossEvidenceHash', type: 'bytes32' },
+      ],
+    },
+    { basePolicyHash, deliveryTerm, lossReviewSeconds, lossEvidenceHash },
   );
 }
 

@@ -8,6 +8,7 @@ import {
 } from 'ethers';
 import { OrderEscrowV2__factory } from '../types/typechain-types/factories/src/OrderEscrowV2.sol/OrderEscrowV2__factory';
 import {
+  escrowPolicyV2,
   hashOrderFundingV2,
   hashOrderSettlementPolicyV2,
   orderKeyV2,
@@ -16,14 +17,16 @@ import {
 import { verifyOrderEscrowV2Receipt } from './orderEscrowV2Receipt';
 import { address, invalid, record, uint, UINT256, UINT64, word } from './orderFieldsV2';
 import {
-  orderPolicyOfBindingV2,
   parseOrderFundingBindingV2,
-  parseOrderPolicyV2,
   type OrderFundingBindingV2,
   type OrderInstructionV2,
-  type OrderPolicyRecordV2,
   type OrderRelayActionV2,
 } from './orderInstructionV2';
+import {
+  orderPolicyOfBindingV2,
+  parseOrderPolicyV2,
+  type OrderPolicyRecordV2,
+} from './orderPolicyRecordV2';
 
 const escrow = OrderEscrowV2__factory.createInterface();
 const words = ['marketplaceNamespace', 'orderId', 'ricardianHash'] as const;
@@ -153,7 +156,7 @@ export function encodeOrderFundingV2(request: OrderFundingRequestV2): string {
   const { v, r, s } = Signature.from(request.transferSignature);
   return escrow.encodeFunctionData('fundOrder', [
     agreementOf(request),
-    orderPolicyOfBindingV2(request),
+    escrowPolicyV2(orderPolicyOfBindingV2(request)),
     request.buyerSignature,
     request.supplierSignature,
     {

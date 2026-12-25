@@ -13,6 +13,63 @@ contract OrderSettlementPolicyTest is Test {
         );
     }
 
+    /// @dev The same vectors are checked in the SDK and in the marketplace, so one policy has one hash.
+    function testDeliveryPolicyMatchesEthersTypedDataVector() public pure {
+        assertEq(
+            OrderSettlementPolicy.hash(deliveryTerms(3)),
+            0x7d3e484370b162ae776f0a6f9d81645b83166e4189a2adab777e6d8204a4ef35
+        );
+    }
+
+    function testFuzz_DeliveryTermAndLossRemedyAreSigned(uint8 term, uint32 loss, bytes32 evidence) public pure {
+        OrderSettlementPolicy.Terms memory terms = deliveryTerms(1);
+        bytes32 first = OrderSettlementPolicy.hash(terms);
+        vm.assume(term > 1 && loss != terms.lossReviewSeconds && evidence != terms.lossEvidenceHash);
+        terms.deliveryTerm = term;
+        assertNotEq(first, OrderSettlementPolicy.hash(terms));
+        terms.deliveryTerm = 1;
+        terms.lossReviewSeconds = loss;
+        assertNotEq(first, OrderSettlementPolicy.hash(terms));
+        terms.lossReviewSeconds = deliveryTerms(1).lossReviewSeconds;
+        terms.lossEvidenceHash = evidence;
+        assertNotEq(first, OrderSettlementPolicy.hash(terms));
+    }
+
+    function testAcceptsEachDeliveryTermWithOrWithoutALossReview() public view {
+        for (uint8 term = 1; term <= 4; ++term) {
+            OrderSettlementPolicy.Terms memory terms = deliveryTerms(term);
+            this.validateTerms(terms, exampleLimits(), 1 days);
+            terms.lossReviewSeconds = 0;
+            terms.lossEvidenceHash = bytes32(0);
+            this.validateTerms(terms, exampleLimits(), 1 days);
+        }
+    }
+
+    function testRejectsAnUnknownTermOrAnIncompleteLossRemedy() public {
+        OrderSettlementPolicy.Terms[6] memory wrong;
+        for (uint256 index; index < wrong.length; ++index) {
+            wrong[index] = deliveryTerms(1);
+        }
+        wrong[0].deliveryTerm = 5;
+        // An earlier policy cannot carry a remedy that its hash does not contain.
+        wrong[1].deliveryTerm = 0;
+        wrong[2].lossEvidenceHash = bytes32(0);
+        wrong[3].lossReviewSeconds = 0;
+        wrong[4].lossReviewSeconds = exampleLimits().minInspectionSeconds - 1;
+        wrong[5].lossReviewSeconds = exampleLimits().maxInspectionSeconds + 1;
+        for (uint256 index; index < wrong.length; ++index) {
+            vm.expectRevert(OrderSettlementPolicy.InvalidPolicy.selector);
+            this.validateTerms(wrong[index], exampleLimits(), 1 days);
+        }
+    }
+
+    function deliveryTerms(uint8 term) internal pure returns (OrderSettlementPolicy.Terms memory terms) {
+        terms = exampleTerms();
+        terms.deliveryTerm = term;
+        terms.lossReviewSeconds = 5 days;
+        terms.lossEvidenceHash = keccak256("loss requirements");
+    }
+
     function testSignedPolicyAllowsLongLegitimateTransit() public pure {
         OrderSettlementPolicy.Terms memory terms = exampleTerms();
         OrderSettlementPolicy.validate(terms, exampleLimits(), 1 days);
@@ -79,8 +136,11 @@ contract OrderSettlementPolicyTest is Test {
             reinspectionSeconds: 0,
             allowsOriginRefund: false,
             feesKeptBeforeOrigin: 0,
+            deliveryTerm: 0,
+            lossReviewSeconds: 0,
             originEvidenceHash: keccak256("origin requirements"),
-            destinationEvidenceHash: keccak256("destination requirements")
+            destinationEvidenceHash: keccak256("destination requirements"),
+            lossEvidenceHash: bytes32(0)
         });
     }
 

@@ -3,7 +3,6 @@ pragma solidity ^0.8.28;
 
 import {OrderEscrowControls} from "cotsel-contracts/OrderEscrowControls.sol";
 import {OrderEscrowFunding} from "cotsel-contracts/OrderEscrowFunding.sol";
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
 import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {OrderEscrowFundingHarness} from "./support/OrderEscrowFixture.sol";
@@ -22,7 +21,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         bytes32 key = _agree(false, 0, true, 0);
         uint64 late = policy.originHandoverBy + 1 days;
         vm.warp(late);
-        bytes4 refused = OrderEscrowLifecycle.InvalidOrderEvidence.selector;
+        bytes4 refused = OrderEscrowTypes.InvalidOrderEvidence.selector;
         address oracle = escrow.ORACLE();
         vm.prank(oracle);
         vm.expectRevert(refused);
@@ -45,7 +44,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _notice(key, OrderEscrowTypes.PerformanceMilestone.OriginCustody);
         address oracle = escrow.ORACLE();
         vm.prank(oracle);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderEvidence.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.releaseOrigin(
             key, policy.originEvidenceHash, keccak256("custody"), GRAMS, uint64(vm.getBlockTimestamp())
         );
@@ -54,7 +53,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
     function testPerformanceCannotBeDatedInTheFutureOrOutOfOrder() public {
         bytes32 key = _agree(false, 0, false, 0);
         address oracle = escrow.ORACLE();
-        bytes4 refused = OrderEscrowLifecycle.InvalidOrderEvidence.selector;
+        bytes4 refused = OrderEscrowTypes.InvalidOrderEvidence.selector;
         vm.prank(oracle);
         vm.expectRevert(refused);
         escrow.releaseOrigin(
@@ -79,7 +78,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         bytes32 key = _agree(false, 0, true, 0);
         address oracle = escrow.ORACLE();
         bytes32 evidence = keccak256("no handover recorded");
-        bytes4 refused = OrderEscrowLifecycle.RefundNotAvailable.selector;
+        bytes4 refused = OrderEscrowTypes.RefundNotAvailable.selector;
         vm.warp(policy.originHandoverBy + 30 days);
         vm.prank(oracle);
         vm.expectRevert(refused);
@@ -96,7 +95,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         vm.expectRevert(refused);
         escrow.refundUnperformed(key, bytes32(0));
         escrow.refundUnperformed(key, evidence);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.refundUnperformed(key, evidence);
         vm.stopPrank();
         assertEq(token.balanceOf(agreement.buyer), 3 * TOTAL);
@@ -123,7 +122,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _notice(unsignedRemedy, OrderEscrowTypes.PerformanceMilestone.OriginCustody);
         vm.warp(vm.getBlockTimestamp() + policy.cureSeconds + 1);
         vm.prank(oracle);
-        vm.expectRevert(OrderEscrowLifecycle.RefundNotAvailable.selector);
+        vm.expectRevert(OrderEscrowTypes.RefundNotAvailable.selector);
         escrow.refundUnperformed(unsignedRemedy, evidence);
 
         vm.warp(1 days);
@@ -134,7 +133,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         vm.prank(agreement.supplier);
         escrow.protectDispute(key, keccak256("goods were ready, buyer's carrier did not come"));
         vm.prank(oracle);
-        vm.expectRevert(OrderEscrowLifecycle.OrderDisputed.selector);
+        vm.expectRevert(OrderEscrowTypes.OrderDisputed.selector);
         escrow.refundUnperformed(key, evidence);
 
         vm.warp(1 days);
@@ -144,7 +143,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _release(performed, uint64(vm.getBlockTimestamp()));
         vm.warp(policy.originHandoverBy + 60 days);
         vm.prank(oracle);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.refundUnperformed(performed, evidence);
     }
 
@@ -195,7 +194,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
     function testDeliveryStartsTheClockWithoutTheBuyerAndSilencePays() public {
         bytes32 key = _inspecting(true, 0);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds - 1);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         vm.warp(vm.getBlockTimestamp() + 1);
         _expire(key);
         assertEq(token.balanceOf(agreement.supplier), agreement.firstTranche + agreement.finalTranche);
@@ -210,7 +209,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _deliver(key, deliveredAt);
         assertEq(escrow.getTrade(key).inspectionEndsAt, vm.getBlockTimestamp() + policy.inspectionSeconds);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds - 1);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         vm.warp(vm.getBlockTimestamp() + 1);
         _expire(key);
     }
@@ -222,7 +221,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _deliver(key, uint64(vm.getBlockTimestamp()));
         assertFalse(escrow.getTrade(key).silenceCounts);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds + 1);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
     }
 
     function testDeliveryInsideTheCurePeriodKeepsTheSilenceTerm() public {
@@ -241,14 +240,14 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         vm.prank(agreement.buyer);
         escrow.protectDispute(key, keccak256("warehouse refused access"));
         vm.warp(vm.getBlockTimestamp() + 2);
-        _expireRefused(key, OrderEscrowLifecycle.OrderDisputed.selector);
+        _expireRefused(key, OrderEscrowTypes.OrderDisputed.selector);
     }
 
     function testLateComplaintAloneCannotStopAnEarnedPayment() public {
         bytes32 key = _inspecting(true, 0);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds);
         vm.prank(agreement.buyer);
-        vm.expectRevert(OrderEscrowLifecycle.InspectionPeriodEnded.selector);
+        vm.expectRevert(OrderEscrowTypes.InspectionPeriodEnded.selector);
         escrow.protectDispute(key, keccak256("late complaint"));
         _expire(key);
     }
@@ -258,7 +257,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds + 1 days);
         // The issue was raised in time and only its record on chain is late.
         _hold(key, CORRECTION, escrow.getTrade(key).inspectionEndsAt - 1);
-        _expireRefused(key, OrderEscrowLifecycle.OrderUnderReview.selector);
+        _expireRefused(key, OrderEscrowTypes.OrderUnderReview.selector);
         vm.prank(agreement.buyer);
         escrow.protectDispute(key, keccak256("the corrected weight is short"));
         _settle(key, 30_000_000, 10_000_000);
@@ -271,10 +270,10 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _expire(key);
         address oracle = escrow.ORACLE();
         vm.prank(oracle);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.holdForCorrection(key, CORRECTION, uint64(vm.getBlockTimestamp()));
         vm.prank(agreement.buyer);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.protectDispute(key, keccak256("late correction"));
         _settleRefused(key, 0, 0);
         _conserved();
@@ -290,7 +289,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _hold(key);
         address relayer = escrow.RELAYER();
         vm.prank(relayer);
-        vm.expectRevert(OrderEscrowLifecycle.OrderUnderReview.selector);
+        vm.expectRevert(OrderEscrowTypes.OrderUnderReview.selector);
         escrow.releaseAfterAcceptance(key, expiresAt, buyerSig);
         vm.warp(vm.getBlockTimestamp() + 1 days);
         _resolve(key, bytes32(0));
@@ -311,11 +310,11 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         _resolve(key, keccak256("corrected delivery"));
         address relayer = escrow.RELAYER();
         vm.prank(relayer);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAcceptance.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
         escrow.releaseAfterAcceptance(key, expiresAt, earlier);
         // No reinspection period was signed, so silence no longer counts.
         vm.warp(vm.getBlockTimestamp() + 20 days);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         assertEq(escrow.getTrade(key).inspectionOpenedAt, openedAt);
         (bytes memory renewed,) = signed(escrow.acceptanceDigest(key, expiresAt));
         vm.prank(relayer);
@@ -335,7 +334,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         escrow.holdForCorrection(key, second, endsAt - 1);
         escrow.resolveCorrection(key, second, REVIEW, keccak256("second corrected delivery"), GRAMS, endsAt - 72 hours);
         vm.stopPrank();
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         vm.warp(endsAt + 1 days);
         _expire(key);
     }
@@ -345,7 +344,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         uint64 deliveredAt = escrow.getTrade(key).inspectionOpenedAt;
         _hold(key);
         bytes32 corrected = keccak256("corrected delivery");
-        bytes4 refused = OrderEscrowLifecycle.InvalidOrderEvidence.selector;
+        bytes4 refused = OrderEscrowTypes.InvalidOrderEvidence.selector;
         vm.startPrank(escrow.ORACLE());
         vm.expectRevert(refused);
         escrow.resolveCorrection(key, keccak256("another correction"), REVIEW, bytes32(0), GRAMS, 0);
@@ -361,7 +360,7 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         vm.expectRevert(refused);
         escrow.resolveCorrection(key, CORRECTION, REVIEW, corrected, GRAMS, deliveredAt);
         // A finished review is final. A new problem needs its own correction.
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.holdForCorrection(key, CORRECTION, uint64(vm.getBlockTimestamp()));
         vm.stopPrank();
     }

@@ -117,6 +117,63 @@ describe('OrderEscrowV2 instructions', () => {
     await steps.relay({ type: 'release_expired' });
   });
 
+  it('matches the contract for a total loss under a signed delivery term', async () => {
+    const local = await loadFixture(remedies);
+    const steps = session(
+      local,
+      await fundOrder(local, 'lost', {
+        allowsDeemedAcceptance: true,
+        deliveryTerm: 3n,
+        lossReviewSeconds: 2n * 86_400n,
+        lossEvidenceHash: word('loss requirements'),
+      }),
+    );
+    const at = String(await time.latest());
+    // This weight is outside the recorded range, so only the signed delivery evidence can pay.
+    await steps.oracle({
+      type: 'release_origin',
+      evidence: word('delivered'),
+      netGrams: '1',
+      handedOverAt: at,
+    });
+    await steps.oracle({
+      type: 'open_loss_review',
+      evidence: word('loss certificate'),
+      notice: word('notice'),
+      lostAt: at,
+      silenceAgreed: true,
+    });
+    await time.increase(2 * 86_400);
+    await steps.relay({ type: 'release_expired' });
+  });
+
+  it('reads a delivery term only when it is complete', async () => {
+    const local = await loadFixture(remedies);
+    const { policy: earlier } = fundingBinding(local, await fundOrder(local, 'earlier'));
+    expect(earlier).to.not.have.property('deliveryTerm');
+    const binding = fundingBinding(
+      local,
+      await fundOrder(local, 'named', {
+        deliveryTerm: 1n,
+        lossReviewSeconds: 0n,
+        lossEvidenceHash: ethers.ZeroHash,
+      }),
+    );
+    expect(binding.policy).to.include({ deliveryTerm: '1', lossReviewSeconds: '0' });
+    for (const change of [
+      { deliveryTerm: '0' },
+      { deliveryTerm: '5' },
+      { deliveryTerm: '2' },
+      { lossReviewSeconds: '86400' },
+      { lossEvidenceHash: word('loss') },
+      { lossEvidenceHash: undefined },
+      { deliveryTerm: undefined },
+    ])
+      expect(() =>
+        parseOrderFundingBindingV2({ ...binding, policy: { ...binding.policy, ...change } }),
+      ).to.throw();
+  });
+
   it('matches the contract for notice, refund and a relayed dispute', async () => {
     const local = await loadFixture(remedies);
     const order = await fundOrder(local, 'unperformed', {

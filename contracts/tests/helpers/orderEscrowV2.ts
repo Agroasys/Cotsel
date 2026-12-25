@@ -1,6 +1,7 @@
 import { ethers } from 'hardhat';
 import {
   buildOrderFundingTypedDataV2,
+  escrowPolicyV2,
   hashOrderSettlementPolicyV2,
   parseOrderFundingBindingV2,
   type OrderSettlementPolicyV2,
@@ -134,7 +135,12 @@ export async function fundOrder(
   const receipt = await (
     await escrow
       .connect(relayer)
-      .fundOrder(agreement, policy, buyerConsent, supplierConsent, { ...transfer, v, r, s })
+      .fundOrder(agreement, escrowPolicyV2(policy), buyerConsent, supplierConsent, {
+        ...transfer,
+        v,
+        r,
+        s,
+      })
   ).wait();
   if (!receipt) throw new Error('Missing local funding receipt.');
   return { agreement, policy, orderKey: funding.value.orderKey, digest, receipt };

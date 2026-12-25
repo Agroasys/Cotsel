@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import {OrderEscrowControls} from "cotsel-contracts/OrderEscrowControls.sol";
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
 import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderEscrowProtectionFixture} from "./support/OrderEscrowProtectionFixture.sol";
 
@@ -38,7 +37,7 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         _deliver(key, delivered);
         assertFalse(escrow.getTrade(key).silenceCounts);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
     }
 
     function testNoticeAfterALateHandoverDoesNotExcuseIt() public {
@@ -48,7 +47,7 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         _notice(key, OrderEscrowTypes.PerformanceMilestone.OriginCustody);
         address oracle = escrow.ORACLE();
         vm.prank(oracle);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderEvidence.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.releaseOrigin(key, policy.originEvidenceHash, keccak256("custody"), GRAMS, handedOver);
         // A handover inside the cure period that the notice started still pays.
         _release(key, uint64(vm.getBlockTimestamp()));
@@ -63,7 +62,7 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         assertTrue(escrow.getTrade(key).silenceCounts);
         _review(key, CORRECTION, REPLACED, policy.deliveryBy + 1);
         vm.warp(vm.getBlockTimestamp() + 30 days);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
     }
 
     function testACorrectionNeverTurnsSilenceBackOn() public {
@@ -73,7 +72,7 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         _deliver(key, policy.deliveryBy + 1);
         _review(key, CORRECTION, REPLACED, policy.deliveryBy);
         vm.warp(vm.getBlockTimestamp() + 30 days);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
     }
 
     function testReplacedEvidenceCannotReturnAndReviveAnAcceptance() public {
@@ -84,13 +83,13 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         _review(key, CORRECTION, REPLACED, deliveredAt);
         vm.startPrank(escrow.ORACLE());
         escrow.holdForCorrection(key, keccak256("second"), uint64(vm.getBlockTimestamp()));
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderEvidence.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.resolveCorrection(key, keccak256("second"), REVIEW, DELIVERY, GRAMS, deliveredAt);
         escrow.resolveCorrection(key, keccak256("second"), REVIEW, bytes32(0), GRAMS, 0);
         vm.stopPrank();
         address relayer = escrow.RELAYER();
         vm.prank(relayer);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAcceptance.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
         escrow.releaseAfterAcceptance(key, expiresAt, first);
     }
 
@@ -125,14 +124,14 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         _hold(key);
         vm.startPrank(escrow.ORACLE());
         escrow.holdForCorrection(key, typo, uint64(vm.getBlockTimestamp()));
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderState.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.holdForCorrection(key, typo, uint64(vm.getBlockTimestamp()));
         escrow.resolveCorrection(key, typo, REVIEW, bytes32(0), GRAMS, 0);
         vm.stopPrank();
         vm.warp(escrow.getTrade(key).inspectionEndsAt);
-        _expireRefused(key, OrderEscrowLifecycle.OrderUnderReview.selector);
+        _expireRefused(key, OrderEscrowTypes.OrderUnderReview.selector);
         _resolve(key, bytes32(0));
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         vm.warp(escrow.getTrade(key).inspectionEndsAt);
         _expire(key);
         _conserved();
