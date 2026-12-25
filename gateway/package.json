@@ -39,11 +39,11 @@
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "ajv": "^8.20.0",
     "jest": "^30.5.2",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.6.0",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
     "typescript": ">=6.0.2 <6.1.0"
