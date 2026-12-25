@@ -106,9 +106,9 @@
     ]
   },
   "overrides": {
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "hardhat-gas-reporter": {
-      "axios": "1.20.0"
+      "axios": "1.22.0"
     },
     "@protobufjs/utf8": "1.1.1",
     "cookie": "0.7.0",

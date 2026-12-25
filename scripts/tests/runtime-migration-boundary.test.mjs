@@ -235,6 +235,8 @@ test('service migration manifests pin immutable schema checksums', async () => {
           { version: '202612060022', name: 'create_trade_unstarted_fence' },
           { version: '202612060023', name: 'governance_activity_cursor' },
           { version: '202612100024', name: 'governance_alert_outbox' },
+          { version: '202612230025', name: 'order_v2_commands' },
+          { version: '202612230026', name: 'order_v2_managed_signing' },
         ],
       );
       assert.match(manifest.migrations[1].schema_sha256, /^[a-f0-9]{64}$/);
@@ -281,7 +283,7 @@ test('indexer migration job validates history and serializes TypeORM execution',
     .map((file) => `migrations/${file}`)
     .sort();
   assert.deepEqual(manifest.migrations.map((migration) => migration.file).sort(), migrationFiles);
-  assert.equal(manifest.migrations.length, 21);
+  assert.equal(manifest.migrations.length, 22);
 });
 
 test('runtime readiness requires the exact applied migration history', async () => {
