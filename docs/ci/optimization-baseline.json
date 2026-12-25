@@ -113,7 +113,7 @@
     {
       "file": "roadmap-pr-closeout-sync.yml",
       "name": "Roadmap PR Closeout Sync",
-      "triggers": ["pull_request_target", "workflow_dispatch"],
+      "triggers": ["push", "workflow_dispatch"],
       "maximumRunnerJobExecutions": 1
     },
     {

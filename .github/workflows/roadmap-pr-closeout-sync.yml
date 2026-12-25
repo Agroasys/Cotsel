@@ -1,9 +1,10 @@
 name: Roadmap PR Closeout Sync
 
 on:
-  pull_request_target:
-    types:
-      - closed
+  # GitHub blocks pull_request_target by default on public repositories. A push to
+  # main carries repository secrets and never runs code from a fork.
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -13,7 +14,6 @@ on:
 
 jobs:
   sync-pr-closeout:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -79,7 +79,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           REPOSITORY_OWNER: ${{ github.repository_owner }}
           REPOSITORY_NAME: ${{ github.event.repository.name }}
-          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSHED_SHA: ${{ github.sha }}
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
           PROJECT_ID: ${{ vars.ROADMAP_PROJECT_ID }}
           PROJECT_TITLE: ${{ vars.ROADMAP_PROJECT_TITLE }}
@@ -88,13 +89,21 @@ jobs:
         run: |
           set -euo pipefail
 
-          pr_number="${EVENT_PR_NUMBER:-}"
-          if [[ -z "$pr_number" || "$pr_number" == "null" ]]; then
-            pr_number="${INPUT_PR_NUMBER:-}"
+          pr_number="${INPUT_PR_NUMBER:-}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            # GitHub can take a few seconds to record which PR a commit merged.
+            for attempt in 1 2 3 4 5 6; do
+              pulls="$(gh api "repos/${REPOSITORY}/commits/${PUSHED_SHA}/pulls")"
+              pr_number="$(jq -r --arg sha "$PUSHED_SHA" 'map(select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha) | .number) | first // empty' <<<"$pulls")"
+              if [[ -n "$pr_number" || "$attempt" == 6 ]]; then
+                break
+              fi
+              sleep 5
+            done
           fi
 
           if [[ -z "$pr_number" ]]; then
-            echo "::warning::No pull request number was provided; skipping roadmap status sync."
+            echo "::warning::No merged pull request was found; skipping roadmap status sync."
             exit 0
           fi
 

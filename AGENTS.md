@@ -1,5 +1,38 @@
 # Agent Instructions
 
+These rules apply to every coding agent that works in this repository. They add to the
+[hard safety guardrails](./CONTRIBUTING.md#hard-safety-guardrails) in the contribution guide. ESLint, Prettier, and CI
+enforce the style rules, so this file does not repeat them.
+
+## Protocol safety rules
+
+- Fix a defect in the component that owns the behavior. Do not hide a protocol defect in a downstream reader or document.
+- Enforce smart contract authority on-chain first. Gateway, backend, and dashboard checks are defense in depth.
+- Validate each external payload at the service boundary, and again where protocol safety depends on it.
+- Deny by default on treasury, governance, relayer, oracle, pause, signer, and settlement mutation paths.
+- For each money movement, verify the recipient, amount, status transition, event, replay protection, and failure
+  behavior together.
+- Keep buyer refunds, supplier payouts, treasury fees, platform fees, logistics fees, and settlement fees separate in
+  code, tests, documentation, and reconciliation.
+- Do not make logistics, platform, or fixed settlement fees refundable unless an approved business rule changes.
+- Do not add a claim, payout, refund, or treasury flow that requires users to hold gas unless a product decision says so.
+- Base reconciliation on authoritative on-chain events and balances, not on inferred UI state.
+- Make event handlers idempotent and replay-safe. Handle missing trade and system records explicitly.
+- Do not log private keys, signatures, signed payload bodies, service-auth material, or sensitive treasury evidence.
+- Do not edit generated ABI or TypeChain output by hand. Regenerate it from the source.
+- Do not expose test-only contracts, fixtures, or mocks through the SDK.
+- When settlement behavior changes, trace the contract, event, ABI, SDK, gateway, indexer, treasury, reconciliation,
+  documentation, and tests.
+
+## Completion rules
+
+- Implemented and verified are different states. If end-to-end verification is not finished, say so.
+- For privileged or financial changes, prove the blocked and failure paths as well as the normal path.
+- Validate the final tree, after hooks and automatic edits.
+- Check claims against the current repository, not against earlier summaries.
+- If later verification finds a gap, treat the work as incomplete until the gap is fixed.
+- Do not state that a check passed unless it ran and passed.
+
 ## Technical documentation standard
 
 Use project-specific terminology and documentation rules first.
