@@ -91,8 +91,9 @@ release evidence to image digests. Do not replace these controls with package-ma
 Terraform separates PR validation and security from manual plan and apply. Preserve plan
 identity, destructive-change controls, protected environments, and exact apply inputs.
 
-Roadmap PR Closeout Sync uses `pull_request_target` only for a merged/closed event. It does
-not check out or execute PR code. Preserve that restriction if the workflow changes.
+Roadmap PR Closeout Sync runs on a push to `main` and finds the pull request that the commit
+merged. GitHub blocks `pull_request_target` on public repositories. The workflow does not check
+out or execute PR code. Preserve that restriction if the workflow changes.
 
 ## Observed usage and billing
 

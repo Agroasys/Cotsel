@@ -94,7 +94,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "^8.76.0",
     "undici": "8.14.1",
-    "viem": "2.58.13"
+    "viem": "2.58.11"
   },
   "lint-staged": {
     "*.{js,cjs,mjs,ts}": [
