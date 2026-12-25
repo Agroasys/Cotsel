@@ -99,7 +99,7 @@ module.exports = async function exerciseApplicationRecovery({
   onProgress,
 }) {
   // The recovery release: the preceding main with the migration files and two dependency versions of this release.
-  const compatibleCommit = '0fab371cdc2e2724b7a2b302177e762a9e20db42';
+  const compatibleCommit = 'e5e47b1011aaa988137a64cabdb083a0a3ed3f64';
   requireCommit(root, compatibleCommit);
   await assertEarlierReleaseRefuses(root, database);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-application-'));
