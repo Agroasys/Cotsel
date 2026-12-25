@@ -14,6 +14,7 @@ import { buildSigningRequest, config, relayerWallet, serviceAuthSecret } from '.
 
 const addressPath = '/api/signers/gasless-relayer/address';
 const signingPath = '/api/signers/gasless-relayer/sign-transaction';
+const checkPath = '/api/signers/gasless-relayer/check-transaction';
 
 function authHeaders(method: 'GET' | 'POST', path: string, body?: string, nonce?: string) {
   return createServiceAuthHeaders({
@@ -33,11 +34,11 @@ describe('gasless relayer HTTP boundary', () => {
   let policyNow: Date;
   let ledger: ReturnType<typeof createTestSigningRequestLedger>;
 
-  const send = (request = buildSigningRequest()) => {
+  const send = (request = buildSigningRequest(), path = signingPath) => {
     const body = JSON.stringify(request);
-    return fetch(`${baseUrl}${signingPath}`, {
+    return fetch(`${baseUrl}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...authHeaders('POST', signingPath, body) },
+      headers: { 'content-type': 'application/json', ...authHeaders('POST', path, body) },
       body,
     });
   };
@@ -137,6 +138,22 @@ describe('gasless relayer HTTP boundary', () => {
       }),
     ).toMatchObject({ requestId: request.requestId, signerAddress: relayerWallet.address });
     expect(signer.signTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('checks a request without claiming or signing it', async () => {
+    const accepted = await send(buildSigningRequest(), checkPath);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ accepted: true });
+    // It leaves room for the signing call, so a request that ends within a minute is refused here.
+    policyNow = new Date('2100-01-01T00:00:00Z');
+    const refused = await send(buildSigningRequest(), checkPath);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: 'SIGNING_POLICY_REJECTED' });
+    const anonymous = await fetch(`${baseUrl}${checkPath}`, { method: 'POST' });
+    expect(anonymous.status).toBe(401);
+    expect(signer.signTransaction).not.toHaveBeenCalled();
+    policyNow = new Date();
+    expect((await send()).status).toBe(200);
   });
 
   test('rejects an HMAC nonce replay before signing', async () => {

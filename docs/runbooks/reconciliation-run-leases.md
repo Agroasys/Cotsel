@@ -223,19 +223,22 @@ reference string, and reads it back from the chain. It is refused unless all of
 the following hold, each checked against what the chain says rather than what
 the operator asserts:
 
-| Check                                                                   | Why                                                                                    |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| The receipt exists and succeeded                                        | A failed transaction approves nothing                                                  |
-| It is at or behind the finality boundary                                | A re-orgable approval could clear a containment whose unpause never happened           |
-| It emits `TradeUnpaused` for **this** trade, from the configured escrow | Anyone can deploy a contract that emits the same event shape                           |
-| The executed proposal has `PauseScope.TRADE` and this trade id          | A global or claims recovery does not release a contained trade                         |
-| Its `incidentRef` resolves to this row's incident reference             | Approvals are not transferable between incidents                                       |
-| `approvalCount >= requiredApprovals`                                    | The contract's own record that quorum was met                                          |
-| It executed **after** the incident was opened                           | Blocks replaying a real, older governance receipt against a later containment          |
-| The hash has never released a containment before                        | One receipt, one release — recorded permanently in `reconcile_spent_unpause_approvals` |
+| Check                                                                     | Why                                                                                    |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| The receipt exists and succeeded                                          | A failed transaction approves nothing                                                  |
+| It is at or behind the finality boundary                                  | A re-orgable approval could clear a containment whose unpause never happened           |
+| It emits `TradeUnpaused` for **this** trade, from the configured escrow   | Anyone can deploy a contract that emits the same event shape                           |
+| The executed proposal has `PauseScope.TRADE` and this trade id            | A global or claims recovery does not release a contained trade                         |
+| Its `incidentRef` resolves to this row's incident reference               | Approvals are not transferable between incidents                                       |
+| `approvalCount >= requiredApprovals`                                      | The contract's own record that quorum was met                                          |
+| Its proposal was made and executed **after** the last divergence          | An approval decided before a renewed divergence did not consider it                    |
+| Its block is later than the last block in which the trade was seen paused | An unpause of an earlier pause does not lift the current one                           |
+| The hash has never released a containment before                          | One receipt, one release — recorded permanently in `reconcile_spent_unpause_approvals` |
 
-It also refuses a trade that has not reconciled clean since the incident opened,
-and one that has never been observed paused on chain. What is verified is
+It also refuses a trade that has not reconciled clean since the last divergence,
+and one that has not been observed paused on chain since then. A run counts only
+when it read the chain at or after the block of that divergence, also when it
+finishes later. What is verified is
 persisted: chain id, contract, block, log index, on-chain incident reference,
 the approvers seen in the executing transaction, and the approval counts.
 
@@ -256,7 +259,10 @@ as text (`encodeBytes32String`, which keeps it readable in an explorer) or as
    `RECONCILED_PENDING_APPROVAL`.
 5. Raise the on-chain unpause proposal for that trade, carrying the incident
    reference as its `incidentRef`, and take it to quorum.
-6. Record the release with `release --approval-tx=<hash of the executing
+6. If the trade diverges again before the release, start again at step 2. Pause
+   it again if an unpause already ran, and make a new proposal. The gateway
+   refuses to prepare an approval of the earlier one.
+7. Record the release with `release --approval-tx=<hash of the executing
 transaction>`. The verification above runs at that point; nothing is written
    if any of it fails.
 

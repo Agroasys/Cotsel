@@ -47,4 +47,10 @@ export interface RicardianHashAttestation {
   registeredAt: string;
 }
 
+/** Enough to match a pre-tenant registration to a known order: its name and its section names. */
+export interface RicardianUntenantedReference extends RicardianHashAttestation {
+  documentRef: string;
+  termKeys: string[];
+}
+
 export const TENANT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;

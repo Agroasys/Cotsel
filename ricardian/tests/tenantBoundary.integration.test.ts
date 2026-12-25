@@ -24,6 +24,13 @@ jest.mock('../src/database/documentStore', () => ({
     return row;
   }),
   getDocument: jest.fn(),
+  getUntenantedDocument: jest.fn(async (hash: string) => {
+    const rows = mockRows.filter((item) => item.hash === hash);
+    if (rows.length === 0 || rows.some((item) => item.tenant_id !== null)) {
+      throw new DocumentNotFoundError(hash);
+    }
+    return rows[0];
+  }),
   getTenantDocument: jest.fn(async (hash: string, tenantId: string) => {
     const row = mockRows.find((item) => item.hash === hash && item.tenant_id === tenantId);
     if (!row) {
@@ -40,7 +47,11 @@ import {
   createServiceAuthMiddleware,
   signServiceAuthCanonicalString,
 } from '../src/auth/serviceAuth';
-import { createDocument, getTenantDocument } from '../src/database/documentStore';
+import {
+  createDocument,
+  getTenantDocument,
+  getUntenantedDocument,
+} from '../src/database/documentStore';
 
 const GATEWAY = { id: 'cotsel-gateway', secret: 'gateway-secret', active: true };
 const OTHER_SERVICE = { id: 'other-service', secret: 'other-secret', active: true };
@@ -228,5 +239,32 @@ describe('ricardian tenant boundary across two authenticated principals', () => 
 
     expect(response.status).toBe(401);
     expect(getTenantDocument).not.toHaveBeenCalledWith(hash, 'platform-a');
+  });
+
+  test('only a delegating service can name a document that has no owner, and never its terms', async () => {
+    const hash = await registerPlatformDocument();
+    const path = `${BASE_PATH}/hash/${hash}/untenanted-reference`;
+    const ask = async (principal: typeof GATEWAY) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        headers: signedHeaders(principal, 'GET', path, '', ''),
+      });
+      return { status: response.status, payload: await response.json() };
+    };
+
+    expect((await ask(GATEWAY)).status).toBe(404);
+
+    mockRows[0]!.tenant_id = null;
+    const found = await ask(GATEWAY);
+    expect(found.status).toBe(200);
+    expect(found.payload.data).toMatchObject({
+      hash,
+      documentRef: 'doc://platform-a/trade-1',
+      termKeys: ['price'],
+    });
+    expect(JSON.stringify(found.payload)).not.toMatch(/1250|ORD-A-1/);
+
+    jest.mocked(getUntenantedDocument).mockClear();
+    expect((await ask(OTHER_SERVICE)).status).toBe(403);
+    expect(getUntenantedDocument).not.toHaveBeenCalled();
   });
 });

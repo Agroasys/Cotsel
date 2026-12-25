@@ -77,7 +77,7 @@ A finishing enumeration cycle retains its earlier findings. If it retains a qual
 
 Before it prepares a trade-scoped unpause, the gateway checks a fresh signed snapshot against its own chain and escrow. These conditions control the decision:
 
-- A reconciliation incident must be `RECONCILED_PENDING_APPROVAL`. The clearing run must be newer than every cited divergence. It must cover the exact trade and cite the same incident and episode. It must contain no qualifying discrepancy for that trade.
+- A reconciliation incident must be `RECONCILED_PENDING_APPROVAL`. The clearing run must be newer than every cited divergence. It must cover the exact trade and cite the same incident and episode. It must contain no qualifying discrepancy for that trade. The proposal must be newer than the last cited divergence.
 - A non-reconciliation pause can use normal quorum approval only if a fresh signed snapshot confirms no open reconciliation incident for the trade. A missing row, an endpoint error or an unverifiable reply cannot establish absence.
 - The snapshot age limit defaults to 900 seconds. Preparation fails if the snapshot timestamp is more than 60 seconds in the future or if the proof is stale. An unavailable endpoint, unknown rules, an unknown key or a binding mismatch also blocks preparation.
 

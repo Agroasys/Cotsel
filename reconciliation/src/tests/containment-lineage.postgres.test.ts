@@ -25,11 +25,15 @@ import { createLocalFindingSigner, localPublicKeyDerBase64 } from '../core/findi
 import type { DriftFinding } from '../types';
 import { BASE_TEST_ENV } from './helpers/reconciliationEnv';
 import {
+  BOUNDARY,
   approval,
   claimOrThrow,
   createAdminPool,
   dockerAvailable,
+  openIncident,
   pausedAt,
+  readyForRelease,
+  releaseCurrentContainment,
   RUNTIME_ROLE,
   scenarioRunner,
   stats,
@@ -92,7 +96,10 @@ async function cleanRun(pool: Pool, runKey: string, retainedFinding?: DriftFindi
       lease: run.lease,
       publish: async (client) => {
         await upsertRunTradeScope(run.row.id, runKey, '7', client);
-        await recordCleanReconciliation({ tradeId: '7', runKey }, client);
+        await recordCleanReconciliation(
+          { tradeId: '7', runKey, boundaryBlock: BOUNDARY.blockNumber },
+          client,
+        );
         // Reproduce the old publication order: copied evidence followed clearance.
         if (retainedFinding) await upsertDrift(run.row.id, runKey, retainedFinding, client);
       },
@@ -300,6 +307,55 @@ test(
           assert.equal(sealed.containments?.[0]?.incidentReference, 'RECON-20261124-RUNE');
           assert.equal(sealed.containments?.[0]?.episode, 2);
         });
+
+        await scenario(
+          'a run that finishes late proves nothing about a newer block',
+          async (pool) => {
+            const clean = (runKey: string, boundaryBlock: number) =>
+              recordCleanReconciliation({ tradeId: '7', runKey, boundaryBlock }, pool);
+            const pause = (blockNumber: number) =>
+              recordPauseObservation({ ...pausedAt('7'), blockNumber }, pool);
+            await openIncident(pool, 'daemon-1', ['AMOUNT_MISMATCH'], 120);
+            assert.equal(await clean('once-1', 100), null, 'compared before the divergence');
+            await pause(110);
+            assert.equal((await getContainment('7', pool))?.pause_observed_block, null);
+            // An older divergence that is stored later does not lower the block.
+            await openIncident(pool, 'once-2', ['AMOUNT_MISMATCH'], 90);
+            assert.equal(await clean('once-3', 100), null);
+            await pause(210);
+            await pause(130);
+            assert.equal((await getContainment('7', pool))?.pause_observed_block, '210');
+            assert.equal((await clean('daemon-2', 210))?.state, 'RECONCILED_PENDING_APPROVAL');
+            assert.equal(
+              await releaseCurrentContainment(pool, '7', approval({ blockNumber: 150 })),
+              null,
+              'the unpause of an earlier pause',
+            );
+          },
+        );
+
+        await scenario(
+          'an unpause of an earlier pause releases no renewed divergence',
+          async (pool) => {
+            await readyForRelease(pool);
+            const stale = await getContainment('7', pool);
+            await openIncident(pool, 'daemon-3');
+            await recordPauseObservation({ ...pausedAt('7'), blockNumber: 4400 }, pool);
+            await recordCleanReconciliation(
+              { tradeId: '7', runKey: 'daemon-4', boundaryBlock: BOUNDARY.blockNumber },
+              pool,
+            );
+
+            // The unpause is in block 4300. Administrators paused the trade again after it.
+            assert.equal(await releaseCurrentContainment(pool, '7', approval()), null);
+            const later = approval({ blockNumber: 4500 });
+            assert.equal(
+              await releaseContainment({ tradeId: '7', evidence: later, expected: stale }, pool),
+              null,
+            );
+            assert.equal((await releaseCurrentContainment(pool, '7', later))?.state, 'RELEASED');
+          },
+        );
       } finally {
         await admin.end();
       }

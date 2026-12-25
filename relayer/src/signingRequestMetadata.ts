@@ -32,7 +32,7 @@ export function signingRequestMetadata(
         ? [BigInt(context.authorizationDeadline), BigInt(context.usdcValidBefore)].reduce((a, b) =>
             a < b ? a : b,
           )
-        : BigInt(context.authorizationDeadline);
+        : BigInt(context.kind === 'order_v2' ? context.signBefore : context.authorizationDeadline);
   // Date has a finite range; refuse unrepresentable expiry before consuming or signing.
   if (deadline > 8_640_000_000_000n)
     throw new RelayerError(

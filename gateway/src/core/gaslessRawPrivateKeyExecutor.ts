@@ -1,3 +1,4 @@
+import type { GaslessRelayerBroadcastLock } from './gaslessSettlementExecutionService';
 import { bindUserActionCustodyPolicy } from './userActionEngine/custodyBinding';
 import {
   requireUserActionAdapter,
@@ -51,6 +52,7 @@ export function createRawPrivateKeyGaslessSettlementExecutor(
     adapter?: UserActionAdapterBinding;
     nonces: GaslessNonceReservationStore;
   },
+  signingLock?: GaslessRelayerBroadcastLock,
 ): GaslessSettlementExecutor {
   if (!config.gaslessExecutorPrivateKey) {
     throw new GatewayError(
@@ -308,21 +310,23 @@ export function createRawPrivateKeyGaslessSettlementExecutor(
     async executeCreateTrade(input) {
       const gasEstimate = await simulate(input);
       const feeOverrides = await assertGasSpendCap(gasEstimate);
-      const tx = await signAndBroadcast(
-        {
-          requestId: input.requestId,
-          operation: input.action,
-          resourceType: 'settlement_handoff',
-          resourceId: input.handoffId,
-          destinationAddress: config.escrowAddress,
-          data: escrowInterface.encodeFunctionData(
-            'createTradeWithAuthorization',
-            buildCreateTradeArguments(input),
-          ),
-        },
-        gasEstimate,
-        feeOverrides,
-      );
+      const send = async () =>
+        await signAndBroadcast(
+          {
+            requestId: input.requestId,
+            operation: input.action,
+            resourceType: 'settlement_handoff',
+            resourceId: input.handoffId,
+            destinationAddress: config.escrowAddress,
+            data: escrowInterface.encodeFunctionData(
+              'createTradeWithAuthorization',
+              buildCreateTradeArguments(input),
+            ),
+          },
+          gasEstimate,
+          feeOverrides,
+        );
+      const tx = await (signingLock ? signingLock.runExclusive(send) : send());
 
       return {
         txHash: tx.hash,
@@ -361,22 +365,24 @@ export function createRawPrivateKeyGaslessSettlementExecutor(
     async executeWalletUsdcTransfer(input) {
       const gasEstimate = await simulateWalletUsdcTransfer(input);
       const feeOverrides = await assertGasSpendCap(gasEstimate);
-      const tx = await signAndBroadcast(
-        {
-          requestId: input.requestId,
-          operation: input.action,
-          resourceType: 'platform_transfer',
-          resourceId: input.platformTransferId,
-          sourceApiKeyId: input.sourceApiKeyId ?? null,
-          destinationAddress: config.usdcAddress,
-          data: usdcInterface.encodeFunctionData(
-            'transferWithAuthorization',
-            buildWalletUsdcTransferArguments(input),
-          ),
-        },
-        gasEstimate,
-        feeOverrides,
-      );
+      const send = async () =>
+        await signAndBroadcast(
+          {
+            requestId: input.requestId,
+            operation: input.action,
+            resourceType: 'platform_transfer',
+            resourceId: input.platformTransferId,
+            sourceApiKeyId: input.sourceApiKeyId ?? null,
+            destinationAddress: config.usdcAddress,
+            data: usdcInterface.encodeFunctionData(
+              'transferWithAuthorization',
+              buildWalletUsdcTransferArguments(input),
+            ),
+          },
+          gasEstimate,
+          feeOverrides,
+        );
+      const tx = await (signingLock ? signingLock.runExclusive(send) : send());
       return {
         txHash: tx.hash,
         receipt: await waitForConfirmedReceipt(tx),

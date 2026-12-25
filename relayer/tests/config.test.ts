@@ -81,3 +81,14 @@ test('new-trade signing starts stopped, preserves an explicit open policy, and r
     expect(() => loadRelayerConfig()).toThrow('must be true or false');
   });
 });
+
+test('the order escrow of version 2 is optional and differs from the other contracts', () => {
+  withEnv({}, () => expect(loadRelayerConfig().orderEscrowV2Address).toBeUndefined());
+  const address = '0x3000000000000000000000000000000000000003';
+  withEnv({ RELAYER_ORDER_ESCROW_V2_ADDRESS: address }, () =>
+    expect(loadRelayerConfig().orderEscrowV2Address).toBe(address),
+  );
+  withEnv({ RELAYER_ORDER_ESCROW_V2_ADDRESS: BASE_ENV.RELAYER_USDC_ADDRESS }, () =>
+    expect(() => loadRelayerConfig()).toThrow('must differ'),
+  );
+});

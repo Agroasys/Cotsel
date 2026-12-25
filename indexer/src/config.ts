@@ -38,6 +38,7 @@ export interface IndexerConfig {
   readinessMaxCheckpointLagBlocks: number;
 
   // contract
+  protocolVersion: 'legacy_v1' | 'order_v2';
   contractAddress: string;
   expectedContractCodehash: string | null;
   expectedAbiFingerprint: string | null;
@@ -116,7 +117,13 @@ function parseUrlList(raw: string | undefined): string[] {
 
 export function loadConfig(): IndexerConfig {
   try {
+    const protocolVersion = optionalEnv('ESCROW_PROTOCOL_VERSION') ?? 'legacy_v1';
+    assert(
+      protocolVersion === 'legacy_v1' || protocolVersion === 'order_v2',
+      'Unknown escrow protocol version',
+    );
     const config: IndexerConfig = {
+      protocolVersion,
       cotselEnvironment: deploymentProfile(process.env.NODE_ENV || 'development'),
       dbHost: validateEnv('DB_HOST'),
       dbPort: validateEnvNumber('DB_PORT', 1, MAX_PORT),
@@ -171,6 +178,13 @@ export function loadConfig(): IndexerConfig {
         /^[0-9a-f]{64}$/.test(config.expectedAbiFingerprint),
       'EXPECTED_ABI_FINGERPRINT must be a sha256 hex digest',
     );
+
+    if (config.protocolVersion === 'order_v2') {
+      assert(
+        config.expectedContractCodehash && config.expectedAbiFingerprint,
+        'Order escrow V2 requires reviewed contract and ABI pins',
+      );
+    }
 
     const demoAlertsDisabled = optionalEnvBoolean('DEMO_INDEXER_ALERTS_DISABLED') ?? false;
     assertDeploymentPins({

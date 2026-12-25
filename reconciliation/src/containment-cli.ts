@@ -181,7 +181,8 @@ async function release(tradeId: string, approvalTxHash: string): Promise<TradeCo
   const evidence = evaluateGovernedUnpause(await reader.readGovernedUnpause(approvalTxHash), {
     tradeId,
     incidentReference: current.incident_reference,
-    openedAt: current.opened_at,
+    lastDivergenceAt: new Date(signed.evidence.lastDivergenceAt),
+    pauseObservedBlock: Number(current.pause_observed_block),
   });
 
   const released = await releaseContainment({ tradeId, evidence, expected: current });

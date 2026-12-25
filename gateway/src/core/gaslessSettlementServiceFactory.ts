@@ -10,7 +10,11 @@ import type { GatewayConfig } from '../config/gatewayConfig';
 import type { ManagedSignerValidationRecorder } from './managedSignerIntentValidation';
 import type { SettlementService } from './settlementService';
 import type { SettlementStore } from './settlementStore';
-import { createPostgresGaslessRelayerBroadcastLock } from './gaslessRelayerBroadcastLock';
+import type { VersionOneTermsCheck } from './versionOneTerms';
+import {
+  createPostgresGaslessRelayerBroadcastLock,
+  createPostgresGaslessRelayerSigningLock,
+} from './gaslessRelayerBroadcastLock';
 import {
   createEthersGaslessSettlementExecutor,
   GaslessSettlementExecutionService,
@@ -26,6 +30,7 @@ export function createConfiguredGaslessSettlementService(
   settlementStore: SettlementStore,
   managedSignerValidationRecorder: ManagedSignerValidationRecorder,
   transactionOutcomeRecorder: GaslessTransactionOutcomeRecorder,
+  requireVersionOneTerms: VersionOneTermsCheck,
   retirementEvidence?: { url: string; owningServiceId: string },
 ): GaslessSettlementExecutionService | null {
   if (!config.gaslessExecutionEnabled) return null;
@@ -61,6 +66,7 @@ export function createConfiguredGaslessSettlementService(
       recordValidationEvidence: managedSignerValidationRecorder,
       recordTransactionOutcome: transactionOutcomeRecorder,
       nonceReservationStore: createPostgresGaslessNonceReservationStore(pool),
+      signingLock: createPostgresGaslessRelayerSigningLock(pool),
     }),
     {
       userActionAdapter,
@@ -88,6 +94,7 @@ export function createConfiguredGaslessSettlementService(
       repeatedFailureAlertThreshold: config.gaslessRepeatedFailureAlertThreshold,
       broadcastLock: createPostgresGaslessRelayerBroadcastLock(pool),
       createTradeCommandStore: createPostgresCreateTradeCommandStore(pool),
+      requireVersionOneTerms,
       createTradeSignerReadiness:
         config.gaslessSignerCustodyMode === 'kms' && config.gaslessManagedSignerUrl
           ? createGaslessRelayerServiceProbe(

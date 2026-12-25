@@ -34,6 +34,21 @@ async function request(baseUrl: string, path: string, init?: RequestInit) {
 }
 
 describe('oracle rate-limit wiring', () => {
+  test('order instructions stay bounded without the shared limiter', async () => {
+    const app = express();
+    app.use('/api/oracle', createRouter({} as never));
+    await withServer(app, async (baseUrl) => {
+      const paths = ['', '/status', '/cancel'].map((end) => `/api/oracle/order-v2/actions${end}`);
+      for (let sent = 0; sent < 120; sent += 1) {
+        const { status } = await request(baseUrl, paths[sent % 3], { method: 'POST' });
+        expect(status).toBe(401);
+      }
+      for (const path of paths) {
+        expect((await request(baseUrl, path, { method: 'POST' })).status).toBe(429);
+      }
+    });
+  });
+
   test('mutation routes are throttled more tightly than health routes', async () => {
     const limiter = await createHttpRateLimiter({
       enabled: true,
@@ -103,3 +118,85 @@ test('version polling cannot exhaust the financial-action rate bucket', async ()
     await limiter.close();
   }
 });
+
+test.each(['actions', 'actions/status', 'actions/cancel'])(
+  'order-v2/%s is throttled before authentication',
+  async (route) => {
+    const limiter = await createHttpRateLimiter({
+      enabled: true,
+      nodeEnv: 'development',
+      keyPrefix: `order-v2-${route}`,
+      classifyRoute: oracleRateLimitPolicy,
+    });
+    const app = express();
+    app.use('/api/oracle', limiter.middleware, createRouter({} as never));
+    try {
+      await withServer(app, async (baseUrl) => {
+        const statuses: number[] = [];
+        for (let index = 0; index < 21; index += 1)
+          statuses.push(
+            (await request(baseUrl, `/api/oracle/order-v2/${route}`, { method: 'POST' })).status,
+          );
+        // 401 comes from authentication, so the last request never reached it.
+        expect(statuses).toEqual([...Array<number>(20).fill(401), 429]);
+      });
+    } finally {
+      await limiter.close();
+    }
+  },
+);
+
+test('production rejects an enabled limiter without Redis', async () => {
+  await expect(
+    createHttpRateLimiter({
+      enabled: true,
+      nodeEnv: 'production',
+      keyPrefix: 'oracle',
+      classifyRoute: oracleRateLimitPolicy,
+    }),
+  ).rejects.toThrow('ORACLE_RATE_LIMIT_REDIS_URL is required');
+});
+
+const redisUrl = process.env.ORACLE_RATE_LIMIT_TEST_REDIS_URL;
+const productionRedisTest = redisUrl ? test : test.skip;
+productionRedisTest.each(['actions', 'actions/status', 'actions/cancel'])(
+  'production Redis shares the order-v2/%s limit across replicas',
+  async (route) => {
+    const keyPrefix = `oracle-production-test-${route.replace('/', '-')}-${Date.now()}`;
+    const options = {
+      enabled: true,
+      nodeEnv: 'production',
+      redisUrl,
+      keyPrefix,
+      classifyRoute: oracleRateLimitPolicy,
+    };
+    const first = await createHttpRateLimiter(options);
+    const second = await createHttpRateLimiter(options);
+    expect(first.mode).toBe('redis');
+    expect(second.mode).toBe('redis');
+    const makeApp = (middleware: typeof first.middleware) => {
+      const app = express();
+      app.use('/api/oracle', middleware, createRouter({} as never));
+      return app;
+    };
+    try {
+      await withServer(makeApp(first.middleware), async (firstUrl) => {
+        await withServer(makeApp(second.middleware), async (secondUrl) => {
+          for (let index = 0; index < 20; index += 1) {
+            const url = index % 2 === 0 ? firstUrl : secondUrl;
+            expect(
+              (await request(url, `/api/oracle/order-v2/${route}`, { method: 'POST' })).status,
+            ).toBe(401);
+          }
+          expect(
+            (await request(secondUrl, `/api/oracle/order-v2/${route}`, { method: 'POST' })).status,
+          ).toBe(429);
+        });
+      });
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  },
+  20_000,
+);

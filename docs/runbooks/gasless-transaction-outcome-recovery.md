@@ -10,6 +10,8 @@ database state change.
 Use this procedure for raw-private-key staging execution and managed KMS or MPC
 execution. Production must use the separately approved managed-custody policy.
 
+For V2 orders, also use [Order V2 managed signer recovery](order-v2-signer-recovery.md).
+
 ## Safety invariant
 
 Gateway performs these steps in order:

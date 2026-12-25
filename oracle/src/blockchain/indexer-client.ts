@@ -267,6 +267,49 @@ export class IndexerClient {
     }
   }
 
+  /** Throws when the indexer cannot answer, so an outage is never read as a missing event. */
+  async findOrderEvent(input: {
+    chainId: string;
+    escrowAddress: string;
+    orderKey: string;
+    transactionHash: string;
+    eventName: string;
+  }): Promise<{ id: string; blockNumber: number; blockHash: string } | null> {
+    const query = `query OrderEvent($chain: String!, $escrow: String!, $key: String!, $tx: String!, $name: String!) {
+      orderEscrowV2Events(where: {
+        chainId_eq: $chain, escrowAddress_eq: $escrow, orderKey_eq: $key, txHash_eq: $tx, eventName_eq: $name
+      }, limit: 2) { id blockNumber blockHash }
+    }`;
+    const response = await fetchWithTimeout(
+      this.graphqlUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          variables: {
+            chain: input.chainId,
+            escrow: input.escrowAddress,
+            key: input.orderKey,
+            tx: input.transactionHash,
+            name: input.eventName,
+          },
+        }),
+      },
+      config.indexerGraphqlRequestTimeoutMs,
+    );
+    const result = (await response.json()) as {
+      data?: {
+        orderEscrowV2Events?: { id: string; blockNumber: number; blockHash: string }[];
+      };
+      errors?: unknown[];
+    };
+    const events = result.data?.orderEscrowV2Events;
+    if (!response.ok || result.errors?.length || !events)
+      throw new Error('Order events are unavailable from the indexer');
+    return events.length === 1 ? events[0] : null;
+  }
+
   private classifyErrorType(
     error: unknown,
   ): 'timeout' | 'network' | 'http' | 'graphql' | 'unknown' {

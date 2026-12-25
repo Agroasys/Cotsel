@@ -2,7 +2,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { getAddress, isAddress } from 'ethers';
-import type { ManagedSignerPolicyContext, ManagedSignerResponsePayload } from '@agroasys/sdk';
+import type {
+  ManagedSignerPolicyContext,
+  ManagedSignerResponsePayload,
+  OrderRelayRequestV2,
+} from '@agroasys/sdk';
 import { GatewayError } from '../errors';
 import type { GaslessExecutorConfig } from './gaslessExecutorConfig';
 import type {
@@ -21,7 +25,8 @@ export interface ManagedSignerRequest {
   operation:
     | GaslessCreateTradeExecutionInput['action']
     | GaslessUserAction
-    | GaslessWalletUsdcTransferExecutionInput['action'];
+    | GaslessWalletUsdcTransferExecutionInput['action']
+    | `order_v2_${OrderRelayRequestV2['action']['type']}`;
   signerAddress: string;
   requestId: string;
   intentHash: string;
@@ -29,7 +34,17 @@ export interface ManagedSignerRequest {
   policyContext: ManagedSignerPolicyContext;
 }
 
+/** The relayer policy refused a request that it only checked. Nothing was claimed or signed. */
+export class ManagedSignerRefusedError extends Error {
+  constructor() {
+    super('The relayer policy refuses this transaction');
+    this.name = 'ManagedSignerRefusedError';
+  }
+}
+
 export interface ManagedSignerTransport {
+  /** Asks the relayer policy without signing. It throws `ManagedSignerRefusedError` for a clear refusal. */
+  checkTransaction?(request: ManagedSignerRequest): Promise<void>;
   getSignerAddress(): Promise<string>;
   signTransaction(request: ManagedSignerRequest): Promise<ManagedSignerResponsePayload>;
 }
@@ -52,8 +67,8 @@ export function createHttpManagedSignerTransport(
   }
 
   const signerPath = '/api/signers/gasless-relayer/sign-transaction';
+  const checkPath = '/api/signers/gasless-relayer/check-transaction';
   const signerAddressPath = '/api/signers/gasless-relayer/address';
-  const signerUrl = `${config.gaslessManagedSignerUrl}${signerPath}`;
   const signerAddressUrl = `${config.gaslessManagedSignerUrl}${signerAddressPath}`;
   const requestTimeoutMs = config.gaslessManagedSignerRequestTimeoutMs ?? 30_000;
 
@@ -78,6 +93,24 @@ export function createHttpManagedSignerTransport(
     }
     return {};
   }
+
+  const post = (path: string, request: ManagedSignerRequest) => {
+    const body = JSON.stringify(request);
+    return fetchSigner(
+      `${config.gaslessManagedSignerUrl}${path}`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'content-type': 'application/json',
+          ...authHeaders('POST', path, body),
+        },
+        body,
+        signal: AbortSignal.timeout(requestTimeoutMs),
+      },
+      config.gaslessManagedSignerCaPem,
+    );
+  };
 
   return {
     async getSignerAddress() {
@@ -109,22 +142,22 @@ export function createHttpManagedSignerTransport(
       return getAddress(String(payload.signerAddress));
     },
 
-    async signTransaction(request) {
-      const body = JSON.stringify(request);
-      const response = await fetchSigner(
-        signerUrl,
-        {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'content-type': 'application/json',
-            ...authHeaders('POST', signerPath, body),
-          },
-          body,
-          signal: AbortSignal.timeout(requestTimeoutMs),
-        },
-        config.gaslessManagedSignerCaPem,
+    async checkTransaction(request) {
+      const response = await post(checkPath, request);
+      if (response.ok) return;
+      const answer = (await response.json().catch(() => null)) as { code?: unknown } | null;
+      if (response.status === 403 && answer?.code === 'SIGNING_POLICY_REJECTED')
+        throw new ManagedSignerRefusedError();
+      throw new GatewayError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The managed signer could not check the transaction',
+        { signerStatus: response.status },
       );
+    },
+
+    async signTransaction(request) {
+      const response = await post(signerPath, request);
 
       if (!response.ok) {
         throw new GatewayError(

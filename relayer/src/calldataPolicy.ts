@@ -2,7 +2,10 @@ import { getAddress, Interface, isAddress, Signature, verifyTypedData, ZeroAddre
 import { AgroasysEscrow__factory, type ManagedSignerPolicyContext } from '@agroasys/sdk';
 import type { RelayerConfig } from './config';
 import { RelayerError } from './errors';
-import type { RelayerOperation } from './signingPolicy';
+import type { OrderV2Operation } from './orderV2Policy';
+import type { RelayerOperation as AnyOperation } from './signingPolicy';
+
+type RelayerOperation = Exclude<AnyOperation, OrderV2Operation>;
 
 const escrowInterface = new Interface(AgroasysEscrow__factory.abi);
 const usdcInterface = new Interface([

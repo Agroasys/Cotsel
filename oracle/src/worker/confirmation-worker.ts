@@ -4,6 +4,9 @@ import { SDKClient } from '../blockchain/sdk-client';
 import { getTriggersByStatus, resolveSignerDispatch, updateTrigger } from '../database/queries';
 import { requireFundedBinding } from '../core/funded-settlement-instruction';
 import { Trigger, TriggerStatus } from '../types/trigger';
+import type { OrderEscrowClient } from '../order-v2/order-escrow-client';
+import { confirmOrderTrigger } from '../order-v2/order-confirmation';
+import { isOrderTrigger } from '../order-v2/order-trigger';
 import { Logger } from '../utils/logger';
 const POLL_INTERVAL_MS = 10000;
 const CONFIRMATION_TIMEOUT_MS = 30 * 60 * 1000;
@@ -17,6 +20,7 @@ export class ConfirmationWorker {
     private indexerClient: IndexerClient,
     private sdkClient: SDKClient,
     private notifier?: Notifier,
+    private orderClient?: OrderEscrowClient,
   ) {}
   start(): void {
     if (this.isRunning) return;
@@ -44,6 +48,11 @@ export class ConfirmationWorker {
   }
   private async checkConfirmation(trigger: Trigger): Promise<void> {
     try {
+      if (isOrderTrigger(trigger)) {
+        if (!this.orderClient) throw new Error('No order escrow V2 deployment is configured');
+        await confirmOrderTrigger(trigger, this.orderClient, this.indexerClient);
+        return;
+      }
       if (
         !trigger.tx_hash ||
         !trigger.submitted_at ||

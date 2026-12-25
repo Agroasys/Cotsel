@@ -17,11 +17,13 @@ const APPROVER_A = '0x1111111111111111111111111111111111111111';
 const APPROVER_B = '0x2222222222222222222222222222222222222222';
 const INCIDENT = 'RECON-20260912-AB12CD34';
 const TX = '0x' + 'ab'.repeat(32);
+const PROPOSED_AT = Date.parse('2026-09-12T12:00:00Z') / 1000;
 
 const CONTAINMENT: ContainmentUnderRelease = {
   tradeId: '7',
   incidentReference: INCIDENT,
-  openedAt: new Date('2026-09-12T00:00:00Z'),
+  lastDivergenceAt: new Date('2026-09-12T00:00:00Z'),
+  pauseObservedBlock: 4100,
 };
 
 function facts(overrides: Partial<GovernedUnpauseFacts> = {}): GovernedUnpauseFacts {
@@ -56,6 +58,7 @@ function facts(overrides: Partial<GovernedUnpauseFacts> = {}): GovernedUnpauseFa
       scope: PAUSE_SCOPE_TRADE,
       tradeId: '7',
       incidentRef: ethers.encodeBytes32String(INCIDENT),
+      createdAt: PROPOSED_AT,
       executed: true,
     },
     ...overrides,
@@ -127,6 +130,7 @@ test('the incident reference may be carried on chain as a hash', () => {
         scope: PAUSE_SCOPE_TRADE,
         tradeId: '7',
         incidentRef: ethers.keccak256(ethers.toUtf8Bytes(INCIDENT)),
+        createdAt: PROPOSED_AT,
         executed: true,
       },
     }),
@@ -169,6 +173,7 @@ test('a global or claims recovery does not release a contained trade', () => {
         scope: 0,
         tradeId: '7',
         incidentRef: ethers.encodeBytes32String(INCIDENT),
+        createdAt: PROPOSED_AT,
         executed: true,
       },
     },
@@ -183,6 +188,7 @@ test('an approval for a different incident is not transferable', () => {
         scope: PAUSE_SCOPE_TRADE,
         tradeId: '7',
         incidentRef: ethers.encodeBytes32String('RECON-20260101-DEADBEEF'),
+        createdAt: PROPOSED_AT,
         executed: true,
       },
     },
@@ -197,6 +203,7 @@ test('a proposal that never executed is not an approval', () => {
         scope: PAUSE_SCOPE_TRADE,
         tradeId: '7',
         incidentRef: ethers.encodeBytes32String(INCIDENT),
+        createdAt: PROPOSED_AT,
         executed: false,
       },
     },
@@ -231,5 +238,24 @@ test('an approval that predates the incident cannot release it', () => {
   refuses(
     { blockTimestamp: Math.floor(new Date('2026-09-11T00:00:00Z').getTime() / 1000) },
     /an earlier approval cannot release a later containment/u,
+  );
+});
+
+test('a proposal from before the last divergence needs a new one, although it executed later', () => {
+  const createdAt = Date.parse('2026-09-12T00:00:00Z') / 1000;
+  refuses({ proposal: { ...facts().proposal!, createdAt } }, /make a new proposal/u);
+});
+
+test('an unpause that did not lift the pause a review saw last releases nothing', () => {
+  for (const pauseObservedBlock of [4200, 4250])
+    assert.throws(
+      () => evaluateGovernedUnpause(facts(), { ...CONTAINMENT, pauseObservedBlock }),
+      /did not lift the current pause/u,
+    );
+});
+
+test('a divergence without a readable time releases nothing', () => {
+  assert.throws(() =>
+    evaluateGovernedUnpause(facts(), { ...CONTAINMENT, lastDivergenceAt: new Date(NaN) }),
   );
 });
