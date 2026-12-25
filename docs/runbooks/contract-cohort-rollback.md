@@ -303,13 +303,13 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The reviewed recovery source is commit `e5e47b1011aaa988137a64cabdb083a0a3ed3f64`.
-It is `77ce09e5` (`main`) with the V2 migration files and manifests, and with tests. It has no V2 behavior.
+The reviewed recovery source is commit `d5d50daff9341d28e5524833b060e7797a126041`.
+It is `77571fdc` (`main`) with the V2 migration files and manifests, the packaging of the relayer migrations and tests. It has no V2 behavior.
 
 | Deployed release   | Databases it accepts             |
 | ------------------ | -------------------------------- |
 | Staging `7904a777` | Its own migrations only          |
-| `main` `77ce09e5`  | Its own migrations only          |
+| `main` `77571fdc`  | Its own migrations only          |
 | Recovery release   | All migrations of the V2 release |
 | V2 release         | All migrations of the V2 release |
 
@@ -331,8 +331,9 @@ Record these four values separately in the incident evidence:
 | Source trees             | `git rev-parse '<commit>^{tree}'` for each of the two       |
 | Image digests            | The immutable digest of every image from the release record |
 
-1. Run `git merge-base --is-ancestor <reviewed-source> <main-commit>`. It must succeed.
-2. Run `git diff --stat <reviewed-source> <main-commit>`. Only documents and tests may differ. Review any other difference as a new recovery release.
+1. Run `git diff --stat <reviewed-source> <main-commit>`. Only documents, tests and files in `.github/workflows/` may differ. Review any other difference as a new recovery release.
+   Read each difference in a workflow, because the release workflow builds the images.
+2. Run `git merge-base --is-ancestor <reviewed-source> <main-commit>` and record the result. It succeeds after a merge commit and fails after a squash merge. The comparison in step 1 decides.
 3. Verify that the release record of each image digest names the `main` commit.
 4. Run the recovery drill with exactly these image digests before you accept them.
 
