@@ -84,7 +84,7 @@ jobs:
 
       - name: Assume the Cotsel image-publish role
         if: github.ref == 'refs/heads/main'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
           role-to-assume: ${{ env.PUSH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -181,7 +181,7 @@ jobs:
 
       - name: Assume the Cotsel image-publish role
         if: steps.kind.outputs.publish == 'true'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
           role-to-assume: ${{ env.PUSH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
