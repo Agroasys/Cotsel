@@ -167,15 +167,15 @@
       "version": "202612230025",
       "name": "order_v2_commands",
       "file": "schema/025_order_v2_commands.sql",
-      "sha256": "9368d75f18197984a57167d038800abd0a005cb4a9abc8b452545bb36256b027",
-      "schema_sha256": "bdd9bed7ccd86f1cc73ea52ec5eb2b82b00eb6c3acc7efe7ea298218da6d7493"
+      "sha256": "4d5e9b9e8186794faa3de8abe4a9f5ba3b9ee2f221cf7aae75fd650b899936dc",
+      "schema_sha256": "0d7c1bee6d2dce709b0c3f03d535141b4635986f931e1a414160912500463daa"
     },
     {
       "version": "202612230026",
       "name": "order_v2_managed_signing",
       "file": "schema/026_order_v2_managed_signing.sql",
       "sha256": "fe813ae63d99c373c79baa9602ff363ca112f985dfc78abca8905ca4db7e4738",
-      "schema_sha256": "2e0300facb97832aec3dc325e68d5279b46b86c2945c5891717642a061402ffe"
+      "schema_sha256": "567428ce49846777e32aa0d3e64df708fb97f03e960b0b56bf4258b5771d3ada"
     }
   ]
 }

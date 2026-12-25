@@ -336,7 +336,7 @@
     {
       "component": "gateway",
       "headIdentity": "202612230026_order_v2_managed_signing",
-      "checksumSha256": "5a264c9eca46018d74dc4b12880bbd441a369ad71e7150a3153b0e73dcd5e9d3"
+      "checksumSha256": "a7ab65b079fe90fc1ff0272f71f9919b6e0e852d89f94ef9e773fe1e1c20091e"
     },
     {
       "component": "indexer",
