@@ -96,8 +96,11 @@ The archive uses the existing start block and stored checkpoint. Contract, ABI, 
 The pipeline stores a block only after `FINALITY_CONFIRMATION_BLOCKS` confirmations. It never stores the unconfirmed tip.
 The runtime database identity can add replay evidence but cannot delete it, so the pipeline must not need to undo a stored block.
 A larger value delays the projection by the same number of blocks.
-After a restart with no new confirmed block, the pipeline stays ready and waits for the next one.
-Before each write, the pipeline checks that the new blocks extend the stored checkpoint.
+A caught-up pipeline waits for the next confirmed block.
+If the previous release left unconfirmed rows, readiness and coverage remain unavailable until rollback commits.
+Before each write, the pipeline checks the RPC confirmation boundary and the terminal hash of every contiguous segment.
+A bad incoming segment stops the write. A mismatch with a stored checkpoint also records a permanent database hold.
+Both releases reject a held database, including after an RPC change.
 A reorganization deeper than this value stops the pipeline at that checkpoint. See [Recover from a deep reorganization](../docs/runbooks/indexer-poison-log-recovery.md#recover-from-a-deep-reorganization).
 
 ## Probes

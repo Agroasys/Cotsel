@@ -865,9 +865,11 @@ export async function processBatch(
             break;
 
           case 'UnpauseProposalBound':
-          case 'TreasurySweepExecuted':
-            handleReferenceEvent(decoded, systemEvents, eventId, block, txHash, log, ctx);
+          case 'TreasurySweepExecuted': {
+            const reference = { id: eventId, block, txHash, source: log };
+            handleReferenceEvent(decoded, systemEvents, reference, ctx);
             break;
+          }
 
           default:
             return haltOnPoisonLog(poisonDeps, {
@@ -939,14 +941,13 @@ let selectedRpcUrl: string | null = null;
 let startupComplete = false;
 
 export async function bootstrap(
-  // The runtime identity cannot delete replay evidence, so an unconfirmed block must not reach it.
   database = new TypeormDatabase({ initializeStateSchema: false, supportHotBlocks: false }),
 ): Promise<void> {
   await startProbeServer(
     createIndexerProbeOptions(config, {
       startupComplete: () => startupComplete,
       rpcUrl: () => selectedRpcUrl,
-      readCheckpoint,
+      readCheckpoint: () => readProcessorCheckpoint(quarantinePool, 'readiness'),
       countUnresolvedQuarantine: () => quarantine.countUnresolved(),
     }),
   );
@@ -954,7 +955,7 @@ export async function bootstrap(
   selectedRpcUrl = (
     await applyReachableRpcEndpoint(async (rpcUrl) => {
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
-    }).catch((error: unknown) => reportDivergence(alerts, error))
+    }).catch((error: unknown) => reportDivergence(alerts, error, quarantinePool))
   ).url;
   await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
@@ -966,6 +967,7 @@ export async function bootstrap(
     rpcUrl: selectedRpcUrl,
     readCheckpoint,
     alerts,
+    evidence: quarantinePool,
     handler:
       config.protocolVersion === 'order_v2'
         ? (ctx) =>

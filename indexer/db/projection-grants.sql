@@ -39,7 +39,7 @@ BEGIN
       END IF;
       sequence_name := pg_get_serial_sequence('public.' || relation_name, 'id');
       EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO %I', sequence_name, writer);
-    ELSIF relation_name IN ('escrow_indexer_deployment', 'indexer_event_identity', 'indexer_quarantine_observation') THEN
+    ELSIF relation_name IN ('escrow_indexer_deployment', 'indexer_event_identity', 'indexer_quarantine_observation', 'indexer_rebuild_hold') THEN
       EXECUTE format('GRANT SELECT, INSERT ON public.%I TO %I', relation_name, writer);
     ELSIF relation_name = 'migrations' THEN
       EXECUTE format('GRANT SELECT ON public.migrations TO %I', writer);
