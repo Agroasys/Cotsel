@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createSocket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import pg from 'pg';
 import { ADDRESS, dockerAvailable, encodedLog, require } from './batchFixture.mjs';
@@ -138,6 +139,21 @@ async function provision(port) {
   return owner;
 }
 
+/** Runs the operator command with the database owner identity. */
+async function rewind(databasePort, block) {
+  await promisify(execFile)(process.execPath, ['quarantine.js', 'rewind', '--block', `${block}`], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    env: {
+      ...process.env,
+      DB_PORT: String(databasePort),
+      DB_NAME: database,
+      DB_USER: migrator,
+      DB_PASSWORD: 'fixture',
+      DB_SSL_MODE: 'disable',
+    },
+  });
+}
+
 /** Runs the compiled production entry point with the restricted runtime identity. */
 async function startIndexer(databasePort, rpcUrl) {
   const readinessPort = await freePort();
@@ -156,6 +172,8 @@ async function startIndexer(databasePort, rpcUrl) {
       START_BLOCK: String(START_BLOCK),
       RATE_LIMIT: '1000',
       READINESS_PORT: String(readinessPort),
+      NOTIFICATIONS_ENABLED: 'true',
+      NOTIFICATIONS_WEBHOOK_URL: 'http://127.0.0.1:9/alerts',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -215,6 +233,8 @@ test(
           last_processed_block, last_indexed_at) VALUES ('stale', 9, 9, 0, 0, 0, 0, 0, 7, now())`);
 
         const event = hash('escrow event');
+        await assert.rejects(rewind(port, 6), /unconfirmed block/);
+        assert.equal(await count('squid_processor.hot_block'), 1);
         chain.head = 10;
         chain.events.set(10, [event]);
         indexer = await startIndexer(port, chain.url);
@@ -243,6 +263,14 @@ test(
         assert.deepEqual(rows, [{ id: `${event}-0` }]);
         assert.equal(await count('system_event WHERE block_number = 11'), 1);
         assert.equal(await count('indexer_quarantined_log'), 0);
+
+        await indexer.stop();
+        await rewind(port, 10);
+        assert.deepEqual(await checkpoint(), { height: 9, hash: '0x' });
+        chain.head = 13;
+        indexer = await startIndexer(port, chain.url);
+        await indexer.until(reached(12), 'the replay after a rewind');
+        assert.equal(await count('system_event WHERE block_number = 11'), 1);
       } finally {
         await indexer?.stop();
         await chain.close();
@@ -280,6 +308,10 @@ test(
         assert.notEqual(live.code, 0);
         assert.match(live.output, /left the chain|hash does not match the chain/);
         assert.deepEqual(await stored(), before);
+        const alerts = await owner.query('SELECT dedup_key, severity FROM notification_outbox');
+        assert.deepEqual(alerts.rows, [
+          { dedup_key: 'indexer:poison:chain-diverged', severity: 'critical' },
+        ]);
 
         indexer = await startIndexer(port, chain.url);
         const restarted = await indexer.exited();

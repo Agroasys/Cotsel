@@ -66,7 +66,7 @@ import { ESCROW_ABI_FINGERPRINT } from './preflight';
 import { processOrderEscrowV2Batch } from './orderEscrowV2Projection';
 import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
 import { readProcessorCheckpoint } from './chainReadiness';
-import { runConfirmedBlocks } from './confirmedBlocks';
+import { reportDivergence, runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
@@ -954,7 +954,7 @@ export async function bootstrap(
   selectedRpcUrl = (
     await applyReachableRpcEndpoint(async (rpcUrl) => {
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
-    })
+    }).catch((error: unknown) => reportDivergence(alerts, error))
   ).url;
   await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
@@ -965,6 +965,7 @@ export async function bootstrap(
     config,
     rpcUrl: selectedRpcUrl,
     readCheckpoint,
+    alerts,
     handler:
       config.protocolVersion === 'order_v2'
         ? (ctx) =>

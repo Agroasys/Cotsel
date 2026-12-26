@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { require } from './batchFixture.mjs';
 
-const { assertBatchExtendsCheckpoint } = require('../lib/confirmedBlocks');
-const { assertCheckpointOnChain } = require('../lib/chainReadiness');
+const { assertBatchExtendsCheckpoint, reportDivergence } = require('../lib/confirmedBlocks');
+const { ChainDivergedError, assertCheckpointOnChain } = require('../lib/chainReadiness');
 const { RpcUnavailableError } = require('../lib/rpc-preflight');
 const hash = (digit) => '0x' + digit.repeat(64);
 const block = (height, own, parent) => ({ height, hash: hash(own), parentHash: hash(parent) });
@@ -46,7 +46,8 @@ test('a gap is checked against the chain, from the checkpoint and inside a batch
       check(t, { checkpoint, blocks, chain: { ...chain, [height]: hash('0') } }),
       /hash does not match/,
     );
-  await assert.rejects(check(t, { checkpoint, blocks, chain: {} }), /ahead of the chain/);
+  // A node that lost sight of the block is behind. That is no proof of a reorganization.
+  await assert.rejects(check(t, { checkpoint, blocks, chain: {} }), RpcUnavailableError);
 });
 
 test('a first start and a rewind marker have no earlier block to compare', async (t) => {
@@ -64,4 +65,17 @@ test('a node behind the checkpoint lets startup try the next endpoint', async ()
     }),
     RpcUnavailableError,
   );
+});
+
+test('only a proven divergence raises the critical alert, and the cause survives', async () => {
+  const raised = [];
+  const alerts = { chainDiverged: async (reason) => void raised.push(reason) };
+  const diverged = new ChainDivergedError('block 9 left the chain');
+  const lagging = new RpcUnavailableError('behind');
+  await assert.rejects(reportDivergence(alerts, lagging), lagging);
+  assert.deepEqual(raised, []);
+  await assert.rejects(reportDivergence(alerts, diverged), diverged);
+  assert.deepEqual(raised, ['block 9 left the chain']);
+  const broken = { chainDiverged: async () => Promise.reject(new Error('outbox down')) };
+  await assert.rejects(reportDivergence(broken, diverged), diverged);
 });
