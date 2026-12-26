@@ -98,6 +98,8 @@ The pipeline serves `GET /health` (liveness) and `GET /ready` (readiness) on
 RPC, an unresolved quarantined log, a checkpoint whose block hash no longer
 matches the chain, or a checkpoint more than
 `READINESS_MAX_CHECKPOINT_LAG_BLOCKS` (default `150`) behind
-`head - FINALITY_CONFIRMATION_BLOCKS`. Startup also fails when the RPC cannot
+`head - FINALITY_CONFIRMATION_BLOCKS`. A checkpoint above this boundary fails startup and readiness.
+After a rewind, `/ready` and `/coverage` return HTTP 503 until replay writes a verified checkpoint in range.
+Startup also fails when the RPC cannot
 serve the `finalized` block tag or the stored checkpoint is not on the
 configured chain. See [service-readiness](../docs/runbooks/service-readiness.md).

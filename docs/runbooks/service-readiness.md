@@ -73,7 +73,8 @@ Dependency-specific rules:
   A poison log halts the checkpoint, so the projection is stale until replay.
 - **Indexer `checkpoint-freshness`:** `squid_processor.status.height` is no
   more than `READINESS_MAX_CHECKPOINT_LAG_BLOCKS` (default 150, about five
-  minutes on Base) behind `head - FINALITY_CONFIRMATION_BLOCKS`. A pipeline
+  minutes on Base) behind `head - FINALITY_CONFIRMATION_BLOCKS`. A checkpoint
+  above that boundary fails startup and readiness. A pipeline
   still catching up from `START_BLOCK` is correctly not ready. The GraphQL
   service reads the same database, so a red indexer readiness means its answers
   are stale too.
@@ -81,6 +82,12 @@ Dependency-specific rules:
   matches the selected RPC at that height. The startup gate proves this once;
   this check catches an RPC moved to another fork, or a database restored from
   one at the same height, while the process keeps running and the lag is zero.
+
+Each `/coverage` request uses the same checkpoint for freshness, chain verification and the response.
+The RPC block number and hash must match the checkpoint.
+A fresh database, a pre-start checkpoint or a documented `0x` rewind marker permits catch-up.
+Until a verified checkpoint reaches `START_BLOCK`, `/ready` and `/coverage` return HTTP 503.
+Check the selected RPC and confirmation depth before restarting a pipeline that exceeds the confirmation boundary.
 
 ### Indexer startup gates
 

@@ -46,11 +46,20 @@ export async function readProcessorCheckpoint(
     return null;
   }
 
-  const height = Number(row.height);
-  if (!Number.isSafeInteger(height)) {
+  const height =
+    typeof row.height === 'string' && /^(?:-1|0|[1-9]\d*)$/.test(row.height)
+      ? Number(row.height)
+      : row.height;
+  if (typeof height !== 'number' || !Number.isSafeInteger(height) || height < -1) {
     throw new ChainReadinessError('Processor checkpoint height is not an integer');
   }
-  return { height, hash: typeof row.hash === 'string' ? row.hash : EMPTY_HASH };
+  if (
+    typeof row.hash !== 'string' ||
+    (row.hash !== EMPTY_HASH && !/^0x[0-9a-fA-F]{64}$/.test(row.hash))
+  ) {
+    throw new ChainReadinessError('Invalid processor checkpoint hash');
+  }
+  return { height, hash: row.hash };
 }
 
 function parseQuantity(value: unknown, method: string): bigint {
@@ -124,6 +133,7 @@ export interface CheckpointOnChainInput {
   rpcUrl: string;
   checkpoint: ProcessorCheckpoint | null;
   startBlock: number;
+  confirmedHeight?: bigint;
   timeoutMs?: number;
 }
 
@@ -136,7 +146,11 @@ export async function assertCheckpointOnChain(
   input: CheckpointOnChainInput,
 ): Promise<'none' | 'verified'> {
   const { checkpoint } = input;
-  if (!checkpoint || checkpoint.height < input.startBlock || checkpoint.hash === EMPTY_HASH) {
+  if (!checkpoint) return 'none';
+  if (input.confirmedHeight !== undefined && BigInt(checkpoint.height) > input.confirmedHeight) {
+    throw new ChainReadinessError('Stored checkpoint exceeds the confirmed height');
+  }
+  if (checkpoint.height < input.startBlock || checkpoint.hash === EMPTY_HASH) {
     return 'none';
   }
 
@@ -149,6 +163,9 @@ export async function assertCheckpointOnChain(
     throw new ChainReadinessError(
       `Stored checkpoint ${checkpoint.height} is ahead of the chain; the database does not belong to this chain`,
     );
+  }
+  if (block.number !== BigInt(checkpoint.height)) {
+    throw new ChainReadinessError('RPC returned a different checkpoint height');
   }
   if (block.hash.toLowerCase() !== checkpoint.hash.toLowerCase()) {
     throw new ChainReadinessError(
@@ -196,13 +213,20 @@ export function checkpointLagBlocks(
   return lag > 0n ? lag : 0n;
 }
 
+export interface IndexerReadinessResult extends ReadinessResult {
+  verifiedCheckpoint?: ProcessorCheckpoint;
+}
+
 export function createIndexerReadinessCheck(
   dependencies: IndexerReadinessDependencies,
-): () => Promise<ReadinessResult> {
+): () => Promise<IndexerReadinessResult> {
   const rpcTimeoutMs = dependencies.rpcTimeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  return () =>
-    evaluateReadiness(
+  return async () => {
+    // Freshness, fork verification and the coverage response must use one database snapshot.
+    let snapshot: Promise<ProcessorCheckpoint | null> | undefined;
+    const readSnapshot = () => (snapshot ??= dependencies.readCheckpoint());
+    const result = await evaluateReadiness(
       [
         {
           name: 'startup-preflight',
@@ -236,12 +260,19 @@ export function createIndexerReadinessCheck(
         {
           name: 'checkpoint-freshness',
           check: async () => {
+            const url = requireRpcUrl(dependencies);
             const [checkpoint, head] = await Promise.all([
-              dependencies.readCheckpoint(),
-              getChainHead(requireRpcUrl(dependencies), rpcTimeoutMs),
+              readSnapshot(),
+              getChainHead(url, rpcTimeoutMs),
             ]);
             if (!checkpoint) {
               throw new ChainReadinessError('No processor checkpoint yet');
+            }
+            if (
+              BigInt(checkpoint.height) >
+              head - BigInt(dependencies.finalityConfirmationBlocks)
+            ) {
+              throw new ChainReadinessError('Processor checkpoint exceeds the confirmed height');
             }
             const lag = checkpointLagBlocks(
               head,
@@ -259,15 +290,21 @@ export function createIndexerReadinessCheck(
           // must turn readiness red too, even when the lag is zero.
           name: 'checkpoint-on-chain',
           check: async () => {
-            await assertCheckpointOnChain({
+            const state = await assertCheckpointOnChain({
               rpcUrl: requireRpcUrl(dependencies),
-              checkpoint: await dependencies.readCheckpoint(),
+              checkpoint: await readSnapshot(),
               startBlock: dependencies.startBlock,
               timeoutMs: rpcTimeoutMs,
             });
+            if (state !== 'verified') {
+              throw new ChainReadinessError('Waiting for a verified processor checkpoint');
+            }
           },
         },
       ],
       { defaultTimeoutMs: dependencies.timeoutMs },
     );
+    if (!result.ready) return result;
+    return { ...result, verifiedCheckpoint: (await readSnapshot()) ?? undefined };
+  };
 }
