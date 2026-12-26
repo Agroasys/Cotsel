@@ -15,11 +15,11 @@ its block and nothing ever reprocesses it.
 
 Three cases are treated as poison and are never skipped:
 
-| Reason            | Cause                                                                                                                                        |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNDECODABLE`     | `parseLog` threw or returned nothing for a log matching an escrow event topic. Usually ABI drift or a contract redeploy at the same address. |
-| `UNKNOWN_EVENT`   | The log decoded but no projection handler exists for the event. An event was added to the ABI without a handler.                             |
-| `HANDLER_FAILURE` | The projection handler or atomic projection persistence threw. A `Batch persistence failed:` prefix identifies persistence containment.      |
+| Reason            | Cause                                                                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNDECODABLE`     | `parseLog` threw or returned nothing for a log from the escrow address. Usually ABI drift or a contract redeploy at the same address.   |
+| `UNKNOWN_EVENT`   | The log decoded but no projection handler exists for the event. An event was added to the ABI without a handler.                        |
+| `HANDLER_FAILURE` | The projection handler or atomic projection persistence threw. A `Batch persistence failed:` prefix identifies persistence containment. |
 
 On any of them the indexer:
 
@@ -105,6 +105,13 @@ The note is mandatory and becomes part of the evidence record.
 
 ### 5. Replay
 
+The pipeline subscribes to all logs at the escrow address. Compare each distinct raw observation in
+`indexer_quarantine_observation` against the canonical receipt before resolving the hold.
+The pipeline can reopen a hold. Run resolution with the controlled database owner session outside the runtime.
+Never install owner credentials in the pipeline.
+The identity ledger records raw log digests with new checkpoints.
+For older rows, compare persisted event fields and verify the canonical receipt before the first replay.
+
 The checkpoint was held at the block before the poison log, so a restart
 normally replays it with no rewind. Rewind only if the checkpoint is already
 past the affected range (for example, evidence recovered from an older build):
@@ -118,8 +125,10 @@ Rewind clears hot-block bookkeeping and sets the checkpoint to
 from the FireSquid" warning on the next start — that is expected, and safe
 because we only ever rewind to a finalized height.
 
-Restart `indexer-pipeline`. Replay is deterministic: every projection write is
-an idempotent upsert, so the same range reproduces the same projection.
+Restart `indexer-pipeline`. Wait for a verified checkpoint before using the projection.
+Compare the replayed trades, events and overview counters with a clean run over the same range.
+Check cancelled and completed totals separately. A repeated lock must count only once.
+If the stored terms conflict with a replayed lock, keep the checkpoint held and investigate both records.
 
 ### 6. Verify before closing
 

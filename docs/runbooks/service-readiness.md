@@ -73,7 +73,8 @@ Dependency-specific rules:
   A poison log halts the checkpoint, so the projection is stale until replay.
 - **Indexer `checkpoint-freshness`:** `squid_processor.status.height` is no
   more than `READINESS_MAX_CHECKPOINT_LAG_BLOCKS` (default 150, about five
-  minutes on Base) behind `head - FINALITY_CONFIRMATION_BLOCKS`. A pipeline
+  minutes on Base) behind `head - FINALITY_CONFIRMATION_BLOCKS`. A checkpoint
+  above that boundary fails startup and readiness. A pipeline
   still catching up from `START_BLOCK` is correctly not ready. The GraphQL
   service reads the same database, so a red indexer readiness means its answers
   are stale too.
@@ -82,19 +83,31 @@ Dependency-specific rules:
   this check catches an RPC moved to another fork, or a database restored from
   one at the same height, while the process keeps running and the lag is zero.
 
+Each `/coverage` request uses the same checkpoint for freshness, chain verification and the response.
+The RPC block number and hash must match the checkpoint.
+A fresh database, a pre-start checkpoint or a documented `0x` rewind marker permits catch-up.
+Until a verified checkpoint reaches `START_BLOCK`, `/ready` and `/coverage` return HTTP 503.
+Check the selected RPC and confirmation depth before restarting a pipeline that exceeds the confirmation boundary.
+
+The pipeline stores confirmed blocks only. On its first start it removes any unconfirmed block that an earlier release stored.
+
 ### Indexer startup gates
 
 The indexer pipeline exits non-zero instead of projecting when any of these
 fails. Each is logged as a structured `eventType`.
 
-| Gate                                | Fails when                                                                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Configuration                       | A numeric setting is not a whole integer or is out of range (for example `START_BLOCK=12abc`, `CHAIN_ID=0`)                              |
-| RPC selection                       | No configured endpoint serves `CHAIN_ID`; any endpoint on another chain fails immediately                                                |
-| Contract preflight                  | No code at `CONTRACT_ADDRESS`, codehash or ABI fingerprint drift, `START_BLOCK` ahead of head or before deployment                       |
-| Finality (`chain.preflight_passed`) | The endpoint cannot answer `eth_getBlockByNumber("finalized")`, or reports a finalized block above head                                  |
-| Stored checkpoint                   | A non-initial checkpoint names a block the chain does not have, or whose hash differs (database from another chain, deployment, or fork) |
-| Quarantine                          | Unresolved quarantined logs remain ([indexer-poison-log-recovery](indexer-poison-log-recovery.md))                                       |
+| Gate                                | Fails when                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Configuration                       | A numeric setting is not a whole integer or is out of range (for example `START_BLOCK=12abc`, `CHAIN_ID=0`)                                     |
+| RPC selection                       | No configured endpoint serves `CHAIN_ID`; any endpoint on another chain fails immediately                                                       |
+| Contract preflight                  | No code at `CONTRACT_ADDRESS`, codehash or ABI fingerprint drift, `START_BLOCK` differs from the deployment block or its history is unavailable |
+| Finality (`chain.preflight_passed`) | The endpoint cannot answer `eth_getBlockByNumber("finalized")`, or reports a finalized block above head                                         |
+| Stored checkpoint                   | A non-initial checkpoint names a block the chain does not have, or whose hash differs (database from another chain, deployment, or fork)        |
+| Quarantine                          | Unresolved quarantined logs remain ([indexer-poison-log-recovery](indexer-poison-log-recovery.md))                                              |
+
+In staging and production, verify matching code at `START_BLOCK` and no code at its predecessor.
+Select an archive-capable RPC endpoint if the current provider cannot prove both.
+Only local development permits partial historical verification.
 
 A stored-checkpoint failure means the indexer database does not match the
 configured chain. Do not rewind blindly: confirm which chain and deployment the

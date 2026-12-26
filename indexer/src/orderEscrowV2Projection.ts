@@ -1,7 +1,17 @@
 import { orderEscrowV2Interface } from './abi';
 import { buildEvmEventId } from './eventIdentity';
-import { type IndexerBlock } from './handlerContext';
+import { safeTransactionHash, type IndexerBlock, type IndexerContext } from './handlerContext';
 import { OrderEscrowV2Event } from './model';
+import { isNonRetryablePersistenceError } from './persistence';
+import {
+  describeError,
+  haltOnPoisonLog,
+  reportPoisonLog,
+  type PoisonLogDeps,
+  type PoisonLogInput,
+} from './poisonLog';
+import { ORDER_ESCROW_V2_ABI_FINGERPRINT } from './preflight';
+import { assertReplayMatches } from './replay';
 import { zeroPadValue, toBeHex } from 'ethers';
 
 export function orderEscrowV2Observation(
@@ -49,4 +59,49 @@ export function orderEscrowV2Observation(
     occurredAt: new Date(block.timestamp),
     parameters,
   });
+}
+
+export async function processOrderEscrowV2Batch(
+  ctx: IndexerContext,
+  poisonDeps: PoisonLogDeps,
+  chainId: number,
+  address: string,
+): Promise<void> {
+  const events: OrderEscrowV2Event[] = [];
+  const logs = new Map<string, Omit<PoisonLogInput, 'reason' | 'error'>>();
+  for (const block of ctx.blocks) {
+    for (const log of block.logs) {
+      if (log.address.toLowerCase() !== address) continue;
+      const raw = {
+        abiFingerprint: ORDER_ESCROW_V2_ABI_FINGERPRINT,
+        blockNumber: block.header.height,
+        blockHash: block.header.hash,
+        txHash: safeTransactionHash(log),
+        log,
+      };
+      try {
+        const event = orderEscrowV2Observation(chainId, address, block.header, log, raw.txHash);
+        events.push(event);
+        logs.set(event.id, { ...raw, eventName: event.eventName });
+      } catch (error) {
+        return haltOnPoisonLog(poisonDeps, { ...raw, reason: 'UNDECODABLE', error });
+      }
+    }
+  }
+
+  const additions = await assertReplayMatches(ctx.store, poisonDeps, events, logs);
+
+  try {
+    if (additions.length) await ctx.store.insert(additions);
+    if (events.length) await ctx.store.upsert(events);
+  } catch (error) {
+    if (isNonRetryablePersistenceError(error)) {
+      const failure = new Error(
+        `Order escrow V2 batch persistence failed: ${describeError(error)}`,
+      );
+      for (const log of logs.values())
+        await reportPoisonLog(poisonDeps, { ...log, reason: 'HANDLER_FAILURE', error: failure });
+    }
+    throw error;
+  }
 }

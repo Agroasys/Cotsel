@@ -1,3 +1,4 @@
+import { logDigest } from './logDigest';
 import {
   createServiceNotifications,
   type NotificationDispatcher,
@@ -29,7 +30,7 @@ export class WebhookIndexerAlerts implements IndexerAlerts {
       source: 'indexer',
       type: 'INDEXER_POISON_LOG',
       severity: 'critical',
-      dedupKey: `indexer:poison:${entry.txHash}:${entry.logIndex}`,
+      dedupKey: `indexer:poison:${entry.txHash}:${entry.logIndex}:${logDigest(entry)}`,
       message:
         'Indexer quarantined an unprojectable escrow log and held the checkpoint. Settlement projection is stale until the cause is corrected and the range is replayed.',
       correlation: {

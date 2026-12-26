@@ -12,6 +12,7 @@ bin_dir="$tmp_dir/bin"
 mkdir -p "$workspace_dir/scripts" "$bin_dir"
 cp "$ROOT_DIR/scripts/tests/fixtures/runtime.env" "$workspace_dir/.env.runtime"
 sed -i.bak 's|^STAGING_E2E_REAL_GATE_RPC_URL=.*|STAGING_E2E_REAL_GATE_RPC_URL=http://rpc.mock|' "$workspace_dir/.env.runtime"
+sed -i.bak 's|^INDEXER_START_BLOCK=.*|INDEXER_START_BLOCK=1234567|' "$workspace_dir/.env.runtime"
 rm -f "$workspace_dir/.env.runtime.bak"
 
 cat > "$workspace_dir/scripts/cotsel.sh" <<'EOF'
@@ -47,14 +48,8 @@ output="$(
     "$SCRIPT"
 )"
 
-if ! grep -q 'dynamic start block: INDEXER_START_BLOCK=750' <<<"$output"; then
-  echo "expected dynamic start block derivation message with computed value 750" >&2
-  echo "$output" >&2
-  exit 1
-fi
-
-if ! grep -q 'INDEXER_START_BLOCK: 750' <<<"$output"; then
-  echo "expected computed start block to be passed into cotsel config" >&2
+if ! grep -qx 'INDEXER_START_BLOCK: 1234567' <<<"$output"; then
+  echo "expected the configured deployment block to be passed into cotsel config unchanged" >&2
   echo "$output" >&2
   exit 1
 fi

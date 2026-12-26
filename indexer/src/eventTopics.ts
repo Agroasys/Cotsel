@@ -11,6 +11,3 @@ export const ESCROW_EVENT_SIGNATURES = eventSignatures(contractInterface);
 export const ORDER_ESCROW_V2_EVENT_SIGNATURES = eventSignatures(orderEscrowV2Interface);
 
 export const ESCROW_EVENT_TOPICS = ESCROW_EVENT_SIGNATURES.map((signature) => keccakId(signature));
-export const ORDER_ESCROW_V2_EVENT_TOPICS = ORDER_ESCROW_V2_EVENT_SIGNATURES.map((signature) =>
-  keccakId(signature),
-);

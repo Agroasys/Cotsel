@@ -14,6 +14,7 @@ const {
   withPostgresContainer,
 } = require('../../shared-db/postgres-test-support');
 
+const { logDigest } = require('../lib/logDigest');
 const ENTRY = {
   blockNumber: 4242,
   blockHash: '0xblockhash',
@@ -68,7 +69,10 @@ test(
         assert.equal(pending.rows[0].envelope.type, 'cotsel.notification');
         assert.equal(pending.rows[0].envelope.schemaVersion, 'v1');
         assert.equal(pending.rows[0].envelope.producer, 'indexer');
-        assert.equal(pending.rows[0].envelope.orderingKey, 'indexer:poison:0xtxhash:2');
+        assert.equal(
+          pending.rows[0].envelope.orderingKey,
+          'indexer:poison:0xtxhash:2:' + logDigest(ENTRY),
+        );
         assert.match(pending.rows[0].envelope.eventId, /^[0-9a-f-]{36}$/u);
         assert.deepEqual(pending.rows[0].envelope.payload, pending.rows[0].event);
         await assert.rejects(
@@ -83,7 +87,10 @@ test(
         assert.equal(pending.rows[0].state, 'PENDING');
         assert.equal(pending.rows[0].attempts, 1);
         assert.equal(pending.rows[0].event.type, 'INDEXER_POISON_LOG');
-        assert.equal(pending.rows[0].event.dedupKey, 'indexer:poison:0xtxhash:2');
+        assert.equal(
+          pending.rows[0].event.dedupKey,
+          'indexer:poison:0xtxhash:2:' + logDigest(ENTRY),
+        );
         assert.equal(
           JSON.stringify(pending.rows[0].event).includes('0xdeadbeef'),
           false,

@@ -131,6 +131,12 @@
       "name": "order_escrow_v2_events",
       "file": "migrations/1797831899023-OrderEscrowV2Events.js",
       "sha256": "7e92496618555ff1ba05fe433bd57bb7ed58215aeac490b63a69dc9034f64044"
+    },
+    {
+      "version": "1798286400000",
+      "name": "indexer_replay_evidence",
+      "file": "migrations/1798286400000-IndexerReplayEvidence.js",
+      "sha256": "71f916367a58880bc79715a9abd10c82d09f051024446a463e62ba8731441fa2"
     }
   ]
 }

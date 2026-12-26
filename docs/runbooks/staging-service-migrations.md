@@ -112,6 +112,18 @@ aws ecs run-task \
 
 The request must contain no `overrides` object. Record the returned task ARN.
 
+## Recover the gateway nonce policy migration
+
+Before migration `202612260027`, stage the matching gateway image and a reviewed recovery image with the same migration manifest.
+Verify the recovery image contains the previous compatible gateway application code and the current migration files.
+Drain gateway writers before running the migration. Keep signing stopped throughout recovery.
+
+If lock acquisition fails, check that the ledger still ends at `202612230026`.
+Use the previous gateway only while its full manifest and schema checks pass.
+After commit, use the matching recovery image and rerun the immutable migration job.
+The original previous image rejects the new ledger. Never remove a ledger row or disable row security.
+Confirm no migration is pending. Verify nonce ownership, reservation events, session isolation and readiness before reopening traffic.
+
 ## Verify before deployment
 
 1. Wait for the task to stop:

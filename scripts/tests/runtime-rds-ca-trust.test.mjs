@@ -62,9 +62,14 @@ test('the database bootstrap sets default privileges as each migration role', as
     source,
     /ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cotsel_treasury_runtime/,
   );
+  assert.doesNotMatch(
+    source,
+    /GRANT .* ON (?:ALL )?TABLES(?: IN SCHEMA public)? TO cotsel_indexer_reader/,
+  );
+  assert.match(source, /indexer\/db\/projection-grants\.sql/);
   assert.match(
     source,
-    /ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO cotsel_indexer_reader/,
+    /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM cotsel_indexer_app, cotsel_indexer_reader/,
   );
   assert.match(
     source,
@@ -115,6 +120,14 @@ test('the entitlement verifier is private, strict-TLS, and tests the live role b
   assert.match(source, /CREATE SCHEMA \$\$\{probe_schema\}/);
   assert.match(source, /Runtime role unexpectedly created schema/);
   assert.match(source, /Indexer GraphQL reader unexpectedly updated a table/);
+  assert.match(
+    source,
+    /NOT has_table_privilege\(current_user, 'public.migrations', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'\)/,
+  );
+  assert.match(
+    source,
+    /NOT has_table_privilege\(current_user, 'public.indexer_quarantined_log', 'SELECT'\)/,
+  );
   assert.match(source, /Reconciliation containment reader unexpectedly updated a table/);
   assert.match(source, /has unexpected attributes or membership/);
   assert.match(source, /unexpectedly connected to/);

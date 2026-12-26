@@ -25,8 +25,13 @@ test(
       const commandPool = await createAdminPool(port);
 
       try {
+        await migrationPool.query(
+          'CREATE ROLE compose_writer NOLOGIN; CREATE ROLE compose_reader NOLOGIN',
+        );
         await runLockedIndexerMigration({
           pool: migrationPool,
+          runtimeRole: 'compose_writer',
+          readerRole: 'compose_reader',
           command: 'controlled-typeorm-apply',
           args: [],
           commandOptions: {},
@@ -57,6 +62,10 @@ test(
           },
         ]);
 
+        const grants = await migrationPool.query(
+          "SELECT has_table_privilege('compose_writer','public.migrations','SELECT') AS writer,has_table_privilege('compose_reader','public.migrations','SELECT') AS reader",
+        );
+        assert.deepEqual(grants.rows, [{ writer: true, reader: false }]);
         await migrationPool.query('DROP TABLE public.migrations');
         await migrationPool.query(`
           CREATE TABLE public.migrations (
