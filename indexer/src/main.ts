@@ -1,4 +1,5 @@
 import './secureLogger';
+import { isDeepStrictEqual } from 'node:util';
 import { TypeormDatabase } from '@subsquid/typeorm-store';
 import { processor, applyReachableRpcEndpoint, ESCROW_ADDRESS } from './processor';
 import { contractInterface } from './abi';
@@ -22,12 +23,15 @@ import {
   applyTradeCreated,
   applyTradeCancelled,
   applyTradeTransition,
+  isCancellationEvent,
+  type PreviousTradeStatus,
 } from './overviewAggregate';
 import { buildEvmEventId, compareOrderedEvmEvents } from './eventIdentity';
 import { markGovernanceProposalExecuted } from './governanceProjection';
 import { isNonRetryablePersistenceError, persistIndexerBatch } from './persistence';
 import {
   CLAIM_TYPE_VALUES,
+  assertSameTradeLock,
   getOrLoadTrade,
   type DecodedEscrowLog,
   type IndexerBlock,
@@ -128,7 +132,7 @@ export async function processBatch(
   const adminChangeProposals: Map<string, AdminChangeProposal> = new Map();
   const adminEvents: AdminEvent[] = [];
   const systemEvents: SystemEvent[] = [];
-  const persistenceLogs: Omit<PoisonLogInput, 'reason' | 'error'>[] = [];
+  const persistenceLogs = new Map<string, Omit<PoisonLogInput, 'reason' | 'error'>>();
   let overviewSnapshot = await getOrLoadOverviewSnapshot(ctx);
 
   for (const block of ctx.blocks) {
@@ -174,14 +178,19 @@ export async function processBatch(
         });
       }
 
-      persistenceLogs.push({ ...poisonContext, eventName: decoded.name });
-
       try {
         const transaction = log.getTransaction();
         const txHash = transaction.hash;
         const logIndex = log.logIndex;
         const transactionIndex = log.transactionIndex;
         const eventId = buildEvmEventId(txHash, logIndex);
+        const input = { ...poisonContext, eventName: decoded.name };
+        const previous = persistenceLogs.get(eventId);
+        if (previous) {
+          if (isDeepStrictEqual(previous, input)) continue;
+          throw new Error('Conflicting escrow logs have the same event identity');
+        }
+        persistenceLogs.set(eventId, input);
         const timestamp = new Date(block.header.timestamp || 0);
 
         switch (decoded.name) {
@@ -919,7 +928,7 @@ export async function processBatch(
     // No individual log can be blamed when the atomic projection write fails.
     // Retain every matched log through independent connections before rollback.
     const persistenceError = new Error(`Batch persistence failed: ${describeError(error)}`);
-    for (const input of persistenceLogs) {
+    for (const input of persistenceLogs.values()) {
       await reportPoisonLog(poisonDeps, {
         ...input,
         reason: 'HANDLER_FAILURE',
@@ -980,7 +989,7 @@ async function getOrLoadOverviewSnapshot(ctx: IndexerContext): Promise<OverviewS
   }
 
   const existingTrades = await ctx.store.find(Trade);
-  const terminalEvents = await ctx.store.find(TradeEvent);
+  const terminalEvents = await ctx.store.find(TradeEvent, { relations: { trade: true } });
   const counters = buildCountersFromExistingState(
     existingTrades.map((trade: Trade) => ({ id: trade.id, status: trade.status })),
     latestTerminalEventsByTradeId(terminalEvents),
@@ -1021,9 +1030,6 @@ async function handleTradeLocked(
     ricardianHash,
   ] = log.args;
 
-  const counters = applyTradeCreated(TradeStatus.LOCKED, snapshotCounters(overviewSnapshot));
-  applySnapshotCounters(overviewSnapshot, counters);
-  overviewSnapshot.lastTradeEventAt = timestamp;
   const { platformFeeNetAmount, settlementSupportFeeAmount } =
     splitPlatformFeeComponents(platformFeesAmount);
 
@@ -1045,12 +1051,22 @@ async function handleTradeLocked(
     paused: false,
   });
 
-  trades.set(tradeId.toString(), trade);
+  // A rewind retains the trade and its current lifecycle state. Only a new parent
+  // contributes to the overview. Conflicting terms must hold the checkpoint.
+  const previous = trades.get(trade.id) ?? (await ctx.store.get(Trade, trade.id));
+  if (previous) {
+    assertSameTradeLock(previous, trade);
+  } else {
+    const counters = applyTradeCreated(TradeStatus.LOCKED, snapshotCounters(overviewSnapshot));
+    applySnapshotCounters(overviewSnapshot, counters);
+  }
+  overviewSnapshot.lastTradeEventAt = timestamp;
+  trades.set(trade.id, previous ?? trade);
 
   events.push(
     new TradeEvent({
       id: eventId,
-      trade,
+      trade: previous ?? trade,
       eventName: 'TradeLocked',
       blockNumber: block.header.height,
       timestamp,
@@ -1089,7 +1105,7 @@ async function handleFundsReleasedStage1(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.IN_TRANSIT,
     snapshotCounters(overviewSnapshot),
   );
@@ -1181,7 +1197,7 @@ async function handleInspectionAvailable(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.ARRIVAL_CONFIRMED,
     snapshotCounters(overviewSnapshot),
   );
@@ -1267,7 +1283,7 @@ async function handleFinalTrancheReleased(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.CLOSED,
     snapshotCounters(overviewSnapshot),
   );
@@ -1314,7 +1330,7 @@ async function handleDisputeOpenedByBuyer(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.FROZEN,
     snapshotCounters(overviewSnapshot),
   );
@@ -1438,7 +1454,10 @@ async function handleTradeCancelledAfterLockTimeout(
 
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
-  const counters = applyTradeCancelled(trade.status, snapshotCounters(overviewSnapshot));
+  const counters = applyTradeCancelled(
+    await previousTradeStatus(ctx, trade),
+    snapshotCounters(overviewSnapshot),
+  );
   applySnapshotCounters(overviewSnapshot, counters);
   overviewSnapshot.lastTradeEventAt = timestamp;
 
@@ -1483,7 +1502,10 @@ async function handleInTransitTimeoutRefunded(
 
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
-  const counters = applyTradeCancelled(trade.status, snapshotCounters(overviewSnapshot));
+  const counters = applyTradeCancelled(
+    await previousTradeStatus(ctx, trade),
+    snapshotCounters(overviewSnapshot),
+  );
   applySnapshotCounters(overviewSnapshot, counters);
   overviewSnapshot.lastTradeEventAt = timestamp;
 
@@ -1671,6 +1693,21 @@ async function handleBuyerRefundTransferred(
     `Buyer refund transferred for trade ${tradeId}: ${amount} to ${buyer} (${claimTypeEnum})`,
   );
   return overviewSnapshot;
+}
+
+async function previousTradeStatus(
+  ctx: IndexerContext,
+  trade: Trade,
+): Promise<PreviousTradeStatus> {
+  if (trade.status !== TradeStatus.CLOSED) return trade.status;
+
+  // During replay a closed trade can already be counted in the cancellation bucket.
+  const events = await ctx.store.find(TradeEvent, {
+    where: { trade: { id: trade.id } },
+    relations: { trade: true },
+  });
+  const terminal = latestTerminalEventsByTradeId(events).get(trade.id);
+  return isCancellationEvent(terminal) ? 'CANCELLED' : TradeStatus.CLOSED;
 }
 
 function snapshotCounters(snapshot: OverviewSnapshot) {
@@ -1959,8 +1996,15 @@ async function handleDisputePayout(
   const payoutTypeEnum = payoutType === 0n ? DisputeStatus.REFUND : DisputeStatus.RESOLVE;
   const counters =
     payoutTypeEnum === DisputeStatus.REFUND
-      ? applyTradeCancelled(trade.status, snapshotCounters(overviewSnapshot))
-      : applyTradeTransition(trade.status, TradeStatus.CLOSED, snapshotCounters(overviewSnapshot));
+      ? applyTradeCancelled(
+          await previousTradeStatus(ctx, trade),
+          snapshotCounters(overviewSnapshot),
+        )
+      : applyTradeTransition(
+          await previousTradeStatus(ctx, trade),
+          TradeStatus.CLOSED,
+          snapshotCounters(overviewSnapshot),
+        );
   applySnapshotCounters(overviewSnapshot, counters);
   overviewSnapshot.lastTradeEventAt = timestamp;
 

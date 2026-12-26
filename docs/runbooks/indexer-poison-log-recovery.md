@@ -118,8 +118,10 @@ Rewind clears hot-block bookkeeping and sets the checkpoint to
 from the FireSquid" warning on the next start — that is expected, and safe
 because we only ever rewind to a finalized height.
 
-Restart `indexer-pipeline`. Replay is deterministic: every projection write is
-an idempotent upsert, so the same range reproduces the same projection.
+Restart `indexer-pipeline`. Wait for a verified checkpoint before using the projection.
+Compare the replayed trades, events and overview counters with a clean run over the same range.
+Check cancelled and completed totals separately. A repeated lock must count only once.
+If the stored terms conflict with a replayed lock, keep the checkpoint held and investigate both records.
 
 ### 6. Verify before closing
 
