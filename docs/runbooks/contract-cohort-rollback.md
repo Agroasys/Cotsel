@@ -303,8 +303,8 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery source for review is commit `ba74a604aec17df7cc4173507d9b3e876989c51c`.
-It is `0b0635c8` (`main`) with the nonce policy and replay evidence migrations, their manifests, the restricted indexer permissions and tests. It has no V2 behavior.
+The recovery source for review is commit `ef0a151fbe930961fd4cf9133141b83870be60f0`.
+It is `0b0635c8` (`main`) with the nonce policy and replay evidence migrations, their manifests, the restricted indexer permissions, handlers for the unpause binding and treasury sweep events, and tests. It has no V2 behavior.
 
 Changes to this source:
 
