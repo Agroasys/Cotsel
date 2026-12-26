@@ -295,6 +295,8 @@ components:
     SettlementTemplateActivationPreparationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-settlement-templates-01.yml#/components/schemas/SettlementTemplateActivationPreparationResponse}
     SettlementTemplateActivationPreparationListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-settlement-templates-01.yml#/components/schemas/SettlementTemplateActivationPreparationListResponse}
     SettlementTemplateActivationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-settlement-templates-01.yml#/components/schemas/SettlementTemplateActivationResponse}
+    ExactSettlementUnit: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ExactSettlementUnit}
+    ExactSettlementAmounts: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ExactSettlementAmounts}
     ReconciliationRecord: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationRecord}
     ReconciliationPagination: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationPagination}
     ReconciliationListPayload: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationListPayload}

@@ -87,6 +87,59 @@ describePostgres('settlement amounts through PostgreSQL', () => {
     },
   );
 
+  test('prioritizes the oldest severe items across pages and isolates failed deliveries', async () => {
+    const store = createPostgresSettlementStore(db.runtime);
+    const reads = new ReconciliationReadService(store);
+    for (const [index, status] of [
+      'failed',
+      'broadcast_unknown',
+      'broadcast_unknown',
+      'confirmation_pending',
+    ].entries()) {
+      const h = await store.createHandoff({
+        platformId: 'queue',
+        platformHandoffId: 'page-' + index,
+        tradeId: '991',
+        phase: 'lock',
+        settlementChannel: 'cotsel_escrow',
+        displayCurrency: 'USD',
+        displayAmount: '1.00',
+        requestId: 'page-' + index,
+        sourceApiKeyId: 'platform-main',
+      });
+      await db.owner.query(
+        `UPDATE settlement_handoffs SET execution_status=$1, callback_status=$2, created_at=$3 WHERE handoff_id=$4`,
+        [
+          status,
+          index === 3 ? 'dead_letter' : 'pending',
+          new Date(2026, 0, index + 1),
+          h.handoffId,
+        ],
+      );
+    }
+    const first = await reads.listReconciliation({
+      queue: 'attention',
+      tradeId: '991',
+      offset: 0,
+      limit: 1,
+    });
+    expect(first.pagination.total).toBe(4);
+    expect(first.items[0]).toMatchObject({ priority: 'critical', platformHandoffId: 'page-1' });
+    const next = await reads.listReconciliation({
+      queue: 'attention',
+      tradeId: '991',
+      offset: 1,
+      limit: 1,
+    });
+    expect(next.items[0].platformHandoffId).toBe('page-2');
+    const failed = await reads.listReconciliation({
+      queue: 'delivery',
+      tradeId: '991',
+      offset: 0,
+      limit: 10,
+    });
+    expect(failed.items.map((item) => item.platformHandoffId)).toEqual(['page-3']);
+  });
   function body(id: string, amounts: string): string {
     return `{"platformId":"amount-tests","platformHandoffId":"${id}","tradeId":"1","phase":"lock","settlementChannel":"cotsel_escrow","displayCurrency":"USD","assetSymbol":"USDC",${amounts}}`;
   }
@@ -158,6 +211,14 @@ describePostgres('settlement amounts through PostgreSQL', () => {
         createInvestigationReader(db.runtime),
       );
       const detail = await reads.getReconciliationHandoff(payload.data.handoffId);
+      expect(detail.handoff?.exactAmounts).toEqual({
+        display: {
+          symbol: 'USD',
+          scale: 2,
+          baseUnits: BigInt(display.replace('.', '')).toString(),
+        },
+        asset: { symbol: 'USDC', scale: 6, baseUnits: BigInt(asset.replace('.', '')).toString() },
+      });
       expect(detail.investigation?.attempts).toEqual([]);
       expect(detail.investigation?.deliveries).toEqual([
         expect.objectContaining({

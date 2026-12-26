@@ -62,6 +62,11 @@ const listFixture = {
       settlementChannel: 'web3layer_escrow',
       displayCurrency: 'USD',
       displayAmount: 125000,
+      exactAmounts: {
+        display: { symbol: 'USD', baseUnits: '12500000', scale: 2 },
+        asset: { symbol: 'USDC', baseUnits: '125000000000', scale: 6 },
+      },
+      priority: null,
       assetSymbol: 'USDC',
       assetAmount: 125000,
       ricardianHash: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
@@ -222,6 +227,21 @@ describe('gateway reconciliation routes contract', () => {
   test('OpenAPI spec exposes reconciliation read endpoints', () => {
     expect(hasOperation(spec, 'get', '/reconciliation')).toBe(true);
     expect(hasOperation(spec, 'get', '/reconciliation/handoffs/{handoffId}')).toBe(true);
+  });
+
+  test('forwards only known exception queues to the read service', async () => {
+    const listReconciliation = jest.fn().mockResolvedValue(listFixture);
+    const app = await startServer('admin', { listReconciliation });
+    const get = (queue: string) =>
+      sendInProcessRequest(app, {
+        method: 'GET',
+        path: '/api/dashboard-gateway/v1/reconciliation?queue=' + queue,
+        headers: { authorization: 'Bearer sess-admin' },
+      });
+    expect((await get('delivery')).status).toBe(200);
+    expect(listReconciliation).toHaveBeenCalledWith(expect.objectContaining({ queue: 'delivery' }));
+    expect((await get('unsupported')).status).toBe(400);
+    expect(listReconciliation).toHaveBeenCalledTimes(1);
   });
 
   test('GET /reconciliation returns schema-valid records', async () => {

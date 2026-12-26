@@ -1,5 +1,23 @@
 components:
   schemas:
+    ExactSettlementUnit:
+      type: object
+      required: [baseUnits, scale, symbol]
+      properties:
+        baseUnits: { type: string, pattern: '^(0|[1-9][0-9]{0,77})$' }
+        symbol: { type: string, minLength: 1 }
+        scale: { type: integer, enum: [2, 6] }
+    ExactSettlementAmounts:
+      type: object
+      description: Stored display and settlement amounts. Legacy numeric fields are for display only.
+      required: [display, asset]
+      properties:
+        display:
+          $ref: '#/components/schemas/ExactSettlementUnit'
+        asset:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ExactSettlementUnit'
     ReconciliationRecord:
       type: object
       required:
@@ -42,6 +60,11 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
+        priority:
+          type: [string, 'null']
+          enum: [critical, high, review, null]
         displayAmount:
           type: number
         assetSymbol:

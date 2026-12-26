@@ -754,6 +754,15 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: queue
+          in: query
+          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group.
+          schema:
+            type: string
+            enum:
+              - attention
+              - delivery
+              - execution
         - name: tradeId
           in: query
           schema:
@@ -6235,6 +6244,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         executionStatus:
@@ -6558,6 +6569,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         assetSymbol:
@@ -7914,6 +7927,37 @@ components:
         timestamp:
           type: string
           format: date-time
+    ExactSettlementUnit:
+      type: object
+      required:
+        - baseUnits
+        - scale
+        - symbol
+      properties:
+        baseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]{0,77})$
+        symbol:
+          type: string
+          minLength: 1
+        scale:
+          type: integer
+          enum:
+            - 2
+            - 6
+    ExactSettlementAmounts:
+      type: object
+      description: Stored display and settlement amounts. Legacy numeric fields are for display only.
+      required:
+        - display
+        - asset
+      properties:
+        display:
+          $ref: '#/components/schemas/ExactSettlementUnit'
+        asset:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ExactSettlementUnit'
     ReconciliationRecord:
       type: object
       required:
@@ -7956,6 +8000,17 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
+        priority:
+          type:
+            - string
+            - 'null'
+          enum:
+            - critical
+            - high
+            - review
+            - null
         displayAmount:
           type: number
         assetSymbol:

@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { exceptionPriority, type Queue } from './settlementQueue';
 import type { InvestigationReader } from './settlementInvestigation';
 import type {
   SettlementExecutionEventRecord,
@@ -20,6 +21,8 @@ export interface ReconciliationSourceFreshness {
 }
 
 export interface ReconciliationRecord {
+  priority?: ReturnType<typeof exceptionPriority>;
+  exactAmounts?: SettlementHandoffRecord['exactAmounts'];
   handoffId: string;
   tradeId: string;
   platformId: string;
@@ -65,6 +68,7 @@ export interface ReconciliationDetailResult {
 }
 
 export interface ReconciliationListQuery {
+  queue?: Queue;
   tradeId?: string;
   reconciliationStatus?: SettlementReconciliationStatus;
   executionStatus?: SettlementExecutionStatus;
@@ -113,6 +117,8 @@ function mapReconciliationRecord(
     settlementChannel: handoff.settlementChannel,
     displayCurrency: handoff.displayCurrency,
     displayAmount: handoff.displayAmount,
+    exactAmounts: handoff.exactAmounts,
+    priority: exceptionPriority(handoff),
     assetSymbol: handoff.assetSymbol,
     assetAmount: handoff.assetAmount,
     ricardianHash: handoff.ricardianHash,
