@@ -151,8 +151,8 @@ Rebuild the projection from the chain. Do not edit or delete stored evidence.
 3. Compare the stored checkpoint hash with two independent RPC providers.
 4. If the providers disagree, keep the pipeline stopped and escalate the incident.
 5. Stop the GraphQL service and every other connection to the indexer database.
-6. Rename that database to a name that includes the incident date. Do not drop it.
-7. Create an empty database with the original name.
+6. As the database administrator, rename that database with the statements below. Do not drop it.
+7. As the database administrator, create an empty database with the original name.
 8. Run the standard database bootstrap for the deployed release.
 9. Run the migration job of the deployed release.
 10. Run the entitlement verifier.
@@ -161,6 +161,15 @@ Rebuild the projection from the chain. Do not edit or delete stored evidence.
 13. Restart the GraphQL service.
 14. Run reconciliation over the complete trade range.
 15. Record both checkpoints, the replaced blocks and the reconciliation result in the incident.
+
+For step 6, the administrator needs temporary membership in the owner role.
+Replace `<yyyymmdd>` with the incident date:
+
+```sql
+GRANT cotsel_indexer_migrator TO CURRENT_USER;
+ALTER DATABASE cotsel_indexer RENAME TO cotsel_indexer_incident_<yyyymmdd>;
+REVOKE cotsel_indexer_migrator FROM CURRENT_USER;
+```
 
 Rehearse this procedure on staging before you rely on it.
 Resume progression only after reconciliation is clean.
