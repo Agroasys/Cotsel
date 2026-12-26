@@ -340,8 +340,8 @@
     },
     {
       "component": "indexer",
-      "headIdentity": "1798286400000_indexer_replay_evidence",
-      "checksumSha256": "022b0ad6d87de070c73c7381893f74f99ccc9e57c3f6f1ecbd7433f81a49c797"
+      "headIdentity": "1798322400000_indexer_rebuild_hold",
+      "checksumSha256": "4b8cdf35c770876d7fe7bedad2b3c1e7a918cb161784b3855c18e26cca8508c0"
     },
     {
       "component": "oracle",

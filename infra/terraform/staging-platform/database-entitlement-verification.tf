@@ -139,6 +139,19 @@ locals {
         exit 1
       }
 
+      exposed_incidents="$(psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
+    SELECT count(*) FROM pg_database
+    WHERE starts_with(datname, 'cotsel_indexer_incident_')
+      AND (datallowconn
+        OR has_database_privilege('cotsel_indexer_app', oid, 'CONNECT')
+        OR has_database_privilege('cotsel_indexer_reader', oid, 'CONNECT'));
+    SQL
+    )"
+      [ "$${exposed_incidents}" = '0' ] || {
+        printf '%s\n' 'A retained indexer incident database is accessible.' >&2
+        exit 1
+      }
+
       unexpected_schema_owner_count="$(psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
     SELECT count(*)
     FROM pg_namespace namespace_row
@@ -189,6 +202,9 @@ locals {
       AND row_security_active('public.indexer_quarantined_log')
       AND NOT has_table_privilege(current_user, 'public.indexer_event_identity', 'UPDATE,DELETE,TRUNCATE')
       AND NOT has_table_privilege(current_user, 'public.indexer_quarantine_observation', 'UPDATE,DELETE,TRUNCATE')
+      AND has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'INSERT')
+      AND has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'UPDATE,DELETE,TRUNCATE')
       AND NOT has_table_privilege(current_user, 'public.notification_outbox', 'DELETE,TRUNCATE');
     SQL
     )"
@@ -214,6 +230,7 @@ locals {
       AND NOT has_table_privilege(current_user, 'public.indexer_quarantined_log', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.indexer_event_identity', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.indexer_quarantine_observation', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       AND NOT has_table_privilege(current_user, 'public.notification_outbox', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.escrow_indexer_deployment', 'SELECT');
     SQL

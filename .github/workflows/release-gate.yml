@@ -89,6 +89,7 @@ jobs:
               - 'scripts/**'
             contracts:
               - 'contracts/**'
+              - 'indexer/**'
             sdk:
               - 'sdk/**'
             oracle:
@@ -897,7 +898,6 @@ jobs:
           mkdir -p ci-reports
           report="ci-reports/${WORKSPACE}.txt"
           fail=0
-
           run_check() {
             local label="$1"
             local cmd="$2"

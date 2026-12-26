@@ -137,6 +137,12 @@
       "name": "indexer_replay_evidence",
       "file": "migrations/1798286400000-IndexerReplayEvidence.js",
       "sha256": "71f916367a58880bc79715a9abd10c82d09f051024446a463e62ba8731441fa2"
+    },
+    {
+      "version": "1798322400000",
+      "name": "indexer_rebuild_hold",
+      "file": "migrations/1798322400000-IndexerRebuildHold.js",
+      "sha256": "045a967b018fded2ca8d6c6bb823b4f99c4871a941753a0801d9305829e3a63d"
     }
   ]
 }

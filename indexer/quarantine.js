@@ -32,7 +32,7 @@ function positiveInteger(value, name) {
 
 function nonNegativeInteger(value, name) {
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 0) {
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(parsed) || parsed < 0) {
     throw new Error(`${name} must be a non-negative integer`);
   }
   return parsed;
@@ -116,10 +116,23 @@ async function resolveCommand(store, options) {
  */
 async function rewindCommand(pool, options) {
   const target = nonNegativeInteger(options.block, '--block');
+  const startBlock = nonNegativeInteger(requiredEnv('START_BLOCK'), 'START_BLOCK');
   const resumeFrom = target - 1;
+  if (target < startBlock) throw new Error('Cannot replay before the deployment block');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const {
+      rows: [current],
+    } = await client.query(
+      `SELECT height, hash FROM ${STATUS_SCHEMA}.status WHERE id = 0 FOR UPDATE`,
+    );
+    const hold = await client.query('SELECT 1 FROM public.indexer_rebuild_hold');
+    if (hold.rowCount) throw new Error('Chain divergence: projection rebuild required');
+    if (!current) throw new Error('The indexer has never run');
+    if (resumeFrom >= current.height)
+      throw new Error('A rewind cannot advance or erase the current checkpoint');
+    if (current.hash === '0x') throw new Error('A replay is already pending');
     const hot = await client.query(
       `SELECT count(*)::int AS blocks FROM ${STATUS_SCHEMA}.hot_block`,
     );
@@ -128,6 +141,14 @@ async function rewindCommand(pool, options) {
         `${hot.rows[0].blocks} unconfirmed block(s) from an earlier release are stored; start the current indexer, wait for its next checkpoint, then stop it and rewind`,
       );
     }
+    // Prove the old checkpoint before erasing its hash, even if the processor was stopped.
+    const { assertCheckpointOnChain } = require('./lib/chainReadiness');
+    const verified = await assertCheckpointOnChain({
+      checkpoint: current,
+      startBlock,
+      rpcUrl: requiredEnv('RPC_ENDPOINT'),
+    });
+    if (verified !== 'verified') throw new Error('Cannot rewind an unverified checkpoint');
     const result = await client.query(
       `UPDATE ${STATUS_SCHEMA}.status
        SET height = $1, hash = '0x', nonce = nonce + 1
