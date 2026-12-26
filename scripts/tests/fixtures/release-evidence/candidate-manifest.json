@@ -335,8 +335,8 @@
     },
     {
       "component": "gateway",
-      "headIdentity": "202612230026_order_v2_managed_signing",
-      "checksumSha256": "a7ab65b079fe90fc1ff0272f71f9919b6e0e852d89f94ef9e773fe1e1c20091e"
+      "headIdentity": "202612260027_nonce_reservation_rls",
+      "checksumSha256": "6350909d7517b990836d33903ed97b9820052023e2b54ab3491c615d4fcab6f6"
     },
     {
       "component": "indexer",

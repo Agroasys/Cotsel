@@ -237,6 +237,7 @@ test('service migration manifests pin immutable schema checksums', async () => {
           { version: '202612100024', name: 'governance_alert_outbox' },
           { version: '202612230025', name: 'order_v2_commands' },
           { version: '202612230026', name: 'order_v2_managed_signing' },
+          { version: '202612260027', name: 'nonce_reservation_rls' },
         ],
       );
       assert.match(manifest.migrations[1].schema_sha256, /^[a-f0-9]{64}$/);
