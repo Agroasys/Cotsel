@@ -41,6 +41,26 @@ function persistenceFixture(upsert) {
   };
 }
 
+test('the address subscription delivers unknown topics to quarantine', async () => {
+  const { processor } = require('../lib/processor');
+  const { ctx, logs } = persistenceFixture(() => assert.fail('unknown topic must halt'));
+  const subscription = processor.requests[0].request.logs[0];
+  assert.deepEqual(subscription.address, [logs[0].address]);
+  assert.equal(subscription.topic0, undefined);
+  const raw = { ...logs[1], topics: ['0x' + 'ff'.repeat(32)] };
+  ctx.blocks[0].logs = [raw];
+  const retained = [];
+  await assert.rejects(
+    processBatch(ctx, {
+      quarantine: { recordPoisonLog: async (entry) => retained.push(entry) },
+      alerts: { poisonLogDetected: async () => {} },
+      logger: { error() {} },
+    }),
+  );
+  assert.equal(retained[0].reason, 'UNDECODABLE');
+  assert.deepEqual(retained[0].topics, raw.topics);
+});
+
 test('late persistence failure quarantines every matched log and preserves the original error', async () => {
   const original = Object.assign(new Error('event upsert rejected'), { code: '23503' });
   let upserts = 0;

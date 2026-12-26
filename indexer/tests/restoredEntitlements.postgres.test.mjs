@@ -83,6 +83,9 @@ async function verifyAccess(port, seed = false) {
     const denied = async (pool, sql) => assert.rejects(pool.query(sql), { code: '42501' }, sql);
     await denied(writer, 'UPDATE indexer_event_identity SET digest=digest WHERE false');
     await denied(writer, 'DELETE FROM indexer_quarantine_observation WHERE false');
+    await denied(writer, 'DELETE FROM indexer_rebuild_hold WHERE false');
+    await denied(writer, 'UPDATE indexer_rebuild_hold SET reason=reason WHERE false');
+    await denied(writer, 'TRUNCATE indexer_rebuild_hold');
     await denied(writer, 'UPDATE indexer_quarantined_log SET data=data WHERE false');
     const { QuarantineStore } = require('../lib/quarantine');
     const custody = new QuarantineStore(writer);
@@ -132,6 +135,7 @@ async function verifyAccess(port, seed = false) {
       'future_internal',
       'indexer_event_identity',
       'indexer_quarantine_observation',
+      'indexer_rebuild_hold',
     ]) {
       await denied(graphql, 'SELECT * FROM ' + table);
     }
@@ -252,6 +256,69 @@ test(
         );
         await verifyAccess(restored.port);
       });
+    });
+  },
+);
+
+test(
+  'the incident procedure isolates the old projection from both service roles',
+  { skip: !dockerAvailable },
+  async () => {
+    await withPostgresContainer(async ({ containerName, port }) => {
+      provisionRoles(containerName);
+      const incident = 'cotsel_indexer_incident_20261227';
+      const admin = (sql) => psql(containerName, 'postgres', 'postgres', sql);
+      admin('CREATE DATABASE cotsel_indexer OWNER cotsel_indexer_migrator');
+      bootstrap(containerName);
+      const runbook = readFileSync(
+        new URL('../../docs/runbooks/indexer-poison-log-recovery.md', import.meta.url),
+        'utf8',
+      );
+      const sql = runbook
+        .split('## Recover from a deep reorganization')[1]
+        .split('```sql')[1]
+        .split('```')[0];
+      admin(sql.replaceAll('<yyyymmdd>', '20261227'));
+      admin('CREATE DATABASE cotsel_indexer OWNER cotsel_indexer_migrator');
+      bootstrap(containerName);
+      const verifier = readFileSync(
+        new URL(
+          '../../infra/terraform/staging-platform/database-entitlement-verification.tf',
+          import.meta.url,
+        ),
+        'utf8',
+      );
+      const probe = verifier.match(
+        /SELECT count\(\*\) FROM pg_database\s+WHERE starts_with[\s\S]*?;/,
+      )[0];
+      const owner = connect(port, migrator);
+      try {
+        assert.equal((await owner.query(probe)).rows[0].count, '0');
+        admin('GRANT CONNECT ON DATABASE ' + incident + ' TO cotsel_indexer_app');
+        assert.equal((await owner.query(probe)).rows[0].count, '1');
+        admin('REVOKE CONNECT ON DATABASE ' + incident + ' FROM cotsel_indexer_app');
+      } finally {
+        await owner.end();
+      }
+      for (const user of [reader, runtime]) {
+        const db = connect(port, user, incident);
+        const replacement = connect(port, user);
+        try {
+          await assert.rejects(db.query('SELECT 1'), { code: '55000' });
+          assert.equal(
+            (
+              await replacement.query(
+                "SELECT has_database_privilege(current_user,$1,'CONNECT') AS allowed",
+                [incident],
+              )
+            ).rows[0].allowed,
+            false,
+          );
+        } finally {
+          await db.end();
+          await replacement.end();
+        }
+      }
     });
   },
 );

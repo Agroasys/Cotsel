@@ -5,10 +5,17 @@ import { SystemEvent } from '../model';
 export function handleReferenceEvent(
   log: DecodedEscrowLog,
   events: SystemEvent[],
-  id: string,
-  block: IndexerBlock,
-  txHash: string,
-  source: Pick<IndexerBlock['logs'][number], 'logIndex' | 'transactionIndex'>,
+  {
+    id,
+    block,
+    txHash,
+    source,
+  }: {
+    id: string;
+    block: IndexerBlock;
+    txHash: string;
+    source: Pick<IndexerBlock['logs'][number], 'logIndex' | 'transactionIndex'>;
+  },
   ctx: IndexerContext,
 ): void {
   const unpause = log.name === 'UnpauseProposalBound';

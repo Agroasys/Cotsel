@@ -881,7 +881,12 @@ export async function processBatch(
 
           case 'UnpauseProposalBound':
           case 'TreasurySweepExecuted':
-            handleReferenceEvent(decoded, systemEvents, eventId, block, txHash, log, ctx);
+            handleReferenceEvent(
+              decoded,
+              systemEvents,
+              { id: eventId, block, txHash, source: log },
+              ctx,
+            );
             break;
 
           default:
