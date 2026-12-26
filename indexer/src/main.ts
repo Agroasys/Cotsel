@@ -64,7 +64,7 @@ import {
 } from './poisonLog';
 import { ESCROW_ABI_FINGERPRINT } from './preflight';
 import { readProcessorCheckpoint } from './chainReadiness';
-import { runConfirmedBlocks } from './confirmedBlocks';
+import { reportDivergence, runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
@@ -960,7 +960,7 @@ export async function bootstrap(
   selectedRpcUrl = (
     await applyReachableRpcEndpoint(async (rpcUrl) => {
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
-    })
+    }).catch((error: unknown) => reportDivergence(alerts, error))
   ).url;
   startupComplete = true;
 
@@ -970,6 +970,7 @@ export async function bootstrap(
     config,
     rpcUrl: selectedRpcUrl,
     readCheckpoint,
+    alerts,
     handler: processBatch,
   });
 }

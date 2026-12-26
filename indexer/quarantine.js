@@ -110,8 +110,9 @@ async function resolveCommand(store, options) {
  *
  * The hash sentinel '0x' is the runner's supported "resume without chain
  * continuity proof" marker; it logs a warning and continues, which is correct
- * here because we only ever rewind to a finalized height. Hot-block bookkeeping
- * is cleared because it describes blocks above the rewound head.
+ * here because we only ever rewind to a finalized height. An earlier release can
+ * leave unconfirmed blocks. Only the processor can undo their rows, so a rewind
+ * that discarded the undo log could keep an event that left the chain.
  */
 async function rewindCommand(pool, options) {
   const target = nonNegativeInteger(options.block, '--block');
@@ -119,8 +120,14 @@ async function rewindCommand(pool, options) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`DELETE FROM ${STATUS_SCHEMA}.hot_change_log`);
-    await client.query(`DELETE FROM ${STATUS_SCHEMA}.hot_block`);
+    const hot = await client.query(
+      `SELECT count(*)::int AS blocks FROM ${STATUS_SCHEMA}.hot_block`,
+    );
+    if (hot.rows[0].blocks > 0) {
+      throw new Error(
+        `${hot.rows[0].blocks} unconfirmed block(s) from an earlier release are stored; start the current indexer, wait for its next checkpoint, then stop it and rewind`,
+      );
+    }
     const result = await client.query(
       `UPDATE ${STATUS_SCHEMA}.status
        SET height = $1, hash = '0x', nonce = nonce + 1

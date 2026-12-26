@@ -1,8 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TypeormDatabase } from '@subsquid/typeorm-store';
 import type { IndexerConfig } from './config';
+import type { IndexerAlerts } from './alerts';
 import {
-  ChainReadinessError,
+  ChainDivergedError,
   DEFAULT_TIMEOUT_MS,
   assertCheckpointOnChain,
   getChainHead,
@@ -11,6 +12,9 @@ import {
 import type { IndexerContext } from './handlerContext';
 import type { processor as EscrowProcessor } from './processor';
 import { RpcUnavailableError } from './rpc-preflight';
+import { logBootstrapEvent } from './startup';
+
+const GAP_CHECK_CONCURRENCY = 10;
 
 interface BlockReference {
   height: number;
@@ -31,18 +35,31 @@ export async function assertBatchExtendsCheckpoint(input: {
   startBlock: number;
   timeoutMs?: number;
 }): Promise<void> {
+  const last = input.blocks[input.blocks.length - 1];
+  if (!last) return;
+  const gaps: (ProcessorCheckpoint | null)[] = [];
   let previous = await input.readCheckpoint();
   for (const block of input.blocks) {
     if (previous && block.height === previous.height + 1 && previous.hash !== '0x') {
       if (block.parentHash.toLowerCase() !== previous.hash.toLowerCase()) {
-        throw new ChainReadinessError(
+        throw new ChainDivergedError(
           `Confirmed block ${previous.height} left the chain; hold the checkpoint and rebuild the projection`,
         );
       }
     } else {
-      await assertCheckpointOnChain({ ...input, checkpoint: previous });
+      gaps.push(previous);
     }
     previous = block;
+  }
+  // An archive batch can hold many gaps, and the batch transaction is open.
+  for (let offset = 0; offset < gaps.length; offset += GAP_CHECK_CONCURRENCY) {
+    await Promise.all(
+      gaps
+        .slice(offset, offset + GAP_CHECK_CONCURRENCY)
+        .map((checkpoint) =>
+          assertCheckpointOnChain({ ...input, checkpoint, confirmedHeight: BigInt(last.height) }),
+        ),
+    );
   }
 }
 
@@ -80,6 +97,7 @@ export async function runConfirmedBlocks(input: {
   rpcUrl: string;
   readCheckpoint: () => Promise<ProcessorCheckpoint | null>;
   handler: (ctx: IndexerContext) => Promise<void>;
+  alerts: Pick<IndexerAlerts, 'chainDiverged'>;
 }): Promise<void> {
   const { config, rpcUrl, readCheckpoint } = input;
   const timeoutMs = config.rpcRequestTimeoutMs ?? undefined;
@@ -100,7 +118,22 @@ export async function runConfirmedBlocks(input: {
       rpcUrl,
       startBlock: config.startBlock,
       timeoutMs,
-    });
+    }).catch((error: unknown) => reportDivergence(input.alerts, error));
     await input.handler(ctx);
   });
+}
+
+/** Commits the alert before the process exits. It never replaces the original error. */
+export async function reportDivergence(
+  alerts: Pick<IndexerAlerts, 'chainDiverged'>,
+  error: unknown,
+): Promise<never> {
+  if (error instanceof ChainDivergedError) {
+    await alerts.chainDiverged(error.message).catch((failure: unknown) =>
+      logBootstrapEvent('error', 'chain.alert_failed', 'Chain divergence alert was not stored', {
+        error: failure instanceof Error ? failure.message : String(failure),
+      }),
+    );
+  }
+  throw error;
 }

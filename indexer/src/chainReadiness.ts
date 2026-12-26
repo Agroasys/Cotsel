@@ -24,6 +24,9 @@ export class ChainReadinessError extends Error {
   }
 }
 
+/** A stored block is not on the chain any more. Only a rebuilt projection can continue. */
+export class ChainDivergedError extends ChainReadinessError {}
+
 export interface ProcessorCheckpoint {
   height: number;
   hash: string;
@@ -161,6 +164,10 @@ export async function assertCheckpointOnChain(
     input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
   if (!block) {
+    // The chain is known to reach this height, so this node is behind the one that answered.
+    if (input.confirmedHeight !== undefined) {
+      throw new RpcUnavailableError(`RPC endpoint has no block ${checkpoint.height} yet`);
+    }
     throw new ChainReadinessError(
       `Stored checkpoint ${checkpoint.height} is ahead of the chain; the database does not belong to this chain`,
     );
@@ -169,7 +176,7 @@ export async function assertCheckpointOnChain(
     throw new ChainReadinessError('RPC returned a different checkpoint height');
   }
   if (block.hash.toLowerCase() !== checkpoint.hash.toLowerCase()) {
-    throw new ChainReadinessError(
+    throw new ChainDivergedError(
       `Stored checkpoint ${checkpoint.height} hash does not match the chain; the database does not belong to this chain or fork`,
     );
   }

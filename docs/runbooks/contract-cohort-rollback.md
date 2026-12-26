@@ -369,9 +369,12 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 9. Deploy the recovery release. Do not run an older migration job or database bootstrap.
 10. Verify readiness and reconciliation. Continue the settlement of the open trades.
 11. Before you return to a corrected release, stop the indexer.
-12. Deploy the corrected release with the ordinary deployment steps, but keep its indexer stopped.
-13. With the database owner session, rewind the indexer to the block after the recorded checkpoint. See [Replay](indexer-poison-log-recovery.md#5-replay).
-14. Start the indexer. The replay records the event identities that the recovery release did not record.
+12. Deploy the corrected release with the ordinary deployment steps. Start its indexer.
+13. Wait until its checkpoint advances and `squid_processor.hot_block` has no rows. This step undoes the unconfirmed blocks of the recovery release.
+14. Stop the indexer.
+15. With the database owner session, rewind the indexer to the block after the recorded checkpoint. See [Replay](indexer-poison-log-recovery.md#5-replay).
+16. Start the indexer. The replay records the event identities that the recovery release did not record.
+17. Verify readiness and reconciliation.
 
 If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
 Keep the V2 release with intake paused and correct it forward.

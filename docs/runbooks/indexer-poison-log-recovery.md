@@ -120,10 +120,10 @@ past the affected range (for example, evidence recovered from an older build):
 pnpm --filter indexer run quarantine rewind --block <blockNumber>
 ```
 
-Rewind clears hot-block bookkeeping and sets the checkpoint to
-`blockNumber - 1` with the `0x` hash sentinel. The runner logs a "migrating
-from the FireSquid" warning on the next start — that is expected, and safe
-because we only ever rewind to a finalized height.
+Rewind sets the checkpoint to `blockNumber - 1` with the `0x` hash sentinel.
+It refuses to run while `squid_processor.hot_block` has rows from an earlier release.
+In that case, start the current pipeline and wait for its next checkpoint. Then stop it and rewind.
+The runner logs a "migrating from the FireSquid" warning on the next start. That warning is expected.
 
 Restart `indexer-pipeline`. Wait for a verified checkpoint before using the projection.
 Compare the replayed trades, events and overview counters with a clean run over the same range.
@@ -142,7 +142,7 @@ If the stored terms conflict with a replayed lock, keep the checkpoint held and 
 
 ## Recover from a deep reorganization
 
-The pipeline exits if a confirmed block left the chain. The log contains `left the chain` or `hash does not match the chain`.
+The pipeline exits if a confirmed block left the chain. It raises a critical `INDEXER_POISON_LOG` alert. The log contains `left the chain` or `hash does not match the chain`.
 The stored projection then holds events that did not finally occur. A rewind does not remove those events or their identities.
 Rebuild the projection from the chain. Do not edit or delete stored evidence.
 
@@ -150,15 +150,19 @@ Rebuild the projection from the chain. Do not edit or delete stored evidence.
 2. Pause all settlement progression that reads the projection.
 3. Compare the stored checkpoint hash with two independent RPC providers.
 4. If the providers disagree, keep the pipeline stopped and escalate the incident.
-5. Keep the current database as incident evidence.
-6. Create an empty indexer database with the standard roles.
-7. Run the migration job of the deployed release on the new database.
-8. Point the pipeline and the GraphQL service to the new database.
-9. Start the pipeline from the unchanged `START_BLOCK`.
-10. Wait until `/ready` returns HTTP 200.
-11. Run reconciliation over the complete trade range.
-12. Record both checkpoints, the replaced blocks and the reconciliation result in the incident.
+5. Stop the GraphQL service and every other connection to the indexer database.
+6. Rename that database to a name that includes the incident date. Do not drop it.
+7. Create an empty database with the original name.
+8. Run the standard database bootstrap for the deployed release.
+9. Run the migration job of the deployed release.
+10. Run the entitlement verifier.
+11. Start the pipeline from the unchanged `START_BLOCK`.
+12. Wait until `/ready` returns HTTP 200.
+13. Restart the GraphQL service.
+14. Run reconciliation over the complete trade range.
+15. Record both checkpoints, the replaced blocks and the reconciliation result in the incident.
 
+Rehearse this procedure on staging before you rely on it.
 Resume progression only after reconciliation is clean.
 If this occurs again, review `FINALITY_CONFIRMATION_BLOCKS` with the Indexer and Data owners.
 
