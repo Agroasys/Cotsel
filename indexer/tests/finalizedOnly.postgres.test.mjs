@@ -171,6 +171,12 @@ async function startIndexer(databasePort, rpcUrl) {
       }
       assert.fail(`Timed out waiting for ${description}:\n${output}`);
     },
+    /** Waits until the process stops by itself and returns what it logged. */
+    async exited() {
+      for (const end = Date.now() + 20_000; Date.now() < end; await delay(50))
+        if (!running()) return { code: child.exitCode, output };
+      assert.fail(`The indexer did not stop:\n${output}`);
+    },
     ready: async () =>
       (await fetch(`http://127.0.0.1:${readinessPort}/ready`).catch(() => null))?.status === 200,
     async stop() {
@@ -237,6 +243,49 @@ test(
         assert.deepEqual(rows, [{ id: `${event}-0` }]);
         assert.equal(await count('system_event WHERE block_number = 11'), 1);
         assert.equal(await count('indexer_quarantined_log'), 0);
+      } finally {
+        await indexer?.stop();
+        await chain.close();
+        await owner.end();
+      }
+    });
+  },
+);
+
+test(
+  'a reorganization deeper than the confirmation depth stops a running indexer before it writes',
+  { skip: !dockerAvailable, timeout: 120_000 },
+  async () => {
+    await withPostgresContainer(async ({ port }) => {
+      const owner = await provision(port);
+      const chain = await startChain();
+      let indexer;
+      const stored = async () => ({
+        checkpoint: (await owner.query('SELECT height, hash FROM squid_processor.status')).rows[0],
+        events: (await owner.query('SELECT id FROM system_event ORDER BY id')).rows,
+      });
+      try {
+        chain.head = 10;
+        chain.events.set(9, [hash('orphan')]);
+        indexer = await startIndexer(port, chain.url);
+        await indexer.until(async () => (await stored()).checkpoint?.height === 9, 'block 9');
+        const before = await stored();
+        assert.deepEqual(before.events, [{ id: `${hash('orphan')}-0` }]);
+
+        // Two blocks are replaced while the process runs, then the chain moves on.
+        for (const height of [9, 10]) chain.forks.set(height, 'b');
+        chain.events.set(9, [hash('replacement')]);
+        chain.head = 13;
+        const live = await indexer.exited();
+        assert.notEqual(live.code, 0);
+        assert.match(live.output, /left the chain|hash does not match the chain/);
+        assert.deepEqual(await stored(), before);
+
+        indexer = await startIndexer(port, chain.url);
+        const restarted = await indexer.exited();
+        assert.notEqual(restarted.code, 0);
+        assert.match(restarted.output, /hash does not match the chain/);
+        assert.deepEqual(await stored(), before);
       } finally {
         await indexer?.stop();
         await chain.close();

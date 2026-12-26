@@ -140,6 +140,28 @@ If the stored terms conflict with a replayed lock, keep the checkpoint held and 
 5. The incident records the quarantined row, the correction, the released
    image digest, and the reconciliation result.
 
+## Recover from a deep reorganization
+
+The pipeline exits if a confirmed block left the chain. The log contains `left the chain` or `hash does not match the chain`.
+The stored projection then holds events that did not finally occur. A rewind does not remove those events or their identities.
+Rebuild the projection from the chain. Do not edit or delete stored evidence.
+
+1. Stop `indexer-pipeline`.
+2. Pause all settlement progression that reads the projection.
+3. Compare the stored checkpoint hash with two independent RPC providers.
+4. If the providers disagree, keep the pipeline stopped and escalate the incident.
+5. Keep the current database as incident evidence.
+6. Create an empty indexer database with the standard roles.
+7. Run the migration job of the deployed release on the new database.
+8. Point the pipeline and the GraphQL service to the new database.
+9. Start the pipeline from the unchanged `START_BLOCK`.
+10. Wait until `/ready` returns HTTP 200.
+11. Run reconciliation over the complete trade range.
+12. Record both checkpoints, the replaced blocks and the reconciliation result in the incident.
+
+Resume progression only after reconciliation is clean.
+If this occurs again, review `FINALITY_CONFIRMATION_BLOCKS` with the Indexer and Data owners.
+
 ## Do not
 
 - Do not `DELETE` from `indexer_quarantined_log` to get the pipeline started.

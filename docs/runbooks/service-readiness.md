@@ -89,7 +89,10 @@ A fresh database, a pre-start checkpoint or a documented `0x` rewind marker perm
 Until a verified checkpoint reaches `START_BLOCK`, `/ready` and `/coverage` return HTTP 503.
 Check the selected RPC and confirmation depth before restarting a pipeline that exceeds the confirmation boundary.
 
-The pipeline stores confirmed blocks only. On its first start it removes any unconfirmed block that an earlier release stored.
+The pipeline stores confirmed blocks only. With its first new confirmed block it removes any unconfirmed block that an earlier release stored.
+Before each write, the pipeline checks that the new blocks extend the stored checkpoint. It exits if they do not.
+See [Recover from a deep reorganization](indexer-poison-log-recovery.md#recover-from-a-deep-reorganization).
+If an endpoint is behind the stored checkpoint, startup tries the next configured endpoint. The pipeline exits if none is current.
 
 ### Indexer startup gates
 

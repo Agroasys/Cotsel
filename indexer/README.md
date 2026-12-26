@@ -97,7 +97,8 @@ The pipeline stores a block only after `FINALITY_CONFIRMATION_BLOCKS` confirmati
 The runtime database identity can add replay evidence but cannot delete it, so the pipeline must not need to undo a stored block.
 A larger value delays the projection by the same number of blocks.
 After a restart with no new confirmed block, the pipeline stays ready and waits for the next one.
-A reorganization deeper than this value stops the pipeline at the stored checkpoint. See [service-readiness](../docs/runbooks/service-readiness.md).
+Before each write, the pipeline checks that the new blocks extend the stored checkpoint.
+A reorganization deeper than this value stops the pipeline at that checkpoint. See [Recover from a deep reorganization](../docs/runbooks/indexer-poison-log-recovery.md#recover-from-a-deep-reorganization).
 
 ## Probes
 

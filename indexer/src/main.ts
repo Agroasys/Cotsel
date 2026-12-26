@@ -50,6 +50,7 @@ import {
   handleTreasuryPayoutAddressUpdateProposed,
   handleTreasuryPayoutAddressUpdated,
 } from './handlers/claims';
+import { handleReferenceEvent } from './handlers/references';
 import { loadConfig } from './config';
 import { createIndexerAlerts } from './alerts';
 import { createQuarantinePool, QuarantineStore } from './quarantine';
@@ -62,7 +63,8 @@ import {
   type PoisonLogInput,
 } from './poisonLog';
 import { ESCROW_ABI_FINGERPRINT } from './preflight';
-import { readProcessorCheckpoint, waitForUnprocessedConfirmedBlock } from './chainReadiness';
+import { readProcessorCheckpoint } from './chainReadiness';
+import { runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
@@ -860,6 +862,11 @@ export async function processBatch(
             );
             break;
 
+          case 'UnpauseProposalBound':
+          case 'TreasurySweepExecuted':
+            handleReferenceEvent(decoded, systemEvents, eventId, block, txHash, log, ctx);
+            break;
+
           default:
             return haltOnPoisonLog(poisonDeps, {
               ...poisonContext,
@@ -957,17 +964,14 @@ export async function bootstrap(
   ).url;
   startupComplete = true;
 
-  if (!config.rpcIngestDisabled) {
-    await waitForUnprocessedConfirmedBlock({
-      rpcUrl: selectedRpcUrl,
-      readCheckpoint,
-      finalityConfirmationBlocks: config.finalityConfirmationBlocks,
-      pollIntervalMs: config.rpcHeadPollIntervalMs ?? undefined,
-      timeoutMs: config.rpcRequestTimeoutMs ?? undefined,
-    });
-  }
-
-  await processor.run(database, processBatch);
+  await runConfirmedBlocks({
+    processor,
+    database,
+    config,
+    rpcUrl: selectedRpcUrl,
+    readCheckpoint,
+    handler: processBatch,
+  });
 }
 
 if (require.main === module) {
