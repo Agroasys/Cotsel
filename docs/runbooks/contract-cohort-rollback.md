@@ -303,17 +303,22 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The reviewed recovery source is commit `d5d50daff9341d28e5524833b060e7797a126041`.
-It is `77571fdc` (`main`) with the V2 migration files and manifests, the packaging of the relayer migrations and tests. It has no V2 behavior.
+The recovery source for review is commit `12c225e2489da3b3162a2295c18b028c1ea15b34`.
+It is `0b0635c8` (`main`) with the nonce policy and replay evidence migrations, their manifests and tests. It has no V2 behavior.
 
-| Deployed release   | Databases it accepts             |
-| ------------------ | -------------------------------- |
-| Staging `7904a777` | Its own migrations only          |
-| `main` `77571fdc`  | Its own migrations only          |
-| Recovery release   | All migrations of the V2 release |
-| V2 release         | All migrations of the V2 release |
+Changes to this source:
+
+- 26 December 2026: the replay evidence release adds one Gateway and one indexer migration. The earlier source `d5d50daf` refuses a database that has them.
+
+| Deployed release        | Databases it accepts                          |
+| ----------------------- | --------------------------------------------- |
+| Staging `7904a777`      | Its own migrations only                       |
+| `main` `0b0635c8`       | All V2 migrations, but no replay evidence     |
+| Recovery release        | All migrations of the replay evidence release |
+| Replay evidence release | All migrations of the replay evidence release |
 
 The migration history of each release is an exact prefix of the next one.
+Build the V2 release from a `main` that includes the replay evidence release. Otherwise it refuses the migrated databases.
 
 This procedure is accepted for an isolated rehearsal with V1 trades only. A deployment needs its own approval.
 Before that approval, rehearse it with the images, service configuration and managed signing of staging.
