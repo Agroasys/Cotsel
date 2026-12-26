@@ -7,6 +7,7 @@
 - 22 December 2026: one active order per company pair. The inspector both companies appoint verifies quantity and quality at every agreed handover. A carrier, facility or operator can no longer verify its own evidence. This replaces the earlier rule on documentary proof from carriers and facilities.
 - 22 December 2026, second revision: an independent inspector is required only at the stages the signed terms name. Where the signed terms authorize it, a carrier or facility can establish custody, delivery and weight from its own records. The inspection period starts without any action by the buyer. Version 2 enforces the signed remedies for non-performance, corrections, silence and disputes.
 - 23 December 2026: the inspection pauses during every review, and the buyer gets that time back. An issue that ended no longer stops the signed silence rule. The marketplace and the escrow use the same rules for silence and cure. Governance can execute an earned payment in full if the Oracle is lost after the long stop.
+- 25 December 2026: an order can sign a delivery term. The term decides which evidence shows that the supplier delivered. Payment then depends on the agreed scope and documents, and a weight is only a record. The companies can also sign a review of loss documents for goods that were totally lost after risk passed. Orders signed before this keep their policy and hash.
 
 ## Scope
 
@@ -84,6 +85,14 @@ Use deterministic integer amounts. Current launch code rounds percentage calcula
 Funded value equals confirmed supplier payment, confirmed buyer refund, accrued or withdrawn funded fee liabilities, and remaining protected value. Governed split resolution consumes the applicable remaining refundable amount exactly under the signed rules and pays only bound recipients. Account for earlier payouts and prevent competing terminal actions. Retain automatic direct transfer unless a separately evidenced transfer failure requirement warrants changing the model.
 
 Keep operational estimates separate from signed deadlines. Require bounded policy inputs and approved rules for notice, cure, amendments, dispute authority and long-stop remedies. The authoritative timestamp for a financial deadline must be aligned with confirmed eligibility and applicable notice. Retain the occurrence time as a separate audit fact. Delayed recording cannot retroactively consume the buyer's inspection opportunity. Preserve the existing activation hold. Shared references, application reservations and unconfirmed transactions convey no on-chain protection.
+
+### Delivery term and total loss
+
+A policy without a delivery term keeps the original typed hash and pays on the signed weight range. A policy with a term (FCA, FOB, CIP or CIF) hashes that original policy together with the term, the loss review period and the required loss documents. The two forms have different type hashes, so a signature for one never authorizes the other.
+
+The Oracle can open the loss review only after the origin release, only when both companies signed one, and only against the signed document requirements. It records a loss and never a delivery. The buyer has the signed period to accept or dispute, and corrections, disputes and signed silence work as in an inspection. A loss after the delivery deadline leaves payment to acceptance or governance. A transport incident alone changes no payment.
+
+Freight and insurance are separate from the goods value. They never enter the fee base or the two supplier payments.
 
 ## Compatibility and rollout
 
