@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { readFileSync } = require('node:fs');
 const { spawn } = require('node:child_process');
 const { createServicePool, parsePostgresSslMode } = require('@agroasys/shared-db');
 const { loadMigrationManifest } = require('@agroasys/shared-db/migrate');
@@ -161,6 +162,7 @@ async function recordIndexerChecksums(client, migrations) {
     }
 
     validateIndexerHistory(migrations, await loadIndexerHistory(client), { requireAll: true });
+    await client.query(readFileSync(path.join(__dirname, 'db/projection-grants.sql'), 'utf8'));
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

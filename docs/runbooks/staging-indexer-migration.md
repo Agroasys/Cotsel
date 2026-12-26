@@ -99,6 +99,14 @@ Record the returned task ARN. Do not reuse an older task-definition revision.
 17. Confirm GraphQL has no public load-balancer route or public IP.
 18. Restart the indexer and confirm processor state resumes without DDL errors.
 
+Use the bootstrap and migration image from the same reviewed revision.
+Both apply `indexer/db/projection-grants.sql` under the migration identity.
+Run bootstrap before migration to remove legacy default grants.
+Keep writers stopped until the entitlement verifier succeeds.
+The runtime can read migration history. Only the migrator can change it.
+GraphQL can read the listed projection tables. Keep internal tables private.
+Review the grant list with each new projection.
+
 After a restore, repeat Steps 12 through 18. A successful restore does not prove
 that ownership, default privileges, or cross-database isolation were retained.
 
