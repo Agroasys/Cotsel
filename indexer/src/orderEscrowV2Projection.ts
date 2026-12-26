@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { orderEscrowV2Interface } from './abi';
 import { buildEvmEventId } from './eventIdentity';
 import { safeTransactionHash, type IndexerBlock, type IndexerContext } from './handlerContext';
@@ -67,7 +68,7 @@ export async function processOrderEscrowV2Batch(
   chainId: number,
   address: string,
 ): Promise<void> {
-  const events: OrderEscrowV2Event[] = [];
+  const events = new Map<string, OrderEscrowV2Event>();
   const logs = new Map<string, Omit<PoisonLogInput, 'reason' | 'error'>>();
   for (const block of ctx.blocks) {
     for (const log of block.logs) {
@@ -79,21 +80,32 @@ export async function processOrderEscrowV2Batch(
         txHash: safeTransactionHash(log),
         log,
       };
+      let event: OrderEscrowV2Event;
       try {
-        const event = orderEscrowV2Observation(chainId, address, block.header, log, raw.txHash);
-        events.push(event);
-        logs.set(event.id, { ...raw, eventName: event.eventName });
+        event = orderEscrowV2Observation(chainId, address, block.header, log, raw.txHash);
       } catch (error) {
         return haltOnPoisonLog(poisonDeps, { ...raw, reason: 'UNDECODABLE', error });
       }
+      const previous = events.get(event.id);
+      if (previous) {
+        if (isDeepStrictEqual(previous, event)) continue;
+        return haltOnPoisonLog(poisonDeps, {
+          ...raw,
+          reason: 'HANDLER_FAILURE',
+          eventName: event.eventName,
+          error: new Error('Conflicting escrow logs have the same event identity'),
+        });
+      }
+      events.set(event.id, event);
+      logs.set(event.id, { ...raw, eventName: event.eventName });
     }
   }
 
-  const additions = await assertReplayMatches(ctx.store, poisonDeps, events, logs);
+  const additions = await assertReplayMatches(ctx.store, poisonDeps, [...events.values()], logs);
 
   try {
     if (additions.length) await ctx.store.insert(additions);
-    if (events.length) await ctx.store.upsert(events);
+    if (events.size) await ctx.store.upsert([...events.values()]);
   } catch (error) {
     if (isNonRetryablePersistenceError(error)) {
       const failure = new Error(

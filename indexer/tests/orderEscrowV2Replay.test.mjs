@@ -21,18 +21,23 @@ const funding = (amount) =>
 function harness() {
   const tables = new Map();
   const quarantined = [];
+  const upserted = [];
   const table = (model) => tables.get(model) ?? tables.set(model, new Map()).get(model);
   const save = async (rows) => rows.forEach((row) => table(row.constructor).set(row.id, row));
   const store = {
     find: async (model) => [...table(model).values()],
     insert: save,
-    upsert: save,
+    upsert: async (rows) => {
+      upserted.push(...rows);
+      await save(rows);
+    },
   };
-  const run = (log, blockHash = id('block')) =>
+  const run = (log, blockHash = id('block')) => runLogs([log], blockHash);
+  const runLogs = (logs, blockHash = id('block')) =>
     processOrderEscrowV2Batch(
       {
         store,
-        blocks: [{ header: { height: 15, hash: blockHash, timestamp: 1 }, logs: [log] }],
+        blocks: [{ header: { height: 15, hash: blockHash, timestamp: 1 }, logs }],
         log: { info() {} },
       },
       {
@@ -43,7 +48,7 @@ function harness() {
       84532,
       ADDRESS,
     );
-  return { run, table, quarantined };
+  return { run, runLogs, table, quarantined, upserted };
 }
 
 test('version 2 replay keeps one event and its identity', async () => {
@@ -87,4 +92,14 @@ test('a version 2 event with its own id parameter still protects its other param
   table(IndexerEventIdentity).clear();
   const changed = log('ResolutionApproved', values('0x' + '22'.repeat(20)));
   await assert.rejects(run(changed), PoisonLogHaltError);
+});
+
+test('one version 2 batch keeps an identical duplicate once and stops on a conflicting one', async () => {
+  const same = harness();
+  await same.runLogs([funding(5n), funding(5n)]);
+  assert.equal(same.upserted.length, 1);
+  const conflict = harness();
+  await assert.rejects(conflict.runLogs([funding(5n), funding(6n)]), PoisonLogHaltError);
+  assert.equal(conflict.upserted.length, 0);
+  assert.equal(conflict.quarantined.length, 1);
 });

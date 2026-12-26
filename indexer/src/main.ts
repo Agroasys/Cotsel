@@ -50,6 +50,7 @@ import {
   handleTreasuryPayoutAddressUpdateProposed,
   handleTreasuryPayoutAddressUpdated,
 } from './handlers/claims';
+import { handleReferenceEvent } from './handlers/references';
 import { loadConfig } from './config';
 import { createIndexerAlerts } from './alerts';
 import { createQuarantinePool, QuarantineStore } from './quarantine';
@@ -64,7 +65,8 @@ import {
 import { ESCROW_ABI_FINGERPRINT } from './preflight';
 import { processOrderEscrowV2Batch } from './orderEscrowV2Projection';
 import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
-import { readProcessorCheckpoint, waitForUnprocessedConfirmedBlock } from './chainReadiness';
+import { readProcessorCheckpoint } from './chainReadiness';
+import { runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
@@ -862,6 +864,11 @@ export async function processBatch(
             );
             break;
 
+          case 'UnpauseProposalBound':
+          case 'TreasurySweepExecuted':
+            handleReferenceEvent(decoded, systemEvents, eventId, block, txHash, log, ctx);
+            break;
+
           default:
             return haltOnPoisonLog(poisonDeps, {
               ...poisonContext,
@@ -952,22 +959,18 @@ export async function bootstrap(
   await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
 
-  if (!config.rpcIngestDisabled) {
-    await waitForUnprocessedConfirmedBlock({
-      rpcUrl: selectedRpcUrl,
-      readCheckpoint,
-      finalityConfirmationBlocks: config.finalityConfirmationBlocks,
-      pollIntervalMs: config.rpcHeadPollIntervalMs ?? undefined,
-      timeoutMs: config.rpcRequestTimeoutMs ?? undefined,
-    });
-  }
-
-  await processor.run(
+  await runConfirmedBlocks({
+    processor,
     database,
-    config.protocolVersion === 'order_v2'
-      ? (ctx) => processOrderEscrowV2Batch(ctx, poisonLogDeps(ctx), config.chainId, ESCROW_ADDRESS)
-      : processBatch,
-  );
+    config,
+    rpcUrl: selectedRpcUrl,
+    readCheckpoint,
+    handler:
+      config.protocolVersion === 'order_v2'
+        ? (ctx) =>
+            processOrderEscrowV2Batch(ctx, poisonLogDeps(ctx), config.chainId, ESCROW_ADDRESS)
+        : processBatch,
+  });
 }
 
 if (require.main === module) {

@@ -303,8 +303,8 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery source for review is commit `12c225e2489da3b3162a2295c18b028c1ea15b34`.
-It is `0b0635c8` (`main`) with the nonce policy and replay evidence migrations, their manifests and tests. It has no V2 behavior.
+The recovery source for review is commit `ba74a604aec17df7cc4173507d9b3e876989c51c`.
+It is `0b0635c8` (`main`) with the nonce policy and replay evidence migrations, their manifests, the restricted indexer permissions and tests. It has no V2 behavior.
 
 Changes to this source:
 
@@ -351,7 +351,7 @@ Stop if a value is missing or step 1 finds any other difference. A tag or a bran
 3. Deploy the recovery release. Its migration jobs prepare the databases.
 4. Verify readiness, reconciliation and one read of each open trade.
 5. Accept the recovery release before you continue.
-6. Deploy the V2 release with intake paused. It has no pending migration.
+6. Deploy the V2 release with intake paused. Run its indexer migration job and entitlement verifier, although no migration is pending. The job applies the current database permissions.
 
 A failure in step 3 cannot return to an earlier release after the migrations commit.
 Each migration is one transaction, so a failed migration changes nothing. Correct it forward with intake paused.
@@ -365,9 +365,13 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 5. Reconcile every registered V2 escrow from deployment through a common finalized block on independent approved witnesses. Include enrollments, funding, protected balances and unresolved movements.
 6. Match chain identities to backend records and reconcile the relayer signing journal, including pending nonces. Record block hashes, database snapshot identifiers and worker fences.
 7. Stop if records are missing, disagree, change during the check, or show obligations. Keep V2 servicing available with intake paused and repair forward.
-8. If each count is zero and these checks agree, deploy the recovery release. Do not run an older migration job.
-9. Verify readiness and reconciliation. Continue the settlement of the open trades.
-10. Return to a corrected V2 release later with the ordinary deployment steps.
+8. If each count is zero and these checks agree, stop the indexer and record its checkpoint height.
+9. Deploy the recovery release. Do not run an older migration job or database bootstrap.
+10. Verify readiness and reconciliation. Continue the settlement of the open trades.
+11. Before you return to a corrected release, stop the indexer.
+12. Deploy the corrected release with the ordinary deployment steps, but keep its indexer stopped.
+13. With the database owner session, rewind the indexer to the block after the recorded checkpoint. See [Replay](indexer-poison-log-recovery.md#5-replay).
+14. Start the indexer. The replay records the event identities that the recovery release did not record.
 
 If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
 Keep the V2 release with intake paused and correct it forward.

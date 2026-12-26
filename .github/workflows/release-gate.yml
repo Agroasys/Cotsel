@@ -559,7 +559,9 @@ jobs:
         run: pnpm --filter ./notifications run build
 
       - name: Prepare CI gate env file
-        run: cp scripts/tests/fixtures/runtime.env .env.runtime
+        run: |
+          cp scripts/tests/fixtures/runtime.env .env.runtime
+          sed -i 's/^STAGING_E2E_REAL_DYNAMIC_START_BLOCK=.*/STAGING_E2E_REAL_DYNAMIC_START_BLOCK=false/' .env.runtime
 
       - name: Run staging gate path (CI-safe config mode)
         shell: bash

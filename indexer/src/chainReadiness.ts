@@ -1,5 +1,4 @@
 import { evaluateReadiness, type ReadinessResult } from '@agroasys/shared-edge';
-import { setTimeout as delay } from 'node:timers/promises';
 import { RpcUnavailableError, callRpc } from './rpc-preflight';
 
 /**
@@ -15,7 +14,7 @@ import { RpcUnavailableError, callRpc } from './rpc-preflight';
 
 export const PROCESSOR_STATUS_TABLE = 'squid_processor.status';
 
-const DEFAULT_TIMEOUT_MS = 3000;
+export const DEFAULT_TIMEOUT_MS = 3000;
 const EMPTY_HASH = '0x';
 
 export class ChainReadinessError extends Error {
@@ -95,7 +94,7 @@ async function getBlockHeader(
   return { number: parseQuantity(block.number, 'eth_getBlockByNumber'), hash: block.hash };
 }
 
-async function getChainHead(rpcUrl: string, timeoutMs: number): Promise<bigint> {
+export async function getChainHead(rpcUrl: string, timeoutMs: number): Promise<bigint> {
   return parseQuantity(await callRpc(rpcUrl, 'eth_blockNumber', [], timeoutMs), 'eth_blockNumber');
 }
 
@@ -149,7 +148,8 @@ export async function assertCheckpointOnChain(
   const { checkpoint } = input;
   if (!checkpoint) return 'none';
   if (input.confirmedHeight !== undefined && BigInt(checkpoint.height) > input.confirmedHeight) {
-    throw new ChainReadinessError('Stored checkpoint exceeds the confirmed height');
+    // A node can lag behind the one that confirmed the checkpoint. Try the next endpoint.
+    throw new RpcUnavailableError('Stored checkpoint exceeds the confirmed height');
   }
   if (checkpoint.height < input.startBlock || checkpoint.hash === EMPTY_HASH) {
     return 'none';
@@ -174,33 +174,6 @@ export async function assertCheckpointOnChain(
     );
   }
   return 'verified';
-}
-
-/**
- * The processor stores confirmed blocks only. The installed runner exits when it
- * starts with no confirmed block to process, so a caught-up restart waits here.
- */
-export async function waitForUnprocessedConfirmedBlock(input: {
-  rpcUrl: string;
-  readCheckpoint: () => Promise<ProcessorCheckpoint | null>;
-  finalityConfirmationBlocks: number;
-  pollIntervalMs?: number;
-  timeoutMs?: number;
-}): Promise<void> {
-  const checkpoint = await input.readCheckpoint();
-  if (!checkpoint) return;
-  const required = BigInt(checkpoint.height) + BigInt(input.finalityConfirmationBlocks);
-  for (;;) {
-    try {
-      if ((await getChainHead(input.rpcUrl, input.timeoutMs ?? DEFAULT_TIMEOUT_MS)) > required) {
-        return;
-      }
-    } catch (error) {
-      // Readiness reports the outage. The process has nothing to do until the RPC returns.
-      if (!(error instanceof RpcUnavailableError)) throw error;
-    }
-    await delay(input.pollIntervalMs ?? 1000);
-  }
 }
 
 export interface IndexerReadinessDependencies {
