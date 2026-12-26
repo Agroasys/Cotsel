@@ -18,6 +18,8 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
     uint256 private constant RESOLUTION_APPROVAL_LIFETIME = 7 days;
     mapping(bytes32 => Trade) private trades;
     mapping(bytes32 => mapping(PerformanceMilestone => DeadlineNotice)) public deadlineNotices;
+    /// @dev Orders whose review began with a report that all goods were lost.
+    mapping(bytes32 => bool) internal lossReviewed;
     mapping(bytes32 => mapping(bytes32 => CorrectionReview)) public corrections;
     mapping(bytes32 => mapping(bytes32 => bool)) private usedDeliveryEvidence;
     /// @dev Since when the running inspection is paused by a hold.
@@ -272,13 +274,22 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
             // Once silence earned the payment, a later finding is a contractual claim.
             if (!earned && (trade.policy.reinspectionSeconds == 0 || !onTime)) {
                 trade.silenceCounts = false;
-            } else if (!earned && block.timestamp + trade.policy.reinspectionSeconds > trade.inspectionEndsAt) {
-                trade.inspectionEndsAt = uint64(block.timestamp + trade.policy.reinspectionSeconds);
+            } else if (!earned) {
+                uint256 endsAt = block.timestamp + _reviewAgainSeconds(key, trade);
+                if (endsAt > trade.inspectionEndsAt) trade.inspectionEndsAt = uint64(endsAt);
             }
         }
         emit CorrectionResolved(
             key, correction, review, correctedDelivery, deliveredAt, trade.inspectionEndsAt, trade.silenceCounts
         );
+    }
+
+    /// @dev Goods that were reported lost and then arrived were never inspected, so the buyer gets the full
+    ///      signed inspection period and not only the time to look again.
+    function _reviewAgainSeconds(bytes32 key, Trade storage trade) private view returns (uint32) {
+        uint32 again = trade.policy.reinspectionSeconds;
+        uint32 full = trade.policy.inspectionSeconds;
+        return lossReviewed[key] && full > again ? full : again;
     }
 
     /// @dev An inspection that ended before the hold gets no time back, so an earned payment stays earned.

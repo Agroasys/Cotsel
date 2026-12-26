@@ -24,6 +24,7 @@ abstract contract OrderEscrowLossReview is OrderEscrowLifecycle {
                 || lossEvidence == bytes32(0) || deliveredNotice == bytes32(0) || lostAt < trade.handedOverAt
         ) revert InvalidOrderEvidence();
         // Goods that were already late when they were lost leave the buyer's claim for delay open.
+        lossReviewed[key] = true;
         _openReview(key, trade, trade.policy.lossReviewSeconds, lossEvidence, lostAt, silenceAgreed);
         emit LossReviewOpened(
             key, block.timestamp, trade.inspectionEndsAt, lossEvidence, deliveredNotice, lostAt, trade.silenceCounts

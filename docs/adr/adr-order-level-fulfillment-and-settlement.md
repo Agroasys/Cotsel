@@ -90,7 +90,7 @@ Keep operational estimates separate from signed deadlines. Require bounded polic
 
 A policy without a delivery term keeps the original typed hash and pays on the signed weight range. A policy with a term (FCA, FOB, CIP or CIF) hashes that original policy together with the term, the loss review period and the required loss documents. The two forms have different type hashes, so a signature for one never authorizes the other.
 
-The Oracle can open the loss review only after the origin release, only when both companies signed one, and only against the signed document requirements. It records a loss and never a delivery. The buyer has the signed period to accept or dispute, and corrections, disputes and signed silence work as in an inspection. A loss after the delivery deadline leaves payment to acceptance or governance. A transport incident alone changes no payment.
+The Oracle can open the loss review only after the origin release, only when both companies signed one, and only against the signed document requirements. It records a loss and never a delivery. The buyer has the signed period to accept or dispute, and corrections, disputes and signed silence work as in an inspection. A loss after the delivery deadline leaves payment to acceptance or governance. If the goods arrive after all, the correction starts the full signed inspection period. A transport incident alone changes no payment.
 
 Freight and insurance are separate from the goods value. They never enter the fee base or the two supplier payments.
 

@@ -122,6 +122,30 @@ contract OrderEscrowDeliveryTermsTest is OrderEscrowFixture {
         assertEq(token.balanceOf(agreement.supplier), agreement.firstTranche + agreement.finalTranche);
     }
 
+    function testGoodsThatWereWronglyReportedLostGetTheFullInspection() public {
+        policy.inspectionSeconds = 7 days;
+        policy.reinspectionSeconds = 1 days;
+        bytes32 key = fundWithTerm(3, 5 days, true);
+        releaseOrigin(key, 2_000_000_000);
+        reviewLoss(key, policy.lossEvidenceHash, uint64(vm.getBlockTimestamp()));
+        vm.startPrank(escrow.ORACLE());
+        bytes32 correction = keccak256("the goods arrived");
+        escrow.holdForCorrection(key, correction, uint64(vm.getBlockTimestamp()));
+        escrow.resolveCorrection(
+            key, correction, NOTICE, keccak256("arrival"), 0, uint64(vm.getBlockTimestamp())
+        );
+        vm.stopPrank();
+        uint256 endsAt = vm.getBlockTimestamp() + 7 days;
+        assertEq(escrow.getTrade(key).inspectionEndsAt, endsAt);
+        vm.warp(endsAt - 1);
+        vm.prank(escrow.RELAYER());
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
+        escrow.releaseAfterInspectionExpiry(key);
+        vm.prank(agreement.buyer);
+        escrow.protectDispute(key, keccak256("damaged"));
+        assertEq(escrow.getTrade(key).remaining, agreement.finalTranche);
+    }
+
     function testBuyerCanDisputeTheLossDocuments() public {
         bytes32 key = fundWithTerm(4, 5 days, true);
         releaseOrigin(key, 2_000_000_000);
