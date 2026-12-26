@@ -10,7 +10,7 @@ to do when it reports a gap or a backlog.
 ## What the control does
 
 The chain is the independent enumeration authority. Trade ids are allocated
-sequentially from 1 up to `tradeCounter`, so the contract alone defines the
+sequentially from zero through `tradeCounter - 1`, so the contract alone defines the
 complete id space a sweep must cover — reconciliation never asks the indexer
 what exists.
 
@@ -42,7 +42,7 @@ Each run:
    - both hold it → the existing field-level drift classification
    - indexer holds more trades than the chain allocated → `INDEXER_SURPLUS_RECORDS` (critical)
 5. Runs an **independent indexer-side enumeration**: it walks the indexer's own id
-   set (offset pagination over `id`) and reports any id the chain never allocated
+   set (keyset pagination over physical `id`) and reports any id the chain never allocated
    (`>= tradeCounter`, negative, or non-numeric) as `ONCHAIN_TRADE_MISSING`. This
    proves the indexer-only direction directly — `fetchTradesByIds` can only echo ids
    from its own `tradeId_in` filter, and a raw count can hide a surplus id when a
@@ -60,6 +60,10 @@ Each run:
 ordering operators on it are lexicographic (`"10"` sorts before `"9"`) and
 cannot express a numeric keyset. Asking the indexer for an explicit id set
 sidesteps that, and any id absent from the response is a projection gap.
+
+A complete comparison can precede finality. For financial evidence, the Gateway verifies both block hashes against the canonical chain.
+The reconciliation anchor must cover the receipt and be at or below the current finalized block.
+A newer drift or unresolved containment blocks the affected trade.
 
 ## Reading a completed run
 
@@ -80,9 +84,9 @@ LIMIT 5;
   entire chain range up to its boundary block.
 - `indexer_enumeration_truncated = true` — the indexer-side walk stopped at
   `RECONCILIATION_INDEXER_ENUMERATION_LIMIT` before exhausting the projection,
-  so ids beyond `indexer_enumeration_walked` were never checked. The run is
-  **not** complete coverage and its cursor is held; raise the limit and re-run.
-- `coverage_complete = false` — the run was budget-bounded. This is normal
+  so some identities still need verification. The financial cursor stays held.
+  Run the next page from the saved physical identity.
+- `coverage_complete = false` — inspect the cursor, findings, source stability and remaining work. This is normal
   throughput while `uncovered_tail` shrinks run over run; it is **not** a clean
   sweep and must not be treated as one for close purposes. A held cursor also
   reports incomplete coverage, even when the window reached the chain counter.
@@ -189,8 +193,8 @@ tail returns to zero, so ordinary bursts do not page anyone.
 | `RECONCILIATION_COVERAGE_BOUNDARY`             | `finalized` | Chain finality tag resolved for reference. The run anchors reads to the indexer's processed block; if the indexer is ahead of this tag the run logs the re-org exposure. |
 | `RECONCILIATION_COVERAGE_MAX_AGE_MS`           | `3600000`   | Age SLA over the uncovered tail.                                                                                                                                         |
 | `RECONCILIATION_CHAIN_READ_CONCURRENCY`        | `8`         | Parallel chain reads per batch.                                                                                                                                          |
-| `RECONCILIATION_INDEXER_ENUMERATION_LIMIT`     | `100000`    | Upper bound on ids walked by the independent indexer-side enumeration. Hitting the bound holds the cursor and marks the run incomplete.                                  |
-| `RECONCILIATION_INDEXER_ENUMERATION_PAGE_SIZE` | `1000`      | Page size for that enumeration's offset pagination (max 5000).                                                                                                           |
+| `RECONCILIATION_INDEXER_ENUMERATION_LIMIT`     | `100000`    | Per-run identity budget. An unfinished walk resumes on the next run and holds financial coverage.                                                                        |
+| `RECONCILIATION_INDEXER_ENUMERATION_PAGE_SIZE` | `1000`      | Page size for the physical identity keyset (max 5000).                                                                                                                   |
 
 ## Do not
 
