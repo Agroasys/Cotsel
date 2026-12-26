@@ -106,7 +106,10 @@ test('indexer pipeline and GraphQL use distinct non-migration identities', async
   assert.doesNotMatch(migration, /task_role_arn/);
 
   const entrypoint = await readFile('indexer/src/main.ts', 'utf8');
-  assert.match(entrypoint, /new TypeormDatabase\(\{ initializeStateSchema: false \}\)/);
+  assert.match(
+    entrypoint,
+    /new TypeormDatabase\(\{ initializeStateSchema: false, supportHotBlocks: false \}\)/,
+  );
 });
 
 test('oracle reads reconciliation containment with its dedicated reader identity', async () => {

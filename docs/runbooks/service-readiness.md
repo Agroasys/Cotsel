@@ -89,6 +89,8 @@ A fresh database, a pre-start checkpoint or a documented `0x` rewind marker perm
 Until a verified checkpoint reaches `START_BLOCK`, `/ready` and `/coverage` return HTTP 503.
 Check the selected RPC and confirmation depth before restarting a pipeline that exceeds the confirmation boundary.
 
+The pipeline stores confirmed blocks only. On its first start it removes any unconfirmed block that an earlier release stored.
+
 ### Indexer startup gates
 
 The indexer pipeline exits non-zero instead of projecting when any of these

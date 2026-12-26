@@ -91,6 +91,14 @@ These findings are tracked upstream in [subsquid/squid-sdk#547](https://github.c
 
 The archive uses the existing start block and stored checkpoint. Contract, ABI, chain, finality, quarantine and checkpoint checks remain active. Remove `GATEWAY_URL` to return to RPC-only ingestion without discarding the checkpoint. Historical catch-up can take substantially longer through RPC alone.
 
+## Confirmed blocks
+
+The pipeline stores a block only after `FINALITY_CONFIRMATION_BLOCKS` confirmations. It never stores the unconfirmed tip.
+The runtime database identity can add replay evidence but cannot delete it, so the pipeline must not need to undo a stored block.
+A larger value delays the projection by the same number of blocks.
+After a restart with no new confirmed block, the pipeline stays ready and waits for the next one.
+A reorganization deeper than this value stops the pipeline at the stored checkpoint. See [service-readiness](../docs/runbooks/service-readiness.md).
+
 ## Probes
 
 The pipeline serves `GET /health` (liveness) and `GET /ready` (readiness) on

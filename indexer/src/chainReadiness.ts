@@ -1,4 +1,5 @@
 import { evaluateReadiness, type ReadinessResult } from '@agroasys/shared-edge';
+import { setTimeout as delay } from 'node:timers/promises';
 import { RpcUnavailableError, callRpc } from './rpc-preflight';
 
 /**
@@ -173,6 +174,33 @@ export async function assertCheckpointOnChain(
     );
   }
   return 'verified';
+}
+
+/**
+ * The processor stores confirmed blocks only. The installed runner exits when it
+ * starts with no confirmed block to process, so a caught-up restart waits here.
+ */
+export async function waitForUnprocessedConfirmedBlock(input: {
+  rpcUrl: string;
+  readCheckpoint: () => Promise<ProcessorCheckpoint | null>;
+  finalityConfirmationBlocks: number;
+  pollIntervalMs?: number;
+  timeoutMs?: number;
+}): Promise<void> {
+  const checkpoint = await input.readCheckpoint();
+  if (!checkpoint) return;
+  const required = BigInt(checkpoint.height) + BigInt(input.finalityConfirmationBlocks);
+  for (;;) {
+    try {
+      if ((await getChainHead(input.rpcUrl, input.timeoutMs ?? DEFAULT_TIMEOUT_MS)) > required) {
+        return;
+      }
+    } catch (error) {
+      // Readiness reports the outage. The process has nothing to do until the RPC returns.
+      if (!(error instanceof RpcUnavailableError)) throw error;
+    }
+    await delay(input.pollIntervalMs ?? 1000);
+  }
 }
 
 export interface IndexerReadinessDependencies {

@@ -62,7 +62,7 @@ import {
   type PoisonLogInput,
 } from './poisonLog';
 import { ESCROW_ABI_FINGERPRINT } from './preflight';
-import { readProcessorCheckpoint } from './chainReadiness';
+import { readProcessorCheckpoint, waitForUnprocessedConfirmedBlock } from './chainReadiness';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
@@ -938,7 +938,8 @@ let selectedRpcUrl: string | null = null;
 let startupComplete = false;
 
 export async function bootstrap(
-  database = new TypeormDatabase({ initializeStateSchema: false }),
+  // The runtime identity cannot delete replay evidence, so an unconfirmed block must not reach it.
+  database = new TypeormDatabase({ initializeStateSchema: false, supportHotBlocks: false }),
 ): Promise<void> {
   await startProbeServer(
     createIndexerProbeOptions(config, {
@@ -955,6 +956,16 @@ export async function bootstrap(
     })
   ).url;
   startupComplete = true;
+
+  if (!config.rpcIngestDisabled) {
+    await waitForUnprocessedConfirmedBlock({
+      rpcUrl: selectedRpcUrl,
+      readCheckpoint,
+      finalityConfirmationBlocks: config.finalityConfirmationBlocks,
+      pollIntervalMs: config.rpcHeadPollIntervalMs ?? undefined,
+      timeoutMs: config.rpcRequestTimeoutMs ?? undefined,
+    });
+  }
 
   await processor.run(database, processBatch);
 }
