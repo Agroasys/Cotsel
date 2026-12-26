@@ -1,6 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import { createInvestigationReader } from '../src/core/settlementInvestigation';
 import { ReconciliationReadService } from '../src/core/reconciliationReadService';
+import { createPostgresGaslessTransactionOutcomeRecorder } from '../src/core/gaslessTransactionOutcomeStore';
 import { createPostgresSettlementStore } from '../src/core/settlementStore';
 import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
 import { settlementAmountHttpFixture } from './helpers/settlementAmountHttpFixture';
@@ -140,6 +140,61 @@ describePostgres('settlement amounts through PostgreSQL', () => {
     });
     expect(failed.items.map((item) => item.platformHandoffId)).toEqual(['page-3']);
   });
+  test('does not borrow freshness or attempts from a newer handoff for the same trade', async () => {
+    const store = createPostgresSettlementStore(db.runtime);
+    const reads = ReconciliationReadService.fromPostgres(store, db.runtime);
+    const input = {
+      platformId: 'local',
+      tradeId: '990',
+      phase: 'lock',
+      settlementChannel: 'cotsel_escrow',
+      displayCurrency: 'USD',
+      displayAmount: '0.01',
+      requestId: 'local',
+      sourceApiKeyId: 'local',
+    };
+    const old = await store.createHandoff({ ...input, platformHandoffId: 'one' });
+    const next = await store.createHandoff({ ...input, platformHandoffId: 'two' });
+    await db.owner.query(
+      "UPDATE settlement_handoffs SET updated_at='2025-01-01T00:00:00' WHERE handoff_id=$1",
+      [old.handoffId],
+    );
+    const tx = '0x' + 'e'.repeat(64),
+      addr = '0x' + '6'.repeat(40);
+    const recorder = createPostgresGaslessTransactionOutcomeRecorder(db.runtime);
+    await recorder.recordPrepared({
+      transactionHash: tx,
+      resourceType: 'settlement_handoff',
+      resourceId: old.handoffId,
+      applicationRequestId: 'local-transaction',
+      operation: 'lock',
+      chainId: 84532,
+      signerAddress: addr,
+      nonce: 1,
+      transactionType: 2,
+      maxFeePerGasWei: '1',
+      destinationAddress: addr,
+      valueWei: '0',
+      gasLimit: '65000',
+      calldataHash: tx,
+      intentHash: tx,
+      sourceApiKeyId: 'local',
+    });
+    await recorder.markBroadcastUnknown(tx, 'BROADCAST_UNKNOWN');
+    const record = await reads.getReconciliationHandoff(old.handoffId);
+    expect(record.handoff?.tradeProjection?.handoffId).toBe(next.handoffId);
+    expect(record.freshness.sourceFreshAt).toBe(record.handoff?.updatedAt);
+    expect(record.investigation?.attempts).toEqual([
+      expect.objectContaining({
+        transactionHash: tx,
+        status: 'broadcast_unknown',
+        finality: 'unknown',
+      }),
+    ]);
+    expect((await reads.getReconciliationHandoff(next.handoffId)).investigation?.attempts).toEqual(
+      [],
+    );
+  });
   function body(id: string, amounts: string): string {
     return `{"platformId":"amount-tests","platformHandoffId":"${id}","tradeId":"1","phase":"lock","settlementChannel":"cotsel_escrow","displayCurrency":"USD","assetSymbol":"USDC",${amounts}}`;
   }
@@ -205,11 +260,7 @@ describePostgres('settlement amounts through PostgreSQL', () => {
       );
       await dispatcher.processDueDeliveries();
       expect(http.receipts).toHaveLength(before + 1);
-      const reads = new ReconciliationReadService(
-        restartedStore,
-        undefined,
-        createInvestigationReader(db.runtime),
-      );
+      const reads = ReconciliationReadService.fromPostgres(restartedStore, db.runtime);
       const detail = await reads.getReconciliationHandoff(payload.data.handoffId);
       expect(detail.handoff?.exactAmounts).toEqual({
         display: {

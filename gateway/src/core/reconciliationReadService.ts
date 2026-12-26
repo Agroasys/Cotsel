@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { exceptionPriority, type Queue } from './settlementQueue';
-import type { InvestigationReader } from './settlementInvestigation';
+import type { Pool } from 'pg';
+import { createInvestigationReader, type InvestigationReader } from './settlementInvestigation';
 import type {
   SettlementExecutionEventRecord,
   SettlementExecutionStatus,
@@ -154,6 +155,10 @@ function combineDegradedReasons(reasons: Array<string | null | undefined>): stri
 }
 
 export class ReconciliationReadService implements ReconciliationReadReader {
+  static fromPostgres(store: SettlementStore, pool: Pool) {
+    return new ReconciliationReadService(store, undefined, createInvestigationReader(pool));
+  }
+
   constructor(
     private readonly settlementStore: SettlementStore,
     private readonly now: () => Date = () => new Date(),
@@ -194,7 +199,11 @@ export class ReconciliationReadService implements ReconciliationReadReader {
           source: 'gateway_settlement_ledger',
           sourceFreshAt: maxTimestamp([
             handoffs.sourceFreshAt,
-            ...items.map((item) => item.tradeProjection?.updatedAt ?? null),
+            ...items.map((item) =>
+              item.tradeProjection?.handoffId === item.handoffId
+                ? item.tradeProjection.updatedAt
+                : null,
+            ),
           ]),
           queriedAt,
           available: responseDegradedReason ? false : true,
@@ -277,7 +286,7 @@ export class ReconciliationReadService implements ReconciliationReadReader {
           source: 'gateway_settlement_ledger',
           sourceFreshAt: maxTimestamp([
             handoff.updatedAt,
-            tradeProjection?.updatedAt ?? null,
+            tradeProjection?.handoffId === handoffId ? tradeProjection.updatedAt : null,
             ...events.map((event) => event.observedAt),
           ]),
           queriedAt,
