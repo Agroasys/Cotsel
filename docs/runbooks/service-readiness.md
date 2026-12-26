@@ -94,14 +94,18 @@ Check the selected RPC and confirmation depth before restarting a pipeline that 
 The indexer pipeline exits non-zero instead of projecting when any of these
 fails. Each is logged as a structured `eventType`.
 
-| Gate                                | Fails when                                                                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Configuration                       | A numeric setting is not a whole integer or is out of range (for example `START_BLOCK=12abc`, `CHAIN_ID=0`)                              |
-| RPC selection                       | No configured endpoint serves `CHAIN_ID`; any endpoint on another chain fails immediately                                                |
-| Contract preflight                  | No code at `CONTRACT_ADDRESS`, codehash or ABI fingerprint drift, `START_BLOCK` ahead of head or before deployment                       |
-| Finality (`chain.preflight_passed`) | The endpoint cannot answer `eth_getBlockByNumber("finalized")`, or reports a finalized block above head                                  |
-| Stored checkpoint                   | A non-initial checkpoint names a block the chain does not have, or whose hash differs (database from another chain, deployment, or fork) |
-| Quarantine                          | Unresolved quarantined logs remain ([indexer-poison-log-recovery](indexer-poison-log-recovery.md))                                       |
+| Gate                                | Fails when                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Configuration                       | A numeric setting is not a whole integer or is out of range (for example `START_BLOCK=12abc`, `CHAIN_ID=0`)                                     |
+| RPC selection                       | No configured endpoint serves `CHAIN_ID`; any endpoint on another chain fails immediately                                                       |
+| Contract preflight                  | No code at `CONTRACT_ADDRESS`, codehash or ABI fingerprint drift, `START_BLOCK` differs from the deployment block or its history is unavailable |
+| Finality (`chain.preflight_passed`) | The endpoint cannot answer `eth_getBlockByNumber("finalized")`, or reports a finalized block above head                                         |
+| Stored checkpoint                   | A non-initial checkpoint names a block the chain does not have, or whose hash differs (database from another chain, deployment, or fork)        |
+| Quarantine                          | Unresolved quarantined logs remain ([indexer-poison-log-recovery](indexer-poison-log-recovery.md))                                              |
+
+In staging and production, verify matching code at `START_BLOCK` and no code at its predecessor.
+Select an archive-capable RPC endpoint if the current provider cannot prove both.
+Only local development permits partial historical verification.
 
 A stored-checkpoint failure means the indexer database does not match the
 configured chain. Do not rewind blindly: confirm which chain and deployment the

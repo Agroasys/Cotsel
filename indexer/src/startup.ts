@@ -45,6 +45,7 @@ export async function runStartupGates(deps: StartupGateDeps): Promise<void> {
       expectedCodehash: config.expectedContractCodehash,
       expectedAbiFingerprint: config.expectedAbiFingerprint,
       verifyStartBlockCode: config.verifyStartBlockCode,
+      allowPartialHistory: config.cotselEnvironment === 'local',
     },
     {
       warn: (message, meta) =>
