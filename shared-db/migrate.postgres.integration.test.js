@@ -280,6 +280,10 @@ test(
         const original = await legacyRead();
         const sql = `
           ALTER TABLE amounts ADD COLUMN checked_amount bigint;
+          CREATE FUNCTION mirror_legacy_amount() RETURNS trigger LANGUAGE plpgsql AS $fixture$
+          BEGIN NEW.checked_amount := NEW.amount; RETURN NEW; END; $fixture$;
+          CREATE TRIGGER legacy_amount BEFORE INSERT OR UPDATE OF amount ON amounts
+            FOR EACH ROW EXECUTE FUNCTION mirror_legacy_amount();
           UPDATE amounts SET checked_amount = amount;
         `;
         fixture = createMigrationFixture(sql, '202612260001', await fingerprintAfterSql(pool, sql));
@@ -302,6 +306,16 @@ test(
           blocker.release();
         }
         assert.deepEqual(await legacyRead(), original);
+        const reader = await runtime.connect();
+        try {
+          await reader.query('BEGIN');
+          await reader.query('SELECT amount FROM amounts WHERE id=1');
+          await assert.rejects(runVersionedMigrations(options), { code: '55P03' });
+        } finally {
+          await reader.query('ROLLBACK');
+          reader.release();
+        }
+        await assert.rejects(pool.query('SELECT checked_amount FROM amounts'), { code: '42703' });
         await pool.query(`
           CREATE FUNCTION interrupt_backfill() RETURNS trigger LANGUAGE plpgsql AS $fixture$
           BEGIN RAISE EXCEPTION 'fixture interrupted backfill'; END; $fixture$;
@@ -320,6 +334,15 @@ test(
         );
         assert.equal(mismatch.rows[0].count, '0');
         await runtime.query('INSERT INTO amounts (id, amount) VALUES (100001, 1)');
+        assert.equal(
+          (await runtime.query('SELECT checked_amount FROM amounts WHERE id=100001')).rows[0]
+            .checked_amount,
+          '1',
+        );
+        assert.deepEqual(await legacyRead(), {
+          rows: '100001',
+          total: String(BigInt(original.total) + 1n),
+        });
         await assert.rejects(runtime.query('ALTER TABLE amounts DROP COLUMN amount'), {
           code: '42501',
         });
