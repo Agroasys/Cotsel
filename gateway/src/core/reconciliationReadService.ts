@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import type { InvestigationReader } from './settlementInvestigation';
 import type {
   SettlementExecutionEventRecord,
   SettlementExecutionStatus,
@@ -56,6 +57,8 @@ export interface ReconciliationListResult {
 }
 
 export interface ReconciliationDetailResult {
+  supplierTranches?: { firstBaseUnits: string; secondBaseUnits: string; asset: 'USDC' };
+  investigation?: Awaited<ReturnType<InvestigationReader>>;
   handoff: ReconciliationRecord | null;
   events: SettlementExecutionEventRecord[];
   freshness: ReconciliationSourceFreshness;
@@ -148,6 +151,7 @@ export class ReconciliationReadService implements ReconciliationReadReader {
   constructor(
     private readonly settlementStore: SettlementStore,
     private readonly now: () => Date = () => new Date(),
+    private readonly investigate?: InvestigationReader,
   ) {}
 
   async listReconciliation(query: ReconciliationListQuery): Promise<ReconciliationListResult> {
@@ -228,9 +232,10 @@ export class ReconciliationReadService implements ReconciliationReadReader {
         };
       }
 
-      const [eventsResult, projectionsResult] = await Promise.allSettled([
+      const [eventsResult, projectionsResult, investigation] = await Promise.allSettled([
         this.settlementStore.listExecutionEvents(handoffId),
         this.settlementStore.getTradeSettlementProjectionMap([handoff.tradeId]),
+        this.investigate?.(handoffId, handoff.executionBinding?.chainId),
       ]);
 
       const events = eventsResult.status === 'fulfilled' ? eventsResult.value : [];
@@ -247,7 +252,21 @@ export class ReconciliationReadService implements ReconciliationReadReader {
 
       return {
         handoff: mapReconciliationRecord(handoff, tradeProjection),
+        ...(handoff.assetSymbol === 'USDC' &&
+        handoff.executionBinding &&
+        'supplierFirstTranche' in handoff.executionBinding
+          ? {
+              supplierTranches: {
+                asset: 'USDC' as const,
+                firstBaseUnits: handoff.executionBinding.supplierFirstTranche,
+                secondBaseUnits: handoff.executionBinding.supplierSecondTranche,
+              },
+            }
+          : {}),
         events,
+        ...(investigation.status === 'fulfilled' && investigation.value?.handoffId === handoffId
+          ? { investigation: investigation.value }
+          : {}),
         freshness: {
           source: 'gateway_settlement_ledger',
           sourceFreshAt: maxTimestamp([

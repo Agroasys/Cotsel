@@ -1,4 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
+import { createInvestigationReader } from '../src/core/settlementInvestigation';
+import { ReconciliationReadService } from '../src/core/reconciliationReadService';
 import { createPostgresSettlementStore } from '../src/core/settlementStore';
 import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
 import { settlementAmountHttpFixture } from './helpers/settlementAmountHttpFixture';
@@ -150,6 +152,20 @@ describePostgres('settlement amounts through PostgreSQL', () => {
       );
       await dispatcher.processDueDeliveries();
       expect(http.receipts).toHaveLength(before + 1);
+      const reads = new ReconciliationReadService(
+        restartedStore,
+        undefined,
+        createInvestigationReader(db.runtime),
+      );
+      const detail = await reads.getReconciliationHandoff(payload.data.handoffId);
+      expect(detail.investigation?.attempts).toEqual([]);
+      expect(detail.investigation?.deliveries).toEqual([
+        expect.objectContaining({
+          attemptCount: 1,
+          status: 'delivered',
+          eventId: detail.events[0].eventId,
+        }),
+      ]);
       const receipt = http.receipts[before]!;
       expect(receipt.body.handoffId).toBe(payload.data.handoffId);
       const callbackLexeme = readTopLevelJsonNumberLexemes(Buffer.from(receipt.rawBody))?.get(

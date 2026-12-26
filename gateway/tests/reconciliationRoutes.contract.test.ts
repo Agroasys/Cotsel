@@ -114,6 +114,14 @@ const listFixture = {
 };
 
 const detailFixture = {
+  investigation: {
+    handoffId: 'sth-1',
+    attempts: [],
+    deliveries: null,
+    attemptsTruncated: false,
+    deliveriesTruncated: false,
+  },
+  supplierTranches: { asset: 'USDC', firstBaseUnits: '1', secondBaseUnits: '9007199254740993' },
   handoff: listFixture.items[0],
   events: [
     {

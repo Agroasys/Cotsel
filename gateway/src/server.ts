@@ -55,6 +55,7 @@ import { OperationsDiagnosticsService } from './core/operationsDiagnosticsServic
 import { OverviewService } from './core/overviewService';
 import { TreasuryReadService } from './core/treasuryReadService';
 import { TreasuryWorkflowService } from './core/treasuryWorkflowService';
+import { createInvestigationReader } from './core/settlementInvestigation';
 import { ReconciliationReadService } from './core/reconciliationReadService';
 import { RicardianClient } from './core/ricardianClient';
 import { createConfiguredDownstreamServiceRegistry } from './core/configuredServiceRegistry';
@@ -155,7 +156,11 @@ const failedOperationReplayer = new GatewayFailedOperationReplayer(
   settlementCallbackDispatcher,
 );
 const treasuryReadService = new TreasuryReadService(governanceStatusService);
-const reconciliationReadService = new ReconciliationReadService(settlementStore);
+const reconciliationReadService = new ReconciliationReadService(
+  settlementStore,
+  undefined,
+  createInvestigationReader(pool),
+);
 const downstreamServiceRegistry = createConfiguredDownstreamServiceRegistry(config);
 const orchestrator = new ServiceOrchestrator(downstreamServiceRegistry);
 const oracleSettlementProgressionService = new OracleSettlementProgressionService(

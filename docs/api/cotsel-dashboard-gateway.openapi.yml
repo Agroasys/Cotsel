@@ -299,6 +299,7 @@ components:
     ReconciliationPagination: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationPagination}
     ReconciliationListPayload: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationListPayload}
     ReconciliationListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationListResponse}
+    SettlementInvestigation: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/SettlementInvestigation}
     ReconciliationDetailPayload: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationDetailPayload}
     ReconciliationDetailResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-01.yml#/components/schemas/ReconciliationDetailResponse}
     ReconciliationContainment: {$ref: ./cotsel-dashboard-gateway/components/schemas-reconciliation-containments-01.yml#/components/schemas/ReconciliationContainment}
