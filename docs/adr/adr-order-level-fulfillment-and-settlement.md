@@ -92,6 +92,10 @@ A policy without a delivery term keeps the original typed hash and pays on the s
 
 The Oracle can open the loss review only after the origin release, only when both companies signed one, and only against the signed document requirements. It records a loss and never a delivery. The buyer has the signed period to accept or dispute, and corrections, disputes and signed silence work as in an inspection. A loss after the delivery deadline leaves payment to acceptance or governance. If the goods arrive after all, the correction starts the full signed inspection period. A transport incident alone changes no payment.
 
+A governed correction names what it puts in the place of the reviewed evidence: the same evidence, a delivery or a loss. The contract checks the replacement as strictly as the first report. A delivery cannot be dated before the recorded handover or dispatch, and needs the dispatch evidence. A loss needs the signed loss documents. The new evidence and its notice are bound to the correction.
+
+The buyer never loses time through a correction. New loss documents start the full signed loss review again. Goods that appear after a reported loss get at least the full inspection period. A corrected delivery gets the signed reinspection period. Without a signed reinspection period, silence no longer accepts, so the payment waits for the buyer or for governance. A correction never moves a deadline to an earlier time.
+
 Freight and insurance are separate from the goods value. They never enter the fee base or the two supplier payments.
 
 ## Compatibility and rollout

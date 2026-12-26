@@ -29,7 +29,7 @@ export type OrderPolicyRecordV2 = Record<
   Partial<Record<(typeof deliveryNumbers)[number] | 'lossEvidenceHash', string>>;
 
 export function parseOrderPolicyV2(value: unknown): OrderPolicyRecordV2 {
-  const named = Object.hasOwn((value ?? {}), 'deliveryTerm');
+  const named = Object.hasOwn(value ?? {}, 'deliveryTerm');
   const row = record(
     value,
     [

@@ -61,6 +61,10 @@ export type OrderFundingBindingV2 = {
 
 const milestones = ['origin_custody', 'dispatch', 'delivery'] as const;
 
+/** In the order of the contract's own list. */
+const correctionOutcomes = ['unchanged', 'delivery', 'loss'] as const;
+export type OrderCorrectionOutcomeV2 = (typeof correctionOutcomes)[number];
+
 /** Calls that only the settlement Oracle may send. */
 export type OrderOracleActionV2 =
   | { type: 'release_origin'; evidence: string; netGrams: string; handedOverAt: string }
@@ -90,10 +94,13 @@ export type OrderOracleActionV2 =
       type: 'resolve_correction';
       correction: string;
       review: string;
-      /** Zero when the review found that the delivery evidence still stands. */
-      correctedDelivery: string;
+      /** What the buyer reviews from now on. With `unchanged` the evidence still stands and the rest is zero. */
+      outcome: OrderCorrectionOutcomeV2;
+      evidence: string;
+      notice: string;
       netGrams: string;
-      deliveredAt: string;
+      /** When the goods arrived, or when they were lost. */
+      happenedAt: string;
     };
 
 /** Calls that the relayer sends. The company signature, when one is needed, travels inside. */
@@ -107,7 +114,8 @@ export type OrderInstructionV2<Action = OrderOracleActionV2 | OrderRelayActionV2
   action: Action;
 };
 
-type FieldKind = 'word' | 'word_or_zero' | 'uint64' | 'signature' | 'milestone' | 'flag';
+type FieldKind =
+  'word' | 'word_or_zero' | 'uint64' | 'signature' | 'milestone' | 'flag' | 'correction_outcome';
 const oracleActions: Record<OrderOracleActionV2['type'], Record<string, FieldKind>> = {
   release_origin: { evidence: 'word', netGrams: 'uint64', handedOverAt: 'uint64' },
   confirm_dispatch: { evidence: 'word', dispatchedAt: 'uint64' },
@@ -130,9 +138,11 @@ const oracleActions: Record<OrderOracleActionV2['type'], Record<string, FieldKin
   resolve_correction: {
     correction: 'word',
     review: 'word',
-    correctedDelivery: 'word_or_zero',
+    outcome: 'correction_outcome',
+    evidence: 'word_or_zero',
+    notice: 'word_or_zero',
     netGrams: 'uint64',
-    deliveredAt: 'uint64',
+    happenedAt: 'uint64',
   },
 };
 const relayActions: Record<OrderRelayActionV2['type'], Record<string, FieldKind>> = {
@@ -210,6 +220,8 @@ function parseAction<T extends { type: string }>(
         return [key, uint(given, UINT64, key)];
       case 'milestone':
         return [key, milestones.find((milestone) => milestone === given) ?? invalid(key)];
+      case 'correction_outcome':
+        return [key, correctionOutcomes.find((outcome) => outcome === given) ?? invalid(key)];
       case 'flag':
         return typeof given === 'boolean' ? [key, given] : invalid(key);
       case 'signature':
@@ -224,13 +236,25 @@ function parseAction<T extends { type: string }>(
   return { type, ...Object.fromEntries(parsed) } as T;
 }
 
+/** An instruction that says two things at once is refused before anybody signs it. */
+function requireOneOutcome(action: OrderOracleActionV2): OrderOracleActionV2 {
+  if (action.type !== 'resolve_correction') return action;
+  const { outcome, evidence, notice, netGrams, happenedAt } = action;
+  const empty = [evidence === ZeroHash, notice === ZeroHash, happenedAt === '0'];
+  const consistent =
+    outcome === 'unchanged'
+      ? empty.every(Boolean) && netGrams === '0'
+      : !empty.some(Boolean) && (outcome === 'delivery' || netGrams === '0');
+  return consistent ? action : invalid('correction outcome');
+}
+
 export function parseOrderOracleInstructionV2(
   value: unknown,
 ): OrderInstructionV2<OrderOracleActionV2> {
   const row = record(value, ['binding', 'action'], 'shape');
   return {
     binding: parseOrderFundingBindingV2(row.binding),
-    action: parseAction<OrderOracleActionV2>(row.action, oracleActions),
+    action: requireOneOutcome(parseAction<OrderOracleActionV2>(row.action, oracleActions)),
   };
 }
 
@@ -300,9 +324,18 @@ export function encodeOrderInstructionV2({ binding, action }: OrderInstructionV2
         orderKey,
         action.correction,
         action.review,
-        action.correctedDelivery,
-        action.netGrams,
-        action.deliveredAt,
+        {
+          kind: correctionOutcomes.indexOf(action.outcome),
+          signedRequirements: {
+            unchanged: ZeroHash,
+            delivery: policy.destinationEvidenceHash,
+            loss: policy.lossEvidenceHash ?? ZeroHash,
+          }[action.outcome],
+          evidence: action.evidence,
+          notice: action.notice,
+          verifiedNetGrams: action.netGrams,
+          happenedAt: action.happenedAt,
+        },
       ]);
     case 'release_accepted':
       return escrow.encodeFunctionData('releaseAfterAcceptance', [
@@ -396,8 +429,10 @@ function expectedEvent({ binding, action }: OrderInstructionV2): ExpectedOrderEv
         action: 'resolve_correction',
         correction: action.correction,
         review: action.review,
-        correctedDelivery: action.correctedDelivery,
-        deliveredAt: BigInt(action.deliveredAt),
+        kind: BigInt(correctionOutcomes.indexOf(action.outcome)),
+        evidence: action.evidence,
+        notice: action.notice,
+        happenedAt: BigInt(action.happenedAt),
       };
     case 'release_accepted':
       return { ...parties, action: 'release_final', amount: finalTranche, byExpiry: false };

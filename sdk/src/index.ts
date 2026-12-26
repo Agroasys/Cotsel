@@ -87,6 +87,7 @@ export {
 export { orderPolicyOfBindingV2 } from './modules/orderPolicyRecordV2';
 export type { OrderPolicyRecordV2 } from './modules/orderPolicyRecordV2';
 export type {
+  OrderCorrectionOutcomeV2,
   OrderFundingBindingV2,
   OrderInstructionV2,
   OrderOracleActionV2,

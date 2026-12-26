@@ -153,7 +153,7 @@ jest.setTimeout(90_000);
       expect(await relayedTransactions()).toBe(sent);
 
       // An immaterial result keeps the buyer's signature valid, so the same payment continues.
-      const review = await instruct(binding, await actions.resolve('weight'));
+      const review = await instruct(binding, actions.resolve('weight'));
       expect((await refresh(payment)).state).toBe('waiting');
       await settle(review);
       await settle(payment);

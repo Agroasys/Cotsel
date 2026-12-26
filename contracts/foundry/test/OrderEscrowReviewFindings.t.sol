@@ -12,7 +12,7 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
     function _review(bytes32 key, bytes32 correction, bytes32 evidence, uint64 deliveredAt) private {
         vm.startPrank(escrow.ORACLE());
         escrow.holdForCorrection(key, correction, uint64(vm.getBlockTimestamp()));
-        escrow.resolveCorrection(key, correction, REVIEW, evidence, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, correction, REVIEW, _reviewed(evidence, deliveredAt));
         vm.stopPrank();
     }
 
@@ -84,8 +84,8 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         vm.startPrank(escrow.ORACLE());
         escrow.holdForCorrection(key, keccak256("second"), uint64(vm.getBlockTimestamp()));
         vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
-        escrow.resolveCorrection(key, keccak256("second"), REVIEW, DELIVERY, GRAMS, deliveredAt);
-        escrow.resolveCorrection(key, keccak256("second"), REVIEW, bytes32(0), GRAMS, 0);
+        escrow.resolveCorrection(key, keccak256("second"), REVIEW, _arrival(DELIVERY, GRAMS, deliveredAt));
+        escrow.resolveCorrection(key, keccak256("second"), REVIEW, _unchanged());
         vm.stopPrank();
         address relayer = escrow.RELAYER();
         vm.prank(relayer);
@@ -126,7 +126,7 @@ contract OrderEscrowReviewFindingsTest is OrderEscrowProtectionFixture {
         escrow.holdForCorrection(key, typo, uint64(vm.getBlockTimestamp()));
         vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.holdForCorrection(key, typo, uint64(vm.getBlockTimestamp()));
-        escrow.resolveCorrection(key, typo, REVIEW, bytes32(0), GRAMS, 0);
+        escrow.resolveCorrection(key, typo, REVIEW, _unchanged());
         vm.stopPrank();
         vm.warp(escrow.getTrade(key).inspectionEndsAt);
         _expireRefused(key, OrderEscrowTypes.OrderUnderReview.selector);

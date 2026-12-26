@@ -212,6 +212,34 @@ abstract contract OrderEscrowFixture is Test {
             vm.sign(BUYER_TEST_KEY, keccak256(abi.encodePacked("\x19\x01", domain, payload)));
     }
 
+    function _unchanged() internal pure returns (OrderEscrowTypes.Replacement memory replacement) {}
+
+    function _arrival(bytes32 evidence, uint64 grams, uint64 deliveredAt)
+        internal
+        view
+        returns (OrderEscrowTypes.Replacement memory)
+    {
+        return OrderEscrowTypes.Replacement({
+            kind: OrderEscrowTypes.ReplacementKind.Delivery,
+            signedRequirements: policy.destinationEvidenceHash,
+            evidence: evidence,
+            notice: keccak256("notice of the correction"),
+            verifiedNetGrams: grams,
+            happenedAt: deliveredAt
+        });
+    }
+
+    function _loss(bytes32 evidence, uint64 lostAt) internal view returns (OrderEscrowTypes.Replacement memory) {
+        return OrderEscrowTypes.Replacement({
+            kind: OrderEscrowTypes.ReplacementKind.Loss,
+            signedRequirements: policy.lossEvidenceHash,
+            evidence: evidence,
+            notice: keccak256("notice of the correction"),
+            verifiedNetGrams: 0,
+            happenedAt: lostAt
+        });
+    }
+
     function exampleLimits() internal pure returns (OrderSettlementPolicy.Limits memory) {
         return OrderSettlementPolicy.Limits({
             maxFundingLeadSeconds: 10 days,

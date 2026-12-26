@@ -38,8 +38,10 @@ export type ExpectedOrderEvent = FundedParties &
         action: 'resolve_correction';
         correction: string;
         review: string;
-        correctedDelivery: string;
-        deliveredAt: bigint;
+        kind: bigint;
+        evidence: string;
+        notice: string;
+        happenedAt: bigint;
       }
   );
 
@@ -207,8 +209,10 @@ export function verifyOrderEscrowV2Receipt(
       if (
         !sameHex(event.args.correction, expected.correction) ||
         !sameHex(event.args.review, expected.review) ||
-        !sameHex(event.args.deliveryEvidence, expected.correctedDelivery) ||
-        event.args.deliveredAt !== expected.deliveredAt
+        event.args.kind !== expected.kind ||
+        !sameHex(event.args.evidence, expected.evidence) ||
+        !sameHex(event.args.notice, expected.notice) ||
+        event.args.happenedAt !== expected.happenedAt
       )
         return null;
       break;

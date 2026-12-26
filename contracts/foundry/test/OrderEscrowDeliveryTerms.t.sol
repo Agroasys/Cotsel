@@ -131,8 +131,9 @@ contract OrderEscrowDeliveryTermsTest is OrderEscrowFixture {
         vm.startPrank(escrow.ORACLE());
         bytes32 correction = keccak256("the goods arrived");
         escrow.holdForCorrection(key, correction, uint64(vm.getBlockTimestamp()));
+        escrow.confirmDispatch(key, keccak256("dispatch"), uint64(vm.getBlockTimestamp()));
         escrow.resolveCorrection(
-            key, correction, NOTICE, keccak256("arrival"), 0, uint64(vm.getBlockTimestamp())
+            key, correction, NOTICE, _arrival(keccak256("arrival"), 0, uint64(vm.getBlockTimestamp()))
         );
         vm.stopPrank();
         uint256 endsAt = vm.getBlockTimestamp() + 7 days;

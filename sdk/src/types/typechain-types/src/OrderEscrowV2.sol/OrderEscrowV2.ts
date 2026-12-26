@@ -260,6 +260,31 @@ export declare namespace OrderEscrowTypes {
     disputeEvidence: string;
     policy: OrderSettlementPolicy.TermsStructOutput;
   };
+
+  export type ReplacementStruct = {
+    kind: BigNumberish;
+    signedRequirements: BytesLike;
+    evidence: BytesLike;
+    notice: BytesLike;
+    verifiedNetGrams: BigNumberish;
+    happenedAt: BigNumberish;
+  };
+
+  export type ReplacementStructOutput = [
+    kind: bigint,
+    signedRequirements: string,
+    evidence: string,
+    notice: string,
+    verifiedNetGrams: bigint,
+    happenedAt: bigint
+  ] & {
+    kind: bigint;
+    signedRequirements: string;
+    evidence: string;
+    notice: string;
+    verifiedNetGrams: bigint;
+    happenedAt: bigint;
+  };
 }
 
 export interface OrderEscrowV2Interface extends Interface {
@@ -552,9 +577,7 @@ export interface OrderEscrowV2Interface extends Interface {
       BytesLike,
       BytesLike,
       BytesLike,
-      BytesLike,
-      BigNumberish,
-      BigNumberish
+      OrderEscrowTypes.ReplacementStruct
     ]
   ): string;
   encodeFunctionData(
@@ -793,8 +816,10 @@ export namespace CorrectionResolvedEvent {
     key: BytesLike,
     correction: BytesLike,
     review: BytesLike,
-    deliveryEvidence: BytesLike,
-    deliveredAt: BigNumberish,
+    kind: BigNumberish,
+    evidence: BytesLike,
+    notice: BytesLike,
+    happenedAt: BigNumberish,
     inspectionEndsAt: BigNumberish,
     silenceCounts: boolean
   ];
@@ -802,8 +827,10 @@ export namespace CorrectionResolvedEvent {
     key: string,
     correction: string,
     review: string,
-    deliveryEvidence: string,
-    deliveredAt: bigint,
+    kind: bigint,
+    evidence: string,
+    notice: string,
+    happenedAt: bigint,
     inspectionEndsAt: bigint,
     silenceCounts: boolean
   ];
@@ -811,8 +838,10 @@ export namespace CorrectionResolvedEvent {
     key: string;
     correction: string;
     review: string;
-    deliveryEvidence: string;
-    deliveredAt: bigint;
+    kind: bigint;
+    evidence: string;
+    notice: string;
+    happenedAt: bigint;
     inspectionEndsAt: bigint;
     silenceCounts: boolean;
   }
@@ -1600,9 +1629,7 @@ export interface OrderEscrowV2 extends BaseContract {
       key: BytesLike,
       correction: BytesLike,
       review: BytesLike,
-      correctedDelivery: BytesLike,
-      verifiedNetGrams: BigNumberish,
-      deliveredAt: BigNumberish
+      replacement: OrderEscrowTypes.ReplacementStruct
     ],
     [void],
     "nonpayable"
@@ -1958,9 +1985,7 @@ export interface OrderEscrowV2 extends BaseContract {
       key: BytesLike,
       correction: BytesLike,
       review: BytesLike,
-      correctedDelivery: BytesLike,
-      verifiedNetGrams: BigNumberish,
-      deliveredAt: BigNumberish
+      replacement: OrderEscrowTypes.ReplacementStruct
     ],
     [void],
     "nonpayable"
@@ -2138,7 +2163,7 @@ export interface OrderEscrowV2 extends BaseContract {
       CorrectionHeldEvent.OutputObject
     >;
 
-    "CorrectionResolved(bytes32,bytes32,bytes32,bytes32,uint64,uint256,bool)": TypedContractEvent<
+    "CorrectionResolved(bytes32,bytes32,bytes32,uint8,bytes32,bytes32,uint64,uint256,bool)": TypedContractEvent<
       CorrectionResolvedEvent.InputTuple,
       CorrectionResolvedEvent.OutputTuple,
       CorrectionResolvedEvent.OutputObject

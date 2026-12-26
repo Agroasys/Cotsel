@@ -52,7 +52,7 @@ jest.setTimeout(90_000);
       nonce: lost.transactionNonce,
       replacedBy: { hash: expect.stringMatching(/^0x/), blockNumber: expect.any(Number) },
     });
-    await settle(await instruct(stopped, await actions.resolve('review')));
+    await settle(await instruct(stopped, actions.resolve('review')));
     await settle(lost);
     expect(await proof()).toEqual([replaced]);
   });
@@ -71,7 +71,7 @@ jest.setTimeout(90_000);
     await refresh(first);
     await settle(lost);
     await settle(waiting);
-    const review = await instruct(held, await actions.resolve('one nonce'));
+    const review = await instruct(held, actions.resolve('one nonce'));
     expect((await refresh(first)).transactionHash).toBeNull();
     await settle(review);
     await settle(first);
@@ -141,7 +141,7 @@ jest.setTimeout(90_000);
     expect(await remaining()).toBe(40_000_000n);
 
     await settle(await instruct(binding, actions.hold('late report', await chain.now())));
-    const review = await instruct(binding, await actions.resolve('late report'));
+    const review = await instruct(binding, actions.resolve('late report'));
     expect(review).toMatchObject({
       state: 'waiting',
       reason: 'Another payment of this order is unresolved',
@@ -268,7 +268,7 @@ jest.setTimeout(90_000);
     await chain.finalize();
     const { leftoverHolds, openCorrections } = await service.orderState(OWNER, binding);
     expect([leftoverHolds.length, openCorrections]).toEqual([1, '1']);
-    const review = { ...(await actions.resolve('unused')), correction: leftoverHolds[0] };
+    const review = { ...actions.resolve('unused'), correction: leftoverHolds[0] };
     await settle(await instruct(binding, review));
     expect((await service.orderState(OWNER, binding)).leftoverHolds).toEqual([]);
     await settle(await instruct(binding, { type: 'release_expired' }));

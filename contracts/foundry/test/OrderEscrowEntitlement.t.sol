@@ -70,7 +70,7 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
         _expireRefused(key, OrderEscrowTypes.OrderUnderReview.selector);
         _disputeRefused(key, agreement.buyer);
         vm.prank(escrow.ORACLE());
-        escrow.resolveCorrection(key, SECOND, REVIEW, bytes32(0), GRAMS, 0);
+        escrow.resolveCorrection(key, SECOND, REVIEW, _unchanged());
         _paidInFull(key);
     }
 
@@ -130,7 +130,7 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
     function _resolveSecond(bytes32 key, bytes32 corrected) private {
         uint64 deliveredAt = corrected == bytes32(0) ? 0 : escrow.getTrade(key).inspectionOpenedAt;
         vm.prank(escrow.ORACLE());
-        escrow.resolveCorrection(key, SECOND, REVIEW, corrected, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, SECOND, REVIEW, _reviewed(corrected, deliveredAt));
     }
 
     function testALaterIssueCannotUseAnUnfoundedTimelyOne() public {

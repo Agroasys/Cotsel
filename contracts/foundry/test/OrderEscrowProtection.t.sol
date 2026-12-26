@@ -332,7 +332,9 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         bytes32 second = keccak256("second correction");
         vm.startPrank(escrow.ORACLE());
         escrow.holdForCorrection(key, second, endsAt - 1);
-        escrow.resolveCorrection(key, second, REVIEW, keccak256("second corrected delivery"), GRAMS, endsAt - 72 hours);
+        escrow.resolveCorrection(
+            key, second, REVIEW, _arrival(keccak256("second corrected delivery"), GRAMS, endsAt - 72 hours)
+        );
         vm.stopPrank();
         _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         vm.warp(endsAt + 1 days);
@@ -347,18 +349,18 @@ contract OrderEscrowProtectionTest is OrderEscrowProtectionFixture {
         bytes4 refused = OrderEscrowTypes.InvalidOrderEvidence.selector;
         vm.startPrank(escrow.ORACLE());
         vm.expectRevert(refused);
-        escrow.resolveCorrection(key, keccak256("another correction"), REVIEW, bytes32(0), GRAMS, 0);
+        escrow.resolveCorrection(key, keccak256("another correction"), REVIEW, _unchanged());
         vm.expectRevert(refused);
-        escrow.resolveCorrection(key, CORRECTION, bytes32(0), bytes32(0), GRAMS, 0);
+        escrow.resolveCorrection(key, CORRECTION, bytes32(0), _unchanged());
         vm.expectRevert(refused);
-        escrow.resolveCorrection(key, CORRECTION, REVIEW, corrected, GRAMS - 1, deliveredAt);
+        escrow.resolveCorrection(key, CORRECTION, REVIEW, _arrival(corrected, GRAMS - 1, deliveredAt));
         vm.expectRevert(refused);
-        escrow.resolveCorrection(key, CORRECTION, REVIEW, DELIVERY, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, CORRECTION, REVIEW, _arrival(DELIVERY, GRAMS, deliveredAt));
         vm.expectRevert(refused);
-        escrow.resolveCorrection(key, CORRECTION, REVIEW, corrected, GRAMS, 0);
-        escrow.resolveCorrection(key, CORRECTION, REVIEW, corrected, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, CORRECTION, REVIEW, _arrival(corrected, GRAMS, 0));
+        escrow.resolveCorrection(key, CORRECTION, REVIEW, _arrival(corrected, GRAMS, deliveredAt));
         vm.expectRevert(refused);
-        escrow.resolveCorrection(key, CORRECTION, REVIEW, corrected, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, CORRECTION, REVIEW, _arrival(corrected, GRAMS, deliveredAt));
         // A finished review is final. A new problem needs its own correction.
         vm.expectRevert(OrderEscrowTypes.InvalidOrderState.selector);
         escrow.holdForCorrection(key, CORRECTION, uint64(vm.getBlockTimestamp()));

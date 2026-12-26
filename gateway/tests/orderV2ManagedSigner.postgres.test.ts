@@ -91,7 +91,7 @@ jest.setTimeout(90_000);
     // Its hold has no more reason, so the owning service is asked to review it.
     const { leftoverHolds } = await service.orderState(OWNER, given);
     expect(leftoverHolds).toHaveLength(1);
-    const resolve = await actions.resolve('unused');
+    const resolve = actions.resolve('unused');
     await settle(await instruct(given, { ...resolve, correction: leftoverHolds[0] }));
     expect(await store.isProtected(lost)).toBe(false);
     await settle(await instruct(given, await actions.acceptance(given)));

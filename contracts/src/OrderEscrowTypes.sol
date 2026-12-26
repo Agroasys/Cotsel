@@ -37,6 +37,26 @@ abstract contract OrderEscrowTypes {
         Finished
     }
 
+    /// @dev What a finished review says about the evidence that the buyer is reviewing.
+    enum ReplacementKind {
+        Unchanged,
+        Delivery,
+        Loss
+    }
+
+    /// @dev New evidence for the buyer to review. Every other field is zero when the kind is Unchanged.
+    struct Replacement {
+        ReplacementKind kind;
+        /// The signed requirements for this kind of evidence, so arrival and loss are never confused.
+        bytes32 signedRequirements;
+        bytes32 evidence;
+        /// Proof that the buyer was told about the new evidence and its deadline.
+        bytes32 notice;
+        uint64 verifiedNetGrams;
+        /// When the goods arrived, or when they were lost.
+        uint64 happenedAt;
+    }
+
     struct DeadlineNotice {
         uint256 provedAt;
         bytes32 evidence;
@@ -109,8 +129,10 @@ abstract contract OrderEscrowTypes {
         bytes32 indexed key,
         bytes32 correction,
         bytes32 review,
-        bytes32 deliveryEvidence,
-        uint64 deliveredAt,
+        ReplacementKind kind,
+        bytes32 evidence,
+        bytes32 notice,
+        uint64 happenedAt,
         uint256 inspectionEndsAt,
         bool silenceCounts
     );

@@ -18,6 +18,15 @@ import { deployOrderEscrow, fundingBinding, fundOrder } from './helpers/orderEsc
 
 const GRAMS = '2000000000';
 const word = (text: string) => ethers.id(text);
+const unchanged = {
+  type: 'resolve_correction',
+  review: word('review'),
+  outcome: 'unchanged',
+  evidence: ethers.ZeroHash,
+  notice: ethers.ZeroHash,
+  netGrams: '0',
+  happenedAt: '0',
+} as const;
 
 describe('OrderEscrowV2 instructions', () => {
   async function remedies() {
@@ -72,21 +81,22 @@ describe('OrderEscrowV2 instructions', () => {
     const order = await fundOrder(local);
     const steps = session(local, order);
     const deliveredAt = await deliver(steps);
-    const review = { review: word('review'), netGrams: GRAMS, deliveredAt };
     const raisedAt = deliveredAt;
     await steps.oracle({ type: 'hold_correction', correction: word('first'), raisedAt });
     await steps.oracle({ type: 'hold_correction', correction: word('second'), raisedAt });
     await steps.oracle({
-      ...review,
-      type: 'resolve_correction',
+      ...unchanged,
       correction: word('first'),
-      correctedDelivery: ethers.ZeroHash,
     });
     await steps.oracle({
-      ...review,
       type: 'resolve_correction',
       correction: word('second'),
-      correctedDelivery: word('corrected'),
+      review: word('review'),
+      outcome: 'delivery',
+      evidence: word('corrected'),
+      notice: word('second notice'),
+      netGrams: GRAMS,
+      happenedAt: deliveredAt,
     });
 
     const trade = await local.escrow.getTrade(order.orderKey);
@@ -145,6 +155,93 @@ describe('OrderEscrowV2 instructions', () => {
     });
     await time.increase(2 * 86_400);
     await steps.relay({ type: 'release_expired' });
+  });
+
+  it('matches the contract for revised loss documents and goods that were found', async () => {
+    const local = await loadFixture(remedies);
+    const steps = session(
+      local,
+      await fundOrder(local, 'found', {
+        allowsDeemedAcceptance: true,
+        reinspectionSeconds: 86_400n,
+        deliveryTerm: 3n,
+        lossReviewSeconds: 2n * 86_400n,
+        lossEvidenceHash: word('loss requirements'),
+      }),
+    );
+    const at = String(await time.latest());
+    await steps.oracle({
+      type: 'release_origin',
+      evidence: word('delivered'),
+      netGrams: '0',
+      handedOverAt: at,
+    });
+    await steps.oracle({
+      type: 'open_loss_review',
+      evidence: word('loss certificate'),
+      notice: word('notice'),
+      lostAt: at,
+      silenceAgreed: true,
+    });
+    const correct = async (name: string, outcome: 'delivery' | 'loss') => {
+      await steps.oracle({ type: 'hold_correction', correction: word(name), raisedAt: at });
+      if (outcome === 'delivery')
+        await steps.oracle({ type: 'confirm_dispatch', evidence: word('left'), dispatchedAt: at });
+      const sent = await steps.oracle({
+        type: 'resolve_correction',
+        correction: word(name),
+        review: word('review'),
+        outcome,
+        evidence: word(`evidence ${name}`),
+        notice: word(`notice ${name}`),
+        netGrams: '0',
+        happenedAt: at,
+      });
+      const { inspectionEndsAt } = await local.escrow.getTrade(steps.binding.orderKey);
+      return { ...sent, left: inspectionEndsAt - BigInt(await time.latest()) };
+    };
+    const revised = await correct('revised', 'loss');
+    expect(revised.left).to.equal(2n * 86_400n);
+    // The receipt proves which kind of evidence was replaced, and which notice went with it.
+    for (const change of [{ outcome: 'delivery' }, { notice: word('another notice') }])
+      expect(
+        verifyOrderInstructionReceiptV2(
+          parseOrderOracleInstructionV2({
+            binding: steps.binding,
+            action: { ...revised.instruction.action, ...change },
+          }),
+          revised.mined,
+          revised.receipt,
+        ),
+      ).to.equal(null);
+    const found = await correct('found', 'delivery');
+    expect(found.left).to.equal(BigInt(steps.binding.policy.inspectionSeconds));
+  });
+
+  it('refuses a correction that says two things at once', async () => {
+    const local = await loadFixture(remedies);
+    const { binding } = session(local, await fundOrder(local));
+    const delivery = {
+      ...unchanged,
+      correction: word('first'),
+      outcome: 'delivery',
+      evidence: word('corrected'),
+      notice: word('notice'),
+      netGrams: GRAMS,
+      happenedAt: '1',
+    };
+    const parse = (change: object) => () =>
+      parseOrderOracleInstructionV2({ binding, action: { ...delivery, ...change } });
+    expect(parse({})).to.not.throw();
+    for (const change of [
+      { outcome: 'unchanged' },
+      { outcome: 'loss' },
+      { outcome: 'arrived' },
+      { evidence: ethers.ZeroHash },
+      { notice: ethers.ZeroHash },
+      { happenedAt: '0' },
+    ])
+      expect(parse(change), JSON.stringify(change)).to.throw('outcome');
   });
 
   it('reads a delivery term only when it is complete', async () => {
