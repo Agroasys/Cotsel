@@ -10,7 +10,6 @@ const { createOrmConfig } = require(
 );
 const { processBatch } = require(path.join(root, 'indexer/lib/main'));
 const models = require(path.join(root, 'indexer/lib/model'));
-const { ESCROW_EVENT_TOPICS } = require(path.join(root, 'indexer/lib/eventTopics'));
 
 async function main() {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -30,7 +29,8 @@ async function main() {
     await database.transaction(async (manager) => {
       const store = {
         get: (entity, id) => manager.getRepository(entity).findOneBy({ id }),
-        find: (entity) => manager.getRepository(entity).find(),
+        find: (entity, options) => manager.getRepository(entity).find(options),
+        insert: (entities) => manager.getRepository(entities[0].constructor).insert(entities),
         async upsert(entities) {
           const groups = new Map();
           for (const entity of entities) {
@@ -44,9 +44,10 @@ async function main() {
       };
       const blocks = input.blocks.map((block) => ({
         ...block,
-        logs: block.logs
-          .filter((log) => ESCROW_EVENT_TOPICS.includes(log.topics[0]))
-          .map((log) => ({ ...log, getTransaction: () => ({ hash: log.transactionHash }) })),
+        logs: block.logs.map((log) => ({
+          ...log,
+          getTransaction: () => ({ hash: log.transactionHash }),
+        })),
       }));
       const quiet = () => {};
       await processBatch({

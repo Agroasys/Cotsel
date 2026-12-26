@@ -30,6 +30,7 @@ const ENTRY = {
 
 /** Apply the real migration file through the same `db.query` shim TypeORM uses. */
 async function applyQuarantineMigration(pool) {
+  await new (require('../db/migrations/1798286400000-IndexerReplayEvidence.js'))().up(pool);
   await new IndexerQuarantineMigration().up({
     query: (sql, values) => runSql(pool, sql, values),
   });

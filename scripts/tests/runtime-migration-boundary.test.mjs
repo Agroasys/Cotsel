@@ -284,7 +284,7 @@ test('indexer migration job validates history and serializes TypeORM execution',
     .map((file) => `migrations/${file}`)
     .sort();
   assert.deepEqual(manifest.migrations.map((migration) => migration.file).sort(), migrationFiles);
-  assert.equal(manifest.migrations.length, 22);
+  assert.equal(manifest.migrations.length, 23);
 });
 
 test('runtime readiness requires the exact applied migration history', async () => {

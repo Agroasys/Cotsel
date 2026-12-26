@@ -162,7 +162,6 @@ async function recordIndexerChecksums(client, migrations) {
     }
 
     validateIndexerHistory(migrations, await loadIndexerHistory(client), { requireAll: true });
-    await client.query(readFileSync(path.join(__dirname, 'db/projection-grants.sql'), 'utf8'));
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -178,6 +177,8 @@ async function runLockedIndexerMigration({
   migrations,
   lockTimeoutMs = 30000,
   execute = runCommand,
+  runtimeRole = 'cotsel_indexer_app',
+  readerRole = 'cotsel_indexer_reader',
 }) {
   const timeout = positiveInteger(lockTimeoutMs, 'MIGRATION_LOCK_TIMEOUT_MS');
   const client = await pool.connect();
@@ -191,6 +192,20 @@ async function runLockedIndexerMigration({
     validateIndexerHistory(migrations, await loadIndexerHistory(client));
     await execute(command, args, commandOptions);
     await recordIndexerChecksums(client, migrations);
+    // TypeORM has committed. A failed grant must leave the verified ledger
+    // durable so the next locked run can safely reapply permissions.
+    await client.query('BEGIN');
+    try {
+      await client.query(
+        "SELECT set_config('cotsel.indexer_runtime', $1, true), set_config('cotsel.indexer_reader', $2, true)",
+        [runtimeRole, readerRole],
+      );
+      await client.query(readFileSync(path.join(__dirname, 'db/projection-grants.sql'), 'utf8'));
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
   } finally {
     try {
       if (lockAcquired) {
@@ -246,6 +261,8 @@ async function main() {
         stdio: 'inherit',
       },
       migrations,
+      runtimeRole: process.env.INDEXER_DB_RUNTIME_USER,
+      readerRole: process.env.INDEXER_DB_READER_USER,
       lockTimeoutMs: process.env.MIGRATION_LOCK_TIMEOUT_MS || 30000,
     });
     process.stdout.write('indexer migrations completed successfully\n');

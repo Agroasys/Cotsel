@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import {
   require,
+  contractInterface,
   processBatch,
   WebhookIndexerAlerts,
   encodedLog,
@@ -33,6 +34,8 @@ function persistenceFixture(upsert) {
         },
       ],
       store: {
+        find: async () => [],
+        insert: async () => {},
         get: async (model) =>
           model.name === 'OverviewSnapshot' ? createEmptyOverviewCounters() : undefined,
         upsert,
@@ -41,6 +44,26 @@ function persistenceFixture(upsert) {
     },
   };
 }
+
+test('the address subscription delivers unknown topics to quarantine', async () => {
+  const { processor } = require('../lib/processor');
+  const { ctx, logs } = persistenceFixture(() => assert.fail('unknown topic must halt'));
+  const subscription = processor.requests[0].request.logs[0];
+  assert.deepEqual(subscription.address, [logs[0].address]);
+  assert.equal(subscription.topic0, undefined);
+  const raw = { ...logs[1], topics: ['0x' + 'ff'.repeat(32)] };
+  ctx.blocks[0].logs = [raw];
+  const retained = [];
+  await assert.rejects(
+    processBatch(ctx, {
+      quarantine: { recordPoisonLog: async (entry) => retained.push(entry) },
+      alerts: { poisonLogDetected: async () => {} },
+      logger: { error() {} },
+    }),
+  );
+  assert.equal(retained[0].reason, 'UNDECODABLE');
+  assert.deepEqual(retained[0].topics, raw.topics);
+});
 
 test('conflicting logs sharing an event identity halt before any projection write', async () => {
   const { ctx, logs } = persistenceFixture(() => assert.fail('conflicting batch must roll back'));
@@ -182,6 +205,7 @@ test(
         const schema = (await pool.query('SELECT current_schema() AS name')).rows[0].name;
         const quote = (name) => '"' + name.replaceAll('"', '""') + '"';
         await new Migration().up({ query: (sql, params) => pool.query(sql, params) });
+        await new (require('../db/migrations/1798286400000-IndexerReplayEvidence.js'))().up(pool);
         await new NotificationMigration().up({ query: (sql, params) => pool.query(sql, params) });
         await new NotificationEnvelopeMigration().up({
           query: (sql, params) => pool.query(sql, params),
@@ -348,6 +372,62 @@ test(
             );
           },
         );
+        // Replay the same transaction and log index in a later batch with a changed amount.
+        const claim = logs[1];
+        const args = Array.from(contractInterface.parseLog(claim).args);
+        args[2] = 77n;
+        const altered = {
+          ...claim,
+          ...contractInterface.encodeEventLog(contractInterface.getEvent('ClaimableAccrued'), args),
+        };
+        await pool.query(
+          `UPDATE ${quote(schema)}.status SET height=4241,hash='0x',nonce=nonce+1 WHERE id=0`,
+        );
+        const rewind = { ...head, prevHead: { height: 4241, hash: '0x' } };
+        await assert.rejects(
+          database.transact(rewind, async (actualStore) => {
+            await processBatch(
+              {
+                ...ctx,
+                blocks: [{ ...ctx.blocks[0], logs: [logs[0], altered] }],
+                store: actualStore,
+              },
+              deps,
+            );
+          }),
+          /persisted event/,
+        );
+        assert.equal(
+          (await pool.query(`SELECT height FROM ${quote(schema)}.status WHERE id=0`)).rows[0]
+            .height,
+          4241,
+        );
+        assert.equal(
+          (
+            await source.manager.findOneByOrFail(models.TradeEvent, {
+              eventName: 'ClaimableAccrued',
+            })
+          ).claimAmount,
+          1n,
+        );
+        assert.equal(await store.countUnresolved(), 1);
+        const versions = await pool.query(
+          "SELECT payload->>'data' AS data FROM indexer_quarantine_observation WHERE payload->>'logIndex'='2'",
+        );
+        assert.deepEqual(
+          versions.rows.map((r) => r.data).sort(),
+          [claim.data, altered.data].sort(),
+        );
+        await store.resolve({
+          blockNumber: 4242,
+          txHash: claim.getTransaction().hash,
+          logIndex: claim.logIndex,
+          note: 'fixture restored canonical payload',
+        });
+        await database.transact(rewind, async (actualStore) => {
+          await processBatch({ ...ctx, store: actualStore }, deps);
+          assert.equal(await projectionHash(actualStore), cleanHash);
+        });
         const cancellationBatch = {
           ...ctx,
           blocks: [
@@ -383,7 +463,7 @@ test(
         assert.equal(
           (await pool.query('SELECT count(*)::int AS count FROM notification_outbox')).rows[0]
             .count,
-          2,
+          3,
         );
         assert.deepEqual(
           (await pool.query(`SELECT height, hash FROM ${quote(schema)}.status WHERE id=0`)).rows,

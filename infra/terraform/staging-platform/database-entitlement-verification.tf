@@ -185,6 +185,10 @@ locals {
     SELECT has_table_privilege(current_user, 'public.migrations', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.migrations', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
       AND NOT has_table_privilege(current_user, 'public.indexer_quarantined_log', 'DELETE,TRUNCATE')
+      AND NOT has_column_privilege(current_user, 'public.indexer_quarantined_log', 'data', 'UPDATE')
+      AND row_security_active('public.indexer_quarantined_log')
+      AND NOT has_table_privilege(current_user, 'public.indexer_event_identity', 'UPDATE,DELETE,TRUNCATE')
+      AND NOT has_table_privilege(current_user, 'public.indexer_quarantine_observation', 'UPDATE,DELETE,TRUNCATE')
       AND NOT has_table_privilege(current_user, 'public.notification_outbox', 'DELETE,TRUNCATE');
     SQL
     )"
@@ -208,6 +212,8 @@ locals {
     SELECT NOT has_schema_privilege(current_user, 'squid_processor', 'USAGE')
       AND NOT has_table_privilege(current_user, 'public.migrations', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.indexer_quarantined_log', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_event_identity', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_quarantine_observation', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.notification_outbox', 'SELECT')
       AND NOT has_table_privilege(current_user, 'public.escrow_indexer_deployment', 'SELECT');
     SQL

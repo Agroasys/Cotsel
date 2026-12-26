@@ -90,14 +90,14 @@ Record the returned task ARN. Do not reuse an older task-definition revision.
 8. Confirm each checksum matches `indexer/db/migrations.json`.
 9. Run the same migration task again.
 10. Confirm the second task reports no pending migration.
-11. Confirm the indexer runtime starts and reports the expected migration head.
+11. Keep the pipeline stopped. Compare the migration ledger with the expected manifest head.
 12. Run the exact `database-entitlement-verification` task without overrides.
 13. Confirm the verifier reports all indexer ownership and denial checks as passed.
 14. Confirm `indexer-pipeline` uses `cotsel_indexer_app`.
 15. Confirm `indexer-graphql` uses `cotsel_indexer_reader`.
 16. Confirm neither container receives the migration secret.
 17. Confirm GraphQL has no public load-balancer route or public IP.
-18. Restart the indexer and confirm processor state resumes without DDL errors.
+18. Start the indexer. Confirm the migration head and processor checkpoint. Check for DDL errors.
 
 Use the bootstrap and migration image from the same reviewed revision.
 Both apply `indexer/db/projection-grants.sql` under the migration identity.
@@ -107,7 +107,11 @@ The runtime can read migration history. Only the migrator can change it.
 GraphQL can read the listed projection tables. Keep internal tables private.
 Review the grant list with each new projection.
 
-After a restore, repeat Steps 12 through 18. A successful restore does not prove
+If grants fail after migration, keep the pipeline stopped. Correct the role configuration.
+Re-run the same immutable migration job. Confirm that the verified rows retain their original checksums.
+Stop if a checksum is missing. Use the reviewed adoption procedure only for its identified historical prefix.
+
+After a restore, repeat Steps 11 through 18. A successful restore does not prove
 that ownership, default privileges, or cross-database isolation were retained.
 
 ## Failure handling

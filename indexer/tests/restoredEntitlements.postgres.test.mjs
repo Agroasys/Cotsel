@@ -81,6 +81,43 @@ async function verifyAccess(port, seed = false) {
     await writer.query('SELECT checksum FROM migrations');
     await graphql.query('SELECT id FROM trade LIMIT 1');
     const denied = async (pool, sql) => assert.rejects(pool.query(sql), { code: '42501' }, sql);
+    await denied(writer, 'UPDATE indexer_event_identity SET digest=digest WHERE false');
+    await denied(writer, 'DELETE FROM indexer_quarantine_observation WHERE false');
+    await denied(writer, 'UPDATE indexer_quarantined_log SET data=data WHERE false');
+    const { QuarantineStore } = require('../lib/quarantine');
+    const custody = new QuarantineStore(writer);
+    const owner = connect(port, migrator);
+    const entry = {
+      blockNumber: 42,
+      blockHash: '0xab',
+      txHash: '0xcd',
+      transactionIndex: 1,
+      logIndex: 2,
+      contractAddress: '0xaa',
+      topics: ['0xff'],
+      data: '0x00',
+      reason: 'UNDECODABLE',
+      errorMessage: 'fixture',
+      abiFingerprint: 'a'.repeat(64),
+      eventName: null,
+    };
+    try {
+      await custody.recordPoisonLog(entry);
+      await assert.rejects(custody.resolve({ ...entry, note: 'runtime cannot release' }), {
+        code: '42501',
+      });
+      await new QuarantineStore(owner).resolve({ ...entry, note: 'operator review' });
+      assert.equal(await custody.countUnresolved(), 0);
+      await custody.recordPoisonLog(entry);
+      assert.equal(await custody.countUnresolved(), 1);
+      assert.equal(
+        (await writer.query('SELECT count(*)::int AS n FROM indexer_quarantine_observation'))
+          .rows[0].n,
+        1,
+      );
+    } finally {
+      await owner.end();
+    }
     await denied(writer, 'UPDATE migrations SET name = name WHERE false');
     await denied(writer, 'DELETE FROM indexer_quarantined_log WHERE false');
     await denied(writer, 'DELETE FROM notification_outbox WHERE false');
@@ -92,6 +129,8 @@ async function verifyAccess(port, seed = false) {
       'indexer_quarantined_log',
       'escrow_indexer_deployment',
       'future_internal',
+      'indexer_event_identity',
+      'indexer_quarantine_observation',
     ]) {
       await denied(graphql, 'SELECT * FROM ' + table);
     }
@@ -135,23 +174,47 @@ test(
         const migrations = loadIndexerMigrationManifest(
           fileURLToPath(new URL('../db/migrations.json', import.meta.url)),
         );
-        await runLockedIndexerMigration({
-          pool,
-          migrations,
-          execute: async () => {
-            await pool.query(
-              'CREATE TABLE migrations (id serial PRIMARY KEY, timestamp bigint NOT NULL, name text NOT NULL)',
-            );
-            for (const migration of migrations) {
-              const Migration = require(migration.absolutePath);
-              await new Migration().up(pool);
-              await pool.query('INSERT INTO migrations(timestamp, name) VALUES ($1, $2)', [
-                migration.version,
-                migration.typeormName,
-              ]);
-            }
-          },
-        });
+        await pool.query(
+          'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO cotsel_indexer_reader',
+        );
+        await assert.rejects(
+          runLockedIndexerMigration({
+            pool,
+            migrations,
+            execute: async () => {
+              await pool.query(
+                'CREATE TABLE migrations (id serial PRIMARY KEY, timestamp bigint NOT NULL, name text NOT NULL)',
+              );
+              for (const migration of migrations) {
+                const Migration = require(migration.absolutePath);
+                await new Migration().up(pool);
+                await pool.query('INSERT INTO migrations(timestamp, name) VALUES ($1, $2)', [
+                  migration.version,
+                  migration.typeormName,
+                ]);
+              }
+              // Simulate a missing reader after the schema command committed.
+              psql(
+                containerName,
+                'postgres',
+                'postgres',
+                'ALTER ROLE cotsel_indexer_reader RENAME TO offline_reader',
+              );
+            },
+          }),
+          /cotsel_indexer_reader/,
+        );
+        assert.equal(
+          (await pool.query('SELECT count(checksum)::int AS n FROM migrations')).rows[0].n,
+          migrations.length,
+        );
+        psql(
+          containerName,
+          'postgres',
+          'postgres',
+          "ALTER ROLE offline_reader RENAME TO cotsel_indexer_reader; ALTER ROLE cotsel_indexer_reader PASSWORD 'fixture'",
+        );
+        await runLockedIndexerMigration({ pool, migrations, execute: async () => {} });
         await pool.query('CREATE TABLE future_internal (id int)');
       } finally {
         await pool.end();

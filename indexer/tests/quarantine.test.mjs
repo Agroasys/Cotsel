@@ -37,7 +37,9 @@ test('recording a poison log writes every raw field', async () => {
   await new QuarantineStore(executor).recordPoisonLog(ENTRY);
 
   assert.equal(executor.calls.length, 1);
-  assert.deepEqual(executor.calls[0].values, [
+  assert.match(executor.calls[0].values[12], /^[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(executor.calls[0].values[13]), ENTRY);
+  assert.deepEqual(executor.calls[0].values.slice(0, 12), [
     991,
     '0xblock',
     '0xtx',

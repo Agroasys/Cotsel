@@ -1,4 +1,5 @@
 import './secureLogger';
+import { checkReplay } from './replay';
 import { isDeepStrictEqual } from 'node:util';
 import { TypeormDatabase } from '@subsquid/typeorm-store';
 import { processor, applyReachableRpcEndpoint, ESCROW_ADDRESS } from './processor';
@@ -32,6 +33,8 @@ import { isNonRetryablePersistenceError, persistIndexerBatch } from './persisten
 import {
   CLAIM_TYPE_VALUES,
   assertSameTradeLock,
+  safeTransactionHash,
+  splitPlatformFeeComponents,
   getOrLoadTrade,
   type DecodedEscrowLog,
   type IndexerBlock,
@@ -87,37 +90,7 @@ function poisonLogDeps(ctx: IndexerContext): PoisonLogDeps {
   };
 }
 
-/**
- * The transaction is requested for every escrow log, but a log we cannot
- * project is exactly the case where that assumption may not hold. An empty
- * hash still yields a unique quarantine identity, because the log index is
- * unique within its block.
- */
-function safeTransactionHash(log: IndexerBlock['logs'][number]): string {
-  try {
-    return log.getTransaction().hash;
-  } catch {
-    return '';
-  }
-}
-
-const SETTLEMENT_SUPPORT_FEE_BASE_UNITS = 4_000_000n;
 const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-function splitPlatformFeeComponents(platformFeesAmount: bigint): {
-  platformFeeNetAmount: bigint;
-  settlementSupportFeeAmount: bigint;
-} {
-  const settlementSupportFeeAmount =
-    platformFeesAmount < SETTLEMENT_SUPPORT_FEE_BASE_UNITS
-      ? platformFeesAmount
-      : SETTLEMENT_SUPPORT_FEE_BASE_UNITS;
-
-  return {
-    platformFeeNetAmount: platformFeesAmount - settlementSupportFeeAmount,
-    settlementSupportFeeAmount,
-  };
-}
 
 export async function processBatch(
   ctx: IndexerContext,
@@ -180,7 +153,7 @@ export async function processBatch(
 
       try {
         const transaction = log.getTransaction();
-        const txHash = transaction.hash;
+        const txHash = transaction.hash.toLowerCase();
         const logIndex = log.logIndex;
         const transactionIndex = log.transactionIndex;
         const eventId = buildEvmEventId(txHash, logIndex);
@@ -910,7 +883,23 @@ export async function processBatch(
     }
   }
 
+  const { conflict, additions } = await checkReplay(
+    ctx.store,
+    [...tradeEvents, ...disputeEvents, ...oracleEvents, ...adminEvents, ...systemEvents],
+    persistenceLogs,
+  );
+  if (conflict) {
+    const input = persistenceLogs.get(conflict);
+    if (!input) throw new Error('Missing source log for conflicting persisted event');
+    return haltOnPoisonLog(poisonDeps, {
+      ...input,
+      reason: 'HANDLER_FAILURE',
+      error: new Error('Replay conflicts with persisted event'),
+    });
+  }
+
   try {
+    if (additions.length) await ctx.store.insert(additions);
     await persistIndexerBatch(ctx.store, {
       trades: trades.values(),
       tradeEvents,

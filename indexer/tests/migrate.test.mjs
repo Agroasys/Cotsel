@@ -184,8 +184,8 @@ test('indexer manifest binds every checksum to its TypeORM timestamp and class n
   const migrations = loadIndexerMigrationManifest(
     fileURLToPath(new URL('../db/migrations.json', import.meta.url)),
   );
-  assert.equal(migrations.length, 22);
-  assert.equal(migrations.at(-1)?.typeormName, 'OrderEscrowV2Events1797831899023');
+  assert.equal(migrations.length, 23);
+  assert.equal(migrations.at(-1)?.typeormName, 'IndexerReplayEvidence1798286400000');
   for (const migration of migrations) {
     assert.equal(migration.typeormName.slice(-13), migration.version);
   }
