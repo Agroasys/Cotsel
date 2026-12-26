@@ -98,7 +98,8 @@ abstract contract OrderEscrowCorrections is OrderEscrowLifecycle {
         uint32 period = again;
         if (lost) period = trade.policy.lossReviewSeconds;
         else if (reportedLost[key] && trade.policy.inspectionSeconds > again) period = trade.policy.inspectionSeconds;
-        reportedLost[key] = lost;
+        // An earned payment gives no time to inspect, so found goods keep their claim to the whole inspection.
+        if (lost || !earned) reportedLost[key] = lost;
         trade.deliveryEvidence = evidence;
         usedDeliveryEvidence[key][evidence] = true;
         bool onTime = _onTime(key, PerformanceMilestone.Delivery, trade.policy.deliveryBy, happenedAt);

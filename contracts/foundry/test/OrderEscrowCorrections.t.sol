@@ -244,4 +244,20 @@ contract OrderEscrowCorrectionsTest is OrderEscrowProtectionFixture {
         assertEq(_endsAt(key), endsAt);
         _expire(key);
     }
+
+    /// Two reports are open. The one from after the loss review cannot shorten the time that the other one gives.
+    function testALateReportLeavesFoundGoodsTheirWholeInspection() public {
+        bytes32 key = _reviewingLoss(AGAIN);
+        uint256 ends = _endsAt(key);
+        vm.warp(ends + 50);
+        _hold(key, "late", uint64(ends + 50));
+        vm.warp(ends + 100);
+        _hold(key, "timely", uint64(ends - 10));
+        _dispatch(key, handedOverAt);
+        vm.startPrank(escrow.ORACLE());
+        escrow.resolveCorrection(key, "late", REVIEW, _arrival(keccak256("found"), 0, handedOverAt));
+        escrow.resolveCorrection(key, "timely", REVIEW, _arrival(keccak256("found, corrected"), 0, handedOverAt));
+        vm.stopPrank();
+        assertEq(_endsAt(key), vm.getBlockTimestamp() + INSPECTION);
+    }
 }
