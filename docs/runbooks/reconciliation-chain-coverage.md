@@ -256,6 +256,7 @@ Run the source checks before engineer review:
 pnpm --filter reconciliation typecheck
 pnpm --filter reconciliation lint
 RECONCILIATION_LOCAL_POSTGRES_TESTS=true pnpm --filter reconciliation test
+pnpm --filter ./reconciliation run test:indexer-replay
 ```
 
 The local PostgreSQL option requires a disposable-database administrator at `127.0.0.1:5432`.
