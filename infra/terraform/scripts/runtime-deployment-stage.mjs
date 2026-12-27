@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { parseOracleSigningPolicy } from '../../../oracle/src/blockchain/oracle-policy-config.ts';
 
 export const METADATA_STAGE = 'database-metadata-preflight';
 export const RELAYER_STAGE = 'relayer-secrets';
@@ -357,13 +358,29 @@ export function assertFullRuntimeCounts(env, plan) {
   }
   if (env.TF_VAR_oracle_desired_count === '1') {
     const policy = env.TF_VAR_oracle_signing_policy_json;
-    requirePlan(Boolean(policy?.trim()), 'A running Oracle requires a reviewed signing policy.');
-    if (plan !== undefined)
+    const signer = env.TF_VAR_oracle_kms_expected_address;
+    requirePlan(
+      /^0x[0-9a-fA-F]{40}$/.test(signer),
+      'Oracle signing policy requires a KMS address.',
+    );
+    try {
+      parseOracleSigningPolicy(policy, signer);
+    } catch {
+      // Do not print JSON parser errors or address values from the supplied policy.
+      throw new Error('A running Oracle requires a valid signing policy matching its KMS address.');
+    }
+    if (plan !== undefined) {
+      same(
+        plan?.variables?.oracle_kms_expected_address?.value,
+        signer,
+        'Saved Oracle KMS address differs.',
+      );
       same(
         plan?.variables?.oracle_signing_policy_json?.value,
         policy,
         'Saved Oracle signing policy differs.',
       );
+    }
   }
 }
 

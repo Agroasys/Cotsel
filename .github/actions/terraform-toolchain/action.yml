@@ -1,0 +1,17 @@
+name: Set up the Cotsel Terraform toolchain
+description: Install Terraform and the locked runtime dependencies for Oracle policy validation.
+runs:
+  using: composite
+  steps:
+    - name: Set up Node for the Oracle policy parser
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      with:
+        node-version: '22.23.2'
+    - name: Install locked Oracle dependencies without lifecycle scripts
+      shell: bash
+      run: corepack pnpm --filter oracle install --prod --ignore-scripts --frozen-lockfile
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+      with:
+        terraform_version: ${{ env.TF_VERSION }}
+        terraform_wrapper: false

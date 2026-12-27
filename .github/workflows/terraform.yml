@@ -7,7 +7,9 @@ on:
       - repair/cohort-rollback-643-20261203
     paths:
       - '.github/workflows/terraform.yml'
+      - '.github/actions/terraform-toolchain/**'
       - 'infra/terraform/**'
+      - 'oracle/src/blockchain/oracle-policy-config.ts'
       - 'integration/base-sepolia-*.json'
       - 'contracts/reports/deploy/base-sepolia/demo-*.json'
       - 'contracts/reports/deploy/base-sepolia/successor-deployment.json'
@@ -143,11 +145,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
+      - name: Set up Terraform and Oracle policy validation
+        uses: ./.github/actions/terraform-toolchain
       - name: Check formatting
         run: terraform fmt -check -recursive infra/terraform
       - name: Initialize without remote state
@@ -240,6 +239,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Set up Terraform and Oracle policy validation
+        uses: ./.github/actions/terraform-toolchain
       - name: Validate deployment stage
         run: bash infra/terraform/scripts/guard-runtime-deployment-stage.sh --inputs
 
@@ -250,12 +251,6 @@ jobs:
           DEMO_TENDERLY_RPC_URL: ${{ secrets.COTSEL_STAGING_DEMO_TENDERLY_RPC_URL }}
           DEMO_MODE: ${{ vars.COTSEL_STAGING_TEST_ONLY_DEMO || 'false' }}
         run: bash scripts/validate-base-sepolia-selection.sh
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
 
       - name: Assume the main-branch plan role
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
@@ -421,14 +416,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Set up Terraform and Oracle policy validation
+        uses: ./.github/actions/terraform-toolchain
       - name: Validate deployment stage
         run: bash infra/terraform/scripts/guard-runtime-deployment-stage.sh --inputs
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
 
       - name: Assume the protected apply role
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739

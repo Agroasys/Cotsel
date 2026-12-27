@@ -16,6 +16,13 @@ const services = [
   'ricardian',
   'treasury',
 ];
+const signingPolicy = {
+  expectedSignerAddress: '0x' + 'ab'.repeat(20),
+  transactionTypes: [0, 2],
+  maxGasLimit: '100000',
+  maxFeePerGasWei: '2000000000',
+  maxNativeCostWei: '200000000000000',
+};
 const workflow = readFileSync(
   new URL('../../../.github/workflows/terraform.yml', import.meta.url),
   'utf8',
@@ -40,13 +47,75 @@ test('full runtime requires explicit counts before AWS and again against the sav
   assert.throws(() => assertFullRuntimeCounts(env, {}));
   env.TF_VAR_oracle_desired_count = '1';
   assert.throws(() => assertFullRuntimeCounts(env), /policy/i);
-  env.TF_VAR_oracle_signing_policy_json = '{"fixture":true}';
+  env.TF_VAR_oracle_kms_expected_address = signingPolicy.expectedSignerAddress;
+  variables.oracle_kms_expected_address = { value: signingPolicy.expectedSignerAddress };
+  env.TF_VAR_oracle_signing_policy_json = JSON.stringify(signingPolicy);
   assertFullRuntimeCounts(env);
   variables.oracle_desired_count.value = 1;
   variables.oracle_signing_policy_json = { value: env.TF_VAR_oracle_signing_policy_json };
   assertFullRuntimeCounts(env, { variables });
   variables.oracle_signing_policy_json.value = '{"fixture":false}';
   assert.throws(() => assertFullRuntimeCounts(env, { variables }), /policy/i);
+});
+
+test('full input and saved-plan checks reject malformed or incomplete Oracle policies', () => {
+  const env = Object.fromEntries(
+    services.map((service) => ['TF_VAR_' + service + '_desired_count', '1']),
+  );
+  env.TF_VAR_oracle_kms_expected_address = signingPolicy.expectedSignerAddress;
+  const variables = Object.fromEntries(
+    services.map((service) => [service + '_desired_count', { value: 1 }]),
+  );
+  variables.oracle_kms_expected_address = { value: signingPolicy.expectedSignerAddress };
+  for (const invalid of [
+    '{',
+    'null',
+    '[]',
+    '{}',
+    '""',
+    ...[
+      { unexpected: true },
+      { transactionTypes: [] },
+      { transactionTypes: [1] },
+      { transactionTypes: [0, 0] },
+      { maxNativeCostWei: '0' },
+      { maxGasLimit: 1 },
+      { maxFeePerGasWei: '01' },
+      { maxFeePerGasWei: String(2n ** 256n) },
+      { expectedSignerAddress: '0x' + '00'.repeat(20) },
+      { expectedSignerAddress: undefined },
+    ].map((change) => JSON.stringify({ ...signingPolicy, ...change })),
+  ]) {
+    env.TF_VAR_oracle_signing_policy_json = invalid;
+    variables.oracle_signing_policy_json = { value: invalid };
+    for (const plan of [undefined, { variables }])
+      assert.throws(() => assertFullRuntimeCounts(env, plan), /signing policy/i);
+  }
+});
+
+test('the policy must match the reviewed KMS signer before planning and in the saved plan', () => {
+  const env = Object.fromEntries(
+    services.map((service) => ['TF_VAR_' + service + '_desired_count', '1']),
+  );
+  const variables = Object.fromEntries(
+    services.map((service) => [service + '_desired_count', { value: 1 }]),
+  );
+  const policy = JSON.stringify(signingPolicy);
+  env.TF_VAR_oracle_signing_policy_json = policy;
+  variables.oracle_signing_policy_json = { value: policy };
+  const expected = signingPolicy.expectedSignerAddress;
+  const other = '0x' + 'cd'.repeat(20);
+  for (const value of [undefined, '', other, '0xAb' + 'ab'.repeat(19)]) {
+    env.TF_VAR_oracle_kms_expected_address = value;
+    variables.oracle_kms_expected_address = { value };
+    assert.throws(() => assertFullRuntimeCounts(env), /signing policy/i);
+    assert.throws(() => assertFullRuntimeCounts(env, { variables }), /signing policy/i);
+  }
+  env.TF_VAR_oracle_kms_expected_address = expected;
+  variables.oracle_kms_expected_address = { value: other };
+  assert.throws(() => assertFullRuntimeCounts(env, { variables }), /KMS/i);
+  variables.oracle_kms_expected_address = { value: expected };
+  assertFullRuntimeCounts(env, { variables });
 });
 
 const account = '655177116834';

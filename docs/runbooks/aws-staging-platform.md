@@ -63,8 +63,11 @@ Use the same deployment stage for plan and apply.
   explicitly. The services are Gateway, Indexer, Oracle, Reconciliation,
   Relayer, Ricardian and Treasury. Zero stops a service. Review the live counts
   before planning. A running Oracle also requires the approved
-  `COTSEL_STAGING_ORACLE_SIGNING_POLICY_JSON`. The workflow rejects missing
-  counts and changes to these inputs after planning.
+  `COTSEL_STAGING_ORACLE_SIGNING_POLICY_JSON`. Match its signer to
+  `COTSEL_STAGING_ORACLE_KMS_EXPECTED_ADDRESS`. Specify the reviewed transaction
+  types and positive decimal gas, fee and native cost limits. The workflow uses
+  the Oracle startup parser before planning. It rejects changes to the signer,
+  policy or counts when checking the saved plan.
 - For `relayer-secrets`, review only new empty containers under
   `/agroasys/staging/cotsel/`. The allowed names are `database/relayer/migration`,
   `database/relayer/runtime`, `relayer-server-ca` and `relayer-server-tls`.
