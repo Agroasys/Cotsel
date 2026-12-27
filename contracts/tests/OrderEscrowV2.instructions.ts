@@ -354,6 +354,35 @@ describe('OrderEscrowV2 instructions', () => {
     expect(Math.max(...keys.map((value) => value.length))).to.be.lessThan(110);
   });
 
+  it('reads an earlier correction without a new delivery, and refuses one with a delivery', async () => {
+    const local = await loadFixture(remedies);
+    const { binding } = session(local, await fundOrder(local));
+    const earlier = {
+      type: 'resolve_correction',
+      correction: word('issue'),
+      review: word('review'),
+      correctedDelivery: ethers.ZeroHash,
+      netGrams: '0',
+      deliveredAt: '0',
+    };
+    const read = (change: object = {}) =>
+      parseOrderOracleInstructionV2({ binding, action: { ...earlier, ...change } });
+    const same = parseOrderOracleInstructionV2({
+      binding,
+      action: { ...unchanged, correction: word('issue') },
+    });
+    expect(read()).to.deep.equal(same);
+    expect(encodeOrderInstructionV2(read())).to.equal(encodeOrderInstructionV2(same));
+    for (const change of [
+      { correctedDelivery: word('new delivery'), netGrams: GRAMS, deliveredAt: '1' },
+      { netGrams: GRAMS },
+      { deliveredAt: '1' },
+    ])
+      expect(() => read(change)).to.throw('uses the earlier form');
+    expect(() => read({ outcome: 'unchanged' })).to.throw('resolve_correction action');
+    expect(() => read({ review: ethers.ZeroHash })).to.throw('review');
+  });
+
   it('refuses a binding that does not reproduce the signed agreement', async () => {
     const local = await loadFixture(remedies);
     const { binding } = session(local, await fundOrder(local));

@@ -94,10 +94,18 @@ The Oracle can open the loss review only after the origin release, only when bot
 
 A governed correction names what it puts in the place of the reviewed evidence: the same evidence, a delivery or a loss. The contract checks the replacement as strictly as the first report. A delivery cannot be dated before the recorded handover or dispatch, and needs the dispatch evidence. A loss needs the signed loss documents. The new evidence and its notice are bound to the correction.
 
-The buyer never loses time through a correction. New loss documents start the full signed loss review again. Goods that appear after a reported loss get at least the full inspection period. A corrected delivery gets the signed reinspection period. Without a signed reinspection period, silence no longer accepts, so the payment waits for the buyer or for governance. A correction never moves a deadline to an earlier time.
+One exception applies. If silence already earned the payment before the issue was raised, a correction gives no new review period. The contract records the new evidence, and the payment stays earned. The buyer can still claim under the signed contract. An issue raised in time keeps its full review.
+
+In all other cases, the buyer never loses time through a correction. New loss documents start the full signed loss review again. Goods that appear after a reported loss get at least the full inspection period. A corrected delivery gets the signed reinspection period. Without a signed reinspection period, silence no longer accepts, so the payment waits for the buyer or for governance. A correction never moves a deadline to an earlier time.
 
 Freight and insurance are separate from the goods value. They never enter the fee base or the two supplier payments.
 
 ## Compatibility and rollout
+
+The escrow is immutable. A new correction form needs a new deployment, and an existing deployment keeps its own ABI. The activation hold keeps version 2 from holding real funds, so this change moves no order.
+
+The SDK still reads the earlier form of a correction. When it names no corrected delivery, it means `unchanged`. When it names one, the SDK refuses it and asks for the new form, because the earlier form states no notice for the buyer.
+
+Before a rollout, stop the Oracle mutation workers and let every submitted order command reach a final result. A stored command in the earlier form no longer matches its digest, so the services refuse it. Then apply the Oracle schema change, deploy the Oracle, and deploy the Gateway and the callers last. For a rollback, stop the workers and drain the commands again. Restore the earlier services only while no loss review is stored, because they cannot read one. Keep the schema change, because it only permits more values. Keep the activation hold closed in both directions.
 
 Keep additive persistence and wire changes. Retain historical order terms, shipments, agreements and funded bindings. Use explicit deployment and capability routing before new enrollment. Keep migration, ABI parity, cross-language vectors, protected execution and independent audit as promotion evidence. Deployment, real funds, production changes and removal of the activation hold remain outside this implementation authority.

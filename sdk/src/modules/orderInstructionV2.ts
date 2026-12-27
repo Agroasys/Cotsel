@@ -236,6 +236,39 @@ function parseAction<T extends { type: string }>(
   return { type, ...Object.fromEntries(parsed) } as T;
 }
 
+const earlierCorrection = [
+  'type',
+  'correction',
+  'review',
+  'correctedDelivery',
+  'netGrams',
+  'deliveredAt',
+];
+
+/**
+ * Before delivery terms existed, a correction named only a corrected delivery. Without one, it has the same
+ * meaning as `unchanged`. A corrected delivery now also needs its notice, which the earlier form cannot state.
+ */
+function readEarlierCorrection(value: unknown): unknown {
+  if ((value as { type?: unknown } | null)?.type !== 'resolve_correction') return value;
+  if (!Object.hasOwn(value as object, 'correctedDelivery')) return value;
+  const row = record(value, earlierCorrection, 'resolve_correction action');
+  if (row.correctedDelivery !== ZeroHash || row.netGrams !== '0' || row.deliveredAt !== '0')
+    throw new Error(
+      'This correction uses the earlier form, which states no notice for the buyer. Send it again with an outcome.',
+    );
+  return {
+    type: row.type,
+    correction: row.correction,
+    review: row.review,
+    outcome: 'unchanged',
+    evidence: ZeroHash,
+    notice: ZeroHash,
+    netGrams: '0',
+    happenedAt: '0',
+  };
+}
+
 /** An instruction that says two things at once is refused before anybody signs it. */
 function requireOneOutcome(action: OrderOracleActionV2): OrderOracleActionV2 {
   if (action.type !== 'resolve_correction') return action;
@@ -254,7 +287,9 @@ export function parseOrderOracleInstructionV2(
   const row = record(value, ['binding', 'action'], 'shape');
   return {
     binding: parseOrderFundingBindingV2(row.binding),
-    action: requireOneOutcome(parseAction<OrderOracleActionV2>(row.action, oracleActions)),
+    action: requireOneOutcome(
+      parseAction<OrderOracleActionV2>(readEarlierCorrection(row.action), oracleActions),
+    ),
   };
 }
 
