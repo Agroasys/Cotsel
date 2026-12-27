@@ -172,7 +172,7 @@ export function createDemoRpc(
       if (
         data?.jsonrpc !== '2.0' ||
         data.id !== requestId ||
-        data.error ||
+        Object.hasOwn(data, 'error') ||
         !Object.hasOwn(data, 'result')
       ) {
         throw new Error(`${label} rejected ${method}`);

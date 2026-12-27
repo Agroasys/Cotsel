@@ -356,9 +356,9 @@ export function assertFullRuntimeCounts(env, plan) {
     if (plan !== undefined)
       same(plan?.variables?.[key]?.value, Number(value), 'Saved plan differs from ' + key + '.');
   }
+  const policy = env.TF_VAR_oracle_signing_policy_json ?? '';
+  const signer = env.TF_VAR_oracle_kms_expected_address ?? '';
   if (env.TF_VAR_oracle_desired_count === '1') {
-    const policy = env.TF_VAR_oracle_signing_policy_json;
-    const signer = env.TF_VAR_oracle_kms_expected_address;
     requirePlan(
       /^0x[0-9a-fA-F]{40}$/.test(signer),
       'Oracle signing policy requires a KMS address.',
@@ -369,18 +369,19 @@ export function assertFullRuntimeCounts(env, plan) {
       // Do not print JSON parser errors or address values from the supplied policy.
       throw new Error('A running Oracle requires a valid signing policy matching its KMS address.');
     }
-    if (plan !== undefined) {
-      same(
-        plan?.variables?.oracle_kms_expected_address?.value,
-        signer,
-        'Saved Oracle KMS address differs.',
-      );
-      same(
-        plan?.variables?.oracle_signing_policy_json?.value,
-        policy,
-        'Saved Oracle signing policy differs.',
-      );
-    }
+  }
+  // Terraform can attach the KMS grant and register the task even at zero replicas.
+  if (plan !== undefined) {
+    same(
+      plan?.variables?.oracle_kms_expected_address?.value,
+      signer,
+      'Saved Oracle KMS address differs.',
+    );
+    same(
+      plan?.variables?.oracle_signing_policy_json?.value,
+      policy,
+      'Saved Oracle signing policy differs.',
+    );
   }
 }
 

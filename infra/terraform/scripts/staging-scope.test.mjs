@@ -38,6 +38,8 @@ test('full runtime requires explicit counts before AWS and again against the sav
     variables[key] = { value: 0 };
     env['TF_VAR_' + key] = '0';
   }
+  variables.oracle_kms_expected_address = { value: '' };
+  variables.oracle_signing_policy_json = { value: '' };
   assertFullRuntimeCounts(env, { variables });
   for (const key of Object.keys(env)) {
     for (const value of [undefined, '', '-1', '0.5', '3', '1']) {
@@ -58,14 +60,47 @@ test('full runtime requires explicit counts before AWS and again against the sav
   assert.throws(() => assertFullRuntimeCounts(env, { variables }), /policy/i);
 });
 
-test('full input and saved-plan checks reject malformed or incomplete Oracle policies', () => {
+function runtimeFixture() {
   const env = Object.fromEntries(
     services.map((service) => ['TF_VAR_' + service + '_desired_count', '1']),
   );
-  env.TF_VAR_oracle_kms_expected_address = signingPolicy.expectedSignerAddress;
   const variables = Object.fromEntries(
     services.map((service) => [service + '_desired_count', { value: 1 }]),
   );
+  env.TF_VAR_oracle_kms_expected_address = signingPolicy.expectedSignerAddress;
+  return { env, variables };
+}
+
+test('stopping Oracle still binds the saved KMS grant and policy to the reviewed inputs', () => {
+  const { env, variables } = runtimeFixture();
+  env.TF_VAR_oracle_desired_count = '0';
+  variables.oracle_desired_count = { value: 0 };
+  const policy = JSON.stringify(signingPolicy);
+  env.TF_VAR_oracle_signing_policy_json = policy;
+  variables.oracle_signing_policy_json = { value: policy };
+  variables.oracle_kms_expected_address = { value: signingPolicy.expectedSignerAddress };
+  assertFullRuntimeCounts(env, { variables });
+  for (const name of ['oracle_kms_expected_address', 'oracle_signing_policy_json']) {
+    const key = 'TF_VAR_' + name;
+    assert.throws(
+      () => assertFullRuntimeCounts({ ...env, [key]: '' }, { variables }),
+      /Saved Oracle/,
+    );
+    assert.throws(
+      () => assertFullRuntimeCounts(env, { variables: { ...variables, [name]: { value: '' } } }),
+      /Saved Oracle/,
+    );
+    const missing = { ...variables };
+    delete missing[name];
+    assert.throws(
+      () => assertFullRuntimeCounts({ ...env, [key]: '' }, { variables: missing }),
+      /Saved Oracle/,
+    );
+  }
+});
+
+test('full input and saved-plan checks reject malformed or incomplete Oracle policies', () => {
+  const { env, variables } = runtimeFixture();
   variables.oracle_kms_expected_address = { value: signingPolicy.expectedSignerAddress };
   for (const invalid of [
     '{',
@@ -94,12 +129,7 @@ test('full input and saved-plan checks reject malformed or incomplete Oracle pol
 });
 
 test('the policy must match the reviewed KMS signer before planning and in the saved plan', () => {
-  const env = Object.fromEntries(
-    services.map((service) => ['TF_VAR_' + service + '_desired_count', '1']),
-  );
-  const variables = Object.fromEntries(
-    services.map((service) => [service + '_desired_count', { value: 1 }]),
-  );
+  const { env, variables } = runtimeFixture();
   const policy = JSON.stringify(signingPolicy);
   env.TF_VAR_oracle_signing_policy_json = policy;
   variables.oracle_signing_policy_json = { value: policy };

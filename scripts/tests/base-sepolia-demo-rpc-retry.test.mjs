@@ -40,6 +40,9 @@ test('persistent throttling is bounded and an excessive retry-after fails closed
 test('never retry RPC errors, a mismatched response or a write', async () => {
   for (const response of [
     Response.json({ id: 1, jsonrpc: '2.0', error: { code: -32000 } }),
+    ...[null, false, 0, ''].map((error) =>
+      Response.json({ id: 1, jsonrpc: '2.0', result: '0x14a34', error }),
+    ),
     Response.json({ id: 77, jsonrpc: '2.0', result: true }),
     new Response('', { status: 403 }),
   ]) {

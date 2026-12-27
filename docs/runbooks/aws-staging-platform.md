@@ -67,7 +67,8 @@ Use the same deployment stage for plan and apply.
   `COTSEL_STAGING_ORACLE_KMS_EXPECTED_ADDRESS`. Specify the reviewed transaction
   types and positive decimal gas, fee and native cost limits. The workflow uses
   the Oracle startup parser before planning. It rejects changes to the signer,
-  policy or counts when checking the saved plan.
+  policy or counts when checking the saved plan. Check these inputs even when
+  the Oracle count is zero. Terraform can still grant signing permissions.
 - For `relayer-secrets`, review only new empty containers under
   `/agroasys/staging/cotsel/`. The allowed names are `database/relayer/migration`,
   `database/relayer/runtime`, `relayer-server-ca` and `relayer-server-tls`.
