@@ -11,7 +11,7 @@ import {
   readProcessorCheckpoint,
 } from '../lib/chainReadiness.js';
 import { RpcUnavailableError } from '../lib/rpc-preflight.js';
-import { createProbeServer } from '../lib/probeServer.js';
+import { createIndexerProbeOptions, createProbeServer } from '../lib/probeServer.js';
 
 const CHAIN_ID = 84532;
 const HASH_A = `0x${'a'.repeat(64)}`;
@@ -272,12 +272,95 @@ test('a same-height checkpoint from another fork fails readiness after startup',
   });
 });
 
-test('an initial checkpoint is not mistaken for fork drift', async () => {
+test('a rewind marker permits startup but blocks readiness until replay', async () => {
   await withRpc(CHAIN, async (url) => {
     const result = await createIndexerReadinessCheck(
       readinessDeps(url, { readCheckpoint: async () => ({ height: 985, hash: '0x' }) }),
     )();
-    assert.equal(statusOf(result, 'checkpoint-on-chain'), 'ok');
+    assert.equal(result.ready, false);
+    assert.equal(statusOf(result, 'checkpoint-on-chain'), 'unavailable');
+  });
+});
+
+test('readiness requires a checkpoint in the configured and confirmed range', async () => {
+  await withRpc(CHAIN, async (url) => {
+    for (const [overrides, expected] of [
+      [{ startBlock: 986 }, false],
+      [{ startBlock: 985, finalityConfirmationBlocks: 15 }, true],
+      [{ finalityConfirmationBlocks: 16 }, false],
+      [{ finalityConfirmationBlocks: 0, maxCheckpointLagBlocks: 15 }, true],
+    ]) {
+      const result = await createIndexerReadinessCheck(readinessDeps(url, overrides))();
+      assert.equal(result.ready, expected, JSON.stringify(overrides));
+    }
+  });
+});
+
+test('a matching hash at another height fails checkpoint preflight', async () => {
+  await withRpc({ blocks: { '0x3d9': header(984) } }, async (rpcUrl) => {
+    await assert.rejects(
+      assertCheckpointOnChain({ rpcUrl, checkpoint: { height: 985, hash: HASH_A }, startBlock: 0 }),
+      /height/,
+    );
+  });
+});
+
+test('startup rejects checkpoints above the confirmed height even during rewind', async () => {
+  for (const hash of [HASH_A, '0x']) {
+    await assert.rejects(
+      assertCheckpointOnChain({
+        rpcUrl: 'http://127.0.0.1:1',
+        checkpoint: { height: 985, hash },
+        startBlock: 10,
+        confirmedHeight: 984n,
+      }),
+      /confirmed/,
+    );
+  }
+});
+
+test('malformed database rows cannot become initial checkpoints', async () => {
+  for (const row of [
+    { height: null, hash: HASH_A },
+    { height: -2, hash: '0x' },
+    { height: 985, hash: null },
+  ]) {
+    await assert.rejects(
+      readProcessorCheckpoint({ query: async () => ({ rows: [row] }) }),
+      ChainReadinessError,
+    );
+  }
+});
+
+test('coverage returns the single checkpoint verified for this request', async () => {
+  await withRpc(CHAIN, async (url) => {
+    let reads = 0;
+    const config = {
+      ...readinessDeps(url),
+      contractAddress: '0x' + '1'.repeat(40),
+      readinessMaxCheckpointLagBlocks: 20,
+    };
+    const options = createIndexerProbeOptions(
+      config,
+      readinessDeps(url, {
+        readCheckpoint: async () => {
+          reads++;
+          return { height: 985, hash: reads === 1 ? HASH_A : HASH_B };
+        },
+      }),
+    );
+    const server = createProbeServer(options);
+    const base = await listen(server);
+    try {
+      const response = await fetch(base + '/coverage');
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).checkpoint.blockHash, HASH_A);
+      assert.equal(reads, 1);
+      assert.equal((await fetch(base + '/coverage')).status, 503);
+      assert.equal(reads, 2);
+    } finally {
+      await close(server);
+    }
   });
 });
 

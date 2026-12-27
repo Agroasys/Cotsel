@@ -234,3 +234,76 @@ test(
     });
   },
 );
+
+test(
+  'gateway nonce reservations and events require the gateway session even with runtime grants',
+  { timeout: 120000, skip: !dockerAvailable },
+  async () => {
+    await withPostgresContainer(async ({ port }) => {
+      const admin = await createAdminPool(port);
+      const config = {
+        host: '127.0.0.1',
+        port,
+        database: 'postgres',
+        user: 'gateway_runtime',
+        password: 'runtime-pass',
+        max: 1,
+      };
+      const runtime = createServicePool({
+        ...config,
+        serviceName: 'gateway',
+        connectionRole: 'runtime',
+        runtimeDbUser: config.user,
+      });
+      const insert = `INSERT INTO gasless_nonce_reservations (
+        reservation_id, chain_id, signer_address, transaction_nonce, request_id,
+        application_request_id, resource_type, resource_id, operation, intent_hash,
+        reservation_status, lease_token, lease_expires_at
+      ) VALUES (gen_random_uuid(), 84532, '0x'||repeat('a',40), $1, 'request', 'application',
+        'settlement_handoff', 'handoff', 'create_trade', '0x'||repeat('b',64),
+        'reserved', gen_random_uuid(), NOW()+interval '1 minute') RETURNING reservation_id`;
+      const event = `INSERT INTO gasless_nonce_reservation_events
+        (reservation_id, reservation_status, recovery_count) VALUES ($1,'reserved',0)`;
+      try {
+        await admin.query("CREATE ROLE gateway_runtime LOGIN PASSWORD 'runtime-pass' NOINHERIT");
+        await runVersionedMigrations({
+          pool: admin,
+          serviceName: 'gateway',
+          runtimeDbUser: config.user,
+          manifestPath: path.resolve(__dirname, '../gateway/src/database/migrations.json'),
+        });
+        const { reservation_id } = (await runtime.query(insert, [1])).rows[0];
+        await runtime.query(event, [reservation_id]);
+        for (const options of [undefined, '-c app.service_name=oracle']) {
+          const denied = new Pool({ ...config, options });
+          try {
+            for (const table of [
+              'gasless_nonce_reservations',
+              'gasless_nonce_reservation_events',
+            ]) {
+              assert.equal((await runtime.query('SELECT * FROM ' + table)).rowCount, 1);
+              assert.equal((await denied.query('SELECT * FROM ' + table)).rowCount, 0);
+            }
+            assert.equal(
+              (await denied.query('UPDATE gasless_nonce_reservations SET recovery_count=1'))
+                .rowCount,
+              0,
+            );
+            await assert.rejects(denied.query(insert, [2]), { code: '42501' });
+            await assert.rejects(denied.query(event, [reservation_id]), { code: '42501' });
+          } finally {
+            await denied.end();
+          }
+        }
+        const forced =
+          await admin.query(`SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace
+          AND relkind='r' AND relname <> 'cotsel_schema_migrations'
+          AND NOT (relrowsecurity AND relforcerowsecurity)`);
+        assert.deepEqual(forced.rows, []);
+      } finally {
+        await runtime.end();
+        await admin.end();
+      }
+    });
+  },
+);

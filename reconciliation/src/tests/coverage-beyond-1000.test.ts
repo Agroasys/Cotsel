@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   compareCoverage,
   evaluateCoverageSla,
+  evaluateCursorHold,
+  planNextCursor,
   planCoverageWindow,
   tradeIdsInWindow,
   type ChainTradeRecord,
@@ -70,12 +72,12 @@ function indexedTrade(tradeId: string): IndexedTradeRecord {
 }
 
 /** Drive successive runs the way the daemon does, carrying the cursor forward. */
-function sweep(input: { indexerHas: (tradeId: string) => boolean }) {
+function sweep(input: { indexerHas: (tradeId: string) => boolean; start?: bigint }) {
   const enumerated: string[] = [];
   const gaps: string[] = [];
   const runs: Array<{ from: bigint; to: bigint; tail: bigint; complete: boolean }> = [];
 
-  let cursor = 0n;
+  let cursor = input.start ?? 0n;
   for (let guard = 0; guard < 100; guard += 1) {
     const window = planCoverageWindow({
       cursor,
@@ -107,14 +109,19 @@ function sweep(input: { indexerHas: (tradeId: string) => boolean }) {
         .filter((finding) => finding.mismatchCode === 'INDEXER_TRADE_MISSING')
         .map((finding) => finding.tradeId),
     );
+    const hold = evaluateCursorHold({
+      holdingFindingCount: comparison.missingFromIndexer.length,
+      enumerationTruncated: false,
+    });
     runs.push({
       from: window.fromTradeId,
       to: window.toTradeId,
       tail: window.uncoveredTail,
-      complete: window.complete,
+      complete: window.complete && !hold.held,
     });
 
-    cursor = window.nextCursor;
+    cursor = planNextCursor({ window, cursorHeld: hold.held, previousCursor: cursor });
+    if (hold.held || window.complete) break;
   }
 
   return { enumerated, gaps, runs, finalCursor: cursor };
@@ -127,7 +134,7 @@ test('every trade beyond the former 1,000 cap is enumerated exactly once', () =>
   assert.equal(new Set(enumerated).size, Number(CHAIN_TRADE_COUNT));
   assert.equal(enumerated[0], '0');
   assert.equal(enumerated[enumerated.length - 1], (CHAIN_TRADE_COUNT - 1n).toString());
-  assert.equal(finalCursor, CHAIN_TRADE_COUNT);
+  assert.equal(finalCursor, 0n, 'completed sweeps restart from the first trade');
 
   // 2,500 trades over a 1,000 budget: three runs, and only the last is complete.
   assert.equal(runs.length, 3);
@@ -147,9 +154,20 @@ test('every trade beyond the former 1,000 cap is enumerated exactly once', () =>
 
 test('a trade past the former cap is still compared against the indexer', () => {
   // Trade 1,742 sits in the tail the old fixed cap never reached.
-  const { gaps } = sweep({ indexerHas: (tradeId) => tradeId !== '1742' });
+  const incomplete = sweep({ indexerHas: (tradeId) => tradeId !== '1742' });
+  assert.deepEqual(incomplete.gaps, ['1742']);
+  assert.equal(incomplete.finalCursor, 1000n);
+  assert.equal(
+    incomplete.runs.some((run) => run.complete),
+    false,
+  );
 
-  assert.deepEqual(gaps, ['1742']);
+  const retry = sweep({ indexerHas: () => true, start: incomplete.finalCursor });
+  assert.equal(retry.enumerated[0], '1000');
+  assert.equal(retry.enumerated[retry.enumerated.length - 1], '2499');
+  assert.equal(retry.enumerated.length, 1500);
+  assert.deepEqual(retry.gaps, []);
+  assert.equal(retry.finalCursor, 0n);
 });
 
 test('an induced backlog is detected once the tail outlives its SLA', () => {

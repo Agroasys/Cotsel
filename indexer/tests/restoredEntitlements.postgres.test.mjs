@@ -113,11 +113,10 @@ async function verifyAccess(port, seed = false) {
       assert.equal(await custody.countUnresolved(), 0);
       await custody.recordPoisonLog(entry);
       assert.equal(await custody.countUnresolved(), 1);
-      // This release keeps the earlier quarantine code, which does not record observations.
       assert.equal(
         (await writer.query('SELECT count(*)::int AS n FROM indexer_quarantine_observation'))
           .rows[0].n,
-        0,
+        1,
       );
     } finally {
       await owner.end();

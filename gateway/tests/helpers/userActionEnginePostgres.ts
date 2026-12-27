@@ -54,7 +54,7 @@ export function writeManifestThrough(
 }
 
 export async function createUserActionEnginePostgres(
-  throughVersion?: '202610170015' | '202610180016',
+  throughVersion?: '202610170015' | '202610180016' | '202612230026',
   options: { withoutVersions?: readonly string[] } = {},
 ) {
   const name = `ua_${randomUUID().replace(/-/g, '')}`;
@@ -115,7 +115,7 @@ export async function createUserActionEnginePostgres(
       options: '-c app.service_name=gateway',
       max: 4,
     });
-    return { owner, runtime, name, close };
+    return { owner, runtime, name, close, manifestPath };
   } catch (error) {
     await close();
     throw error;

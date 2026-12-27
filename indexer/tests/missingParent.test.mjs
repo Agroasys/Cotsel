@@ -50,6 +50,8 @@ for (const name of eventNames) {
     const ctx = {
       blocks: [{ header: { height: 4242, hash: '0xblock', timestamp: 1000 }, logs: [raw] }],
       store: {
+        find: async () => [],
+        insert: async () => {},
         get: async (model) => (model.name === 'OverviewSnapshot' ? {} : undefined),
         upsert: async (rows) => writes.push(rows),
       },
@@ -80,6 +82,8 @@ test('the same claim log projects after its parent is restored', async () => {
   const ctx = {
     blocks: [{ header: { height: 4242, hash: '0xblock', timestamp: 1000 }, logs: [raw] }],
     store: {
+      find: async () => [],
+      insert: async () => {},
       get: async (model) => (model.name === 'OverviewSnapshot' ? {} : parent),
       upsert: async (rows) => writes.push(...rows),
     },
@@ -113,6 +117,7 @@ test(
       let batch;
       try {
         await new Migration().up({ query: (sql, params) => pool.query(sql, params) });
+        await new (require('../db/migrations/1798286400000-IndexerReplayEvidence.js'))().up(pool);
         await pool.query('CREATE TABLE checkpoint (height integer NOT NULL)');
         await pool.query('INSERT INTO checkpoint VALUES (4241)');
         batch = await pool.connect();
@@ -122,6 +127,8 @@ test(
         const ctx = {
           blocks: [{ header: { height: 4242, hash: '0xblock', timestamp: 1000 }, logs: [raw] }],
           store: {
+            find: async () => [],
+            insert: async () => {},
             get: async (model) => (model.name === 'OverviewSnapshot' ? {} : undefined),
             upsert: async () => assert.fail('missing-parent batch must not persist'),
           },
@@ -164,6 +171,8 @@ test('an out-of-order child halts, and corrected parent-first replay projects bo
   const ctx = {
     blocks: [{ header: { height: 4242, hash: '0xblock', timestamp: 1000 }, logs: [child, parent] }],
     store: {
+      find: async () => [],
+      insert: async () => {},
       get: async (model) =>
         model.name === 'OverviewSnapshot' ? createEmptyOverviewCounters() : undefined,
       upsert: async (rows) => writes.push(...rows),
@@ -199,6 +208,8 @@ for (const fault of ['undecodable', 'handler-exception']) {
     const ctx = {
       blocks: [{ header: { height: 4242, hash: '0xblock', timestamp: 1000 }, logs: [raw] }],
       store: {
+        find: async () => [],
+        insert: async () => {},
         get: async (model) => {
           if (model.name === 'OverviewSnapshot') return {};
           throw new Error('injected handler store failure');

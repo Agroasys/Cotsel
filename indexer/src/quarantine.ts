@@ -1,3 +1,4 @@
+import { logDigest } from './logDigest';
 import { createServicePool, type PostgresSslMode } from '@agroasys/shared-db';
 import type { Pool } from 'pg';
 
@@ -81,6 +82,10 @@ export function createQuarantinePool(config: QuarantinePoolConfig): Pool {
 }
 
 const RECORD_POISON_LOG_SQL = `
+  WITH observation AS (
+    INSERT INTO indexer_quarantine_observation (digest, payload)
+    VALUES ($13, $14::jsonb) ON CONFLICT DO NOTHING
+  )
   INSERT INTO ${QUARANTINE_TABLE} (
     block_number, block_hash, tx_hash, log_index, transaction_index, contract_address,
     topics, data, reason, error_message, abi_fingerprint, event_name,
@@ -141,6 +146,8 @@ export class QuarantineStore {
       entry.errorMessage,
       entry.abiFingerprint,
       entry.eventName,
+      logDigest(entry),
+      JSON.stringify(entry),
     ]);
   }
 

@@ -174,7 +174,7 @@ module.exports = async function exerciseApplicationRecovery({
     fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
     for (const name of ['oracle', 'indexer', ...LINKED_PACKAGES])
       linkDependencies(root, checkout, name);
-    for (const name of ['sdk', 'notifications'])
+    for (const name of ['sdk', 'notifications', 'indexer'])
       execFileSync(
         process.execPath,
         [require.resolve('typescript/bin/tsc'), '-p', path.join(checkout, name, 'tsconfig.json')],
@@ -186,6 +186,12 @@ module.exports = async function exerciseApplicationRecovery({
         fs.realpathSync(path.join(checkout, 'oracle/node_modules/@agroasys', name)),
         fs.realpathSync(path.join(checkout, name)),
       );
+    // Exercise both compiled indexers on the same restricted database before the Oracle drill.
+    execFileSync(process.execPath, ['--test', 'tests/recoverySwitch.postgres.check.mjs'], {
+      cwd: path.join(root, 'indexer'),
+      env: { ...process.env, RECOVERY_INDEXER_DIRECTORY: path.join(checkout, 'indexer') },
+      stdio: 'inherit',
+    });
     const identity = { chainId: 31337, contractAddress: binding.escrowAddress, tradeId: '1' };
     const outcomes = [];
     // This release pays first, the recovery release takes over the same trade, then this release returns.

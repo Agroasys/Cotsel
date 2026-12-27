@@ -261,7 +261,7 @@ GATEWAY_ESCROW_ADDRESS=<new-contract-address>
 ORACLE_ESCROW_ADDRESS=<new-contract-address>
 RECONCILIATION_ESCROW_ADDRESS=<new-contract-address>
 INDEXER_CONTRACT_ADDRESS=<new-contract-address>
-INDEXER_START_BLOCK=<deployment-block-or-slightly-before>
+INDEXER_START_BLOCK=<deployment-block>
 ```
 
 Then recreate the affected services and run the relevant dashboard/operator

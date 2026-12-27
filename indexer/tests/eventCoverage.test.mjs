@@ -55,3 +55,12 @@ test('a treasury sweep records the event at its receipt coordinates', async () =
   assert.equal(event.transactionIndex, 1);
   assert.equal(event.blockNumber, 4242);
 });
+
+test('a treasury sweep also records a replay identity', async () => {
+  const { event, identities } = await project('TreasurySweepExecuted');
+  assert.deepEqual(
+    identities.map((row) => row.id),
+    [event.id],
+  );
+  assert.match(identities[0].digest, /^[0-9a-f]{64}$/);
+});

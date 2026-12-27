@@ -38,8 +38,11 @@ export function applyTradeCreated(
   return next;
 }
 
+// CLOSED projections include both successful settlements and cancellations.
+export type PreviousTradeStatus = TradeStatus | 'CANCELLED';
+
 export function applyTradeTransition(
-  prevStatus: TradeStatus,
+  prevStatus: PreviousTradeStatus,
   nextStatus: TradeStatus,
   counters: OverviewCounters,
 ): OverviewCounters {
@@ -54,7 +57,7 @@ export function applyTradeTransition(
 }
 
 export function applyTradeCancelled(
-  prevStatus: TradeStatus,
+  prevStatus: PreviousTradeStatus,
   counters: OverviewCounters,
 ): OverviewCounters {
   const next = { ...counters };
@@ -88,7 +91,7 @@ export function buildCountersFromExistingState(
   return counters;
 }
 
-function isCancellationEvent(eventName: string | undefined): boolean {
+export function isCancellationEvent(eventName: string | undefined): boolean {
   return (
     eventName === 'TradeCancelledAfterLockTimeout' ||
     eventName === 'InTransitTimeoutRefunded' ||
@@ -120,7 +123,7 @@ function incrementStatusBucket(status: TradeStatus, counters: OverviewCounters):
   }
 }
 
-function decrementStatusBucket(status: TradeStatus, counters: OverviewCounters): void {
+function decrementStatusBucket(status: PreviousTradeStatus, counters: OverviewCounters): void {
   const decrement = (key: keyof OverviewCounters) => {
     if (counters[key] <= 0) {
       throw new Error(`Overview counter underflow for ${String(key)}`);
@@ -138,6 +141,9 @@ function decrementStatusBucket(status: TradeStatus, counters: OverviewCounters):
       return;
     case TradeStatus.ARRIVAL_CONFIRMED:
       decrement('stage2Trades');
+      return;
+    case 'CANCELLED':
+      decrement('cancelledTrades');
       return;
     case TradeStatus.CLOSED:
       decrement('completedTrades');

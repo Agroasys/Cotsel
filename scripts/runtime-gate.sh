@@ -6,10 +6,6 @@ PROFILE="runtime"
 failure_count=0
 INDEXER_PIPELINE_SERVICE="${INDEXER_PIPELINE_SERVICE:-indexer-pipeline}"
 PIPELINE_RESTART_SLEEP="${STAGING_E2E_REAL_PIPELINE_RESTART_SLEEP:-5}"
-DEFAULT_MIN_INDEXER_START_BLOCK=1
-# Default number of blocks to step back from current RPC head when deriving
-# dynamic INDEXER_START_BLOCK. This keeps startup away from the volatile tip.
-DEFAULT_START_BLOCK_BACKOFF=250
 # Maximum allowed indexer lag (in blocks) before this gate considers the indexer unhealthy.
 # Default 500 is conservative for mixed environments; tune per network block time/SLO.
 DEFAULT_MAX_INDEXER_LAG_BLOCKS=500
@@ -415,47 +411,6 @@ wait_for_indexer_head_ready() {
   return 1
 }
 
-calculate_dynamic_start_block() {
-  local rpc_start_head_hex=""
-  local rpc_start_head_dec=""
-  local dynamic_indexer_start_block=0
-  local backoff_value="${START_BLOCK_BACKOFF:-$DEFAULT_START_BLOCK_BACKOFF}"
-  local min_start_block="$DEFAULT_MIN_INDEXER_START_BLOCK"
-  local configured_min_start_block="${MIN_INDEXER_START_BLOCK:-}"
-
-  if [[ -n "${START_BLOCK_BACKOFF:-}" && ! "${START_BLOCK_BACKOFF}" =~ ^[0-9]+$ ]]; then
-    echo "warning: invalid START_BLOCK_BACKOFF='${START_BLOCK_BACKOFF}' for dynamic start block; defaulting to ${DEFAULT_START_BLOCK_BACKOFF}" >&2
-    backoff_value="$DEFAULT_START_BLOCK_BACKOFF"
-  fi
-  if [[ -n "$configured_min_start_block" ]]; then
-    if [[ "$configured_min_start_block" =~ ^[0-9]+$ ]]; then
-      min_start_block="$configured_min_start_block"
-    else
-      echo "warning: invalid MIN_INDEXER_START_BLOCK='${configured_min_start_block}' for dynamic start block; defaulting to ${DEFAULT_MIN_INDEXER_START_BLOCK}" >&2
-      min_start_block="$DEFAULT_MIN_INDEXER_START_BLOCK"
-    fi
-  fi
-
-  rpc_start_head_hex="$(get_rpc_head_hex)"
-  if [[ -n "$rpc_start_head_hex" ]] && is_valid_hex "$rpc_start_head_hex"; then
-    rpc_start_head_dec="$(hex_to_decimal "$rpc_start_head_hex" 2>/dev/null || true)"
-    if [[ -n "$rpc_start_head_dec" && "$rpc_start_head_dec" =~ ^[0-9]+$ ]]; then
-      dynamic_indexer_start_block=$((rpc_start_head_dec - backoff_value))
-      if (( dynamic_indexer_start_block < min_start_block )); then
-        dynamic_indexer_start_block=min_start_block
-      fi
-      export INDEXER_START_BLOCK="$dynamic_indexer_start_block"
-      echo "dynamic start block: INDEXER_START_BLOCK=${INDEXER_START_BLOCK} (rpcHead=${rpc_start_head_dec}, backoff=${backoff_value}, minStartBlock=${min_start_block})"
-    else
-      echo "warning: invalid normalized RPC head value '${rpc_start_head_dec}' for dynamic start block (from hex '${rpc_start_head_hex}'); using existing INDEXER_START_BLOCK=${INDEXER_START_BLOCK:-unset}" >&2
-    fi
-  elif [[ -z "$rpc_start_head_hex" ]]; then
-    echo "warning: unable to determine RPC head for dynamic start block; using existing INDEXER_START_BLOCK=${INDEXER_START_BLOCK:-unset}" >&2
-  else
-    echo "warning: invalid RPC head value '${rpc_start_head_hex}' for dynamic start block; using existing INDEXER_START_BLOCK=${INDEXER_START_BLOCK:-unset}" >&2
-  fi
-}
-
 extract_indexed_trades_count() {
   require_python3
   python3 -c 'import json, sys
@@ -484,14 +439,11 @@ RPC_GATEWAY_URL_HOST="$(normalize_host_url "${STAGING_E2E_REAL_GATE_RPC_URL:-${R
 NETWORK_NAME="${STAGING_E2E_REAL_NETWORK_NAME:-unknown}"
 CHAIN_ID_VALUE="${STAGING_E2E_REAL_CHAIN_ID:-${RECONCILIATION_CHAIN_ID:-unknown}}"
 REQUIRE_INDEXED_DATA="${STAGING_E2E_REAL_REQUIRE_INDEXED_DATA:-false}"
-DYNAMIC_START_BLOCK="${STAGING_E2E_REAL_DYNAMIC_START_BLOCK:-true}"
-START_BLOCK_BACKOFF="${STAGING_E2E_REAL_START_BLOCK_BACKOFF:-$DEFAULT_START_BLOCK_BACKOFF}"
 LAG_WARMUP_SECONDS="${STAGING_E2E_REAL_LAG_WARMUP_SECONDS:-180}"
 LAG_POLL_SECONDS="${STAGING_E2E_REAL_LAG_POLL_SECONDS:-5}"
 MAX_INDEXER_LAG_BLOCKS="${STAGING_E2E_MAX_INDEXER_LAG_BLOCKS:-$DEFAULT_MAX_INDEXER_LAG_BLOCKS}"
 READINESS_RETRY_ATTEMPTS="${STAGING_E2E_REAL_READINESS_RETRY_ATTEMPTS:-30}"
 READINESS_RETRY_DELAY="${STAGING_E2E_REAL_READINESS_RETRY_DELAY:-2}"
-MIN_INDEXER_START_BLOCK="${STAGING_E2E_REAL_MIN_INDEXER_START_BLOCK:-$DEFAULT_MIN_INDEXER_START_BLOCK}"
 
 RUN_KEY="runtime-gate-$(date +%s)"
 validate_run_key
@@ -502,14 +454,12 @@ mkdir -p "$(dirname "$RECONCILIATION_REPORT_PATH")"
 echo "Starting runtime validation gate"
 echo "profile=${PROFILE} indexerHostUrl=${INDEXER_GATEWAY_URL_HOST} rpcHostUrl=${RPC_GATEWAY_URL_HOST}"
 
-run_validation require_integer_digits "STAGING_E2E_REAL_START_BLOCK_BACKOFF" "$START_BLOCK_BACKOFF"
 run_validation require_integer_digits "STAGING_E2E_REAL_LAG_WARMUP_SECONDS" "$LAG_WARMUP_SECONDS"
 run_validation require_integer_digits "STAGING_E2E_REAL_LAG_POLL_SECONDS" "$LAG_POLL_SECONDS"
 run_validation require_integer_digits "STAGING_E2E_MAX_INDEXER_LAG_BLOCKS" "$MAX_INDEXER_LAG_BLOCKS"
 run_validation require_integer_digits "STAGING_E2E_REAL_READINESS_RETRY_ATTEMPTS" "$READINESS_RETRY_ATTEMPTS"
 run_validation require_integer_digits "STAGING_E2E_REAL_READINESS_RETRY_DELAY" "$READINESS_RETRY_DELAY"
 run_validation require_integer_digits "STAGING_E2E_REAL_PIPELINE_RESTART_SLEEP" "$PIPELINE_RESTART_SLEEP"
-run_validation require_integer_digits "STAGING_E2E_REAL_MIN_INDEXER_START_BLOCK" "$MIN_INDEXER_START_BLOCK"
 
 run_validation require_positive_value "STAGING_E2E_REAL_LAG_WARMUP_SECONDS" "$LAG_WARMUP_SECONDS"
 run_validation require_positive_value "STAGING_E2E_REAL_LAG_POLL_SECONDS" "$LAG_POLL_SECONDS"
@@ -521,10 +471,6 @@ run_validation require_positive_value "STAGING_E2E_REAL_PIPELINE_RESTART_SLEEP" 
 if [[ "$failure_count" -gt 0 ]]; then
   echo "runtime gate failed with ${failure_count} check(s)" >&2
   exit 1
-fi
-
-if [[ "$DYNAMIC_START_BLOCK" == "true" && -n "$RPC_GATEWAY_URL_HOST" ]]; then
-  calculate_dynamic_start_block
 fi
 
 if [[ "${STAGING_E2E_REAL_GATE_ASSERT_CONFIG_ONLY:-false}" == "true" ]]; then
