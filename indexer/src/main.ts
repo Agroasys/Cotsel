@@ -43,6 +43,7 @@ import {
   handleTreasuryPayoutAddressUpdateProposed,
   handleTreasuryPayoutAddressUpdated,
 } from './handlers/claims';
+import { handleReferenceEvent } from './handlers/references';
 import { loadConfig } from './config';
 import { createIndexerAlerts } from './alerts';
 import { createQuarantinePool, QuarantineStore } from './quarantine';
@@ -874,6 +875,16 @@ export async function processBatch(
               txHash,
               logIndex,
               transactionIndex,
+              ctx,
+            );
+            break;
+
+          case 'UnpauseProposalBound':
+          case 'TreasurySweepExecuted':
+            handleReferenceEvent(
+              decoded,
+              systemEvents,
+              { id: eventId, block, txHash, source: log },
               ctx,
             );
             break;

@@ -110,6 +110,7 @@ services:
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT USAGE ON SCHEMA public TO \"$$runtime_user\";"
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT USAGE, CREATE ON SCHEMA public TO \"$$migration_user\";"
         }
+        # indexer-migrate applies the projection allowlist after the ledger check.
         configure_indexer_db_access() {
           db="$$1"
           runtime_user="$$2"
@@ -136,9 +137,6 @@ services:
         COMMIT;
         SQL
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT USAGE ON SCHEMA public TO \"$$runtime_user\", \"$$reader_user\";"
-          psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO \"$$runtime_user\";"
-          psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"$$reader_user\";"
-          psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO \"$$runtime_user\";"
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT USAGE, CREATE ON SCHEMA squid_processor TO \"$$migration_user\";"
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT USAGE ON SCHEMA squid_processor TO \"$$runtime_user\";"
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA squid_processor TO \"$$runtime_user\";"
@@ -152,9 +150,6 @@ services:
         ALTER DEFAULT PRIVILEGES FOR ROLE "$$migration_user" IN SCHEMA squid_processor
           REVOKE ALL ON SEQUENCES FROM "$$runtime_user", "$$reader_user";
         SQL
-          psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "ALTER DEFAULT PRIVILEGES FOR ROLE \"$$migration_user\" IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO \"$$runtime_user\";"
-          psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "ALTER DEFAULT PRIVILEGES FOR ROLE \"$$migration_user\" IN SCHEMA public GRANT SELECT ON TABLES TO \"$$reader_user\";"
-          psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "ALTER DEFAULT PRIVILEGES FOR ROLE \"$$migration_user\" IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO \"$$runtime_user\";"
           psql -h postgres -U "$${POSTGRES_USER}" -d "$$db" -c "ALTER DEFAULT PRIVILEGES FOR ROLE \"$$migration_user\" IN SCHEMA squid_processor GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO \"$$runtime_user\";"
         }
         ensure_db "$${AUTH_DB_NAME}"

@@ -34,7 +34,9 @@ export interface CheckpointQueryExecutor {
   query(text: string, values?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
 }
 
-const READ_CHECKPOINT_SQL = `SELECT height, hash FROM ${PROCESSOR_STATUS_TABLE} WHERE id = 0`;
+const READ_CHECKPOINT_SQL = `SELECT status.height, status.hash, incident.held
+  FROM (SELECT EXISTS(SELECT 1 FROM public.indexer_rebuild_hold) AS held) incident
+  LEFT JOIN (SELECT height, hash FROM ${PROCESSOR_STATUS_TABLE} WHERE id = 0) status ON true`;
 
 /** The finalized checkpoint Subsquid commits together with each batch, or null before the first batch. */
 export async function readProcessorCheckpoint(
@@ -42,7 +44,8 @@ export async function readProcessorCheckpoint(
 ): Promise<ProcessorCheckpoint | null> {
   const result = await executor.query(READ_CHECKPOINT_SQL);
   const row = result.rows[0];
-  if (!row) {
+  if (row?.held) throw new ChainReadinessError('Chain divergence: projection rebuild required');
+  if (!row || (row.height === null && row.hash === null)) {
     return null;
   }
 
@@ -150,6 +153,8 @@ export async function assertCheckpointOnChain(
       `Stored checkpoint ${checkpoint.height} is ahead of the chain; the database does not belong to this chain`,
     );
   }
+  if (block.number !== BigInt(checkpoint.height))
+    throw new ChainReadinessError('RPC returned a different checkpoint height');
   if (block.hash.toLowerCase() !== checkpoint.hash.toLowerCase()) {
     throw new ChainReadinessError(
       `Stored checkpoint ${checkpoint.height} hash does not match the chain; the database does not belong to this chain or fork`,
