@@ -7,6 +7,13 @@
       "sha256": "5287248659324629e4f5ef6fbbae527d6315d306e30a9c7897cba987ebb3cce2",
       "baseline": true,
       "schema_sha256": "b246b640054d1f2961a7d55b392e758043f9e84490a612322bff37d2c08c078a"
+    },
+    {
+      "version": "202612230002",
+      "name": "order_v2_operations",
+      "file": "002_order_v2_operations.sql",
+      "sha256": "0c987e2ff5fa7bd8ad8ba6344954c7b1bc1bd7aad4324789f56a9907966b55b4",
+      "schema_sha256": "002f77fd5741be93f94bf635a1ffddb58b72d863846d6b41c29fd74bf72d58df"
     }
   ]
 }

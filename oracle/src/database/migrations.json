@@ -50,6 +50,13 @@
       "file": "schema/007_signing_request_policy.sql",
       "sha256": "f474aa7dcb4057243497c521a3723247d8a61743de646e443af73701720831a9",
       "schema_sha256": "f7243ad9e0647d8210a0f7928f7be6b5de7c34004716f3cc3aae9556e775841a"
+    },
+    {
+      "version": "202612230001",
+      "name": "order_v2_instructions",
+      "file": "schema/008_order_v2_instructions.sql",
+      "sha256": "afc4783d6be53d08c9f90c8cbaa2540fc3bec2440ccfed6a9377488e83ba7253",
+      "schema_sha256": "57e8cc072ef04a94cb4313bc96b6b082b136ce89178ae0f763fcdc9671609c17"
     }
   ]
 }

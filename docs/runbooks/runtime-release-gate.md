@@ -35,7 +35,7 @@ The `runtime` profile uses the real indexer pipeline:
   managed Base Sepolia primary + fallback provider inputs instead of public
   Base RPC defaults.
 - Reconciliation/oracle RPC and indexer endpoints must target the same chain dataset.
-- Optional dynamic start-block controls: `STAGING_E2E_REAL_DYNAMIC_START_BLOCK=true` and `STAGING_E2E_REAL_START_BLOCK_BACKOFF=250`.
+- `INDEXER_START_BLOCK` must be the deployment block of the configured contract. The gate never derives it from the chain head, because the indexer rejects any other block.
 - Indexer processor settings must include:
   - `FINALITY_CONFIRMATION_BLOCKS=1`
   - this is only the Squid ingestion buffer, not the operator-facing Base confirmation truth

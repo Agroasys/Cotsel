@@ -14,6 +14,7 @@
     "pretest": "pnpm run build:deps",
     "pretypecheck": "pnpm run build:deps",
     "typecheck": "tsc --noEmit",
+    "test:indexer-replay": "pnpm run build:deps && pnpm --dir ../indexer run build && node -r ts-node/register --test src/tests/indexerReplay.postgres.check.ts",
     "test": "node -r ts-node/register --test src/tests/*.test.ts",
     "reconcile:once": "ts-node src/cli.ts once",
     "reconcile:daemon": "ts-node src/cli.ts daemon",
@@ -27,13 +28,13 @@
     "@agroasys/shared-db": "^1.0.0",
     "@agroasys/shared-edge": "workspace:*",
     "@agroasys/shared-telemetry": "workspace:*",
-    "@aws-sdk/client-kms": "3.1180.0",
+    "@aws-sdk/client-kms": "3.1190.0",
     "dotenv": "^18.0.10",
     "ethers": "^6.17.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "ts-node": "^10.9.2",
     "typescript": ">=6.0.2 <6.1.0"

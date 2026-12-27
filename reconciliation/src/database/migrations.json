@@ -85,6 +85,13 @@
       "file": "012_run_alert_envelope.sql",
       "sha256": "bf28d0a8b20dac93ccd45514a8326716ba5fe6ba3c18eebdf8238425cc532009",
       "schema_sha256": "2fc37a3b06b2f7db74c104fe934ac4de7a05f42b40e910ab9352f3026710d4a9"
+    },
+    {
+      "version": "202612230001",
+      "name": "order_containments",
+      "file": "013_order_containments.sql",
+      "sha256": "8d57a22fc94a99aa8bb79c5bece97c194f7318f896a7204b221d081fdcfd4da1",
+      "schema_sha256": "5a6a8de5abc22b8f11592c692ffac3dafc744d82517dff020273777a4cfdb886"
     }
   ]
 }

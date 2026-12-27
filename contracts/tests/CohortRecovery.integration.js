@@ -364,7 +364,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
           assert.equal(
             (await databases[0].pools.indexer.query("SELECT status FROM trade WHERE trade_id='1'"))
               .rows[0].status,
-            position === 0 ? 'IN_TRANSIT' : 'ARRIVAL_CONFIRMED',
+            ['IN_TRANSIT', 'ARRIVAL_CONFIRMED', 'CLOSED'][position],
           );
         },
       });
@@ -420,7 +420,7 @@ suite('isolated contract-cohort recovery (real contracts and PostgreSQL)', funct
       assert.equal(uncertain.reports[1].exposure.pendingUnknownTransactions, 1);
       assert.equal(uncertain.intakeMayResume, false);
 
-      // A predecessor application's six-migration expectation cannot accept the seven-migration Oracle database.
+      // An application that does not know the last migration cannot accept the database.
       const { assertMigrationHistory } = require('../../shared-db/migrate');
       const temporary = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cohort-old-image-'));
       try {

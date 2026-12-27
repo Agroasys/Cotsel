@@ -6,7 +6,7 @@ export interface OrderedEvmEvent {
 }
 
 export function buildEvmEventId(txHash: string, logIndex: number): string {
-  return `${txHash}-${logIndex}`;
+  return `${txHash.toLowerCase()}-${logIndex}`;
 }
 
 export function compareOrderedEvmEvents(left: OrderedEvmEvent, right: OrderedEvmEvent): number {

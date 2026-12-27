@@ -91,6 +91,18 @@ These findings are tracked upstream in [subsquid/squid-sdk#547](https://github.c
 
 The archive uses the existing start block and stored checkpoint. Contract, ABI, chain, finality, quarantine and checkpoint checks remain active. Remove `GATEWAY_URL` to return to RPC-only ingestion without discarding the checkpoint. Historical catch-up can take substantially longer through RPC alone.
 
+## Confirmed blocks
+
+The pipeline stores a block only after `FINALITY_CONFIRMATION_BLOCKS` confirmations. It never stores the unconfirmed tip.
+The runtime database identity can add replay evidence but cannot delete it, so the pipeline must not need to undo a stored block.
+A larger value delays the projection by the same number of blocks.
+A caught-up pipeline waits for the next confirmed block.
+If the previous release left unconfirmed rows, readiness and coverage remain unavailable until rollback commits.
+Before each write, the pipeline checks the RPC confirmation boundary and the terminal hash of every contiguous segment.
+A bad incoming segment stops the write. A mismatch with a stored checkpoint also records a permanent database hold.
+Both releases reject a held database, including after an RPC change.
+A reorganization deeper than this value stops the pipeline at that checkpoint. See [Recover from a deep reorganization](../docs/runbooks/indexer-poison-log-recovery.md#recover-from-a-deep-reorganization).
+
 ## Probes
 
 The pipeline serves `GET /health` (liveness) and `GET /ready` (readiness) on
@@ -98,6 +110,8 @@ The pipeline serves `GET /health` (liveness) and `GET /ready` (readiness) on
 RPC, an unresolved quarantined log, a checkpoint whose block hash no longer
 matches the chain, or a checkpoint more than
 `READINESS_MAX_CHECKPOINT_LAG_BLOCKS` (default `150`) behind
-`head - FINALITY_CONFIRMATION_BLOCKS`. Startup also fails when the RPC cannot
+`head - FINALITY_CONFIRMATION_BLOCKS`. A checkpoint above this boundary fails startup and readiness.
+After a rewind, `/ready` and `/coverage` return HTTP 503 until replay writes a verified checkpoint in range.
+Startup also fails when the RPC cannot
 serve the `finalized` block tag or the stored checkpoint is not on the
 configured chain. See [service-readiness](../docs/runbooks/service-readiness.md).

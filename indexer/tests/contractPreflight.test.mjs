@@ -44,6 +44,7 @@ function close(server) {
 function rpcServer({
   blockNumber = '0x3e8',
   latestCode = CODE,
+  previousCode = '0x',
   startBlockCode = CODE,
   startBlockError = null,
 } = {}) {
@@ -72,7 +73,13 @@ function rpcServer({
           response.end(JSON.stringify({ jsonrpc: '2.0', id: payload.id, error: startBlockError }));
           return;
         }
-        response.end(JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: startBlockCode }));
+        response.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: payload.id,
+            result: blockTag === '0x63' ? previousCode : startBlockCode,
+          }),
+        );
         return;
       }
 
@@ -171,12 +178,33 @@ test('a start block before the deployment fails closed', async () => {
   });
 });
 
-test('a non-archive endpoint warns instead of blocking startup', async () => {
+test('a late start, changed deployment code and missing history block deployment', async () => {
+  for (const options of [
+    { previousCode: CODE },
+    { startBlockCode: '0xfeed' },
+    { startBlockError: { code: -32000, message: 'pruned' } },
+  ]) {
+    await withRpc(options, async (url) => {
+      await assert.rejects(
+        assertContractPreflight(input(url, { expectedCodehash: CODEHASH })),
+        /START_BLOCK|deployment/,
+      );
+    });
+  }
+  await withRpc({}, async (url) =>
+    assert.rejects(
+      assertContractPreflight(input(url, { verifyStartBlockCode: false })),
+      /START_BLOCK/,
+    ),
+  );
+});
+
+test('a local non-archive endpoint warns instead of blocking startup', async () => {
   await withRpc(
     { startBlockError: { code: -32000, message: 'missing trie node' } },
     async (url) => {
       const warnings = [];
-      const result = await assertContractPreflight(input(url), {
+      const result = await assertContractPreflight(input(url, { allowPartialHistory: true }), {
         warn: (message, meta) => warnings.push({ message, meta }),
       });
 
@@ -191,7 +219,9 @@ test('a non-archive endpoint warns instead of blocking startup', async () => {
 
 test('the historical check can be turned off for a non-archive endpoint', async () => {
   await withRpc({ startBlockCode: '0x' }, async (url) => {
-    const result = await assertContractPreflight(input(url, { verifyStartBlockCode: false }));
+    const result = await assertContractPreflight(
+      input(url, { verifyStartBlockCode: false, allowPartialHistory: true }),
+    );
     assert.equal(result.startBlockVerified, false);
   });
 });

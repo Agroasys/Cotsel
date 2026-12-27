@@ -104,7 +104,7 @@ describe('relayer-owned permanent signing ledger on PostgreSQL 16', () => {
         manifestPath,
         runtimeDbUser: 'relayer_runtime',
       });
-      expect(rerun).toEqual({ declared: 1, applied: [] });
+      expect(rerun).toEqual({ declared: 2, applied: [] });
     });
   }, 60000);
 

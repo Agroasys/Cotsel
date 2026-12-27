@@ -296,12 +296,179 @@ Do not close the incident until all of these conditions are met:
 Retire an old address from consumers only after its active trade count and financial exposure are zero.
 Retire it only after the evidence-retention period is approved.
 
+## Recovery release for order escrow V2
+
+A service refuses a database that has a migration missing from its manifest.
+The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliation, relayer and indexer databases.
+An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
+A snapshot would lose the payments that became final after it.
+
+The recovery source for review is commit `e14cf4139570973e9465a662e68f21c172309fe5`.
+It uses `0b0635c8` with the nonce policy, replay evidence and rebuild hold migrations.
+It restricts database access and subscribes to all escrow logs.
+It handles unpause binding and treasury sweep events. It has no V2 behavior.
+
+Changes to this source:
+
+- The 27 December release adds the indexer rebuild hold. Both releases must accept this migration before deployment.
+- The 26 December release added the Gateway nonce policy and indexer replay evidence. The earlier source `d5d50daf` refuses these migrations.
+
+| Deployed release        | Databases it accepts                          |
+| ----------------------- | --------------------------------------------- |
+| Staging `7904a777`      | Its own migrations only                       |
+| `main` `0b0635c8`       | All V2 migrations, but no replay evidence     |
+| Recovery release        | All migrations of the replay evidence release |
+| Replay evidence release | All migrations of the replay evidence release |
+
+The migration history of each release is an exact prefix of the next one.
+Build the V2 release from a `main` that includes the replay evidence release. Otherwise it refuses the migrated databases.
+
+This procedure is accepted for an isolated rehearsal with V1 trades only. A deployment needs its own approval.
+Before that approval, rehearse it with the images, service configuration and managed signing of staging.
+Record the image digests and the configuration that the rehearsal starts from.
+
+### Identify the recovery release
+
+The images are built from the commit that the merge creates on `main`. That is a different commit than the reviewed source, and its content can differ too.
+Record these four values separately in the incident evidence:
+
+| Value                    | How to get it                                               |
+| ------------------------ | ----------------------------------------------------------- |
+| Reviewed recovery source | The commit named above                                      |
+| Resulting `main` commit  | The commit that the release workflow built                  |
+| Source trees             | `git rev-parse '<commit>^{tree}'` for each of the two       |
+| Image digests            | The immutable digest of every image from the release record |
+
+1. Run `git diff --name-status --no-renames <reviewed-source> <main-commit>`. Only documents, tests and files in `.github/workflows/` may differ. Review any other difference as a new recovery release.
+   Read each difference in a workflow, because the release workflow builds the images.
+2. Run `git merge-base --is-ancestor <reviewed-source> <main-commit>` and record the result. It succeeds after a merge commit and fails after a squash merge. The comparison in step 1 decides.
+3. Verify that the release record of each image digest names the `main` commit.
+4. Run the recovery drill with exactly these image digests before you accept them.
+
+Stop if a value is missing or step 1 finds any other difference. A tag or a branch name is no identity.
+
+### Deploy
+
+1. Keep intake paused as described in [Containment](#containment).
+2. Stop the Oracle and relayer mutation workers.
+3. Deploy the recovery release. Its migration jobs prepare the databases.
+4. Verify readiness, reconciliation and one read of each open trade.
+5. Accept the recovery release before you continue.
+6. Deploy the V2 release with intake paused.
+7. Run its indexer migration job even if no migration is pending. This applies current permissions.
+8. Run the entitlement verifier.
+
+A failure in step 3 cannot return to an earlier release after the migrations commit.
+Each migration is one transaction, so a failed migration changes nothing. Correct it forward with intake paused.
+
+### Recover
+
+1. Pause intake and stop the mutation workers of the V2 release.
+2. Resolve each ambiguous signing or broadcast outcome under its original identity.
+3. Confirm that no V2 instruction or incident exists, as described in [Count V2 obligations](#count-v2-obligations).
+4. Check the backend funding agreements, command, outcome, governed settlement and authorization records for V2 obligations. Include pending reservations and uncertain submissions.
+5. Reconcile every registered V2 escrow from deployment through a common finalized block on independent approved witnesses. Include enrollments, funding, protected balances and unresolved movements.
+6. Match chain identities to backend records and reconcile the relayer signing journal, including pending nonces. Record block hashes, database snapshot identifiers and worker fences.
+7. Stop if records are missing, disagree, change during the check, or show obligations. Keep V2 servicing available with intake paused and repair forward.
+8. If all counts are zero and the checks agree, stop the indexer.
+9. Record the confirmed checkpoint height and hash. Stop if a rebuild hold exists.
+10. Deploy the recovery release using its own migration job and database bootstrap.
+11. Verify readiness and reconciliation before continuing settlement of open trades.
+12. Stop the recovery indexer before returning to the corrected release.
+13. Pause settlement until the corrected release finishes replay and reconciliation.
+14. Deploy the corrected release with the ordinary deployment steps.
+15. Start its indexer.
+16. Wait for its checkpoint to advance. Verify that `squid_processor.hot_block` is empty.
+17. Stop the indexer.
+18. Use the database owner session for [replay](indexer-poison-log-recovery.md#5-replay) from the block after the recorded checkpoint.
+19. Start the indexer. Replay records identities for events that the recovery release processed.
+20. Verify readiness, complete reconciliation and the required approval before resuming settlement.
+
+If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
+Keep the V2 release with intake paused and correct it forward.
+Record the observed counts even while the V2 execution hold is active.
+
+### Count V2 obligations
+
+Row-level security hides every row from a session without the right service name. A plain count then returns a false zero.
+Keep row-level security enabled, and do not use an owner, superuser or `BYPASSRLS` role for these counts.
+
+Each count needs its own connection:
+
+| Service        | Database                    | Role                                   | `app.service_name` |
+| -------------- | --------------------------- | -------------------------------------- | ------------------ |
+| Gateway        | The Gateway database        | Runtime role of the Gateway            | `gateway`          |
+| Oracle         | The Oracle database         | Runtime role of the Oracle             | `oracle`           |
+| Reconciliation | The reconciliation database | Runtime role of the reconciliation job | `reconciliation`   |
+
+Connect with `PGOPTIONS='-c app.service_name=<service>' psql -v ON_ERROR_STOP=1` and run the block of that service.
+Each block first checks the identity. It then requires one V1 record under the same rule, so a zero can be believed.
+
+```sql
+-- Gateway
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'gateway'
+    OR NOT row_security_active('order_v2_commands') THEN
+    RAISE EXCEPTION 'STOP: this session has no gateway identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM settlement_handoffs) THEN
+    RAISE EXCEPTION 'STOP: no known gateway record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT count(*) AS obligations FROM order_v2_commands;
+COMMIT;
+```
+
+```sql
+-- Oracle
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'oracle'
+    OR NOT row_security_active('oracle_triggers') THEN
+    RAISE EXCEPTION 'STOP: this session has no oracle identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM oracle_triggers WHERE order_action IS NULL) THEN
+    RAISE EXCEPTION 'STOP: no known oracle record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT count(*) AS obligations FROM oracle_triggers WHERE order_action IS NOT NULL;
+COMMIT;
+```
+
+```sql
+-- Reconciliation
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'reconciliation'
+    OR NOT row_security_active('reconcile_order_containments') THEN
+    RAISE EXCEPTION 'STOP: this session has no reconciliation identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM reconcile_runs) THEN
+    RAISE EXCEPTION 'STOP: no known reconciliation record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT count(*) AS obligations FROM reconcile_order_containments;
+COMMIT;
+```
+
+A `STOP` error or a missing table is no count. Correct the connection and run the block again.
+If the database really holds no V1 record, treat the count as unknown and repair forward.
+Record the database, role, service name and result of every block.
+
 ## Drill ownership
 
 The local `CohortRecovery.integration.js` proof runs the Oracle workflow, SDK and PostgreSQL dispatch records against two contracts.
 It rejects intake through the running discovery application before each progression.
-It restarts the application from compatibility source `ac89b34e6e72e32565b867756e5156f0f09dbf6e` and continues servicing the original funded trade.
-That source retains the seven-migration Oracle history and the cohort routing contract.
+The recovery release runs with its own SDK and shared packages. It shares only the installed external packages.
+It services one funded trade in three steps on the same databases:
+
+1. The release under test pays the first tranche.
+2. The recovery release replaces it and opens the inspection window.
+3. The release under test returns and makes the final payment.
+
+After each step the test compares every finalized dispatch record with its earlier content.
+Before each step the release checks the migration history of the Gateway, Oracle, reconciliation, relayer and indexer databases.
 The proof uses fixture keys and two loopback hostnames for one synthetic chain.
 It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
 

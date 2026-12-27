@@ -31,6 +31,7 @@ export interface ContractPreflightInput {
   expectedAbiFingerprint?: string | null;
   /** Historical `eth_getCode`; disable for non-archive endpoints. */
   verifyStartBlockCode?: boolean;
+  allowPartialHistory?: boolean;
   abiFingerprint?: string;
 }
 
@@ -96,6 +97,9 @@ export async function assertContractPreflight(
     );
   }
 
+  if (input.verifyStartBlockCode === false && !input.allowPartialHistory) {
+    throw new ContractPreflightError('START_BLOCK verification is required');
+  }
   let startBlockVerified = false;
   if (input.verifyStartBlockCode !== false) {
     const startBlockTag = `0x${BigInt(input.startBlock).toString(16)}`;
@@ -107,9 +111,8 @@ export async function assertContractPreflight(
       );
     } catch (error) {
       if (error instanceof RpcUnavailableError) throw error;
-      // A pruned or non-archive endpoint cannot answer this at all. That is a
-      // gap in verification, not evidence of a bad start block, so warn rather
-      // than block startup. An endpoint that *does* answer is trusted below.
+      if (!input.allowPartialHistory)
+        throw new ContractPreflightError('Cannot verify START_BLOCK history');
       logger?.warn('Could not verify contract code at START_BLOCK', {
         rpcUrl: redactRpcUrlForLogs(input.rpcUrl),
         startBlock: input.startBlock,
@@ -122,6 +125,16 @@ export async function assertContractPreflight(
       throw new ContractPreflightError(
         `No contract code at ${address} at START_BLOCK ${input.startBlock}; the indexer would skip its own deployment history`,
       );
+    }
+    if (keccak256(startBlockCode) !== codehash) {
+      throw new ContractPreflightError('Code at START_BLOCK differs from the current deployment');
+    }
+    if (input.startBlock > 0) {
+      const previous = '0x' + (input.startBlock - 1).toString(16);
+      const priorCode = await callRpc(input.rpcUrl, 'eth_getCode', [address, previous], timeoutMs);
+      if (priorCode !== EMPTY_CODE) {
+        throw new ContractPreflightError('START_BLOCK must be the first block with contract code');
+      }
     }
     startBlockVerified = true;
   }
