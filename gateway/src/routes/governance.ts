@@ -1,6 +1,8 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { registerProposalReviews } from './proposalReviews';
+import { registerApprovalHistory } from './approvalHistory';
 import { Router } from 'express';
 import type { ContainmentEvidenceService } from '../core/containmentEvidence';
 import { GatewayConfig } from '../config/env';
@@ -71,6 +73,9 @@ function parseLimit(raw: unknown): number {
 export function createGovernanceRouter(options: GovernanceRouterOptions): Router {
   const router = Router();
   const authenticate = createAuthenticationMiddleware(options.authSessionClient, options.config);
+
+  registerProposalReviews(router, authenticate, options);
+  registerApprovalHistory(router, authenticate, options);
 
   // Protocol state and active proposals are read live from chain. The immutable
   // action log is served separately from the access-log feed (`/access-logs`).

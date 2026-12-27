@@ -7,6 +7,7 @@ import {
   createContainmentEvidenceService,
   UNCONFIGURED_CONTAINMENT_EVIDENCE,
 } from './core/containmentEvidence';
+import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
 import { createReconciliationContainmentRouter } from './routes/reconciliationContainments';
 import { createPostgresFreezeReviewStore } from './core/freezeReviewStore';
 /**
@@ -357,6 +358,7 @@ async function bootstrap(): Promise<void> {
   );
   extraRouter.use(
     createReconciliationContainmentRouter({
+      governanceActionStore: createPostgresGovernanceActionStore(pool),
       authSessionClient,
       config,
       containmentEvidence,

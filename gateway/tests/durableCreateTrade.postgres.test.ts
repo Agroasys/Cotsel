@@ -320,6 +320,7 @@ suite('durable create-trade acceptance', () => {
       const claim = claims.find((item) => item !== null)!;
       expect(claims.filter(Boolean)).toHaveLength(1);
       await gateway.commands.preSigningFailure(claim, 'pre_signing_validation');
+      expect((await gateway.commands.inspect(claim.commandId))?.redriveEligible).toBe(true);
       const operation = {
         commandId: claim.commandId,
         generation: claim.generation,
@@ -336,6 +337,7 @@ suite('durable create-trade acceptance', () => {
       expect(next.input).toEqual(claim.input);
       expect(Number(next.generation)).toBeGreaterThan(Number(claim.generation));
       await gateway.commands.preSigningFailure(next, 'pre_signing_validation');
+      expect((await gateway.commands.inspect(next.commandId))?.redriveEligible).toBe(false);
       await expect(
         lock.runExclusive(() =>
           gateway.commands.redrive({ ...operation, generation: next.generation }, verify),

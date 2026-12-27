@@ -51,6 +51,7 @@ components:
           type: string
         actorWallet:
           type: string
+          nullable: true
         actorRole:
           type: string
         reason:
@@ -94,6 +95,7 @@ components:
           type: string
         actorWallet:
           type: string
+          nullable: true
         actorRole:
           type: string
         requestId:

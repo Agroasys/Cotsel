@@ -177,6 +177,17 @@ describe('gateway settings routes contract', () => {
     expect(auditFeedResponse.status).toBe(200);
     expect(validateAuditFeed(auditFeedPayload)).toBe(true);
     expect(auditFeedPayload.data.items[0]?.eventType).toBe('governance.action.recorded');
+    for (const requestId of ['req-1', 'other']) {
+      const result = await sendInProcessRequest(app, {
+        method: 'GET',
+        path: '/api/dashboard-gateway/v1/settings/audit-feed?requestId=' + requestId,
+        headers: { authorization: 'Bearer session-admin' },
+      });
+      expect(result.status).toBe(200);
+      expect(result.json<{ data: { items: unknown[] } }>().data.items).toHaveLength(
+        requestId === 'req-1' ? 1 : 0,
+      );
+    }
     expect(auditFeedPayload.data.freshness.available).toBe(true);
   });
 

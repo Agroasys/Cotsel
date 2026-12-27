@@ -106,6 +106,7 @@ export function createSettingsRouter(options: SettingsRouterOptions): Router {
     try {
       const snapshot = await options.settingsReadService.listAuditFeed({
         eventType: parseString(req.query.eventType, 'eventType'),
+        requestId: parseString(req.query.requestId, 'requestId'),
         actorUserId: parseString(req.query.actorUserId, 'actorUserId'),
         limit: parseLimit(req.query.limit),
         cursor: parseCursor(req.query.cursor, decodeAuditFeedCursor),

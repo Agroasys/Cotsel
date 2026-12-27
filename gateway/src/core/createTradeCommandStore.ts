@@ -39,6 +39,7 @@ export interface CreateTradeCommandObservation {
   handoffId: string;
   requestId: string;
   state: CommandState;
+  redriveEligible?: boolean;
   generation: string;
   attempts: number;
   transactionHash: string | null;
@@ -79,6 +80,10 @@ const PRIOR_EXECUTION = `EXISTS (
     AND n.operation = 'create_trade' AND n.reservation_status IN ('signing', 'signed')
 )`;
 
+const REDRIVE_ELIGIBLE = `c.state='dead_letter' AND c.transaction_hash IS NULL AND c.signing_started_at IS NULL
+  AND NOT (${PRIOR_EXECUTION}) AND NOT EXISTS (
+    SELECT 1 FROM gasless_create_trade_attempts e WHERE e.command_id=c.command_id AND e.event_type='redriven'
+  )`;
 export { createTradeCommandDraft } from './createTradeCommandIdentity';
 
 function deny(reason: string): never {
@@ -230,7 +235,7 @@ export function createPostgresCreateTradeCommandStore(
       return (
         (
           await pool.query<CreateTradeCommandObservation>(
-            `SELECT ${COLUMNS} FROM gasless_create_trade_commands c
+            `SELECT ${COLUMNS}, (${REDRIVE_ELIGIBLE}) AS "redriveEligible" FROM gasless_create_trade_commands c
              LEFT JOIN gasless_transaction_outcomes o ON ${COMMAND_OUTCOME}
              WHERE c.command_id=$1`,
             [commandId],
@@ -454,7 +459,7 @@ export function createPostgresCreateTradeCommandStore(
       // Verification is read-only and runs outside a transaction. The final update rechecks all fences.
       const candidate = await pool.query<{ input: GaslessCreateTradeExecutionInput }>(
         `SELECT request_payload AS input FROM gasless_create_trade_commands c
-         WHERE command_id=$1 AND generation=$2 AND state='dead_letter' AND NOT (${PRIOR_EXECUTION})`,
+         WHERE command_id=$1 AND generation=$2 AND ${REDRIVE_ELIGIBLE}`,
         [input.commandId, input.generation],
       );
       if (!candidate.rows[0]) deny('command_redrive_precondition');
@@ -465,12 +470,7 @@ export function createPostgresCreateTradeCommandStore(
           `UPDATE gasless_create_trade_commands c
            SET state='pending', generation=generation+1, attempt_count=0, failure_code=NULL,
              available_at=clock_timestamp(), updated_at=clock_timestamp()
-           WHERE command_id=$1 AND generation=$2 AND state='dead_letter'
-             AND signing_started_at IS NULL AND NOT (${PRIOR_EXECUTION})
-             AND NOT EXISTS (
-               SELECT 1 FROM gasless_create_trade_attempts e
-               WHERE e.command_id=c.command_id AND e.event_type='redriven'
-             )
+           WHERE command_id=$1 AND generation=$2 AND ${REDRIVE_ELIGIBLE}
            RETURNING generation::text`,
           [input.commandId, input.generation],
         );
