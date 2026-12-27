@@ -38,11 +38,11 @@ on:
           - staging-foundation
           - staging-platform
       deployment_stage:
-        description: Full runtime changes or registration of the bounded metadata task only.
+        description: Full runtime, metadata task only, or empty relayer secret containers only.
         required: true
         default: full
         type: choice
-        options: [full, database-metadata-preflight]
+        options: [full, database-metadata-preflight, relayer-secrets]
       origin_certificate_arn:
         description: Required for plan. ACM certificate ARN for the private origin.
         required: false
@@ -108,7 +108,7 @@ env:
   EVIDENCE_PLAN_ROLE_ARN: arn:aws:iam::655177116834:role/agroasys-cotsel-evidence-archive-plan
   ROOT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.root || 'staging-platform' }}
   DEPLOYMENT_STAGE: ${{ github.event.inputs.deployment_stage || 'full' }}
-  TF_VAR_gateway_desired_count: ${{ vars.COTSEL_STAGING_GATEWAY_DESIRED_COUNT || '0' }}
+  TF_VAR_gateway_desired_count: ${{ vars.COTSEL_STAGING_GATEWAY_DESIRED_COUNT }}
   TF_VAR_dashboard_session_routes_enabled: ${{ vars.COTSEL_STAGING_DASHBOARD_SESSION_ROUTES_ENABLED || 'false' }}
   TF_VAR_dashboard_origin: ${{ vars.COTSEL_STAGING_DASHBOARD_ORIGIN || '' }}
   TF_VAR_backend_api_task_security_group_id: ${{ vars.COTSEL_STAGING_BACKEND_API_TASK_SECURITY_GROUP_ID || '' }}
@@ -118,17 +118,17 @@ env:
   TF_VAR_admin_control_allowed_api_key_ids: ${{ vars.COTSEL_STAGING_AUTH_ADMIN_CONTROL_ALLOWED_API_KEY_IDS || '' }}
   TF_VAR_new_trade_intake_paused: ${{ vars.COTSEL_STAGING_NEW_TRADE_INTAKE_PAUSED || 'true' }}
   TF_VAR_gateway_enable_mutations: ${{ vars.COTSEL_STAGING_GATEWAY_ENABLE_MUTATIONS || 'false' }}
-  TF_VAR_indexer_desired_count: ${{ vars.COTSEL_STAGING_INDEXER_DESIRED_COUNT || '0' }}
+  TF_VAR_indexer_desired_count: ${{ vars.COTSEL_STAGING_INDEXER_DESIRED_COUNT }}
   TF_VAR_demo_disable_indexer_alerts: ${{ vars.COTSEL_STAGING_DEMO_DISABLE_INDEXER_ALERTS || 'false' }}
   STATE_BUCKET: agroasys-tfstate-655177116834
   TF_VAR_oracle_kms_expected_address: ${{ vars.COTSEL_STAGING_ORACLE_KMS_EXPECTED_ADDRESS }}
   TF_VAR_oracle_signing_policy_json: ${{ vars.COTSEL_STAGING_ORACLE_SIGNING_POLICY_JSON }}
-  TF_VAR_oracle_desired_count: ${{ vars.COTSEL_STAGING_ORACLE_DESIRED_COUNT || '0' }}
-  TF_VAR_reconciliation_desired_count: ${{ vars.COTSEL_STAGING_RECONCILIATION_DESIRED_COUNT || '0' }}
+  TF_VAR_oracle_desired_count: ${{ vars.COTSEL_STAGING_ORACLE_DESIRED_COUNT }}
+  TF_VAR_reconciliation_desired_count: ${{ vars.COTSEL_STAGING_RECONCILIATION_DESIRED_COUNT }}
   TF_VAR_relayer_kms_expected_address: ${{ vars.COTSEL_STAGING_RELAYER_KMS_EXPECTED_ADDRESS }}
-  TF_VAR_relayer_desired_count: ${{ vars.COTSEL_STAGING_RELAYER_DESIRED_COUNT || '0' }}
-  TF_VAR_ricardian_desired_count: ${{ vars.COTSEL_STAGING_RICARDIAN_DESIRED_COUNT || '0' }}
-  TF_VAR_treasury_desired_count: ${{ vars.COTSEL_STAGING_TREASURY_DESIRED_COUNT || '0' }}
+  TF_VAR_relayer_desired_count: ${{ vars.COTSEL_STAGING_RELAYER_DESIRED_COUNT }}
+  TF_VAR_ricardian_desired_count: ${{ vars.COTSEL_STAGING_RICARDIAN_DESIRED_COUNT }}
+  TF_VAR_treasury_desired_count: ${{ vars.COTSEL_STAGING_TREASURY_DESIRED_COUNT }}
   TF_VERSION: 1.15.8
   OWNER_BREAK_GLASS_ACTORS: Astton
 concurrency:
@@ -168,11 +168,11 @@ jobs:
           node infra/terraform/scripts/staging-foundation-selftest.mjs
 
       - name: Test saved-plan metadata and demo alerts
-        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs scripts/tests/postgres-migration-preflight.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs infra/terraform/scripts/dashboard-auth-wiring.test.mjs
+        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs infra/terraform/scripts/staging-scope.test.mjs scripts/tests/postgres-migration-preflight.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs infra/terraform/scripts/dashboard-auth-wiring.test.mjs
       - name: Test dashboard activation inputs with Terraform
         run: node infra/terraform/scripts/dashboard-auth-variable-selftest.mjs
       - name: Test accepted and demo Base Sepolia selection validation
-        run: node --test scripts/tests/base-sepolia-staging-contract.test.mjs scripts/tests/base-sepolia-demo-selection.test.mjs scripts/tests/pilot-launch-profile.test.mjs scripts/tests/pilot-launch-runtime.test.mjs scripts/tests/pilot-launch-profile-drift.test.mjs && node scripts/validate-pilot-launch-profile.mjs
+        run: node --test scripts/tests/base-sepolia-staging-contract.test.mjs scripts/tests/base-sepolia-demo-selection.test.mjs scripts/tests/base-sepolia-demo-rpc-retry.test.mjs scripts/tests/pilot-launch-profile.test.mjs scripts/tests/pilot-launch-runtime.test.mjs scripts/tests/pilot-launch-profile-drift.test.mjs && node scripts/validate-pilot-launch-profile.mjs
 
       - name: Test origin-lockdown and egress controls
         run: node infra/terraform/scripts/origin-lockdown-selftest.mjs && node infra/terraform/scripts/evidence-archive-identity-selftest.mjs && node --test infra/terraform/scripts/staging-egress-gate.test.mjs
@@ -247,6 +247,7 @@ jobs:
         if: env.ROOT == 'staging-platform'
         env:
           GATEWAY_IMAGE_TAG: ${{ github.event.inputs.gateway_image_tag }}
+          DEMO_TENDERLY_RPC_URL: ${{ secrets.COTSEL_STAGING_DEMO_TENDERLY_RPC_URL }}
           DEMO_MODE: ${{ vars.COTSEL_STAGING_TEST_ONLY_DEMO || 'false' }}
         run: bash scripts/validate-base-sepolia-selection.sh
 
@@ -282,7 +283,7 @@ jobs:
         run: node infra/terraform/scripts/check-destructive-changes.mjs < "infra/terraform/$ROOT/plan.json"
 
       - name: Test saved-plan metadata and demo alerts
-        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs
+        run: node infra/terraform/scripts/plan-metadata-selftest.mjs && node --test infra/terraform/scripts/runtime-deployment-stage.test.mjs infra/terraform/scripts/staging-scope.test.mjs infra/terraform/scripts/gasless-execution-policy.test.mjs infra/terraform/scripts/demo-indexer-alerts.test.mjs infra/terraform/scripts/database-bootstrap-users.test.mjs infra/terraform/scripts/database-entitlement-scope.test.mjs infra/terraform/scripts/relayer-database-boundary.test.mjs infra/terraform/scripts/settlement-observability.test.mjs infra/terraform/scripts/reconciliation-evidence-wiring.test.mjs
 
       - name: Remove rendered plan JSON
         if: always()

@@ -99,6 +99,89 @@ export async function verifyDemoOnchain({ manifest, deployment, preparation, rpc
   }
 }
 
+const readMethods = new Set([
+  'eth_chainId',
+  'eth_blockNumber',
+  'eth_getTransactionByHash',
+  'eth_getTransactionReceipt',
+  'eth_getBlockByNumber',
+  'eth_getCode',
+  'eth_call',
+]);
+
+// Use an authenticated URL only for the same witness. Never forward it to a redirect.
+function witnessUrl(index) {
+  const endpoint = endpoints[index];
+  if (!endpoint) throw new Error('Unknown demo witness');
+  const override = process.env.DEMO_TENDERLY_RPC_URL;
+  if (index !== 0 || !override) return endpoint;
+  let url;
+  try {
+    url = new URL(override);
+  } catch {
+    throw new Error('Invalid demo witness URL');
+  }
+  if (url.origin !== endpoint || url.username || url.password || url.hash) {
+    throw new Error('Invalid demo witness URL');
+  }
+  return url.href;
+}
+
+function retryDelay(header, attempt) {
+  const backoff = 2000 * 2 ** attempt;
+  if (!header) return backoff;
+  const wait = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(wait) ? Math.max(backoff, wait) : backoff;
+}
+
+export function createDemoRpc(
+  index,
+  request = fetch,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+) {
+  const endpoint = witnessUrl(index);
+  const label = `Demo witness ${index + 1}`;
+  let id = 0;
+  // Bound the total retries across the entire witness, including the role reads.
+  let retries = 0;
+  return async (method, params) => {
+    if (!readMethods.has(method)) throw new Error('Expected a read-only demo RPC method');
+    const requestId = ++id;
+    const body = JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params });
+    for (;;) {
+      const response = await request(endpoint, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(15000),
+      }).catch(() => {
+        throw new Error(`${label} transport failed for ${method}`);
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        const delay = retryDelay(response.headers.get('retry-after'), retries);
+        if (response.status !== 429 || retries >= 2 || delay > 30000) {
+          throw new Error(`${label} HTTP ${response.status}`);
+        }
+        retries++;
+        await sleep(delay);
+        continue;
+      }
+      const data = await response.json().catch(() => null);
+      if (
+        data?.jsonrpc !== '2.0' ||
+        data.id !== requestId ||
+        data.error ||
+        !Object.hasOwn(data, 'result')
+      ) {
+        throw new Error(`${label} rejected ${method}`);
+      }
+      return data.result;
+    }
+  };
+}
+
 async function main() {
   const [manifestPath, deploymentPath, preparationPath, expectedCodehash, expectedAbi] =
     process.argv.slice(2);
@@ -126,21 +209,8 @@ async function main() {
     'requested runtime codehash',
   );
   requireEqual(expectedAbi, manifest.indexerAbiFingerprint, 'requested ABI fingerprint');
-  for (const [index, endpoint] of endpoints.entries()) {
-    let id = 0;
-    const rpc = async (method, params) => {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) throw new Error(`Demo witness ${index + 1} HTTP ${response.status}`);
-      const data = await response.json();
-      if (data.error || !Object.hasOwn(data, 'result'))
-        throw new Error(`Demo witness ${index + 1} rejected ${method}`);
-      return data.result;
-    };
+  for (const index of endpoints.keys()) {
+    const rpc = createDemoRpc(index);
     await verifyDemoOnchain({ manifest, deployment, preparation, rpc });
     process.stdout.write(`Demo witness ${index + 1}: transaction, code, and roles match.\n`);
   }
