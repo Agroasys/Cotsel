@@ -6540,7 +6540,6 @@ components:
         - ricardianHash
         - settlement
         - complianceDecisions
-        - governanceActions
         - freshness
       properties:
         tradeId:
@@ -6556,6 +6555,7 @@ components:
           items:
             $ref: '#/components/schemas/ComplianceDecision'
         governanceActions:
+          description: Optional trade-scoped records. Omission means this source did not supply a governance history.
           type: array
           items:
             $ref: '#/components/schemas/GovernanceAction'
