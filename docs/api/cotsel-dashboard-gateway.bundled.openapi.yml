@@ -761,7 +761,7 @@ paths:
         - $ref: '#/components/parameters/XCorrelationId'
         - name: queue
           in: query
-          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group. The delivery queue also lists a handoff whose latest callback arrived while an earlier one is failed or dead-lettered.
+          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group. A stalled handoff ranks as review. The delivery queue also lists a handoff whose latest callback arrived while an earlier one is failed or dead-lettered.
           schema:
             type: string
             enum:
@@ -8795,6 +8795,9 @@ components:
             - failed
             - null
           description: The worst callback of any event that is still undelivered. The latest event's callback can be delivered while an earlier one is not.
+        stalled:
+          type: boolean
+          description: The handoff is in flight and not matched, and no settlement event arrived for one hour. Callback updates are not progress.
         displayAmount:
           type: number
         assetSymbol:

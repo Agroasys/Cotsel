@@ -78,6 +78,8 @@ export interface SettlementHandoffRecord {
   callbackStatus: SettlementCallbackStatus;
   /** The worst outstanding callback of any event. Set by list and detail reads. */
   undeliveredCallback?: 'dead_letter' | 'failed' | null;
+  /** In flight, but without a settlement event for an hour. */
+  stalled?: boolean;
   providerStatus: string | null;
   txHash: string | null;
   latestEventId: string | null;

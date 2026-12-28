@@ -3,7 +3,7 @@ import { enqueueCreateTradeCommand } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { queueFilters, queueOrder, undeliveredCallbackJoin } from './settlementQueue';
+import { queueColumns, queueFilters, queueOrder, undeliveredCallbackJoin } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'node:util';
@@ -66,6 +66,7 @@ interface SettlementHandoffRow {
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
   undeliveredCallback?: SettlementHandoffRecord['undeliveredCallback'];
+  stalled?: boolean;
   providerStatus: string | null;
   txHash: string | null;
   latestEventId: string | null;
@@ -168,6 +169,7 @@ function mapHandoffRow(row: SettlementHandoffRow): SettlementHandoffRecord {
     latestEventAt: row.latestEventAt ? row.latestEventAt.toISOString() : null,
     callbackDeliveredAt: row.callbackDeliveredAt ? row.callbackDeliveredAt.toISOString() : null,
     ...(row.undeliveredCallback ? { undeliveredCallback: row.undeliveredCallback } : {}),
+    ...(row.stalled ? { stalled: true } : {}),
     requestId: row.requestId,
     sourceApiKeyId: row.sourceApiKeyId,
     settlementTemplate:
@@ -415,7 +417,7 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
     const result = await pool.query<SettlementHandoffRow>(
       `SELECT
          ${HANDOFF_COLUMNS},
-         "undeliveredCallback"
+         ${queueColumns}
        FROM settlement_handoffs
        ${undeliveredCallbackJoin}
        WHERE handoff_id = $1`,
@@ -572,7 +574,7 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
         pool.query<SettlementHandoffRow>(
           `SELECT
              ${HANDOFF_COLUMNS},
-             "undeliveredCallback"
+             ${queueColumns}
            FROM settlement_handoffs
            ${undeliveredCallbackJoin}
            ${clause}
@@ -807,7 +809,7 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
       const result = await pool.query<SettlementHandoffRow>(
         `SELECT DISTINCT ON (trade_id)
            ${HANDOFF_COLUMNS},
-           "undeliveredCallback"
+           ${queueColumns}
          FROM settlement_handoffs
          ${undeliveredCallbackJoin}
          WHERE trade_id = ANY($1::text[])

@@ -15,6 +15,15 @@ const execution = "execution_status IN ('rejected','failed','replaced','reverted
 const undelivered = (statuses: string) =>
   `(callback_status IN (${statuses}) OR handoff_id IN (SELECT handoff_id FROM settlement_callback_deliveries WHERE status IN (${statuses})))`;
 const delivery = undelivered("'dead_letter','failed'");
+// An in-flight handoff without a settlement event for this long is stalled. Callbacks are not progress.
+const STALLED_AFTER_MS = 60 * 60 * 1000;
+// `latest_event_at` holds UTC, and `created_at` holds the time of the session's zone.
+const stalled = `(execution_status IN ('pending','accepted','queued','submitted')
+    AND reconciliation_status <> 'matched'
+    AND COALESCE(latest_event_at < NOW() AT TIME ZONE 'UTC' - INTERVAL '${STALLED_AFTER_MS} milliseconds',
+                 created_at < NOW() - INTERVAL '${STALLED_AFTER_MS} milliseconds'))`;
+/** What the queue adds to a handoff row. Needs `undeliveredCallbackJoin`. */
+export const queueColumns = `"undeliveredCallback", ${stalled} AS "stalled"`;
 /** Adds the worst undelivered callback of each handoff. Reads the lost deliveries only once. */
 export const undeliveredCallbackJoin = `LEFT JOIN (
     SELECT handoff_id AS lost_handoff_id,
@@ -24,7 +33,7 @@ export const undeliveredCallbackJoin = `LEFT JOIN (
     GROUP BY handoff_id
   ) lost ON lost_handoff_id = handoff_id`;
 export const queueFilters = {
-  attention: `(${urgent} OR ${execution} OR ${delivery} OR execution_status = 'confirmation_pending')`,
+  attention: `(${urgent} OR ${execution} OR ${delivery} OR ${stalled} OR execution_status = 'confirmation_pending')`,
   execution,
   delivery,
 };
@@ -44,6 +53,15 @@ export function undeliveredCallback(
   return worst;
 }
 
+/** The in-memory equivalent of `stalled`. */
+export function isStalled(h: SettlementHandoffRecord): boolean {
+  return (
+    ['pending', 'accepted', 'queued', 'submitted'].includes(h.executionStatus) &&
+    h.reconciliationStatus !== 'matched' &&
+    Date.parse(h.latestEventAt ?? h.createdAt) < Date.now() - STALLED_AFTER_MS
+  );
+}
+
 export function exceptionPriority(h: SettlementHandoffRecord) {
   if (
     h.latestEventType === 'chain_evidence_orphaned' ||
@@ -52,7 +70,8 @@ export function exceptionPriority(h: SettlementHandoffRecord) {
   )
     return 'critical';
   if (executionFailed(h) || hasCallback(h, 'dead_letter')) return 'high';
-  if (hasCallback(h, 'failed') || h.executionStatus === 'confirmation_pending') return 'review';
+  if (hasCallback(h, 'failed') || h.stalled || h.executionStatus === 'confirmation_pending')
+    return 'review';
   return null;
 }
 function hasCallback(h: SettlementHandoffRecord, status: 'dead_letter' | 'failed') {

@@ -1,7 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { byPriority, inQueue, undeliveredCallback } from './settlementQueue';
+import { byPriority, inQueue, isStalled, undeliveredCallback } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'util';
@@ -56,9 +56,10 @@ export function createInMemorySettlementStore(
       .filter((record) => record.tradeId === tradeId)
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
 
-  const withUndeliveredCallback = (record: SettlementHandoffRecord): SettlementHandoffRecord => ({
+  const withQueueState = (record: SettlementHandoffRecord): SettlementHandoffRecord => ({
     ...record,
     undeliveredCallback: undeliveredCallback(record.handoffId, deliveries.values()),
+    stalled: isStalled(record),
   });
 
   return {
@@ -159,7 +160,7 @@ export function createInMemorySettlementStore(
 
     async getHandoff(handoffId) {
       const record = handoffs.get(handoffId);
-      return record ? withUndeliveredCallback(structuredClone(record)) : null;
+      return record ? withQueueState(structuredClone(record)) : null;
     },
 
     async getHandoffByPlatformRef(platformId, platformHandoffId) {
@@ -169,7 +170,7 @@ export function createInMemorySettlementStore(
 
     async listHandoffs(input) {
       const filtered = [...handoffs.values()]
-        .map(withUndeliveredCallback)
+        .map(withQueueState)
         .filter((record) => (input.tradeId ? record.tradeId === input.tradeId : true))
         .filter((record) =>
           input.reconciliationStatus
@@ -183,9 +184,7 @@ export function createInMemorySettlementStore(
         .sort((left, right) => {
           if (input.queue) return byPriority(left, right);
           const updatedOrder = right.updatedAt.localeCompare(left.updatedAt);
-          if (updatedOrder !== 0) {
-            return updatedOrder;
-          }
+          if (updatedOrder !== 0) return updatedOrder;
 
           return right.handoffId.localeCompare(left.handoffId);
         });
@@ -492,7 +491,7 @@ export function createInMemorySettlementStore(
         if (!record) {
           continue;
         }
-        map.set(tradeId, projectSettlementTrade(withUndeliveredCallback(record)));
+        map.set(tradeId, projectSettlementTrade(withQueueState(record)));
       }
       return map;
     },

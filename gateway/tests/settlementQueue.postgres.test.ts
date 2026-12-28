@@ -96,6 +96,38 @@ describePostgres('settlement exception queues', () => {
 
       await setDelivery(lost.deliveryId, 'pending');
       expect((await store.listHandoffs({ queue: 'delivery', limit: 10, offset: 0 })).total).toBe(1);
+
+      // A handoff that stops moving joins the queue, even while its callbacks still change.
+      const setProgress = (age: string, change = '') =>
+        db.owner.query(
+          `UPDATE settlement_handoffs SET latest_event_at = NOW() AT TIME ZONE 'UTC' - $2::interval,
+             updated_at = NOW() ${change} WHERE handoff_id = $1`,
+          [healthy.handoffId, age],
+        );
+      const attention = async () =>
+        (await store.listHandoffs({ queue: 'attention', limit: 10, offset: 0 })).items
+          .filter((item) => item.handoffId === healthy.handoffId)
+          .map((item) => [item.stalled, exceptionPriority(item)]);
+      await setProgress('59 minutes');
+      expect(await attention()).toEqual([]);
+      await setProgress('61 minutes');
+      expect(await attention()).toEqual([[true, 'review']]);
+      expect((await store.getHandoff(healthy.handoffId))?.stalled).toBe(true);
+      await setProgress('61 minutes', ", reconciliation_status = 'matched'");
+      expect(await attention()).toEqual([]);
+
+      // Before the first event, the age of the handoff decides.
+      const setAge = (age: string) =>
+        db.owner.query(
+          `UPDATE settlement_handoffs SET latest_event_at = NULL, execution_status = 'accepted',
+             reconciliation_status = 'pending', created_at = NOW() - $2::interval
+           WHERE handoff_id = $1`,
+          [healthy.handoffId, age],
+        );
+      await setAge('59 minutes');
+      expect(await attention()).toEqual([]);
+      await setAge('61 minutes');
+      expect(await attention()).toEqual([[true, 'review']]);
     } finally {
       await db.close();
     }
