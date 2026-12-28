@@ -22,6 +22,19 @@ test('every runtime Compose source has unambiguous mapping keys', () => {
   }
 });
 
+test('Compose and its example pass every Order Escrow V2 setting that Treasury reads', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const names = [
+    ...new Set(read('treasury/src/config.ts').match(/TREASURY_ORDER_ESCROW_V2_[A-Z_]+/g)),
+  ];
+  const { environment } = yaml.load(read('docker-compose.services.yml')).services.treasury;
+  assert.equal(names.length, 3);
+  for (const name of names) {
+    assert.equal(environment[name], `\${${name}:-}`);
+    assert.match(read('env/treasury.env.example'), new RegExp(`^${name}=$`, 'm'));
+  }
+});
+
 test('release-gate database integration jobs retain valid service wiring', () => {
   const workflow = yaml.load(
     readFileSync(new URL('../../.github/workflows/release-gate.yml', import.meta.url), 'utf8'),
