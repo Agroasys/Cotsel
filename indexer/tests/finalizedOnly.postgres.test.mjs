@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { dockerAvailable } from './batchFixture.mjs';
+import { dockerAvailable, localPostgres } from './batchFixture.mjs';
 import { hash, withIndexerChain } from './processorFixture.mjs';
 
 test(
   'the indexer keeps only confirmed blocks across a restart and a tip reorganization',
-  { skip: !dockerAvailable, timeout: 120_000 },
+  { skip: !dockerAvailable && !localPostgres, timeout: 120_000 },
   async () => {
     await withIndexerChain(async ({ owner, chain, start, count, checkpoint, reached, rewind }) => {
       let indexer;
@@ -75,7 +75,7 @@ test(
 
 test(
   'a reorganization deeper than the confirmation depth stops a running indexer before it writes',
-  { skip: !dockerAvailable, timeout: 120_000 },
+  { skip: !dockerAvailable && !localPostgres, timeout: 120_000 },
   async () => {
     await withIndexerChain(async ({ owner, chain, start, rewind }) => {
       let indexer;
@@ -117,7 +117,7 @@ test(
 
 test(
   'a stopped pipeline cannot erase evidence of a fork with a rewind',
-  { skip: !dockerAvailable, timeout: 120000 },
+  { skip: !dockerAvailable && !localPostgres, timeout: 120000 },
   async () => {
     await withIndexerChain(async ({ chain, start, reached, checkpoint, rewind }) => {
       chain.head = 9;
@@ -132,6 +132,60 @@ test(
       assert.match((await boot.exited()).output, /hash does not match/);
       chain.forks.clear();
       await assert.rejects(rewind(7), /rebuild required/i);
+    });
+  },
+);
+
+test(
+  'an indexer killed between its writes and its checkpoint leaves neither, and repeats the block once',
+  { skip: !dockerAvailable && !localPostgres, timeout: 120_000 },
+  async () => {
+    await withIndexerChain(async ({ owner, chain, start, count, checkpoint, reached }) => {
+      chain.head = 7;
+      let indexer = await start();
+      await indexer.until(reached(6), 'the first checkpoint');
+
+      // The checkpoint is the last write of a batch. This lock lets every write before it happen, then holds it.
+      const lock = await owner.connect();
+      const waiting = async () =>
+        (
+          await owner.query(
+            `SELECT count(*)::int AS n FROM pg_locks JOIN pg_stat_activity USING (pid)
+             WHERE NOT granted AND usename = 'cotsel_indexer_app' AND datname = current_database()`,
+          )
+        ).rows[0].n === 1;
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT 1 FROM squid_processor.status FOR UPDATE');
+        chain.events.set(8, [hash('first'), hash('second')]);
+        chain.head = 9;
+        await indexer.until(waiting, 'the checkpoint write');
+        await indexer.stop();
+        await lock.query('ROLLBACK');
+      } finally {
+        lock.release();
+      }
+      const released = async () =>
+        (
+          await owner.query(
+            `SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE usename = 'cotsel_indexer_app' AND datname = current_database()`,
+          )
+        ).rows[0].n === 0;
+      for (let attempt = 0; !(await released()) && attempt < 200; attempt += 1) await delay(50);
+      assert.equal(await released(), true, 'the killed indexer has no open transaction');
+      assert.equal((await checkpoint()).height, 6);
+      assert.equal(await count('system_event'), 0);
+      assert.equal(await count('indexer_event_identity'), 0);
+
+      indexer = await start();
+      await indexer.until(reached(8), 'the repeated block');
+      const { rows } = await owner.query('SELECT id FROM system_event ORDER BY id');
+      assert.deepEqual(
+        rows,
+        [`${hash('first')}-0`, `${hash('second')}-1`].sort().map((id) => ({ id })),
+      );
+      assert.equal(await count('indexer_event_identity'), 2);
     });
   },
 );
