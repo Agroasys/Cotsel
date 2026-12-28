@@ -22,6 +22,12 @@ interface JobRow {
   ingestion_context: Record<string, unknown> | null;
 }
 
+/** Order escrow V2 entries that an export leaves out. */
+export interface OmittedOrderV2 {
+  count: string;
+  amountRaw: string;
+}
+
 export class ExportJobConflict extends Error {}
 export class ExportJobLimit extends Error {}
 
@@ -104,7 +110,11 @@ export class ExportSnapshotStore {
     return result.rows[0] ?? null;
   }
 
-  async capture(jobId: string, owner: string, maxRows: number): Promise<void> {
+  /**
+   * Reconciliation does not cover Order Escrow V2 yet, and an export needs its evidence for every entry. The
+   * entries of version 2 are therefore left out, and the export states how many they are and what they amount to.
+   */
+  async capture(jobId: string, owner: string, maxRows: number): Promise<OmittedOrderV2> {
     if (!Number.isSafeInteger(maxRows) || maxRows <= 5000 || maxRows > 1000000)
       throw new Error('Export job limit must be between 5001 and 1000000');
     const client = await this.db.connect();
@@ -117,12 +127,21 @@ export class ExportSnapshotStore {
       );
       const job = locked.rows[0];
       if (!job) throw new ExportJobConflict('Export build lease is unavailable');
-      const totals = await client.query<{ count: string; total: string }>(
-        `SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
+      const totals = await client.query<{
+        count: string;
+        total: string;
+        omitted_count: string;
+        omitted_total: string;
+      }>(
+        `SELECT COUNT(*) FILTER (WHERE order_v2_fee_event_id IS NULL)::text AS count,
+                COALESCE(SUM(amount_raw::numeric) FILTER (WHERE order_v2_fee_event_id IS NULL), 0)::text AS total,
+                COUNT(order_v2_fee_event_id)::text AS omitted_count,
+                COALESCE(SUM(amount_raw::numeric) FILTER (WHERE order_v2_fee_event_id IS NOT NULL), 0)::text
+                  AS omitted_total
          FROM treasury_ledger_entries WHERE created_at <= $1`,
         [job.cutoff],
       );
-      const { count, total } = totals.rows[0];
+      const { count, total, omitted_count, omitted_total } = totals.rows[0];
       if (BigInt(count) > BigInt(maxRows)) throw new Error('Export job size limit exceeded');
       await client.query(
         `INSERT INTO treasury_export_rows (job_id, attempt, position, ledger_entry_id, captured_row, source_evidence)
@@ -132,7 +151,7 @@ export class ExportSnapshotStore {
          FROM treasury_ledger_entries e
          LEFT JOIN LATERAL (SELECT * FROM payout_lifecycle_events WHERE ledger_entry_id=e.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON TRUE
          LEFT JOIN LATERAL (SELECT * FROM bank_payout_confirmations WHERE ledger_entry_id=e.id ORDER BY confirmed_at DESC, id DESC LIMIT 1) b ON TRUE
-         WHERE e.created_at <= $3`,
+         WHERE e.created_at <= $3 AND e.order_v2_fee_event_id IS NULL`,
         [jobId, job.attempt, job.cutoff],
       );
       await client.query(
@@ -140,6 +159,7 @@ export class ExportSnapshotStore {
         [jobId, count, total],
       );
       await client.query('COMMIT');
+      return { count: omitted_count, amountRaw: omitted_total };
     } catch (error) {
       await client.query('ROLLBACK');
       await client.query(
