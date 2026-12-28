@@ -1,5 +1,5 @@
 import './secureLogger';
-import { checkReplay } from './replay';
+import { assertReplayMatches } from './replay';
 import { isDeepStrictEqual } from 'node:util';
 import { TypeormDatabase } from '@subsquid/typeorm-store';
 import { processor, applyReachableRpcEndpoint, ESCROW_ADDRESS } from './processor';
@@ -63,6 +63,8 @@ import {
   type PoisonLogInput,
 } from './poisonLog';
 import { ESCROW_ABI_FINGERPRINT } from './preflight';
+import { processOrderEscrowV2Batch } from './orderEscrowV2Projection';
+import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
 import { readProcessorCheckpoint } from './chainReadiness';
 import { reportDivergence, runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
@@ -892,20 +894,12 @@ export async function processBatch(
     }
   }
 
-  const { conflict, additions } = await checkReplay(
+  const additions = await assertReplayMatches(
     ctx.store,
+    poisonDeps,
     [...tradeEvents, ...disputeEvents, ...oracleEvents, ...adminEvents, ...systemEvents],
     persistenceLogs,
   );
-  if (conflict) {
-    const input = persistenceLogs.get(conflict);
-    if (!input) throw new Error('Missing source log for conflicting persisted event');
-    return haltOnPoisonLog(poisonDeps, {
-      ...input,
-      reason: 'HANDLER_FAILURE',
-      error: new Error('Replay conflicts with persisted event'),
-    });
-  }
 
   try {
     if (additions.length) await ctx.store.insert(additions);
@@ -963,6 +957,7 @@ export async function bootstrap(
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
     }).catch((error: unknown) => reportDivergence(alerts, error, quarantinePool))
   ).url;
+  await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
 
   await runConfirmedBlocks({
@@ -973,7 +968,11 @@ export async function bootstrap(
     readCheckpoint,
     alerts,
     evidence: quarantinePool,
-    handler: processBatch,
+    handler:
+      config.protocolVersion === 'order_v2'
+        ? (ctx) =>
+            processOrderEscrowV2Batch(ctx, poisonLogDeps(ctx), config.chainId, ESCROW_ADDRESS)
+        : processBatch,
   });
 }
 

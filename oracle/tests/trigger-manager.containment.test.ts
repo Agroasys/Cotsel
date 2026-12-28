@@ -136,6 +136,7 @@ function guardHolding(tradeIds: string[]): ContainmentGuard {
         );
       }
     }),
+    assertOrderMayProgress: jest.fn(),
     checkReadiness: jest.fn(),
     close: jest.fn(),
   };
@@ -214,6 +215,7 @@ describe('PRES-11 containment blocks the next progression', () => {
         // Contained by a reconciliation run between acceptance and submission.
         contained = true;
       }),
+      assertOrderMayProgress: jest.fn(),
       checkReadiness: jest.fn(),
       close: jest.fn(),
     };
@@ -260,6 +262,19 @@ describe('the containment guard is fail-closed', () => {
     await expect(guard.assertMayProgress('1')).rejects.toThrow(
       /Cannot confirm trade 1 is clear of a reconciliation containment/,
     );
+    const order = { chainId: 31337, escrowAddress: '0xAB', orderKey: '0xCD' };
+    await expect(guard.assertOrderMayProgress(order)).rejects.toThrow('Cannot confirm trade 0xCD');
+    await expect(guard.checkReadiness()).rejects.toThrow();
+    // An order is asked for by its full identity, so the same key in another escrow is another order.
+    pool.query.mockResolvedValueOnce({ rows: [] });
+    await guard.assertOrderMayProgress(order);
+    const [sql, values] = pool.query.mock.lastCall as [string, unknown[]];
+    expect(sql).toContain('reconcile_order_containments');
+    expect(values).toEqual([31337, '0xab', '0xcd']);
+    pool.query.mockResolvedValueOnce({
+      rows: [{ incident_reference: INCIDENT, state: 'RECONCILED_PENDING_APPROVAL' }],
+    });
+    await expect(guard.assertOrderMayProgress(order)).rejects.toThrow(INCIDENT);
     await guard.close();
   });
 

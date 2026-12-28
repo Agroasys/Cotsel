@@ -26,6 +26,7 @@ import type {
 } from './gaslessExecutionTypes';
 import { createManagedSignerGaslessSettlementExecutor } from './gaslessManagedSignerExecutor';
 import { executeCreateTradeWorkflow } from './gaslessCreateTradeWorkflow';
+import type { VersionOneTermsCheck } from './versionOneTerms';
 import { executeUserActionWorkflow } from './gaslessUserActionWorkflow';
 import { executeWalletUsdcTransferWorkflow } from './gaslessWalletUsdcTransferWorkflow';
 import { createInProcessGaslessRelayerBroadcastLock } from './gaslessRelayerRuntime';
@@ -96,6 +97,7 @@ export class GaslessSettlementExecutionService {
       createTradeRequestWaitMs?: number;
       createTradeDrainTimeoutMs?: number;
       createTradeSignerReadiness?: () => Promise<void>;
+      requireVersionOneTerms?: VersionOneTermsCheck;
       now?: () => Date;
     },
   ) {
@@ -109,6 +111,7 @@ export class GaslessSettlementExecutionService {
           requestWaitMs: options.createTradeRequestWaitMs,
           drainTimeoutMs: options.createTradeDrainTimeoutMs,
           checkSignerReadiness: options.createTradeSignerReadiness,
+          requireVersionOneTerms: options.requireVersionOneTerms,
         },
       );
     }
@@ -289,9 +292,9 @@ export class GaslessSettlementExecutionService {
   async executeCreateTrade(
     input: GaslessCreateTradeExecutionInput,
   ): Promise<GaslessCreateTradeExecutionResult> {
-    return this.createTradeCommands
-      ? this.createTradeCommands.submit(input)
-      : executeCreateTradeWorkflow(this.createWorkflowContext(), input);
+    if (this.createTradeCommands) return this.createTradeCommands.submit(input);
+    await this.options.requireVersionOneTerms?.(input, null);
+    return executeCreateTradeWorkflow(this.createWorkflowContext(), input);
   }
   async executeUserAction(
     input: GaslessUserActionExecutionInput,

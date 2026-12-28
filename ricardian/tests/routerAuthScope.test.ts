@@ -34,6 +34,9 @@ describe('ricardian router auth scope', () => {
       getTenantDocument: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { document: 'ok' } });
       },
+      getUntenantedReference: (_req: Request, res: Response) => {
+        res.status(200).json({ success: true, data: { hash: 'ok' } });
+      },
     } as unknown as RicardianController;
 
     app.use(

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity ^0.8.28;
+
+/// @dev Typed commercial policy for a single order. The funded trade binds this hash to the
+///      readable agreement and both parties. Deployment limits are supplied by the escrow.
+library OrderSettlementPolicy {
+    error InvalidPolicy();
+
+    bytes32 internal constant TYPEHASH = keccak256(
+        "OrderSettlementPolicy(uint64 fundingExpiresAt,uint64 originHandoverBy,uint64 dispatchBy,uint64 deliveryBy,"
+        "uint64 longStopAt,uint64 minimumNetGrams,uint64 maximumNetGrams,uint32 inspectionSeconds,uint32 cureSeconds,bool allowsDeemedAcceptance,"
+        "uint32 reinspectionSeconds,bool allowsOriginRefund,uint64 feesKeptBeforeOrigin,"
+        "bytes32 originEvidenceHash,bytes32 destinationEvidenceHash)"
+    );
+
+    struct Terms {
+        uint64 fundingExpiresAt;
+        uint64 originHandoverBy;
+        uint64 dispatchBy;
+        uint64 deliveryBy;
+        uint64 longStopAt;
+        uint64 minimumNetGrams;
+        uint64 maximumNetGrams;
+        uint32 inspectionSeconds;
+        uint32 cureSeconds;
+        bool allowsDeemedAcceptance;
+        /// Inspection time after a material correction to the delivery. Zero means silence never counts then.
+        uint32 reinspectionSeconds;
+        /// Whether the buyer is refunded when the supplier never hands the goods over.
+        bool allowsOriginRefund;
+        /// Fees kept if the order ends before the origin release, in token base units.
+        uint64 feesKeptBeforeOrigin;
+        bytes32 originEvidenceHash;
+        bytes32 destinationEvidenceHash;
+    }
+
+    struct Limits {
+        uint64 maxFundingLeadSeconds;
+        uint64 maxTradeSeconds;
+        uint32 minInspectionSeconds;
+        uint32 maxInspectionSeconds;
+        uint32 maxCureSeconds;
+        bool permitsDeemedAcceptance;
+        bool permitsOriginRefund;
+    }
+
+    function validate(Terms memory terms, Limits memory limits, uint256 fundedAt) internal pure {
+        if (
+            terms.fundingExpiresAt <= fundedAt || terms.fundingExpiresAt >= terms.originHandoverBy
+                || terms.originHandoverBy > terms.dispatchBy || terms.dispatchBy >= terms.deliveryBy
+                || terms.deliveryBy >= terms.longStopAt
+        ) revert InvalidPolicy();
+        if (
+            uint256(terms.fundingExpiresAt) - fundedAt > limits.maxFundingLeadSeconds
+                || uint256(terms.longStopAt) - fundedAt > limits.maxTradeSeconds || terms.inspectionSeconds == 0
+                || terms.inspectionSeconds < limits.minInspectionSeconds
+                || terms.inspectionSeconds > limits.maxInspectionSeconds || terms.cureSeconds > limits.maxCureSeconds
+                || (terms.allowsDeemedAcceptance && !limits.permitsDeemedAcceptance)
+                || (terms.allowsOriginRefund && !limits.permitsOriginRefund)
+                || (terms.reinspectionSeconds != 0
+                    && (!terms.allowsDeemedAcceptance || terms.reinspectionSeconds < limits.minInspectionSeconds
+                        || terms.reinspectionSeconds > limits.maxInspectionSeconds)) || terms.minimumNetGrams == 0
+                || terms.minimumNetGrams > terms.maximumNetGrams || terms.originEvidenceHash == bytes32(0)
+                || terms.destinationEvidenceHash == bytes32(0)
+        ) revert InvalidPolicy();
+
+        // A planned last-day delivery still leaves the full inspection and cure periods available.
+        uint256 afterDelivery = uint256(terms.longStopAt) - uint256(terms.deliveryBy);
+        if (afterDelivery < terms.inspectionSeconds || afterDelivery < terms.cureSeconds) revert InvalidPolicy();
+    }
+
+    /// @dev Whether the verified net weight is inside the signed whole-order range.
+    function covers(Terms storage terms, uint64 verifiedNetGrams) internal view returns (bool) {
+        return verifiedNetGrams >= terms.minimumNetGrams && verifiedNetGrams <= terms.maximumNetGrams;
+    }
+
+    function hash(Terms memory terms) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                TYPEHASH,
+                terms.fundingExpiresAt,
+                terms.originHandoverBy,
+                terms.dispatchBy,
+                terms.deliveryBy,
+                terms.longStopAt,
+                terms.minimumNetGrams,
+                terms.maximumNetGrams,
+                terms.inspectionSeconds,
+                terms.cureSeconds,
+                terms.allowsDeemedAcceptance,
+                terms.reinspectionSeconds,
+                terms.allowsOriginRefund,
+                terms.feesKeptBeforeOrigin,
+                terms.originEvidenceHash,
+                terms.destinationEvidenceHash
+            )
+        );
+    }
+}

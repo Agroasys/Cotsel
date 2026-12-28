@@ -1,3 +1,5 @@
+import { rateLimit } from 'express-rate-limit';
+import { SERVICE_ROUTES_PER_MINUTE } from '../httpSecurity';
 import { parseOwnedUserAction } from '../core/userActionEngine/ingress';
 import { createUserActionInventoryRouter } from './settlementUserActionInventory';
 import type { ReadUserActionInventory } from '../core/userActionEngine/inventory';
@@ -28,6 +30,9 @@ import {
 } from '../core/settlementAmount';
 import { OracleSettlementProgressionService } from '../core/oracleSettlementProgressionService';
 import type { RicardianClient } from '../core/ricardianClient';
+import { assertRicardianOrderSettlementPolicy } from '../core/ricardianOrderSettlementPolicy';
+import { createOrderV2Router, limitOracleKeyToPermits } from './orderV2';
+import { getServiceApiKeyId, registerCreateTradeSigningRoute } from './createTradeSigningRoute';
 import {
   SettlementStore,
   SETTLEMENT_EVENT_TYPES,
@@ -44,6 +49,7 @@ export interface SettlementRouterOptions {
   gaslessTransactionOutcomes?: Pick<GaslessTransactionOutcomeStore, 'listWalletTransferOutcomes'>;
   oracleSettlementProgressionService?: OracleSettlementProgressionService | null;
   ricardianClient?: RicardianClient | null;
+  orderV2?: Omit<Parameters<typeof createOrderV2Router>[0], 'oracleServiceId'>;
   nonceStore: { consume(apiKey: string, nonce: string, ttlSeconds: number): Promise<boolean> };
   idempotencyStore: IdempotencyStore;
   lookupServiceApiKey: (
@@ -158,10 +164,6 @@ function getRequestId(req: Request): string {
   return req.requestContext?.requestId || 'unknown';
 }
 
-function getServiceApiKeyId(req: Request): string | null {
-  return req.serviceAuth?.apiKeyId ?? null;
-}
-
 async function handleRequest(
   handler: () => Promise<unknown>,
   res: Response,
@@ -188,6 +190,15 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     consumeNonce: options.nonceStore.consume.bind(options.nonceStore),
   });
 
+  // Checking a service key costs work, so these routes stay bounded in this process as well. The shared
+  // Redis limiter at the edge still applies.
+  const serviceLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: SERVICE_ROUTES_PER_MINUTE,
+    skip: () => !options.config.rateLimitEnabled,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
   router.use('/settlement', (req, _res, next) => {
     if (req.method !== 'GET' && !options.config.settlementIngressEnabled) {
       next(
@@ -201,7 +212,10 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     next();
   });
 
-  router.use('/settlement', serviceAuth);
+  const { orderV2OracleServiceId: oracleServiceId } = options.config;
+  const limitOracleKey = limitOracleKeyToPermits(oracleServiceId);
+  router.use('/settlement', serviceLimiter, serviceAuth, limitOracleKey);
+  router.use(createOrderV2Router({ service: null, ...options.orderV2, oracleServiceId }));
   router.use(createUserActionInventoryRouter(options.readUserActionInventory));
   router.use('/wallet/usdc/gasless-transfers', (req, _res, next) => {
     if (req.method !== 'GET' && !options.config.settlementIngressEnabled) {
@@ -214,7 +228,7 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
     }
     next();
   });
-  router.use('/wallet/usdc/gasless-transfers', serviceAuth);
+  router.use('/wallet/usdc/gasless-transfers', serviceLimiter, serviceAuth, limitOracleKey);
 
   router.use(createSettlementObservationRouter(options));
 
@@ -321,11 +335,13 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
           );
         }
 
+        const terms = requireObject(body.terms, 'terms');
+        assertRicardianOrderSettlementPolicy(terms);
         return options.ricardianClient.registerDocument({
           requestId: requireString(body.requestId, 'requestId'),
           tenantId,
           documentRef: requireString(body.documentRef, 'documentRef'),
-          terms: requireObject(body.terms, 'terms'),
+          terms,
           metadata: optionalMetadata(body.metadata),
         });
       },
@@ -579,6 +595,8 @@ export function createSettlementRouter(options: SettlementRouterOptions): Router
       next(error);
     }
   });
+
+  registerCreateTradeSigningRoute(router, options.gaslessSettlementService?.createTradeCommands);
 
   return router;
 }

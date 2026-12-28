@@ -15,6 +15,7 @@ const proposal = (): UnpauseProposalState => ({
   incidentRef,
   proposalNonce: '19',
   proposalHash: '0x' + '1'.repeat(64),
+  createdAt: new Date().toISOString(),
   expiresAt: new Date(Date.now() + 3600000).toISOString(),
 });
 const contract = new Interface(EscrowRecoveryRegistry__factory.abi);

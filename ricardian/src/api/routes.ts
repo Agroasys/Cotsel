@@ -73,6 +73,11 @@ export function createRouter(
     ...readMiddlewares,
     controller.getTenantDocument.bind(controller),
   );
+  router.get(
+    '/hash/:hash/untenanted-reference',
+    ...readMiddlewares,
+    controller.getUntenantedReference.bind(controller),
+  );
 
   return router;
 }

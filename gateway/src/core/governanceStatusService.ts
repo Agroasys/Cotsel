@@ -26,6 +26,7 @@ export interface UnpauseProposalState {
   proposalHash?: string | null;
   clearanceCertificateHash?: string | null;
   proposalNonce: string | null;
+  createdAt: string | null;
   expiresAt: string | null;
   hasActiveProposal: boolean;
   approvalCount: number;
@@ -402,6 +403,11 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
             }
           : {}),
         proposalNonce: hasActiveProposal ? proposal.proposalNonce.toString() : null,
+        createdAt: hasActiveProposal
+          ? new Date(
+              toSafeInteger(proposal.createdAt, 'unpauseProposal.createdAt') * 1000,
+            ).toISOString()
+          : null,
         expiresAt: hasActiveProposal
           ? new Date(
               toSafeInteger(proposal.createdAt + ttl, 'unpauseProposal.expiresAt') * 1000,

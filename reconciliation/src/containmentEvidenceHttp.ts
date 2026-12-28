@@ -8,6 +8,9 @@ import {
 } from '@agroasys/shared-db/reconciliationEvidence';
 import { loadContainmentRecoveryBundle } from '@agroasys/shared-db/containmentRecovery';
 import type { FreezeRequest } from '@agroasys/shared-db/freezeRequests';
+import { attestOrderContainment } from '@agroasys/shared-db/orderContainment';
+import { generateIncidentReference } from './core/containment';
+import { createOrderContainments } from './database/orderContainments';
 
 /**
  * Raw signed containment evidence for the gateway (Cotsel#951), served on the
@@ -82,4 +85,34 @@ export async function serveContainmentEvidence(
   } finally {
     client.release();
   }
+}
+
+/** A signed answer about one version 2 order. `containment: null` in it says that nothing stops the order. */
+export async function serveOrderContainment(
+  pool: Pool,
+  pathname: string,
+  search: URLSearchParams,
+  options: { signer?: () => FindingSigner; now?: () => number } = {},
+): Promise<{ status: number; body: unknown }> {
+  const match =
+    /^\/order-containments\/([1-9][0-9]{0,15})\/(0x[a-f0-9]{40})\/(0x[a-f0-9]{64})$/u.exec(
+      pathname,
+    );
+  const challenge = search.get('challenge');
+  if (!match || !challenge || !/^[a-f0-9]{64}$/.test(challenge))
+    return { status: 400, body: { error: 'invalid_order_containment_request' } };
+  const order = { chainId: Number(match[1]), escrowAddress: match[2], orderKey: match[3] };
+  const row = await createOrderContainments(pool, generateIncidentReference).open(order);
+  const containment =
+    row && row.state !== 'RELEASED'
+      ? { incidentReference: row.incident_reference, state: row.state }
+      : null;
+  return {
+    status: 200,
+    body: await attestOrderContainment(order, containment, {
+      challenge,
+      signer: (options.signer ?? configuredFindingSigner)(),
+      now: options.now?.(),
+    }),
+  };
 }

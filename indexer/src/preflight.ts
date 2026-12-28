@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { keccak256 } from 'ethers';
-import { ESCROW_EVENT_SIGNATURES } from './eventTopics';
+import { ESCROW_EVENT_SIGNATURES, ORDER_ESCROW_V2_EVENT_SIGNATURES } from './eventTopics';
 import { RpcUnavailableError, callRpc, redactRpcUrlForLogs } from './rpc-preflight';
 
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -13,6 +13,10 @@ const EMPTY_CODE = '0x';
  */
 export const ESCROW_ABI_FINGERPRINT = createHash('sha256')
   .update(ESCROW_EVENT_SIGNATURES.join('\n'))
+  .digest('hex');
+
+export const ORDER_ESCROW_V2_ABI_FINGERPRINT = createHash('sha256')
+  .update(ORDER_ESCROW_V2_EVENT_SIGNATURES.join('\n'))
   .digest('hex');
 
 export class ContractPreflightError extends Error {

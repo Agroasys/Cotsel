@@ -7,11 +7,16 @@ import { SettlementService } from '../src/core/settlementService';
 import { GaslessSettlementExecutionService } from '../src/core/gaslessSettlementExecutionService';
 import { buildCreateTradeInput, config } from './helpers/gaslessManagedSignerFixtures';
 import { executionBindingFixture } from './helpers/settlementExecutionBindingFixtures';
+import type { VersionOneTermsCheck } from '../src/core/versionOneTerms';
 import { createGaslessPayloadHash } from '../src/core/gaslessRequestNormalization';
 
 const privateEvidence = 'private-provider-message-with-authorization-payload';
 
-async function failingSimulation(error: unknown) {
+async function failingSimulation(
+  error: unknown,
+  requireVersionOneTerms?: VersionOneTermsCheck,
+  overrides: Partial<CreateTradeCommandStore> = {},
+) {
   const store = createInMemorySettlementStore();
   const settlement = new SettlementService(config, store);
   const original = { ...buildCreateTradeInput('pending', 'a'), sourceApiKeyId: 'service-test' };
@@ -63,6 +68,7 @@ async function failingSimulation(error: unknown) {
       input,
     }),
     preSigningFailure: async () => {},
+    ...overrides,
   } as unknown as CreateTradeCommandStore;
   const unexpected = async () => {
     throw new Error('Unexpected signing');
@@ -86,9 +92,10 @@ async function failingSimulation(error: unknown) {
       usdcAddress: config.usdcAddress,
       requestMaxTtlSeconds: 900,
       createTradeCommandStore: commands,
+      requireVersionOneTerms,
     },
   );
-  return service.createTradeCommands!;
+  return Object.assign(service.createTradeCommands!, { input, service });
 }
 
 describe('durable create-trade operational diagnostics', () => {
@@ -129,6 +136,106 @@ describe('durable create-trade operational diagnostics', () => {
       await runtime.stop();
     },
   );
+
+  const refuseTerms = async () => {
+    throw new GatewayError(409, 'CONFLICT', privateEvidence, { reason: 'order_escrow_required' });
+  };
+
+  test('does not simulate or sign a stored command whose terms need the order escrow', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const beginSigning = jest.fn();
+    const preSigningFailure = jest.fn();
+    const runtime = await failingSimulation(new Error('simulated'), refuseTerms, {
+      beginSigning,
+      preSigningFailure,
+    });
+    await runtime.runOnce();
+    expect(beginSigning).not.toHaveBeenCalled();
+    expect(preSigningFailure).toHaveBeenCalledWith(
+      expect.anything(),
+      'pre_signing_validation',
+      'leased',
+    );
+    expect(JSON.parse(String(warn.mock.calls[0]?.[0]))).toMatchObject({
+      stage: 'terms_check',
+      failureCode: 'order_escrow_required',
+    });
+    await runtime.stop();
+  });
+
+  test.each([
+    ['waits when the terms service is down', 502, 'terms_unavailable'],
+    ['stops when the terms are unknown', 404, 'pre_signing_validation'],
+  ])('%s', async (_case, statusCode, reason) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const beginSigning = jest.fn();
+    const preSigningFailure = jest.fn();
+    const runtime = await failingSimulation(
+      new Error('simulated'),
+      async () => {
+        throw new GatewayError(statusCode as 404, 'NOT_FOUND', privateEvidence);
+      },
+      { beginSigning, preSigningFailure },
+    );
+    await runtime.runOnce();
+    expect(preSigningFailure).toHaveBeenCalledWith(expect.anything(), reason, 'leased');
+    expect(beginSigning).not.toHaveBeenCalled();
+    await runtime.stop();
+  });
+
+  test('does not ask again for terms verified at acceptance', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const terms = jest.fn(refuseTerms);
+    const preSigningFailure = jest.fn();
+    const runtime = await failingSimulation(new Error('simulated'), terms, {
+      claim: (async () => ({
+        commandId: '76d1a850-6cda-5f41-8f3a-c397367d70ac',
+        token: 'lease',
+        generation: '1',
+        input: runtime.input,
+        termsVerified: true,
+      })) as never,
+      preSigningFailure,
+    });
+    await runtime.runOnce();
+    expect(terms).not.toHaveBeenCalled();
+    expect(preSigningFailure).toHaveBeenCalledTimes(1);
+    await runtime.stop();
+  });
+
+  test('does not put such a command back in the queue', async () => {
+    const requeued = jest.fn();
+    const runtime = await failingSimulation(new Error('simulated'), refuseTerms, {
+      redrive: (async (_request: unknown, validate: (stored: unknown) => Promise<void>) => {
+        await validate(runtime.input);
+        requeued();
+      }) as never,
+    });
+    await expect(runtime.redrive({ commandId: 'command' } as never)).rejects.toMatchObject({
+      details: { reason: 'order_escrow_required' },
+    });
+    expect(requeued).not.toHaveBeenCalled();
+    await runtime.stop();
+  });
+
+  test('checks the terms of a new command, but not a retry of a stored one', async () => {
+    const terms = jest.fn(refuseTerms);
+    const match = jest.fn(async (): Promise<unknown> => null);
+    const runtime = await failingSimulation(new Error('simulated'), terms, {
+      match: match as never,
+    });
+    await expect(runtime.service.executeCreateTrade(runtime.input)).rejects.toMatchObject({
+      details: { reason: 'order_escrow_required' },
+    });
+    expect(terms).toHaveBeenCalledTimes(1);
+
+    match.mockResolvedValue({ state: 'dead_letter', failureCode: 'stored_outcome' });
+    await expect(runtime.service.executeCreateTrade(runtime.input)).rejects.toMatchObject({
+      details: { reason: 'stored_outcome' },
+    });
+    expect(terms).toHaveBeenCalledTimes(1);
+    await runtime.stop();
+  });
 
   test.each([
     ['recover', 'recovery'],

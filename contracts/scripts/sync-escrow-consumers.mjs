@@ -13,9 +13,19 @@ if (
 ) {
   throw new Error('Expected the canonical escrow compiler artifact');
 }
+const v2ArtifactPath = 'artifacts/src/OrderEscrowV2.sol/OrderEscrowV2.json';
+const v2Artifact = JSON.parse(await readFile(path.join(contracts, v2ArtifactPath), 'utf8'));
+if (
+  v2Artifact.contractName !== 'OrderEscrowV2' ||
+  v2Artifact.sourceName !== 'src/OrderEscrowV2.sol'
+) {
+  throw new Error('Expected the canonical order escrow compiler artifact');
+}
 const generated = [
   'src/AgroasysEscrow.sol/AgroasysEscrow.ts',
   'factories/src/AgroasysEscrow.sol/AgroasysEscrow__factory.ts',
+  'src/OrderEscrowV2.sol/OrderEscrowV2.ts',
+  'factories/src/OrderEscrowV2.sol/OrderEscrowV2__factory.ts',
   'src/EscrowRecoveryRegistry.sol/EscrowRecoveryRegistry.ts',
   'factories/src/EscrowRecoveryRegistry.sol/EscrowRecoveryRegistry__factory.ts',
 ];
@@ -23,6 +33,7 @@ const copies = [
   ['src/AgroasysEscrow.sol', 'contracts/foundry/src/AgroasysEscrow.sol'],
   ['src/EscrowRecoveryRegistry.sol', 'contracts/foundry/src/EscrowRecoveryRegistry.sol'],
   [artifactPath, 'indexer/src/abi/AgroasysEscrow.json'],
+  [v2ArtifactPath, 'indexer/src/abi/OrderEscrowV2.json'],
   [
     'artifacts/src/EscrowRecoveryRegistry.sol/EscrowRecoveryRegistry.json',
     'indexer/src/abi/EscrowRecoveryRegistry.json',

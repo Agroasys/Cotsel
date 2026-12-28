@@ -203,7 +203,13 @@ test('R03: A opens, B repeats, C clears — both cited runs verify; D diverging 
     latest: runC,
     runs: { 'run-a': runA, 'run-b': runB, 'run-c': runC },
   };
-  assert.equal(verify(bundle).decision, 'reconciliation_recovery_verified');
+  const recovered = verify(bundle);
+  assert.equal(recovered.decision, 'reconciliation_recovery_verified');
+  // An approval has to be newer than the last cited run, and not only than the first.
+  assert.equal(
+    Date.parse(recovered.evidence.lastDivergenceAt),
+    Date.parse(`${runB.seal.manifest.completedAt}Z`),
+  );
 
   const findingD = drift('run-d', '7', '103');
   const runD = sealedRun('run-d', {

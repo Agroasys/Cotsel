@@ -330,7 +330,7 @@ suite('durable create-trade acceptance', () => {
       const verify = jest.fn(async () => {});
       const lock = createPostgresGaslessRelayerBroadcastLock(pool);
       await lock.runExclusive(() => gateway.commands.redrive(operation, verify));
-      expect(verify).toHaveBeenCalledWith(claim.input);
+      expect(verify).toHaveBeenCalledWith(claim.input, claim.termsVerified);
       await expect(gateway.commands.beginSigning(claim)).rejects.toMatchObject({ statusCode: 409 });
       const next = (await gateway.commands.claim())!;
       expect(next.input).toEqual(claim.input);

@@ -8,6 +8,8 @@ export interface RelayerConfig {
   newTradeIntakePaused?: boolean;
   chainId: number;
   escrowAddress: string;
+  /** Without it the relayer refuses every call of order escrow version 2. */
+  orderEscrowV2Address?: string;
   usdcAddress: string;
   kmsKeyId: string;
   kmsExpectedAddress: string;
@@ -80,6 +82,9 @@ export function loadRelayerConfig(): RelayerConfig {
     newTradeIntakePaused: intakePaused === 'true',
     chainId: positiveInteger('RELAYER_CHAIN_ID'),
     escrowAddress: address('RELAYER_ESCROW_ADDRESS'),
+    orderEscrowV2Address: process.env.RELAYER_ORDER_ESCROW_V2_ADDRESS?.trim()
+      ? address('RELAYER_ORDER_ESCROW_V2_ADDRESS')
+      : undefined,
     usdcAddress: address('RELAYER_USDC_ADDRESS'),
     kmsKeyId: required('RELAYER_KMS_KEY_ID'),
     kmsExpectedAddress: address('RELAYER_KMS_EXPECTED_ADDRESS'),
@@ -91,6 +96,11 @@ export function loadRelayerConfig(): RelayerConfig {
     maxFeePerGasWei: positiveBigInt('RELAYER_MAX_FEE_PER_GAS_WEI', 50_000_000_000n),
     maxNativeCostWei: positiveBigInt('RELAYER_MAX_NATIVE_COST_WEI', 100_000_000_000_000_000n),
   };
+  assert(
+    config.orderEscrowV2Address !== config.escrowAddress &&
+      config.orderEscrowV2Address !== config.usdcAddress,
+    'RELAYER_ORDER_ESCROW_V2_ADDRESS must differ from the other contracts',
+  );
   assert(
     config.authNonceTtlSeconds >= config.authMaxSkewSeconds,
     'RELAYER_AUTH_NONCE_TTL_SECONDS must be at least RELAYER_AUTH_MAX_SKEW_SECONDS',

@@ -1,12 +1,15 @@
 import { getAddress, isAddress } from 'ethers';
 import {
   buildManagedSignerIntentHash,
+  HELD_ORDER_EXECUTION,
   type ManagedSignerPolicyContext,
   type ManagedSignerTransactionIntent,
+  type OrderExecutionGate,
 } from '@agroasys/sdk';
 import { validateCalldataPolicy } from './calldataPolicy';
 import type { RelayerConfig } from './config';
 import { RelayerError } from './errors';
+import { isOrderV2Operation, ORDER_V2_OPERATIONS, validateOrderV2Policy } from './orderV2Policy';
 
 const OPERATIONS = [
   'create_trade',
@@ -16,6 +19,7 @@ const OPERATIONS = [
   'finalize_after_dispute_window',
   'finalize_after_inspection_acceptance',
   'wallet_usdc_transfer',
+  ...ORDER_V2_OPERATIONS,
 ] as const;
 
 export type RelayerOperation = (typeof OPERATIONS)[number];
@@ -100,6 +104,7 @@ export function validateSigningRequest(
   input: unknown,
   config: RelayerConfig,
   now = new Date(),
+  orderExecution: OrderExecutionGate = HELD_ORDER_EXECUTION,
 ): RelayerSigningRequest {
   const request = object(input, 'body');
   exactKeys(
@@ -117,7 +122,16 @@ export function validateSigningRequest(
   );
   if (request.custodyMode !== 'kms') reject('custodyMode must be kms', 403);
   const approvedOperation = operation(request.operation);
-  if (approvedOperation === 'create_trade' && config.newTradeIntakePaused) {
+  const orderV2 = isOrderV2Operation(approvedOperation);
+  if (orderV2) {
+    try {
+      orderExecution.assertEnabled(approvedOperation);
+    } catch {
+      reject('order escrow version 2 is not activated', 403);
+    }
+  }
+  const intake = ['create_trade', 'order_v2_fund_order', 'order_v2_approve_enrollment'];
+  if (intake.includes(approvedOperation) && config.newTradeIntakePaused) {
     throw new RelayerError(503, 'NEW_TRADE_INTAKE_PAUSED', 'New trade intake is paused');
   }
   const signerAddress = canonicalAddress(request.signerAddress, 'signerAddress');
@@ -156,8 +170,11 @@ export function validateSigningRequest(
     reject('transaction value must be zero', 403);
   }
   const recipient = canonicalAddress(transaction.to, 'transaction.to');
-  const expectedRecipient =
-    approvedOperation === 'wallet_usdc_transfer' ? config.usdcAddress : config.escrowAddress;
+  const expectedRecipient = orderV2
+    ? config.orderEscrowV2Address
+    : approvedOperation === 'wallet_usdc_transfer'
+      ? config.usdcAddress
+      : config.escrowAddress;
   if (recipient !== expectedRecipient) reject('transaction recipient is not approved', 403);
   if (
     typeof transaction.data !== 'string' ||
@@ -165,13 +182,15 @@ export function validateSigningRequest(
   ) {
     reject('transaction calldata must include a function selector');
   }
-  const policyContext = validateCalldataPolicy(
-    approvedOperation,
-    transaction.data,
-    request.policyContext,
-    config,
-    now,
-  );
+  const policyContext = orderV2
+    ? validateOrderV2Policy(approvedOperation, transaction.data, request.policyContext, config, now)
+    : validateCalldataPolicy(
+        approvedOperation,
+        transaction.data,
+        request.policyContext,
+        config,
+        now,
+      );
   validateFeePolicy(transaction, type, config);
 
   const approved = request as unknown as RelayerSigningRequest;

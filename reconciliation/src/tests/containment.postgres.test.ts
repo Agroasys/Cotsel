@@ -84,7 +84,10 @@ test(
           await openIncident(pool, 'daemon-1');
 
           assert.equal(
-            await recordCleanReconciliation({ tradeId: '7', runKey: 'daemon-1' }, pool),
+            await recordCleanReconciliation(
+              { tradeId: '7', runKey: 'daemon-1', boundaryBlock: BOUNDARY.blockNumber },
+              pool,
+            ),
             null,
           );
           assert.equal((await getContainment('7', pool))?.state, 'CONTAINED');
@@ -94,7 +97,7 @@ test(
           await openIncident(pool, 'daemon-1');
 
           const cleared = await recordCleanReconciliation(
-            { tradeId: '7', runKey: 'daemon-2' },
+            { tradeId: '7', runKey: 'daemon-2', boundaryBlock: BOUNDARY.blockNumber },
             pool,
           );
           assert.equal(cleared?.state, 'RECONCILED_PENDING_APPROVAL');
@@ -111,7 +114,10 @@ test(
           // Approval alone, while the trade is still diverging, releases nothing.
           assert.equal(await releaseCurrentContainment(pool, '7', approval()), null);
 
-          await recordCleanReconciliation({ tradeId: '7', runKey: 'daemon-2' }, pool);
+          await recordCleanReconciliation(
+            { tradeId: '7', runKey: 'daemon-2', boundaryBlock: BOUNDARY.blockNumber },
+            pool,
+          );
 
           const released = await releaseCurrentContainment(pool, '7', approval());
           assert.equal(released?.state, 'RELEASED');
@@ -128,7 +134,10 @@ test(
           // Releasing here would record a recovery from a containment the
           // escrow never enforced.
           await openIncident(pool, 'daemon-1');
-          await recordCleanReconciliation({ tradeId: '7', runKey: 'daemon-2' }, pool);
+          await recordCleanReconciliation(
+            { tradeId: '7', runKey: 'daemon-2', boundaryBlock: BOUNDARY.blockNumber },
+            pool,
+          );
 
           assert.equal(await releaseCurrentContainment(pool, '7', approval()), null);
           assert.equal((await getContainment('7', pool))?.state, 'RECONCILED_PENDING_APPROVAL');
@@ -163,7 +172,10 @@ test(
             pool,
           );
           await recordPauseObservation(pausedAt('8'), pool);
-          await recordCleanReconciliation({ tradeId: '8', runKey: 'daemon-2' }, pool);
+          await recordCleanReconciliation(
+            { tradeId: '8', runKey: 'daemon-2', boundaryBlock: BOUNDARY.blockNumber },
+            pool,
+          );
 
           await assert.rejects(
             releaseCurrentContainment(pool, '8', approval({ tradeId: '8' })),
@@ -198,7 +210,10 @@ test(
 
             await openIncident(pool, 'daemon-3');
             await recordPauseObservation(pausedAt('7'), pool);
-            await recordCleanReconciliation({ tradeId: '7', runKey: 'daemon-4' }, pool);
+            await recordCleanReconciliation(
+              { tradeId: '7', runKey: 'daemon-4', boundaryBlock: BOUNDARY.blockNumber },
+              pool,
+            );
 
             await assert.rejects(
               releaseCurrentContainment(pool, '7', approval()),
