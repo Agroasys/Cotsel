@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { getErrorMessage } from '../utils/errors';
 import { Logger } from '../utils/logger';
 
 const ORACLE_ACTION_LOCK_NAMESPACE = 91308;
@@ -14,14 +15,27 @@ export const NOOP_ORACLE_ACTION_LOCK: OracleActionLock = {
   withFreeLock: async <T>(_key: string, work: () => Promise<T>): Promise<T> => work(),
 };
 
-async function releaseLock(client: PoolClient, actionKey: string): Promise<void> {
-  const result = await client.query<{ unlocked: boolean }>(
-    'SELECT pg_advisory_unlock($1, hashtext($2)) AS unlocked',
-    [ORACLE_ACTION_LOCK_NAMESPACE, actionKey],
-  );
+/**
+ * Never throws: the work is done, and its result must reach the caller. Returns false when the
+ * connection must be closed, which also frees the lock.
+ */
+async function releaseLock(client: PoolClient, actionKey: string): Promise<boolean> {
+  try {
+    const result = await client.query<{ unlocked: boolean }>(
+      'SELECT pg_advisory_unlock($1, hashtext($2)) AS unlocked',
+      [ORACLE_ACTION_LOCK_NAMESPACE, actionKey],
+    );
 
-  if (!result.rows[0]?.unlocked) {
-    Logger.error('Oracle action advisory lock was not held during release', { actionKey });
+    if (!result.rows[0]?.unlocked) {
+      Logger.error('Oracle action advisory lock was not held during release', { actionKey });
+    }
+    return true;
+  } catch (error) {
+    Logger.error('Oracle advisory lock release failed; closing its connection', {
+      actionKey,
+      error: getErrorMessage(error),
+    });
+    return false;
   }
 }
 
@@ -39,13 +53,8 @@ export function createPostgresOracleActionLock(pool: Pool): OracleActionLock {
       acquired = true;
       return await work();
     } finally {
-      try {
-        if (acquired) {
-          await releaseLock(client, key);
-        }
-      } finally {
-        client.release();
-      }
+      const reusable = !acquired || (await releaseLock(client, key));
+      client.release(!reusable);
     }
   }
 

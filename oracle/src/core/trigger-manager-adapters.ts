@@ -71,6 +71,12 @@ export function buildResponseFromTrigger(trigger: Trigger, message: string): Tri
   };
 }
 
+/** The answer to a decision that came too late. `idempotent` says that it changed nothing. */
+export const buildProcessedResponse = (trigger: Trigger): TriggerResponse => ({
+  ...buildResponseFromTrigger(trigger, 'Trigger already processed'),
+  idempotent: true,
+});
+
 export async function notifyTerminalStatus(
   notifier: Notifier | undefined,
   maxAttempts: number,

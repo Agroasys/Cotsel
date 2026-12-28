@@ -9,7 +9,7 @@ import {
   updateTrigger,
 } from '../database/queries';
 import { generateActionKey, generateRequestId, generateIdempotencyKey } from '../utils/crypto';
-import { getErrorMessage, ValidationError } from '../utils/errors';
+import { getErrorMessage, NetworkError, ValidationError } from '../utils/errors';
 import { Logger } from '../utils/logger';
 import {
   incrementOracleRedriveAttempts,
@@ -26,6 +26,7 @@ import { assertAwaitingRedrive, beforeStart, signerBusy } from './operator-comma
 import { requireFundedBinding } from './funded-settlement-instruction';
 import {
   buildExistingTriggerResponse,
+  buildProcessedResponse,
   buildResponseFromTrigger,
   isActionAlreadyCompleted as isTriggerAlreadyCompleted,
   notifyTerminalStatus,
@@ -326,13 +327,16 @@ export class TriggerManager {
     return this.actionLock.withLock(actionKey, async () => {
       const current = await this.requireTrigger(idempotencyKey);
       if (current.status !== TriggerStatus.PENDING_APPROVAL) {
-        return buildResponseFromTrigger(current, 'Trigger already processed');
+        return buildProcessedResponse(current);
       }
 
       return this.withReservedSigner(async () => {
         // Check before the approval is stored. An approval spent on a send that
         // cannot start would leave a trigger that nothing can resume.
         await beforeStart(async () => {
+          await this.sdkClient.assertFundedBinding(
+            requireFundedBinding(current.funded_binding, current.trade_id, current.trigger_type),
+          );
           await this.assertTradeMayProgress(current.trade_id);
           await this.assertSignerFree(idempotencyKey);
         });
@@ -340,10 +344,7 @@ export class TriggerManager {
         const approved = await approveTrigger(idempotencyKey, actor);
         if (!approved) {
           // A rejection does not take the action lock, so it can land in between.
-          return buildResponseFromTrigger(
-            await this.requireTrigger(idempotencyKey),
-            'Trigger already processed',
-          );
+          return buildProcessedResponse(await this.requireTrigger(idempotencyKey));
         }
 
         incrementOracleApproved(actionKey);
@@ -368,10 +369,7 @@ export class TriggerManager {
     const updated = await rejectTrigger(idempotencyKey, actor, reason);
 
     if (!updated) {
-      return buildResponseFromTrigger(
-        await this.requireTrigger(idempotencyKey),
-        'Trigger already processed',
-      );
+      return buildProcessedResponse(await this.requireTrigger(idempotencyKey));
     }
 
     incrementOracleRejected(updated.action_key);
@@ -434,8 +432,8 @@ export class TriggerManager {
           : this.actionLock.withFreeLock(
               `signer:${await this.sdkClient.getDispatchSignerScope()}`,
               claim,
-              () =>
-                new ValidationError('Oracle signer dispatch is reserved; new sends are blocked'),
+              // Not terminal: the operator command may end without a send.
+              () => new NetworkError('The Oracle signer is reserved by another command'),
             ),
       handleExistingTrigger: this.handleExistingTrigger.bind(this),
       notifyTerminalStatus: this.notifyTerminalStatus.bind(this),
