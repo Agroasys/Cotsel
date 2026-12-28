@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { parseSettlementFundedBinding } from '@agroasys/sdk';
 import { GatewayError } from '../errors';
+import { findComplianceHold } from './complianceHold';
 import type { ComplianceStore } from './complianceStore';
 import type {
   OracleExecutionTarget,
@@ -233,17 +234,8 @@ async function checkCompliance(
   store: OracleTriggerReviewSources['complianceStore'],
 ): Promise<OracleTriggerCheck> {
   try {
-    const status = await store.getTradeStatus(tradeId);
-    if (status?.oracleProgressionBlocked)
-      return blocked('compliance_clear', 'Compliance has blocked progression of this trade.');
-    if (status?.currentResult === 'DENY')
-      return blocked('compliance_clear', 'The latest compliance decision is a denial.');
-    if (status?.latestReasonCode === 'CMP_OVERRIDE_ACTIVE') {
-      const { overrideWindowEndsAt } = (await store.getLatestDecision(tradeId)) ?? {};
-      if (!overrideWindowEndsAt || Date.parse(overrideWindowEndsAt) <= Date.now())
-        return blocked('compliance_clear', 'The compliance override has expired.');
-    }
-    return passed('compliance_clear');
+    const hold = await findComplianceHold(tradeId, store);
+    return hold ? blocked('compliance_clear', hold) : passed('compliance_clear');
   } catch {
     return {
       name: 'compliance_clear',

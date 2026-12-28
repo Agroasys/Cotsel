@@ -46,6 +46,13 @@ gateway replays the stored ingress response and retries the released progression
 state conflict is retained as deterministic evidence and requires correction or operator review,
 not a mutated retry.
 
+A compliance hold stops every oracle progression, from the platform or an operator. The gateway answers `409` with
+`details.reason` set to `compliance_hold` when progression is blocked, the latest decision is a
+denial, or the override has expired. It answers `503` when it cannot read the compliance record.
+Nothing goes to the oracle in these cases. The gateway does not retain either answer, so the platform
+can send the same progression key again after Compliance lifts the hold. A trade without a compliance
+record is not held.
+
 Ownership rule:
 
 - Gateway orchestration policy ownership: platform/ops maintainers under the active Base governance scope.

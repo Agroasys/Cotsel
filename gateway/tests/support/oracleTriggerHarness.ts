@@ -174,6 +174,7 @@ export function harness(rows: Row[], { phase = PHASE, currentEscrow = '1' } = {}
     settlementStore,
     oracle as never,
     { recordExecutionEvent } as unknown as SettlementService,
+    compliance,
     () => new Date(AT),
     {
       chainId: 31337,

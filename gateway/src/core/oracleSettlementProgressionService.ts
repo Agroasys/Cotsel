@@ -8,7 +8,9 @@ import {
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { GatewayError } from '../errors';
+import { diagnosticReason, GatewayError } from '../errors';
+import { COMPLIANCE_HOLD, findComplianceHold } from './complianceHold';
+import type { ComplianceStore } from './complianceStore';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 import type { SettlementService } from './settlementService';
 import type { SettlementHandoffRecord, SettlementStore } from './settlementStore';
@@ -58,6 +60,7 @@ export class OracleSettlementProgressionService {
     private readonly settlementStore: SettlementStore,
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly settlementService: SettlementService,
+    private readonly complianceStore: Pick<ComplianceStore, 'getTradeStatus' | 'getLatestDecision'>,
     private readonly now: () => Date = () => new Date(),
     private readonly deployment?: Pick<
       GatewayConfig,
@@ -133,6 +136,7 @@ export class OracleSettlementProgressionService {
     }
 
     const { phase, path, oracleService, fundedBinding } = this.resolveExecution(handoff);
+    await this.assertNoComplianceHold(handoff);
     const response = await this.orchestrator.fetch(oracleService, {
       method: 'POST',
       path,
@@ -174,6 +178,25 @@ export class OracleSettlementProgressionService {
       disposition: body.idempotent === true ? 'already_completed' : 'submitted',
       oracle: body,
     };
+  }
+
+  private async assertNoComplianceHold({
+    handoffId,
+    tradeId,
+  }: SettlementHandoffRecord): Promise<void> {
+    let hold;
+    try {
+      hold = await findComplianceHold(tradeId, this.complianceStore);
+    } catch (error) {
+      throw new GatewayError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The compliance record could not be read',
+        { handoffId },
+        { reason: diagnosticReason(error) },
+      );
+    }
+    if (hold) throw new GatewayError(409, 'CONFLICT', hold, { handoffId, reason: COMPLIANCE_HOLD });
   }
 
   /** Records a transaction the Oracle reports. A repeat with the same request ID adds nothing. */
