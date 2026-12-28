@@ -15,6 +15,7 @@ import { createPostgresIdempotencyStore } from '../../src/core/idempotencyStore'
 import { createServiceApiKeyLookup } from '../../src/core/serviceAuth';
 import { createSettlementRouter } from '../../src/routes/settlement';
 import { config } from './gaslessManagedSignerFixtures';
+import { reviewDeployment } from './orderDeploymentReview';
 import { startManagedRelayer } from './localManagedRelayer';
 import { createOrderV2Fixture, OWNER, type OrderV2Fixture } from './orderV2Fixture';
 
@@ -184,6 +185,9 @@ const commands: Record<string, (input: Record<string, string>) => Promise<unknow
       .approveResolution(await chain.escrow.resolutionCounter());
     return (await approved.wait())!.hash.toLowerCase();
   },
+  /** The review that Cotsel signs, on this chain and with the funding that the marketplace exported. */
+  review: ({ bindings }) =>
+    reviewDeployment(fixture!.chain, JSON.parse(bindings!) as Record<string, unknown>),
   async inspect() {
     const { chain, relayedTransactions, oracle } = fixture!;
     return {
