@@ -12,6 +12,13 @@ library OrderSettlementPolicy {
         "uint32 reinspectionSeconds,bool allowsOriginRefund,uint64 feesKeptBeforeOrigin,"
         "bytes32 originEvidenceHash,bytes32 destinationEvidenceHash)"
     );
+    /// @dev Adds the delivery term and the loss remedy to an earlier policy. An order signed before these
+    ///      existed keeps its own hash, so its signatures stay valid.
+    bytes32 internal constant DELIVERY_TYPEHASH = keccak256(
+        "OrderSettlementDeliveryPolicy(bytes32 basePolicyHash,uint8 deliveryTerm,uint32 lossReviewSeconds,bytes32 lossEvidenceHash)"
+    );
+    /// @dev FCA, FOB, CIP and CIF, in this order from 1.
+    uint8 private constant LAST_DELIVERY_TERM = 4;
 
     struct Terms {
         uint64 fundingExpiresAt;
@@ -30,8 +37,16 @@ library OrderSettlementPolicy {
         bool allowsOriginRefund;
         /// Fees kept if the order ends before the origin release, in token base units.
         uint64 feesKeptBeforeOrigin;
+        /// The Incoterm that says when the supplier has delivered. Zero is the earlier policy, which pays on a
+        /// verified weight range. A later policy keeps the weight as a record and pays on verified delivery of
+        /// the agreed scope.
+        uint8 deliveryTerm;
+        /// Time for the buyer to challenge the documents of a total loss after risk passed. Zero means that no
+        /// loss review was signed.
+        uint32 lossReviewSeconds;
         bytes32 originEvidenceHash;
         bytes32 destinationEvidenceHash;
+        bytes32 lossEvidenceHash;
     }
 
     struct Limits {
@@ -64,17 +79,36 @@ library OrderSettlementPolicy {
                 || terms.destinationEvidenceHash == bytes32(0)
         ) revert InvalidPolicy();
 
+        bool reviewsLoss = terms.lossReviewSeconds != 0;
+        if (
+            terms.deliveryTerm > LAST_DELIVERY_TERM || reviewsLoss != (terms.lossEvidenceHash != bytes32(0))
+                || (reviewsLoss
+                    && (terms.deliveryTerm == 0 || terms.lossReviewSeconds < limits.minInspectionSeconds
+                        || terms.lossReviewSeconds > limits.maxInspectionSeconds
+                        || terms.longStopAt - terms.deliveryBy < terms.lossReviewSeconds))
+        ) revert InvalidPolicy();
+
         // A planned last-day delivery still leaves the full inspection and cure periods available.
         uint256 afterDelivery = uint256(terms.longStopAt) - uint256(terms.deliveryBy);
         if (afterDelivery < terms.inspectionSeconds || afterDelivery < terms.cureSeconds) revert InvalidPolicy();
     }
 
-    /// @dev Whether the verified net weight is inside the signed whole-order range.
+    /// @dev Whether the verified weight allows payment. With a delivery term the evidence says whether the
+    ///      agreed scope is complete, so a weight never decides it. Zero means that nobody recorded one.
     function covers(Terms storage terms, uint64 verifiedNetGrams) internal view returns (bool) {
+        if (terms.deliveryTerm != 0) return true;
         return verifiedNetGrams >= terms.minimumNetGrams && verifiedNetGrams <= terms.maximumNetGrams;
     }
 
     function hash(Terms memory terms) internal pure returns (bytes32) {
+        bytes32 base = _baseHash(terms);
+        if (terms.deliveryTerm == 0) return base;
+        return keccak256(
+            abi.encode(DELIVERY_TYPEHASH, base, terms.deliveryTerm, terms.lossReviewSeconds, terms.lossEvidenceHash)
+        );
+    }
+
+    function _baseHash(Terms memory terms) private pure returns (bytes32) {
         return keccak256(
             abi.encode(
                 TYPEHASH,

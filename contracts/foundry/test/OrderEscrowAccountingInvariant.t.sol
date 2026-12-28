@@ -147,8 +147,11 @@ contract OrderEscrowAccountingHandler is Test {
             reinspectionSeconds: 0,
             allowsOriginRefund: false,
             feesKeptBeforeOrigin: FEES_KEPT,
+            deliveryTerm: 0,
+            lossReviewSeconds: 0,
             originEvidenceHash: keccak256("origin policy"),
-            destinationEvidenceHash: keccak256("destination policy")
+            destinationEvidenceHash: keccak256("destination policy"),
+            lossEvidenceHash: bytes32(0)
         });
         bytes32 orderId = bytes32(index + 1);
         suppliers[index] = vm.addr(supplierKey);

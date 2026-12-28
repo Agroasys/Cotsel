@@ -1,6 +1,10 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import { hashOrderSettlementPolicyV2, type OrderSettlementPolicyV2 } from '@agroasys/sdk';
-import { id } from 'ethers';
+import {
+  hashOrderSettlementPolicyV2,
+  ORDER_DELIVERY_TERMS_V2,
+  type OrderSettlementPolicyV2,
+} from '@agroasys/sdk';
+import { id, ZeroHash } from 'ethers';
 import { GatewayError } from '../errors';
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
@@ -64,13 +68,15 @@ export function assertRicardianOrderSettlementPolicy(document: Record<string, un
   if (!readable || !Object.prototype.hasOwnProperty.call(readable, 'settlementPolicy')) return;
   const commitment = asRecord(readable.settlementPolicy);
   const executable = asRecord(commitment?.terms);
+  const delivery = asRecord(readable.deliveryTerms);
   if (
     readable.version !== 1 ||
     commitment?.protocol !== 'order_v2' ||
     !executable ||
     typeof executable.allowsDeemedAcceptance !== 'boolean' ||
     typeof executable.allowsOriginRefund !== 'boolean' ||
-    Object.keys(executable).length !== 15 ||
+    Object.keys(executable).length !== (delivery ? 18 : 15) ||
+    (delivery === undefined) !== (readable.deliveryTerms === undefined) ||
     executable.allowsDeemedAcceptance !== (readable.deemedAcceptanceAllowed ?? false) ||
     !coversAgreedInspections(readable) ||
     !['platform', 'documented', undefined].includes(readable.inspectionNotice as string | undefined)
@@ -93,7 +99,19 @@ export function assertRicardianOrderSettlementPolicy(document: Record<string, un
     feesKeptBeforeOrigin: uint(executable.feesKeptBeforeOrigin, 64),
     originEvidenceHash: hash(executable.originEvidenceHash),
     destinationEvidenceHash: hash(executable.destinationEvidenceHash),
+    ...(delivery
+      ? {
+          deliveryTerm: uint(executable.deliveryTerm, 8),
+          lossReviewSeconds: uint(executable.lossReviewSeconds, 32),
+          lossEvidenceHash: hash(executable.lossEvidenceHash),
+        }
+      : {}),
   };
+  const lossDocuments = delivery ? readDeliveryTerms(delivery, policy) : [];
+  const lossEvidenceHash =
+    lossDocuments.length > 0
+      ? id(JSON.stringify(['agroasys.loss-evidence.v1', lossDocuments]))
+      : ZeroHash;
   const signedDelivery =
     typeof readable.destinationDeliveryDeadline === 'string'
       ? Date.parse(readable.destinationDeliveryDeadline) / 1000
@@ -131,6 +149,8 @@ export function assertRicardianOrderSettlementPolicy(document: Record<string, un
   )
     return invalid();
 
+  // Loading on board decides delivery under these terms, so the signed evidence must prove it.
+  const onBoard = delivery?.milestone === 'on_board';
   const documents = readable.requiredDocuments === undefined ? [] : readable.requiredDocuments;
   if (!Array.isArray(documents) || documents.length > 24) return invalid();
   const byStage = {
@@ -146,13 +166,21 @@ export function assertRicardianOrderSettlementPolicy(document: Record<string, un
       !/^[a-z][a-z0-9_]{0,63}$/.test(rule.key) ||
       !nonEmpty(rule.issuer) ||
       typeof rule.responsibleParty !== 'string' ||
-      !['buyer', 'supplier', 'carrier', 'operations'].includes(rule.responsibleParty)
+      !['buyer', 'supplier', 'carrier', 'operations'].includes(rule.responsibleParty) ||
+      (rule.issuerRole !== undefined && !nonEmpty(rule.issuerRole))
     )
       return invalid();
     const stage = byStage[rule.stage];
     if (stage.has(rule.key)) return invalid();
-    stage.set(rule.key, [rule.key, rule.issuer, rule.responsibleParty]);
+    // The marketplace signs the issuer's role only where the companies agreed one.
+    stage.set(rule.key, [
+      rule.key,
+      rule.issuer,
+      rule.responsibleParty,
+      ...(nonEmpty(rule.issuerRole) ? [rule.issuerRole] : []),
+    ]);
   }
+  if (onBoard && !byStage.origin_custody.has('on_board_bill_of_lading')) return invalid();
   const ordered = (rules: Map<string, string[]>) =>
     [...rules.entries()]
       .sort(([left], [right]) => (left < right ? -1 : Number(left > right)))
@@ -172,13 +200,23 @@ export function assertRicardianOrderSettlementPolicy(document: Record<string, un
     policy.originEvidenceHash !==
       id(
         JSON.stringify([
-          'agroasys.origin-evidence.v1',
+          delivery ? 'agroasys.origin-evidence.v2' : 'agroasys.origin-evidence.v1',
+          ...(delivery
+            ? [
+                delivery.term,
+                delivery.milestone,
+                delivery.deliveryPoint,
+                delivery.loadingPort,
+                delivery.completionDeclaration,
+              ]
+            : []),
           origin.location,
           origin.receivingParty,
           readable.originIndependentInspectionRequired === true,
           ordered(byStage.origin_custody),
         ]),
       ) ||
+    (policy.lossEvidenceHash ?? ZeroHash) !== lossEvidenceHash ||
     policy.destinationEvidenceHash !==
       id(
         JSON.stringify([
@@ -194,6 +232,49 @@ export function assertRicardianOrderSettlementPolicy(document: Record<string, un
       )
   )
     return invalid();
+}
+
+/**
+ * The Incoterm says when the supplier has delivered: handover to the carrier for FCA and CIP, loading on
+ * board for FOB and CIF. The supplier also declares that the whole agreed scope was delivered.
+ */
+function readDeliveryTerms(
+  delivery: Record<string, unknown>,
+  policy: OrderSettlementPolicyV2,
+): string[][] {
+  const index = ORDER_DELIVERY_TERMS_V2.findIndex((term) => term === delivery.term);
+  const milestone = index === 1 || index === 3 ? 'on_board' : 'carrier_custody';
+  if (
+    index < 0 ||
+    policy.deliveryTerm !== BigInt(index + 1) ||
+    delivery.milestone !== milestone ||
+    delivery.completionDeclaration !== 'whole_agreed_quantity' ||
+    !nonEmpty(delivery.deliveryPoint) ||
+    !nonEmpty(delivery.loadingPort)
+  )
+    return invalid();
+  const loss = asRecord(delivery.lossReview);
+  if (delivery.lossReview === null) return policy.lossReviewSeconds === 0n ? [] : invalid();
+  if (!loss || uint(loss.hours, 32) * 3600n !== policy.lossReviewSeconds) return invalid();
+  if (
+    !Array.isArray(loss.documents) ||
+    loss.documents.length === 0 ||
+    loss.documents.length > 12 ||
+    policy.longStopAt - policy.deliveryBy < policy.lossReviewSeconds
+  )
+    return invalid();
+  const rules = loss.documents.map((value) => {
+    const rule = asRecord(value);
+    return rule &&
+      typeof rule.key === 'string' &&
+      /^[a-z][a-z0-9_]{0,63}$/.test(rule.key) &&
+      nonEmpty(rule.issuer)
+      ? [rule.key, rule.issuer]
+      : invalid();
+  });
+  rules.sort(([left], [right]) => (left < right ? -1 : Number(left > right)));
+  if (new Set(rules.map(([key]) => key)).size !== rules.length) return invalid();
+  return rules;
 }
 
 function nonEmpty(value: unknown): value is string {

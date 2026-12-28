@@ -123,9 +123,11 @@ suite('Oracle order escrow V2 nonce and broadcast on a local chain and PostgreSQ
         type: 'resolve_correction',
         correction: id('before the incident'),
         review: id('reviewed'),
-        correctedDelivery: ZeroHash,
+        outcome: 'unchanged',
+        evidence: ZeroHash,
+        notice: ZeroHash,
         netGrams: '0',
-        deliveredAt: '0',
+        happenedAt: '0',
       }),
     );
     expect(lifted.outcome).toBe('submitted');

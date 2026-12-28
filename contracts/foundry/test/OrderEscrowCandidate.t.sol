@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import {OrderEscrowFunding} from "cotsel-contracts/OrderEscrowFunding.sol";
 import {OrderEscrowV2} from "cotsel-contracts/OrderEscrowV2.sol";
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
+import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {AgroasysEscrow} from "cotsel-contracts/AgroasysEscrow.sol";
 import {EscrowRecoveryRegistry} from "cotsel-contracts/EscrowRecoveryRegistry.sol";
@@ -99,7 +99,7 @@ contract OrderEscrowCandidateTest is OrderEscrowFixture {
         vm.prank(adminOne);
         roles.disableOracleEmergency();
         vm.prank(relayer);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAcceptance.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAcceptance.selector);
         candidate.releaseAfterInspectionExpiry(key);
 
         vm.prank(adminOne);

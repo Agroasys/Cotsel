@@ -32,13 +32,16 @@ export type ExpectedOrderEvent = FundedParties &
     | { action: 'confirm_dispatch'; evidence: string; dispatchedAt: bigint }
     | { action: 'record_notice'; milestone: bigint; evidence: string }
     | { action: 'open_inspection'; evidence: string; notice: string; deliveredAt: bigint }
+    | { action: 'open_loss_review'; evidence: string; notice: string; lostAt: bigint }
     | { action: 'hold_correction'; correction: string }
     | {
         action: 'resolve_correction';
         correction: string;
         review: string;
-        correctedDelivery: string;
-        deliveredAt: bigint;
+        kind: bigint;
+        evidence: string;
+        notice: string;
+        happenedAt: bigint;
       }
   );
 
@@ -62,6 +65,7 @@ export const orderEventNameV2 = {
   confirm_dispatch: 'DispatchConfirmed',
   record_notice: 'DeadlineNoticeProved',
   open_inspection: 'InspectionOpened',
+  open_loss_review: 'LossReviewOpened',
   hold_correction: 'CorrectionHeld',
   resolve_correction: 'CorrectionResolved',
 } as const;
@@ -190,6 +194,14 @@ export function verifyOrderEscrowV2Receipt(
       )
         return null;
       break;
+    case 'open_loss_review':
+      if (
+        !sameHex(event.args.evidence, expected.evidence) ||
+        !sameHex(event.args.notice, expected.notice) ||
+        event.args.lostAt !== expected.lostAt
+      )
+        return null;
+      break;
     case 'hold_correction':
       if (!sameHex(event.args.correction, expected.correction)) return null;
       break;
@@ -197,8 +209,10 @@ export function verifyOrderEscrowV2Receipt(
       if (
         !sameHex(event.args.correction, expected.correction) ||
         !sameHex(event.args.review, expected.review) ||
-        !sameHex(event.args.deliveryEvidence, expected.correctedDelivery) ||
-        event.args.deliveredAt !== expected.deliveredAt
+        event.args.kind !== expected.kind ||
+        !sameHex(event.args.evidence, expected.evidence) ||
+        !sameHex(event.args.notice, expected.notice) ||
+        event.args.happenedAt !== expected.happenedAt
       )
         return null;
       break;

@@ -108,7 +108,7 @@ jest.setTimeout(90_000);
     const { actions, chain, deliver, instruct, settle } = fixture;
     const binding = await deliver();
     await settle(await instruct(binding, actions.hold('complaint')));
-    await settle(await instruct(binding, await actions.resolve('complaint')));
+    await settle(await instruct(binding, actions.resolve('complaint')));
     const dispute = await recordDuringOutage(binding, await actions.dispute(binding));
     await chain.advance(4 * DAY);
     await expectDisputed(binding, dispute);

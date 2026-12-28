@@ -66,8 +66,11 @@ export declare namespace OrderSettlementPolicy {
     reinspectionSeconds: BigNumberish;
     allowsOriginRefund: boolean;
     feesKeptBeforeOrigin: BigNumberish;
+    deliveryTerm: BigNumberish;
+    lossReviewSeconds: BigNumberish;
     originEvidenceHash: BytesLike;
     destinationEvidenceHash: BytesLike;
+    lossEvidenceHash: BytesLike;
   };
 
   export type TermsStructOutput = [
@@ -84,8 +87,11 @@ export declare namespace OrderSettlementPolicy {
     reinspectionSeconds: bigint,
     allowsOriginRefund: boolean,
     feesKeptBeforeOrigin: bigint,
+    deliveryTerm: bigint,
+    lossReviewSeconds: bigint,
     originEvidenceHash: string,
-    destinationEvidenceHash: string
+    destinationEvidenceHash: string,
+    lossEvidenceHash: string
   ] & {
     fundingExpiresAt: bigint;
     originHandoverBy: bigint;
@@ -100,8 +106,11 @@ export declare namespace OrderSettlementPolicy {
     reinspectionSeconds: bigint;
     allowsOriginRefund: boolean;
     feesKeptBeforeOrigin: bigint;
+    deliveryTerm: bigint;
+    lossReviewSeconds: bigint;
     originEvidenceHash: string;
     destinationEvidenceHash: string;
+    lossEvidenceHash: string;
   };
 }
 
@@ -251,6 +260,31 @@ export declare namespace OrderEscrowTypes {
     disputeEvidence: string;
     policy: OrderSettlementPolicy.TermsStructOutput;
   };
+
+  export type ReplacementStruct = {
+    kind: BigNumberish;
+    signedRequirements: BytesLike;
+    evidence: BytesLike;
+    notice: BytesLike;
+    verifiedNetGrams: BigNumberish;
+    happenedAt: BigNumberish;
+  };
+
+  export type ReplacementStructOutput = [
+    kind: bigint,
+    signedRequirements: string,
+    evidence: string,
+    notice: string,
+    verifiedNetGrams: bigint,
+    happenedAt: bigint
+  ] & {
+    kind: bigint;
+    signedRequirements: string;
+    evidence: string;
+    notice: string;
+    verifiedNetGrams: bigint;
+    happenedAt: bigint;
+  };
 }
 
 export interface OrderEscrowV2Interface extends Interface {
@@ -284,6 +318,7 @@ export interface OrderEscrowV2Interface extends Interface {
       | "marketplaceNamespace"
       | "maxFundingApprovalLifetime"
       | "openInspection"
+      | "openLossReview"
       | "orderKey"
       | "orderPaused"
       | "pause"
@@ -323,6 +358,7 @@ export interface OrderEscrowV2Interface extends Interface {
       | "EnrollmentRetired"
       | "FinalRelease"
       | "InspectionOpened"
+      | "LossReviewOpened"
       | "OrderFunded"
       | "OrderProtectionChanged"
       | "OriginReleased"
@@ -454,6 +490,10 @@ export interface OrderEscrowV2Interface extends Interface {
       boolean
     ]
   ): string;
+  encodeFunctionData(
+    functionFragment: "openLossReview",
+    values: [BytesLike, BytesLike, BytesLike, BytesLike, BigNumberish, boolean]
+  ): string;
   encodeFunctionData(functionFragment: "orderKey", values: [BytesLike]): string;
   encodeFunctionData(
     functionFragment: "orderPaused",
@@ -537,9 +577,7 @@ export interface OrderEscrowV2Interface extends Interface {
       BytesLike,
       BytesLike,
       BytesLike,
-      BytesLike,
-      BigNumberish,
-      BigNumberish
+      OrderEscrowTypes.ReplacementStruct
     ]
   ): string;
   encodeFunctionData(
@@ -663,6 +701,10 @@ export interface OrderEscrowV2Interface extends Interface {
     functionFragment: "openInspection",
     data: BytesLike
   ): Result;
+  decodeFunctionResult(
+    functionFragment: "openLossReview",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(functionFragment: "orderKey", data: BytesLike): Result;
   decodeFunctionResult(
     functionFragment: "orderPaused",
@@ -774,8 +816,10 @@ export namespace CorrectionResolvedEvent {
     key: BytesLike,
     correction: BytesLike,
     review: BytesLike,
-    deliveryEvidence: BytesLike,
-    deliveredAt: BigNumberish,
+    kind: BigNumberish,
+    evidence: BytesLike,
+    notice: BytesLike,
+    happenedAt: BigNumberish,
     inspectionEndsAt: BigNumberish,
     silenceCounts: boolean
   ];
@@ -783,8 +827,10 @@ export namespace CorrectionResolvedEvent {
     key: string,
     correction: string,
     review: string,
-    deliveryEvidence: string,
-    deliveredAt: bigint,
+    kind: bigint,
+    evidence: string,
+    notice: string,
+    happenedAt: bigint,
     inspectionEndsAt: bigint,
     silenceCounts: boolean
   ];
@@ -792,8 +838,10 @@ export namespace CorrectionResolvedEvent {
     key: string;
     correction: string;
     review: string;
-    deliveryEvidence: string;
-    deliveredAt: bigint;
+    kind: bigint;
+    evidence: string;
+    notice: string;
+    happenedAt: bigint;
     inspectionEndsAt: bigint;
     silenceCounts: boolean;
   }
@@ -990,6 +1038,40 @@ export namespace InspectionOpenedEvent {
     evidence: string;
     notice: string;
     deliveredAt: bigint;
+    silenceCounts: boolean;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace LossReviewOpenedEvent {
+  export type InputTuple = [
+    key: BytesLike,
+    openedAt: BigNumberish,
+    expiresAt: BigNumberish,
+    evidence: BytesLike,
+    notice: BytesLike,
+    lostAt: BigNumberish,
+    silenceCounts: boolean
+  ];
+  export type OutputTuple = [
+    key: string,
+    openedAt: bigint,
+    expiresAt: bigint,
+    evidence: string,
+    notice: string,
+    lostAt: bigint,
+    silenceCounts: boolean
+  ];
+  export interface OutputObject {
+    key: string;
+    openedAt: bigint;
+    expiresAt: bigint;
+    evidence: string;
+    notice: string;
+    lostAt: bigint;
     silenceCounts: boolean;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
@@ -1406,6 +1488,19 @@ export interface OrderEscrowV2 extends BaseContract {
     "nonpayable"
   >;
 
+  openLossReview: TypedContractMethod<
+    [
+      key: BytesLike,
+      signedRequirements: BytesLike,
+      lossEvidence: BytesLike,
+      deliveredNotice: BytesLike,
+      lostAt: BigNumberish,
+      silenceAgreed: boolean
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   orderKey: TypedContractMethod<[orderId: BytesLike], [string], "view">;
 
   orderPaused: TypedContractMethod<[arg0: BytesLike], [boolean], "view">;
@@ -1534,9 +1629,7 @@ export interface OrderEscrowV2 extends BaseContract {
       key: BytesLike,
       correction: BytesLike,
       review: BytesLike,
-      correctedDelivery: BytesLike,
-      verifiedNetGrams: BigNumberish,
-      deliveredAt: BigNumberish
+      replacement: OrderEscrowTypes.ReplacementStruct
     ],
     [void],
     "nonpayable"
@@ -1738,6 +1831,20 @@ export interface OrderEscrowV2 extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "openLossReview"
+  ): TypedContractMethod<
+    [
+      key: BytesLike,
+      signedRequirements: BytesLike,
+      lossEvidence: BytesLike,
+      deliveredNotice: BytesLike,
+      lostAt: BigNumberish,
+      silenceAgreed: boolean
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "orderKey"
   ): TypedContractMethod<[orderId: BytesLike], [string], "view">;
   getFunction(
@@ -1878,9 +1985,7 @@ export interface OrderEscrowV2 extends BaseContract {
       key: BytesLike,
       correction: BytesLike,
       review: BytesLike,
-      correctedDelivery: BytesLike,
-      verifiedNetGrams: BigNumberish,
-      deliveredAt: BigNumberish
+      replacement: OrderEscrowTypes.ReplacementStruct
     ],
     [void],
     "nonpayable"
@@ -1976,6 +2081,13 @@ export interface OrderEscrowV2 extends BaseContract {
     InspectionOpenedEvent.OutputObject
   >;
   getEvent(
+    key: "LossReviewOpened"
+  ): TypedContractEvent<
+    LossReviewOpenedEvent.InputTuple,
+    LossReviewOpenedEvent.OutputTuple,
+    LossReviewOpenedEvent.OutputObject
+  >;
+  getEvent(
     key: "OrderFunded"
   ): TypedContractEvent<
     OrderFundedEvent.InputTuple,
@@ -2051,7 +2163,7 @@ export interface OrderEscrowV2 extends BaseContract {
       CorrectionHeldEvent.OutputObject
     >;
 
-    "CorrectionResolved(bytes32,bytes32,bytes32,bytes32,uint64,uint256,bool)": TypedContractEvent<
+    "CorrectionResolved(bytes32,bytes32,bytes32,uint8,bytes32,bytes32,uint64,uint256,bool)": TypedContractEvent<
       CorrectionResolvedEvent.InputTuple,
       CorrectionResolvedEvent.OutputTuple,
       CorrectionResolvedEvent.OutputObject
@@ -2148,6 +2260,17 @@ export interface OrderEscrowV2 extends BaseContract {
       InspectionOpenedEvent.InputTuple,
       InspectionOpenedEvent.OutputTuple,
       InspectionOpenedEvent.OutputObject
+    >;
+
+    "LossReviewOpened(bytes32,uint256,uint256,bytes32,bytes32,uint64,bool)": TypedContractEvent<
+      LossReviewOpenedEvent.InputTuple,
+      LossReviewOpenedEvent.OutputTuple,
+      LossReviewOpenedEvent.OutputObject
+    >;
+    LossReviewOpened: TypedContractEvent<
+      LossReviewOpenedEvent.InputTuple,
+      LossReviewOpenedEvent.OutputTuple,
+      LossReviewOpenedEvent.OutputObject
     >;
 
     "OrderFunded(bytes32,bytes32,bytes32,uint256)": TypedContractEvent<

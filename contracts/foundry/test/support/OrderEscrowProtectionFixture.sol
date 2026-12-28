@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.28;
 
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
 import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {OrderEscrowFixture, OrderEscrowFundingHarness} from "./OrderEscrowFixture.sol";
@@ -65,10 +64,20 @@ abstract contract OrderEscrowProtectionFixture is OrderEscrowFixture {
         escrow.holdForCorrection(key, correction, raisedAt);
     }
 
+    /// No evidence means that the review changed nothing.
+    function _reviewed(bytes32 evidence, uint64 deliveredAt)
+        internal
+        view
+        returns (OrderEscrowTypes.Replacement memory)
+    {
+        return evidence == bytes32(0) ? _unchanged() : _arrival(evidence, GRAMS, deliveredAt);
+    }
+
     function _resolve(bytes32 key, bytes32 correctedDelivery) internal {
-        uint64 deliveredAt = correctedDelivery == bytes32(0) ? 0 : escrow.getTrade(key).inspectionOpenedAt;
+        OrderEscrowTypes.Replacement memory replacement =
+            _reviewed(correctedDelivery, escrow.getTrade(key).inspectionOpenedAt);
         vm.prank(escrow.ORACLE());
-        escrow.resolveCorrection(key, CORRECTION, REVIEW, correctedDelivery, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, CORRECTION, REVIEW, replacement);
     }
 
     function _expire(bytes32 key) internal {
@@ -93,7 +102,7 @@ abstract contract OrderEscrowProtectionFixture is OrderEscrowFixture {
     function _settleRefused(bytes32 key, uint256 supplierAmount, uint256 buyerAmount) internal {
         address admin = escrow.ADMIN_ONE();
         vm.prank(admin);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidAllocation.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidAllocation.selector);
         escrow.proposeResolution(key, supplierAmount, buyerAmount, keccak256("award"));
     }
 

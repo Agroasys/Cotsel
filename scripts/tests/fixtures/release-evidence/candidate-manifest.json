@@ -345,8 +345,8 @@
     },
     {
       "component": "oracle",
-      "headIdentity": "202612230001_order_v2_instructions",
-      "checksumSha256": "42244f1bb41f74db155751485769edd9ba0301e905cdb49453c85290a6bc54e2"
+      "headIdentity": "202612250001_order_v2_loss_review",
+      "checksumSha256": "a0e5a5e504c11c0703c538e20484264d80d69ec77ef19e29c228c06e2db35e5f"
     },
     {
       "component": "reconciliation",

@@ -15,29 +15,20 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
     using SafeERC20 for IERC20;
     using OrderSettlementPolicy for OrderSettlementPolicy.Terms;
 
-    error InvalidOrderState();
-    error InvalidOrderEvidence();
-    error InvalidAcceptance();
-    error InvalidDisputeAuthorization();
-    error InspectionPeriodEnded();
-    error OrderDisputed();
-    error OrderUnderReview();
-    error InvalidAllocation();
-    error ActiveResolutionExists();
-    error RefundNotAvailable();
-
     uint256 private constant RESOLUTION_APPROVAL_LIFETIME = 7 days;
-    mapping(bytes32 => Trade) private trades;
+    mapping(bytes32 => Trade) internal trades;
     mapping(bytes32 => mapping(PerformanceMilestone => DeadlineNotice)) public deadlineNotices;
+    /// @dev Orders whose buyer is reviewing the documents of a total loss, and not goods.
+    mapping(bytes32 => bool) internal reportedLost;
     mapping(bytes32 => mapping(bytes32 => CorrectionReview)) public corrections;
-    mapping(bytes32 => mapping(bytes32 => bool)) private usedDeliveryEvidence;
+    mapping(bytes32 => mapping(bytes32 => bool)) internal usedDeliveryEvidence;
     /// @dev Since when the running inspection is paused by a hold.
-    mapping(bytes32 => uint64) private heldSince;
+    mapping(bytes32 => uint64) internal heldSince;
     /// @dev Corrections from before the inspection ended, and how many are open. Only they can change who earned.
-    mapping(bytes32 => mapping(bytes32 => bool)) private timely;
-    mapping(bytes32 => uint256) private openTimely;
+    mapping(bytes32 => mapping(bytes32 => bool)) internal timely;
+    mapping(bytes32 => uint256) internal openTimely;
     /// @dev Advances with every recorded fact, so an approval never outlives the evidence it was given on.
-    mapping(bytes32 => uint256) private evidenceRevision;
+    mapping(bytes32 => uint256) internal evidenceRevision;
     uint256 public resolutionCounter;
     mapping(bytes32 => uint256) public activeResolution;
     mapping(uint256 => Resolution) public resolutions;
@@ -101,10 +92,17 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
     }
 
     /// @dev Records when the cargo left. A late departure is a fact for notice, cure and dispute. It does
-    ///      not stop a later delivery from being recorded.
+    ///      not stop a later delivery from being recorded. A loss review can open without a departure. If the
+    ///      goods then turn up, their departure is recorded during the correction, before their arrival.
     function confirmDispatch(bytes32 key, bytes32 dispatchEvidence, uint64 dispatchedAt) external nonReentrant {
         _requireOrderOracle();
-        Trade storage trade = _requireOrdinary(key, Phase.OriginReleased);
+        Trade storage trade = trades[key];
+        if (reportedLost[key] && trade.phase == Phase.InspectionOpen) {
+            _requireDisbursementAllowed(key);
+            if (trade.disputeEvidence != bytes32(0)) revert OrderDisputed();
+        } else {
+            _requireOrdinary(key, Phase.OriginReleased);
+        }
         if (
             trade.dispatchedAt != 0 || dispatchEvidence == bytes32(0) || dispatchedAt < trade.handedOverAt
                 || dispatchedAt > block.timestamp
@@ -180,21 +178,8 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
     ) external nonReentrant {
         _requireOrderOracle();
         Trade storage trade = _requireOrdinary(key, Phase.OriginReleased);
-        if (
-            trade.dispatchedAt == 0 || signedRequirements != trade.policy.destinationEvidenceHash
-                || deliveryEvidence == bytes32(0) || deliveredNotice == bytes32(0)
-                || !trade.policy.covers(verifiedNetGrams) || deliveredAt < trade.dispatchedAt
-        ) revert InvalidOrderEvidence();
-
-        ++evidenceRevision[key];
-        trade.phase = Phase.InspectionOpen;
-        trade.inspectionOpenedAt = uint64(block.timestamp);
-        trade.inspectionEndsAt = uint64(block.timestamp + trade.policy.inspectionSeconds);
-        trade.deliveryEvidence = deliveryEvidence;
-        usedDeliveryEvidence[key][deliveryEvidence] = true;
-        // After a late delivery only the buyer's own acceptance or a governed resolution can pay.
-        trade.silenceCounts = _onTime(key, PerformanceMilestone.Delivery, trade.policy.deliveryBy, deliveredAt)
-            && trade.policy.allowsDeemedAcceptance && silenceAgreed;
+        _requireDelivery(trade, signedRequirements, deliveryEvidence, deliveredNotice, verifiedNetGrams, deliveredAt);
+        _openReview(key, trade, trade.policy.inspectionSeconds, deliveryEvidence, deliveredAt, silenceAgreed);
         emit InspectionOpened(
             key,
             block.timestamp,
@@ -206,87 +191,54 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
         );
     }
 
-    /// @notice Stops payment while a correction or an issue is reviewed. It moves no money. The inspection
-    ///         pauses until the review ends, because the buyer cannot accept in that time. It also works on a
-    ///         paused order. Payment waits for every open correction.
-    /// @param raisedAt When the issue was raised, which can be before the Oracle could record it. An issue
-    ///        from after the inspection only delays a payment that silence already earned.
-    function holdForCorrection(bytes32 key, bytes32 correction, uint64 raisedAt) external nonReentrant {
-        _requireOrderOracle();
-        Trade storage trade = trades[key];
-        if (
-            trade.phase == Phase.Unfunded || trade.phase == Phase.Closed || correction == bytes32(0)
-                || corrections[key][correction] != CorrectionReview.None
-        ) revert InvalidOrderState();
-        if (raisedAt == 0 || raisedAt > block.timestamp) revert InvalidOrderEvidence();
-        corrections[key][correction] = CorrectionReview.Open;
-        ++evidenceRevision[key];
-        if (trade.openCorrections == 0) heldSince[key] = uint64(block.timestamp);
-        // An inspection that a hold paused has not ended, so whatever is raised in that time is timely.
-        bool inTime = raisedAt < trade.inspectionEndsAt || heldSince[key] < trade.inspectionEndsAt;
-        timely[key][correction] = inTime;
-        if (inTime) ++openTimely[key];
-        ++trade.openCorrections;
-        ++trade.correctionCount;
-        emit CorrectionHeld(key, correction);
-    }
-
-    /// @notice Ends the review of exactly the correction that was held.
-    /// @param correctedDelivery Zero when the review found the delivery evidence still stands. The buyer then
-    ///        keeps exactly the time that was left, and any signed acceptance stays. Otherwise an earlier
-    ///        acceptance no longer applies, and silence counts again only after the signed reinspection
-    ///        period. Evidence that this order used before cannot return, because a signature for it would
-    ///        return too.
-    /// @param deliveredAt When the goods arrived according to the corrected evidence. A late delivery ends
-    ///        silence. A correction never turns silence back on. If silence earned the payment before the
-    ///        issue was raised, the corrected evidence is recorded and the payment stays earned.
-    function resolveCorrection(
-        bytes32 key,
-        bytes32 correction,
-        bytes32 review,
-        bytes32 correctedDelivery,
+    /// @dev The same conditions open an inspection and correct one. The departure is never before the handover,
+    ///      so goods cannot arrive before the supplier delivered them.
+    function _requireDelivery(
+        Trade storage trade,
+        bytes32 signedRequirements,
+        bytes32 evidence,
+        bytes32 notice,
         uint64 verifiedNetGrams,
         uint64 deliveredAt
-    ) external nonReentrant {
-        _requireOrderOracle();
-        _requireDisbursementAllowed(key);
-        Trade storage trade = trades[key];
-        if (trade.disputeEvidence != bytes32(0)) revert OrderDisputed();
-        bool known = corrections[key][correction] == CorrectionReview.Open;
-        if (!known || review == bytes32(0)) revert InvalidOrderEvidence();
-        // Another issue can still be open. Only its own review can say what that one changes.
-        bool earned = trade.silenceCounts && !timely[key][correction] && _inspectionEnded(key, trade);
-        if (timely[key][correction]) --openTimely[key];
-        corrections[key][correction] = CorrectionReview.Finished;
-        ++evidenceRevision[key];
-        --trade.openCorrections;
-        _returnHeldTime(key, trade);
-        if (correctedDelivery != bytes32(0)) {
-            if (
-                trade.phase != Phase.InspectionOpen || usedDeliveryEvidence[key][correctedDelivery]
-                    || !trade.policy.covers(verifiedNetGrams) || deliveredAt < trade.dispatchedAt
-            ) revert InvalidOrderEvidence();
-            trade.deliveryEvidence = correctedDelivery;
-            usedDeliveryEvidence[key][correctedDelivery] = true;
-            bool onTime = _onTime(key, PerformanceMilestone.Delivery, trade.policy.deliveryBy, deliveredAt);
-            // Once silence earned the payment, a later finding is a contractual claim.
-            if (!earned && (trade.policy.reinspectionSeconds == 0 || !onTime)) {
-                trade.silenceCounts = false;
-            } else if (!earned && block.timestamp + trade.policy.reinspectionSeconds > trade.inspectionEndsAt) {
-                trade.inspectionEndsAt = uint64(block.timestamp + trade.policy.reinspectionSeconds);
-            }
-        }
-        emit CorrectionResolved(
-            key, correction, review, correctedDelivery, deliveredAt, trade.inspectionEndsAt, trade.silenceCounts
-        );
+    ) internal view {
+        if (
+            trade.dispatchedAt == 0 || signedRequirements != trade.policy.destinationEvidenceHash
+                || evidence == bytes32(0) || notice == bytes32(0) || !trade.policy.covers(verifiedNetGrams)
+                || deliveredAt < trade.dispatchedAt
+        ) revert InvalidOrderEvidence();
     }
 
-    /// @dev An inspection that ended before the hold gets no time back, so an earned payment stays earned.
-    function _returnHeldTime(bytes32 key, Trade storage trade) private {
-        uint64 since = heldSince[key];
-        bool paused = trade.phase == Phase.InspectionOpen && since < trade.inspectionEndsAt;
-        if (paused) trade.inspectionEndsAt += uint64(block.timestamp) - since;
-        heldSince[key] = uint64(block.timestamp);
+    /// @dev Only a loss after the handover, under a signed loss remedy, is the buyer's to review.
+    function _requireLoss(
+        Trade storage trade,
+        bytes32 signedRequirements,
+        bytes32 evidence,
+        bytes32 notice,
+        uint64 lostAt
+    ) internal view {
+        if (
+            trade.policy.lossReviewSeconds == 0 || signedRequirements != trade.policy.lossEvidenceHash
+                || evidence == bytes32(0) || notice == bytes32(0) || lostAt < trade.handedOverAt
+        ) revert InvalidOrderEvidence();
+    }
+
+    function _openReview(
+        bytes32 key,
+        Trade storage trade,
+        uint32 reviewSeconds,
+        bytes32 evidence,
+        uint64 happenedAt,
+        bool silenceAgreed
+    ) internal {
+        ++evidenceRevision[key];
+        trade.phase = Phase.InspectionOpen;
+        trade.inspectionOpenedAt = uint64(block.timestamp);
+        trade.inspectionEndsAt = uint64(block.timestamp + reviewSeconds);
+        trade.deliveryEvidence = evidence;
+        usedDeliveryEvidence[key][evidence] = true;
+        // After a late delivery only the buyer's own acceptance or a governed resolution can pay.
+        trade.silenceCounts = _onTime(key, PerformanceMilestone.Delivery, trade.policy.deliveryBy, happenedAt)
+            && trade.policy.allowsDeemedAcceptance && silenceAgreed;
     }
 
     function acceptanceDigest(bytes32 key, uint64 expiresAt) public view returns (bytes32) {
@@ -458,14 +410,14 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
     }
 
     /// @dev No inspection time runs while a correction is open.
-    function _inspectionEnded(bytes32 key, Trade storage trade) private view returns (bool) {
+    function _inspectionEnded(bytes32 key, Trade storage trade) internal view returns (bool) {
         return (trade.openCorrections == 0 ? block.timestamp : heldSince[key]) >= trade.inspectionEndsAt;
     }
 
     /// @dev Performance after the deadline counts only inside the cure period that proven notice started. A
     ///      notice proved after the performance cannot excuse it.
     function _onTime(bytes32 key, PerformanceMilestone milestone, uint256 deadline, uint256 performedAt)
-        private view returns (bool)
+        internal view returns (bool)
     {
         if (performedAt == 0 || performedAt > block.timestamp) revert InvalidOrderEvidence();
         if (performedAt <= deadline) return true;
@@ -474,7 +426,7 @@ abstract contract OrderEscrowLifecycle is OrderEscrowTypes, OrderEscrowControls 
         return noticedAt != 0 && cureSeconds != 0 && performedAt >= noticedAt && performedAt <= noticedAt + cureSeconds;
     }
 
-    function _requireOrdinary(bytes32 key, Phase phase) private view returns (Trade storage trade) {
+    function _requireOrdinary(bytes32 key, Phase phase) internal view returns (Trade storage trade) {
         _requireDisbursementAllowed(key);
         trade = trades[key];
         if (trade.disputeEvidence != bytes32(0)) revert OrderDisputed();

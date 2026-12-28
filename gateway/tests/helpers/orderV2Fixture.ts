@@ -214,13 +214,15 @@ export async function createOrderV2Fixture(
       correction: id(name),
       raisedAt: String(raisedAt),
     }),
-    resolve: async (name: string) => ({
+    resolve: (name: string) => ({
       type: 'resolve_correction',
       correction: id(name),
       review: id('review'),
-      correctedDelivery: ZeroHash,
-      netGrams: GRAMS,
-      deliveredAt: String(await chain.now()),
+      outcome: 'unchanged',
+      evidence: ZeroHash,
+      notice: ZeroHash,
+      netGrams: '0',
+      happenedAt: '0',
     }),
   };
   /** Funds an order through the service, because the finalized funding decides who owns the order. */

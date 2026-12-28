@@ -5,6 +5,17 @@ import {OrderSettlementPolicy} from "./OrderSettlementPolicy.sol";
 
 /// @dev Recorded state and events of one funded order.
 abstract contract OrderEscrowTypes {
+    error InvalidOrderState();
+    error InvalidOrderEvidence();
+    error InvalidAcceptance();
+    error InvalidDisputeAuthorization();
+    error InspectionPeriodEnded();
+    error OrderDisputed();
+    error OrderUnderReview();
+    error InvalidAllocation();
+    error ActiveResolutionExists();
+    error RefundNotAvailable();
+
     enum Phase {
         Unfunded,
         Locked,
@@ -24,6 +35,26 @@ abstract contract OrderEscrowTypes {
         None,
         Open,
         Finished
+    }
+
+    /// @dev What a finished review says about the evidence that the buyer is reviewing.
+    enum ReplacementKind {
+        Unchanged,
+        Delivery,
+        Loss
+    }
+
+    /// @dev New evidence for the buyer to review. Every other field is zero when the kind is Unchanged.
+    struct Replacement {
+        ReplacementKind kind;
+        /// The signed requirements for this kind of evidence, so arrival and loss are never confused.
+        bytes32 signedRequirements;
+        bytes32 evidence;
+        /// Proof that the buyer was told about the new evidence and its deadline.
+        bytes32 notice;
+        uint64 verifiedNetGrams;
+        /// When the goods arrived, or when they were lost.
+        uint64 happenedAt;
     }
 
     struct DeadlineNotice {
@@ -84,13 +115,24 @@ abstract contract OrderEscrowTypes {
         uint64 deliveredAt,
         bool silenceCounts
     );
+    event LossReviewOpened(
+        bytes32 indexed key,
+        uint256 openedAt,
+        uint256 expiresAt,
+        bytes32 evidence,
+        bytes32 notice,
+        uint64 lostAt,
+        bool silenceCounts
+    );
     event CorrectionHeld(bytes32 indexed key, bytes32 correction);
     event CorrectionResolved(
         bytes32 indexed key,
         bytes32 correction,
         bytes32 review,
-        bytes32 deliveryEvidence,
-        uint64 deliveredAt,
+        ReplacementKind kind,
+        bytes32 evidence,
+        bytes32 notice,
+        uint64 happenedAt,
         uint256 inspectionEndsAt,
         bool silenceCounts
     );

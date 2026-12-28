@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {OrderEscrowFunding} from "cotsel-contracts/OrderEscrowFunding.sol";
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
+import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {OrderEscrowProtectionFixture} from "./support/OrderEscrowProtectionFixture.sol";
 
@@ -20,7 +20,7 @@ contract OrderEscrowEligibilityTest is OrderEscrowProtectionFixture {
         assertTrue(escrow.getTrade(key).silenceCounts);
         assertEq(escrow.getTrade(key).inspectionEndsAt, vm.getBlockTimestamp() + 1 hours);
         vm.warp(vm.getBlockTimestamp() + 1 hours - 1);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         vm.warp(vm.getBlockTimestamp() + 1);
         _expire(key);
         _conserved();
@@ -38,7 +38,7 @@ contract OrderEscrowEligibilityTest is OrderEscrowProtectionFixture {
         _resolve(key, bytes32(0));
         vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(escrow.ORACLE());
-        escrow.resolveCorrection(key, second, REVIEW, bytes32(0), 0, 0);
+        escrow.resolveCorrection(key, second, REVIEW, _unchanged());
         assertEq(escrow.getTrade(key).inspectionEndsAt, endsAt + 3 days);
     }
 
@@ -62,7 +62,7 @@ contract OrderEscrowEligibilityTest is OrderEscrowProtectionFixture {
         _open(key, uint64(vm.getBlockTimestamp()), false);
         assertFalse(escrow.getTrade(key).silenceCounts);
         vm.warp(vm.getBlockTimestamp() + policy.inspectionSeconds);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
 
         token.mint(agreement.buyer, TOTAL);
         vm.warp(1 days);
@@ -96,7 +96,7 @@ contract OrderEscrowEligibilityTest is OrderEscrowProtectionFixture {
         // While the Oracle works, the ordinary payment is the only route.
         _settleRefused(key, agreement.finalTranche, 0);
         escrow.stopOracleForTesting();
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
         _settleRefused(key, 0, agreement.finalTranche);
         _settleRefused(key, agreement.finalTranche - 10_000, 10_000);
         _settle(key, agreement.finalTranche, 0);

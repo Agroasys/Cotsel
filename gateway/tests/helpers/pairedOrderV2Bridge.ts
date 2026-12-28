@@ -184,6 +184,15 @@ const commands: Record<string, (input: Record<string, string>) => Promise<unknow
       .approveResolution(await chain.escrow.resolutionCounter());
     return (await approved.wait())!.hash.toLowerCase();
   },
+  /** One administrator sends a call that the backend prepared, exactly as it is. */
+  async govern({ administrator, data }) {
+    const { chain } = fixture!;
+    const sent = await chain.admins[Number(administrator)]!.sendTransaction({
+      to: chain.escrowAddress,
+      data: data!,
+    });
+    return (await sent.wait())!.hash.toLowerCase();
+  },
   async inspect() {
     const { chain, relayedTransactions, oracle } = fixture!;
     return {

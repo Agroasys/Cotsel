@@ -7,6 +7,7 @@
 - 22 December 2026: one active order per company pair. The inspector both companies appoint verifies quantity and quality at every agreed handover. A carrier, facility or operator can no longer verify its own evidence. This replaces the earlier rule on documentary proof from carriers and facilities.
 - 22 December 2026, second revision: an independent inspector is required only at the stages the signed terms name. Where the signed terms authorize it, a carrier or facility can establish custody, delivery and weight from its own records. The inspection period starts without any action by the buyer. Version 2 enforces the signed remedies for non-performance, corrections, silence and disputes.
 - 23 December 2026: the inspection pauses during every review, and the buyer gets that time back. An issue that ended no longer stops the signed silence rule. The marketplace and the escrow use the same rules for silence and cure. Governance can execute an earned payment in full if the Oracle is lost after the long stop.
+- 25 December 2026: an order can sign a delivery term. The term decides which evidence shows that the supplier delivered. Payment then depends on the agreed scope and documents, and a weight is only a record. The companies can also sign a review of loss documents for goods that were totally lost after risk passed. Orders signed before this keep their policy and hash.
 
 ## Scope
 
@@ -85,6 +86,26 @@ Funded value equals confirmed supplier payment, confirmed buyer refund, accrued 
 
 Keep operational estimates separate from signed deadlines. Require bounded policy inputs and approved rules for notice, cure, amendments, dispute authority and long-stop remedies. The authoritative timestamp for a financial deadline must be aligned with confirmed eligibility and applicable notice. Retain the occurrence time as a separate audit fact. Delayed recording cannot retroactively consume the buyer's inspection opportunity. Preserve the existing activation hold. Shared references, application reservations and unconfirmed transactions convey no on-chain protection.
 
+### Delivery term and total loss
+
+A policy without a delivery term keeps the original typed hash and pays on the signed weight range. A policy with a term (FCA, FOB, CIP or CIF) hashes that original policy together with the term, the loss review period and the required loss documents. The two forms have different type hashes, so a signature for one never authorizes the other.
+
+The Oracle can open the loss review only after the origin release, only when both companies signed one, and only against the signed document requirements. It records a loss and never a delivery. The buyer has the signed period to accept or dispute, and corrections, disputes and signed silence work as in an inspection. A loss after the delivery deadline leaves payment to acceptance or governance. If the goods arrive after all, the correction starts the full signed inspection period. A transport incident alone changes no payment.
+
+A governed correction names what it puts in the place of the reviewed evidence: the same evidence, a delivery or a loss. The contract checks the replacement as strictly as the first report. A delivery cannot be dated before the recorded handover or dispatch, and needs the dispatch evidence. A loss needs the signed loss documents. The new evidence and its notice are bound to the correction.
+
+One exception applies. If silence already earned the payment before the issue was raised, a correction gives no new review period. The contract records the new evidence, and the payment stays earned. The buyer can still claim under the signed contract. An issue raised in time keeps its full review.
+
+In all other cases, the buyer never loses time through a correction. New loss documents start the full signed loss review again. Goods that appear after a reported loss get at least the full inspection period. A corrected delivery gets the signed reinspection period. Without a signed reinspection period, silence no longer accepts, so the payment waits for the buyer or for governance. A correction never moves a deadline to an earlier time.
+
+Freight and insurance are separate from the goods value. They never enter the fee base or the two supplier payments.
+
 ## Compatibility and rollout
+
+The escrow is immutable. A new correction form needs a new deployment, and an existing deployment keeps its own ABI. The activation hold keeps version 2 from holding real funds, so this change moves no order.
+
+The SDK still reads the earlier form of a correction. When it names no corrected delivery, it means `unchanged`. When it names one, the SDK refuses it and asks for the new form, because the earlier form states no notice for the buyer.
+
+Before a rollout, stop the Oracle mutation workers and let every submitted order command reach a final result. A stored command in the earlier form no longer matches its digest, so the services refuse it. Then apply the Oracle schema change, deploy the Oracle, and deploy the Gateway and the callers last. For a rollback, stop the workers and drain the commands again. Restore the earlier services only while no loss review is stored, because they cannot read one. Keep the schema change, because it only permits more values. Keep the activation hold closed in both directions.
 
 Keep additive persistence and wire changes. Retain historical order terms, shipments, agreements and funded bindings. Use explicit deployment and capability routing before new enrollment. Keep migration, ABI parity, cross-language vectors, protected execution and independent audit as promotion evidence. Deployment, real funds, production changes and removal of the activation hold remain outside this implementation authority.

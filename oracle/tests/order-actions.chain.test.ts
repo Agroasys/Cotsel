@@ -88,13 +88,48 @@ suite('Oracle order escrow V2 actions on a local chain and PostgreSQL', () => {
             type: 'resolve_correction',
             correction: id(name),
             review: id('review'),
-            correctedDelivery: ZeroHash,
-            netGrams: GRAMS,
-            deliveredAt: at,
+            outcome: 'unchanged',
+            evidence: ZeroHash,
+            notice: ZeroHash,
+            netGrams: '0',
+            happenedAt: '0',
           }),
         ),
       );
     expect((await f.chain.escrow.getTrade(binding.orderKey)).openCorrections).toBe(0n);
+  });
+
+  test('opens the signed loss review once, and only for an order that signed one', async () => {
+    const orders = service();
+    const lost = async (): Promise<OrderOracleActionV2> => ({
+      type: 'open_loss_review',
+      evidence: id('loss documents'),
+      notice: id('notice'),
+      lostAt: String(await f.chain.now()),
+      silenceAgreed: true,
+    });
+    const signed = await f.chain.fund({
+      deliveryTerm: 3n,
+      lossReviewSeconds: 259_200n,
+      lossEvidenceHash: id('loss requirements'),
+    });
+    await settle(await orders.execute(request(signed, await handover())));
+    const action = await lost();
+    const opened = await orders.execute(request(signed, action));
+    const sent = await f.chain.oracleTransactions();
+    expect(await orders.execute(request(signed, action))).toEqual(opened);
+    expect(await f.chain.oracleTransactions()).toBe(sent);
+    await settle(opened);
+    const trade = await f.chain.escrow.getTrade(signed.orderKey);
+    expect(trade.deliveryEvidence).toBe(id('loss documents'));
+    expect(trade.inspectionEndsAt - trade.inspectionOpenedAt).toBe(259_200n);
+
+    const unsigned = await f.chain.fund();
+    await settle(await orders.execute(request(unsigned, await handover())));
+    expect(await orders.execute(request(unsigned, await lost()))).toMatchObject({
+      outcome: 'unsent',
+      refusal: 'InvalidOrderEvidence',
+    });
   });
 
   test('a status question never sends anything', async () => {

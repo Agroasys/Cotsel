@@ -6,11 +6,13 @@ import {OrderEscrowFunding} from "cotsel-contracts/OrderEscrowFunding.sol";
 import {OrderEscrowV2, ICotselGovernanceSource} from "cotsel-contracts/OrderEscrowV2.sol";
 import {AgroasysEscrow} from "cotsel-contracts/AgroasysEscrow.sol";
 import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
+import {OrderEscrowLossReview} from "cotsel-contracts/OrderEscrowLossReview.sol";
+import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {EscrowRecoveryRegistry} from "cotsel-contracts/EscrowRecoveryRegistry.sol";
 import {OrderSettlementPolicy} from "cotsel-contracts/OrderSettlementPolicy.sol";
 import {MockUSDC} from "cotsel-contracts/MockUSDC.sol";
 
-contract OrderEscrowFundingHarness is OrderEscrowLifecycle {
+contract OrderEscrowFundingHarness is OrderEscrowLossReview {
     error EnrollmentNotApproved();
 
     address private immutable enrollmentOperator;
@@ -129,8 +131,11 @@ abstract contract OrderEscrowFixture is Test {
             reinspectionSeconds: 0,
             allowsOriginRefund: false,
             feesKeptBeforeOrigin: 0,
+            deliveryTerm: 0,
+            lossReviewSeconds: 0,
             originEvidenceHash: keccak256("origin requirements"),
-            destinationEvidenceHash: keccak256("destination requirements")
+            destinationEvidenceHash: keccak256("destination requirements"),
+            lossEvidenceHash: bytes32(0)
         });
         agreement = OrderEscrowFunding.Agreement({
             orderId: bytes32(uint256(1957)),
@@ -205,6 +210,34 @@ abstract contract OrderEscrowFixture is Test {
         );
         (authorization.v, authorization.r, authorization.s) =
             vm.sign(BUYER_TEST_KEY, keccak256(abi.encodePacked("\x19\x01", domain, payload)));
+    }
+
+    function _unchanged() internal pure returns (OrderEscrowTypes.Replacement memory replacement) {}
+
+    function _arrival(bytes32 evidence, uint64 grams, uint64 deliveredAt)
+        internal
+        view
+        returns (OrderEscrowTypes.Replacement memory)
+    {
+        return OrderEscrowTypes.Replacement({
+            kind: OrderEscrowTypes.ReplacementKind.Delivery,
+            signedRequirements: policy.destinationEvidenceHash,
+            evidence: evidence,
+            notice: keccak256("notice of the correction"),
+            verifiedNetGrams: grams,
+            happenedAt: deliveredAt
+        });
+    }
+
+    function _loss(bytes32 evidence, uint64 lostAt) internal view returns (OrderEscrowTypes.Replacement memory) {
+        return OrderEscrowTypes.Replacement({
+            kind: OrderEscrowTypes.ReplacementKind.Loss,
+            signedRequirements: policy.lossEvidenceHash,
+            evidence: evidence,
+            notice: keccak256("notice of the correction"),
+            verifiedNetGrams: 0,
+            happenedAt: lostAt
+        });
     }
 
     function exampleLimits() internal pure returns (OrderSettlementPolicy.Limits memory) {

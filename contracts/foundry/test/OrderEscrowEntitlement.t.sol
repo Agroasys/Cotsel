@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import {OrderEscrowControls} from "cotsel-contracts/OrderEscrowControls.sol";
-import {OrderEscrowLifecycle} from "cotsel-contracts/OrderEscrowLifecycle.sol";
 import {OrderEscrowTypes} from "cotsel-contracts/OrderEscrowTypes.sol";
 import {OrderEscrowProtectionFixture} from "./support/OrderEscrowProtectionFixture.sol";
 
@@ -28,7 +27,7 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
 
     function _disputeRefused(bytes32 key, address company) private {
         vm.prank(company);
-        vm.expectRevert(OrderEscrowLifecycle.InspectionPeriodEnded.selector);
+        vm.expectRevert(OrderEscrowTypes.InspectionPeriodEnded.selector);
         escrow.protectDispute(key, keccak256("a late complaint"));
     }
 
@@ -38,7 +37,7 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
         bytes32 key = _earned(0);
         _settleRefused(key, 0, agreement.finalTranche);
         _hold(key);
-        _expireRefused(key, OrderEscrowLifecycle.OrderUnderReview.selector);
+        _expireRefused(key, OrderEscrowTypes.OrderUnderReview.selector);
         _settleRefused(key, 0, agreement.finalTranche);
         _settleRefused(key, 30_000_000, 10_000_000);
         _disputeRefused(key, agreement.buyer);
@@ -68,10 +67,10 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
         _hold(key);
         _hold(key, SECOND, uint64(vm.getBlockTimestamp()));
         _resolve(key, bytes32(0));
-        _expireRefused(key, OrderEscrowLifecycle.OrderUnderReview.selector);
+        _expireRefused(key, OrderEscrowTypes.OrderUnderReview.selector);
         _disputeRefused(key, agreement.buyer);
         vm.prank(escrow.ORACLE());
-        escrow.resolveCorrection(key, SECOND, REVIEW, bytes32(0), GRAMS, 0);
+        escrow.resolveCorrection(key, SECOND, REVIEW, _unchanged());
         _paidInFull(key);
     }
 
@@ -131,7 +130,7 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
     function _resolveSecond(bytes32 key, bytes32 corrected) private {
         uint64 deliveredAt = corrected == bytes32(0) ? 0 : escrow.getTrade(key).inspectionOpenedAt;
         vm.prank(escrow.ORACLE());
-        escrow.resolveCorrection(key, SECOND, REVIEW, corrected, GRAMS, deliveredAt);
+        escrow.resolveCorrection(key, SECOND, REVIEW, _reviewed(corrected, deliveredAt));
     }
 
     function testALaterIssueCannotUseAnUnfoundedTimelyOne() public {
@@ -172,7 +171,7 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
         vm.revertToState(state);
         _resolveSecond(key, bytes32(0));
         assertEq(escrow.getTrade(key).inspectionEndsAt, vm.getBlockTimestamp() + 1 days);
-        _expireRefused(key, OrderEscrowLifecycle.InvalidAcceptance.selector);
+        _expireRefused(key, OrderEscrowTypes.InvalidAcceptance.selector);
     }
 
     function testATimelyIssueStillGivesTheSignedReinspection() public {
@@ -188,9 +187,9 @@ contract OrderEscrowEntitlementTest is OrderEscrowProtectionFixture {
         bytes32 key = _inspecting(true, 0);
         uint64 current = uint64(vm.getBlockTimestamp());
         vm.startPrank(escrow.ORACLE());
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderEvidence.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.holdForCorrection(key, CORRECTION, 0);
-        vm.expectRevert(OrderEscrowLifecycle.InvalidOrderEvidence.selector);
+        vm.expectRevert(OrderEscrowTypes.InvalidOrderEvidence.selector);
         escrow.holdForCorrection(key, CORRECTION, current + 1);
         escrow.holdForCorrection(key, CORRECTION, current);
         vm.stopPrank();
