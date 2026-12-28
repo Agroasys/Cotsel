@@ -147,7 +147,10 @@ export async function recordLedgerEntryOrphaned(
     // it are ingested. The watermark only ever moves backwards here; a run that
     // has already passed this block must return to it. Every cursor is written,
     // also one below the block: that waits for a run which is saving its cursor
-    // right now, and then takes back what that run saved.
+    // right now, and then takes back what that run saved. The worker locks these
+    // rows in its own order, so the table lock comes first: no row is held while
+    // this waits for another.
+    await client.query('LOCK TABLE treasury_ingestion_state IN EXCLUSIVE MODE');
     await client.query(
       `UPDATE treasury_ingestion_state
        SET next_block_number = LEAST(next_block_number, $1),

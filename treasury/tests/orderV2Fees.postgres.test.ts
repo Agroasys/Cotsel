@@ -381,6 +381,39 @@ describePostgres('order escrow V2 fees (postgres)', () => {
       expect((await queries.readOrderV2Cursor(CURSOR)).blockNumber).toBe(20);
     });
 
+    it('waits for a worker that locks the cursors in another order', async () => {
+      chain.fund(order, 5, FEES);
+      chain.releaseOrigin(order, 20, TOTAL);
+      await setCursor(20);
+      await ingest();
+      const { rows } = await database.query(
+        'SELECT cursor_name FROM treasury_ingestion_state ORDER BY ctid DESC',
+      );
+      expect(rows.length).toBeGreaterThan(1);
+      const worker = await database.connect();
+      let orphaned: Promise<unknown> = Promise.resolve();
+      const lock = (name: string) =>
+        worker.query('SELECT 1 FROM treasury_ingestion_state WHERE cursor_name = $1 FOR UPDATE', [
+          name,
+        ]);
+      try {
+        await worker.query('BEGIN');
+        await lock(rows[0].cursor_name);
+        orphaned = orphanFirst();
+        orphaned.catch(() => undefined);
+        await waitForLock();
+        for (const { cursor_name } of rows.slice(1)) await lock(cursor_name);
+        await worker.query('COMMIT');
+      } catch (error) {
+        await worker.query('ROLLBACK');
+        throw error;
+      } finally {
+        worker.release();
+      }
+      expect(await orphaned).toMatchObject({ evidenceId: expect.any(Number) });
+      expect((await queries.readOrderV2Cursor(CURSOR)).orphanedFees).toBe(1);
+    });
+
     it('sets the same earning apart when it is read again before the orphaning is committed', async () => {
       chain.fund(order, 5, FEES);
       chain.releaseOrigin(order, 20, TOTAL);
