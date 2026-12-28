@@ -1,12 +1,13 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { Pool, PoolClient } from 'pg';
+import { borrowClient } from './pool-client';
 
 /** A successful result requires a synchronous commit; an ambiguous commit never authorizes signing. */
 export async function durableSigningTransaction<T>(
   pool: Pool,
   work: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
+  const { client, giveBack } = await borrowClient(pool);
   let discard = false;
   try {
     await client.query('BEGIN');
@@ -24,6 +25,6 @@ export async function durableSigningTransaction<T>(
     }
     throw error;
   } finally {
-    client.release(discard);
+    giveBack(discard);
   }
 }

@@ -8,7 +8,7 @@ test('emits the signer mismatch alarm event only after rejected evidence commits
   const warn = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
   const query = jest.fn().mockResolvedValue({ rows: [] });
   const store = createPostgresManagedSignerAuditStore({
-    connect: async () => ({ query, release: jest.fn() }),
+    connect: async () => ({ query, on: jest.fn(), removeListener: jest.fn(), release: jest.fn() }),
   } as unknown as Pool);
   const record = {
     requestId: 'oracle-rejection',
@@ -45,7 +45,12 @@ test('emits the signer mismatch alarm event only after rejected evidence commits
 test('appends a rejected signer validation without retaining raw signer output', async () => {
   const query = jest.fn().mockResolvedValue({ rows: [] });
   const release = jest.fn();
-  const connect = jest.fn(async () => ({ query, release }));
+  const connect = jest.fn(async () => ({
+    query,
+    on: jest.fn(),
+    removeListener: jest.fn(),
+    release,
+  }));
   const store = createPostgresManagedSignerAuditStore({ connect } as unknown as Pool);
 
   await store.append({

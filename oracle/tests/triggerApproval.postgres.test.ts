@@ -300,6 +300,18 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       expect(release).toHaveBeenCalledTimes(1);
     });
 
+    it('does not send a release whose trade was paused while it waited', async () => {
+      const paused = jest.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+      const waiting = await manager({ isTradePaused: paused }, { approval: false }).executeTrigger({
+        tradeId: first,
+        requestId: 'platform',
+        triggerType: TriggerType.RELEASE_STAGE_1,
+        fundedBinding: fundedBindingFixture(TriggerType.RELEASE_STAGE_1, first),
+      });
+      expect(waiting.status).toBe(TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+      expect(release).not.toHaveBeenCalled();
+    });
+
     it('sends a claimed release once when Postgres closes the lock connections', async () => {
       release.mockImplementationOnce(async () => {
         await mockRuntimePool.query(

@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { borrowClient } from '../database/pool-client';
 import { getErrorMessage } from '../utils/errors';
 import { Logger } from '../utils/logger';
 
@@ -45,28 +46,15 @@ export function createPostgresOracleActionLock(pool: Pool): OracleActionLock {
     acquire: (client: PoolClient) => Promise<void>,
     work: () => Promise<T>,
   ): Promise<T> {
-    const client = await pool.connect();
+    const { client, giveBack } = await borrowClient(pool);
     let acquired = false;
-    let connected = true;
-    // The pool does not listen to a client in use. Without a listener, a lost connection ends the
-    // process between a claimed send and the record of its hash.
-    const onLost = (error: Error) => {
-      connected = false;
-      Logger.error('Oracle advisory lock connection was lost; its work continues', {
-        actionKey: key,
-        error: getErrorMessage(error),
-      });
-    };
-    client.on('error', onLost);
 
     try {
       await acquire(client);
       acquired = true;
       return await work();
     } finally {
-      const reusable = connected && (!acquired || (await releaseLock(client, key)));
-      if (reusable) client.removeListener('error', onLost);
-      client.release(!reusable);
+      giveBack(acquired && !(await releaseLock(client, key)));
     }
   }
 

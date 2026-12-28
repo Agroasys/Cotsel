@@ -71,7 +71,7 @@ components:
           description: The worst callback of any event that is still undelivered. The latest event's callback can be delivered while an earlier one is not.
         stalled:
           type: boolean
-          description: The handoff is in flight and not matched, and no settlement event arrived for one hour. Callback updates are not progress.
+          description: The handoff is in flight and not matched, and its latest settlement event is more than one hour old. Callback updates are not progress.
         displayAmount:
           type: number
         assetSymbol:
