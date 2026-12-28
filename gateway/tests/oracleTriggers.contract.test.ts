@@ -45,6 +45,7 @@ describe('Oracle trigger reads', () => {
     expect((await h.read('/9001/99')).status).toBe(404);
     expect((await h.read('?status=NOPE')).status).toBe(400);
     expect((await h.read('?tradeId=abc')).status).toBe(400);
+    expect((await h.read('?offset=1000000')).status).toBe(400);
     h.oracle.readable = false;
     const down = await h.read();
     expect(down.status).toBe(503);

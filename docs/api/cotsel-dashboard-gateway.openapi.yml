@@ -162,6 +162,7 @@ paths:
   /operations/oracle-triggers/{tradeId}/{triggerId}/approve: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1approve'}
   /operations/oracle-triggers/{tradeId}/{triggerId}/reject: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1reject'}
   /operations/oracle-triggers/{tradeId}/{triggerId}/redrive: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1redrive'}
+  /operations/oracle-triggers/{tradeId}/{triggerId}/record: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1record'}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}

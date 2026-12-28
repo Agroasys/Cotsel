@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { listTradesQuery } from '../src/core/tradeReadQueries';
+import { tradeDisputesQuery } from '../src/core/tradeDisputes';
 import { buildTradeRegistryVariables, TradeRegistryFilters } from '../src/core/tradeRegistryQuery';
 
 const root = path.resolve(__dirname, '../..');
@@ -65,21 +66,23 @@ describePostgres('trade registry queries against the real indexer schema and Pos
         const schema = (
           await getSchemaBuilder({ model: loadModel(path.join(root, 'indexer/schema.graphql')) })
         ).build();
-        const query = async (limit: number, offset: number, filters: TradeRegistryFilters = {}) => {
+        const run = async (source: string, variableValues: Record<string, unknown>) => {
           const context = new PoolOpenreaderContext('postgres', reader);
           try {
             const response = await graphql({
               schema,
-              source: listTradesQuery,
-              variableValues: buildTradeRegistryVariables(limit, offset, filters),
+              source,
+              variableValues,
               contextValue: { openreader: context },
             });
             expect(response.errors).toBeUndefined();
-            return response.data.trades;
+            return response.data;
           } finally {
             await context.close();
           }
         };
+        const query = async (limit: number, offset: number, filters: TradeRegistryFilters = {}) =>
+          (await run(listTradesQuery, buildTradeRegistryVariables(limit, offset, filters))).trades;
 
         const found = await query(8, 0, { search: 'trd-0250', status: 'PAUSED' });
         expect(found.map((trade: { tradeId: string }) => trade.tradeId)).toEqual(['TRD-0250']);
@@ -118,6 +121,18 @@ describePostgres('trade registry queries against the real indexer schema and Pos
             (trade: { tradeId: string }) => trade.tradeId,
           ),
         ).toEqual(['TRD-0249']);
+        await owner.query(`
+          INSERT INTO system_event (id, event_name, block_number, timestamp, tx_hash, log_index,
+            transaction_index)
+          SELECT 'system-' || n, 'GovernanceEpochAdvanced', n,
+            '2026-12-02T00:00:00Z'::timestamptz + n * interval '1 day', '0x', 0, 0
+          FROM generate_series(0, 2) n;
+        `);
+        const disputes = await run(tradeDisputesQuery, { tradeId: 'TRD-0250' });
+        expect(disputes.trades[0].disputes).toEqual([]);
+        expect(Date.parse(disputes.systemEvents[0].timestamp)).toBe(
+          Date.parse('2026-12-04T00:00:00Z'),
+        );
         await expect(reader.query('UPDATE trade SET paused = false')).rejects.toMatchObject({
           code: '42501',
         });

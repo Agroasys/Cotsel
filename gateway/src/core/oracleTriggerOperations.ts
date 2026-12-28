@@ -73,9 +73,18 @@ const OUTCOME_BY_STATUS: Partial<Record<OracleTriggerStatus, OracleTriggerOutcom
 
 type OracleReply = Record<string, unknown> & { status: OracleTriggerStatus };
 
+/** The Oracle checks two witnesses, sends, and waits for the receipt. It stays below the 60 s of the Dash. */
+const SEND_TIMEOUT_MS = 45_000;
+
 function knownStatus(value: unknown): value is OracleTriggerStatus {
   return ORACLE_TRIGGER_STATUSES.includes(value as OracleTriggerStatus);
 }
+
+const alreadyDecided = (action: OracleTriggerAction, triggerStatus?: OracleTriggerStatus) =>
+  new GatewayError(409, 'CONFLICT', 'Another request already decided this trigger', {
+    action,
+    triggerStatus,
+  });
 
 export class OracleTriggerOperations implements OracleTriggerOperator {
   constructor(
@@ -103,9 +112,15 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
 
   async act(command: OracleTriggerCommand): Promise<OracleTriggerCommandResult> {
     const reviewed = await this.review(command.tradeId, command.triggerId);
-    this.requireAllowed(command.action, reviewed.review);
+    try {
+      this.requireAllowed(command.action, reviewed.review);
+    } catch (error) {
+      await this.auditOutcome(command, 'refused', { checks: reviewed.review.checks });
+      throw error;
+    }
     // Nothing is sent unless the intent is on record first.
     await this.audit(command, 'requested', { checks: reviewed.review.checks });
+    if (command.action === 'record') return this.record(command, reviewed);
 
     let reply: OracleReply | null;
     try {
@@ -116,6 +131,10 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
     }
 
     const after = await this.readBack(reviewed.row, reply);
+    if (this.decidedByAnother(command, reply, after)) {
+      await this.auditOutcome(command, 'refused', { resultingTriggerId: after?.view.id ?? null });
+      throw alreadyDecided(command.action, after?.view.status ?? reply?.status);
+    }
     const status = reply?.status ?? after?.view.status;
     const outcome = (status && OUTCOME_BY_STATUS[status]) ?? 'unknown';
     const stillWaiting = !reply && after?.view.id === reviewed.row.view.id;
@@ -136,6 +155,38 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
       handoffRecorded: result.handoffRecorded,
     });
     return result;
+  }
+
+  /** Repairs a handoff whose update was lost after the Oracle had sent the transaction. */
+  private async record(
+    command: OracleTriggerCommand,
+    { row, execution }: ReviewedTrigger,
+  ): Promise<OracleTriggerCommandResult> {
+    // One request ID for each trigger, so two operators cannot record it twice.
+    const requestId = `oracle-trigger-${row.view.id}`;
+    const recorded = await this.recordHandoff({ ...command, requestId }, execution, null, row);
+    await this.auditOutcome(command, recorded ? 'recorded' : 'failed', {
+      transactionHash: row.view.txHash,
+      handoffRecorded: recorded,
+    });
+    return {
+      action: 'record',
+      outcome: 'submitted',
+      trigger: row.view,
+      handoffRecorded: recorded,
+    };
+  }
+
+  /** The Oracle answers a late decision with the result of the first one. */
+  private decidedByAnother(
+    { action, actor }: OracleTriggerCommand,
+    reply: OracleReply | null,
+    after: OracleTriggerRow | null,
+  ): boolean {
+    if (action === 'redrive') return false;
+    if (reply?.idempotent === true) return true;
+    const decider = action === 'approve' ? after?.view.approvedBy : after?.view.rejectedBy;
+    return Boolean(decider) && decider !== actor;
   }
 
   private async review(tradeId: string, triggerId: number): Promise<ReviewedTrigger> {
@@ -193,6 +244,7 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
               },
         readOnly: false,
         retryBudget: 0,
+        timeoutMs: SEND_TIMEOUT_MS,
         authenticated: true,
         operation: `oracle:trigger:${action}`,
         requestContext: { requestId, correlationId: requestId },
@@ -205,17 +257,21 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
 
     const expected = action === 'reject' ? body.status === 'REJECTED' : body.status !== 'REJECTED';
     if (knownStatus(body.status) && expected) return body as OracleReply;
-    if (knownStatus(body.status)) {
-      throw new GatewayError(409, 'CONFLICT', 'Another operator already decided this trigger', {
-        action,
-        triggerStatus: body.status,
-      });
-    }
+    if (knownStatus(body.status)) throw alreadyDecided(action, body.status);
     if (status === 400 || status === 409) {
       throw new GatewayError(409, 'CONFLICT', 'The Oracle refused this action', {
+        sent: false,
         action,
         reason: typeof body.message === 'string' ? body.message.slice(0, 300) : null,
       });
+    }
+    if (status === 503 && body.error === 'NotStarted') {
+      throw new GatewayError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The Oracle could not check this trade, so nothing was sent. Try again later',
+        { sent: false, action },
+      );
     }
     if (status === 401 || status === 403 || status === 429) {
       throw new GatewayError(

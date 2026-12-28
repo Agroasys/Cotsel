@@ -44,6 +44,15 @@ const read = (nodes: Record<string, FakeNode>, readIndexer = indexer()) =>
   new ChainPostureService(config, readIndexer, network(nodes)).getChainPosture();
 
 describe('chain posture', () => {
+  test('does not count two URLs of one host as agreement', async () => {
+    const service = new ChainPostureService(
+      { ...config, rpcFallbackUrls: ['https://primary.example/other-key'] },
+      indexer(),
+      network({ primary: {} }),
+    );
+    expect(await service.getChainPosture()).toMatchObject({ agreement: 'not_compared' });
+  });
+
   test('compares providers at a block both report as final and measures lag to the highest one', async () => {
     const posture = await read({ primary: { finalized: 100 }, fallback: { finalized: 97 } });
     expect(posture).toMatchObject({ agreement: 'agreed', comparedBlock: '97' });

@@ -21,7 +21,8 @@ export const ORACLE_TRIGGER_STATUSES = [
   'REJECTED',
 ] as const;
 export type OracleTriggerStatus = (typeof ORACLE_TRIGGER_STATUSES)[number];
-export const ORACLE_TRIGGER_ACTIONS = ['approve', 'reject', 'redrive'] as const;
+/** `record` sends nothing to the Oracle. It adds a sent transaction to a handoff that missed it. */
+export const ORACLE_TRIGGER_ACTIONS = ['approve', 'reject', 'redrive', 'record'] as const;
 export type OracleTriggerAction = (typeof ORACLE_TRIGGER_ACTIONS)[number];
 
 /** Most triggers the Oracle returns at once. A full page may hide earlier decisions. */
@@ -127,7 +128,7 @@ export interface ReviewedTrigger {
 
 export interface OracleTriggerReviewSources {
   settlementStore: Pick<SettlementStore, 'listHandoffs'>;
-  complianceStore: Pick<ComplianceStore, 'getTradeStatus'>;
+  complianceStore: Pick<ComplianceStore, 'getTradeStatus' | 'getLatestDecision'>;
   progression: Pick<OracleSettlementProgressionService, 'resolveExecution'>;
 }
 
@@ -234,6 +235,11 @@ async function checkCompliance(
       return blocked('compliance_clear', 'Compliance has blocked progression of this trade.');
     if (status?.currentResult === 'DENY')
       return blocked('compliance_clear', 'The latest compliance decision is a denial.');
+    if (status?.latestReasonCode === 'CMP_OVERRIDE_ACTIVE') {
+      const { overrideWindowEndsAt } = (await store.getLatestDecision(tradeId)) ?? {};
+      if (!overrideWindowEndsAt || Date.parse(overrideWindowEndsAt) <= Date.now())
+        return blocked('compliance_clear', 'The compliance override has expired.');
+    }
     return passed('compliance_clear');
   } catch {
     return {
@@ -258,14 +264,17 @@ export async function reviewOracleTrigger(
   const checks = [...checkHistory(row, history), instruction.check, compliance];
   const clear = checks.every(({ state }) => state === 'passed');
   // Refusing to move funds is always safe, so no check can stop a rejection.
-  const allowedActions: OracleTriggerAction[] =
-    view.status === 'PENDING_APPROVAL'
-      ? clear
-        ? ['approve', 'reject']
-        : ['reject']
-      : view.status === 'EXHAUSTED_NEEDS_REDRIVE' && clear
-        ? ['redrive']
-        : [];
+  let allowedActions: OracleTriggerAction[] = [];
+  if (view.status === 'PENDING_APPROVAL')
+    allowedActions = clear ? ['approve', 'reject'] : ['reject'];
+  else if (view.status === 'EXHAUSTED_NEEDS_REDRIVE' && clear) allowedActions = ['redrive'];
+  else if (
+    (view.status === 'SUBMITTED' || view.status === 'CONFIRMED') &&
+    view.txHash &&
+    instruction.execution &&
+    !instruction.execution.handoff.txHash
+  )
+    allowedActions = ['record'];
 
   return {
     review: {

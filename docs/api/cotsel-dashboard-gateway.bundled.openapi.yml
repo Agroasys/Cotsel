@@ -4044,7 +4044,7 @@ paths:
           schema:
             type: integer
             minimum: 0
-            maximum: 1000000
+            maximum: 999999
             default: 0
         - in: query
           name: handoffId
@@ -4108,7 +4108,7 @@ paths:
           schema:
             type: integer
             minimum: 0
-            maximum: 1000000
+            maximum: 999999
             default: 0
       responses:
         '200':
@@ -4245,7 +4245,7 @@ paths:
           schema:
             type: integer
             minimum: 0
-            maximum: 1000000
+            maximum: 999999
             default: 0
       responses:
         '200':
@@ -4428,7 +4428,7 @@ paths:
           schema:
             type: integer
             minimum: 0
-            maximum: 1000000
+            maximum: 999999
             default: 0
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
@@ -4585,7 +4585,7 @@ paths:
           schema:
             type: integer
             minimum: 0
-            maximum: 1000000
+            maximum: 999999
             default: 0
       responses:
         '200':
@@ -4733,6 +4733,45 @@ paths:
       responses:
         '202':
           description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/record:
+    post:
+      tags:
+        - Operations
+      summary: Record a sent transaction on its handoff
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. This sends nothing to the Oracle. It is allowed only when the Oracle has sent the transaction and the handoff has no transaction.
+      operationId: recordOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerRejectRequest'
+      responses:
+        '202':
+          description: Read handoffRecorded for the result.
           content:
             application/json:
               schema:
@@ -12939,7 +12978,7 @@ components:
             offset:
               type: integer
               minimum: 0
-              maximum: 1000000
+              maximum: 999999
             hasMore:
               type: boolean
         items:
@@ -13366,12 +13405,15 @@ components:
             - source
             - queriedAt
             - signers
+            - complete
           properties:
             source:
               const: gasless_nonce_reservations
             queriedAt:
               type: string
               format: date-time
+            complete:
+              type: boolean
             signers:
               type: array
               maxItems: 5
@@ -13718,6 +13760,7 @@ components:
             - executed
             - expired
             - cancelled
+            - superseded
         approvalCount:
           type: integer
           minimum: 0
@@ -13779,6 +13822,7 @@ components:
             - tradeId
             - proposals
             - complete
+            - sourceFreshAt
           properties:
             tradeId:
               type: string
@@ -13789,6 +13833,9 @@ components:
                 $ref: '#/components/schemas/TradeDisputeProposal'
             complete:
               type: boolean
+            sourceFreshAt:
+              type: string
+              format: date-time
         timestamp:
           type: string
           format: date-time
@@ -13914,6 +13961,7 @@ components:
         - approve
         - reject
         - redrive
+        - record
     OracleTrigger:
       type: object
       additionalProperties: false

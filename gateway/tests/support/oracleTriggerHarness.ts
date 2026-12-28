@@ -131,7 +131,10 @@ class FakeOracle {
 export function harness(rows: Row[], { phase = PHASE, currentEscrow = '1' } = {}) {
   const oracle = new FakeOracle(rows);
   const auditLogStore = createInMemoryAuditLogStore();
-  const compliance = { getTradeStatus: jest.fn().mockResolvedValue(null) };
+  const compliance = {
+    getTradeStatus: jest.fn().mockResolvedValue(null),
+    getLatestDecision: jest.fn().mockResolvedValue(null),
+  };
   const recordExecutionEvent = jest.fn().mockResolvedValue({});
   const session: AuthSession = {
     accountId: 'account-admin',
@@ -157,6 +160,7 @@ export function harness(rows: Row[], { phase = PHASE, currentEscrow = '1' } = {}
     executionBinding: fundedBindingFixture(phase),
     sourceApiKeyId: 'platform-main',
     platformHandoffId: '42',
+    txHash: null as string | null,
     ricardianHash: `0x${'5'.repeat(64)}`,
     reconciliationStatus: 'pending',
   } as unknown as SettlementHandoffRecord;
@@ -218,6 +222,7 @@ export function harness(rows: Row[], { phase = PHASE, currentEscrow = '1' } = {}
   };
   return {
     oracle,
+    record,
     auditLogStore,
     compliance,
     recordExecutionEvent,

@@ -133,7 +133,9 @@ export class ChainPostureService implements ChainPostureReader {
 
   private agreement(responding: Endpoint[]): ChainPosture['agreement'] {
     const hashes = responding.map(({ posture }) => posture.comparedHash);
-    if (hashes.length < 2 || hashes.includes(null)) return 'not_compared';
+    // Two URLs of one host are one provider, so they cannot confirm each other.
+    const hosts = new Set(responding.map(({ url }) => new URL(url).hostname.toLowerCase()));
+    if (hosts.size < 2 || hashes.includes(null)) return 'not_compared';
     return new Set(hashes).size === 1 ? 'agreed' : 'diverged';
   }
 

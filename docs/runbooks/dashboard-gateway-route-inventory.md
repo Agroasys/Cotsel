@@ -75,6 +75,7 @@ This service-authenticated route supports retained operation recovery. It is not
 | `POST /operations/oracle-triggers/:tradeId/:triggerId/approve` | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
 | `POST /operations/oracle-triggers/:tradeId/:triggerId/reject`  | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
 | `POST /operations/oracle-triggers/:tradeId/:triggerId/redrive` | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
+| `POST /operations/oracle-triggers/:tradeId/:triggerId/record`  | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
 | `POST /access-logs`                                            | `gateway/src/routes/accessLogs.ts`          | `accessLogs.ts`           |
 | `POST /evidence/bundles`                                       | `gateway/src/routes/evidenceBundles.ts`     | `evidence.ts`             |
 | `POST /compliance/decisions`                                   | `gateway/src/routes/compliance.ts`          | `compliance.ts`           |

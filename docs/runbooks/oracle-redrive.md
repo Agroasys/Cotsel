@@ -202,6 +202,8 @@ Use **Operations > Oracle triggers** for a trade of the current deployment. Your
    who made the decision.
 3. Submit the command one time.
 4. If the outcome is `unknown`, do not submit it again. Read the trigger until its status changes.
+5. If the trigger has a transaction but its settlement handoff does not, select **Record on handoff**.
+   This sends nothing to the oracle.
 
 The gateway applies the approval checklist and the limit of one redrive for each incident. If it
 refuses a second redrive, escalate to the Service Owner. The gateway does not serve triggers of an
@@ -224,7 +226,7 @@ a repeated request can redrive the replacement trigger.
 
 The oracle signer sends one transaction at a time. If an earlier transaction is not final, an approval
 or a redrive returns `409` with `SignerBusy`. The trigger does not change. Wait until the earlier
-transaction is final, then send the request again. If the earlier transaction has no hash, escalate
+transaction is final, then send the command again with a new idempotency key. If the earlier transaction has no hash, escalate
 to the oracle service owner.
 
 ## Expected Results
@@ -299,8 +301,11 @@ Before calling `/approve`, verify all of the following:
    - `FINALIZE_TRADE` -> trade must be `ARRIVAL_CONFIRMED` and dispute window expired
 4. Confirm no recent `CONFIRMED` or `SUBMITTED` trigger exists for the same `action_key`.
 
-If the trade is paused or contained, `/approve` refuses and the trigger stays `PENDING_APPROVAL`.
-Approve it again after the pause or containment ends.
+If the trade is paused or contained, `/approve` refuses with `400` or `409` and the trigger stays
+`PENDING_APPROVAL`. Approve it again after the pause or containment ends.
+
+If the oracle cannot complete a check, it returns `503` with `NotStarted`. The trigger did not change
+and nothing was sent. Try again when the chain provider or the database is available.
 
 All approve and reject actions are also emitted as `audit`-level log entries
 (`TRIGGER_APPROVED`, `TRIGGER_REJECTED`) searchable by `idempotencyKey` and `tradeId`.

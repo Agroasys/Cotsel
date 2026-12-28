@@ -44,7 +44,10 @@ export interface SignerNoncePosture {
 export interface RelayerNoncePosture {
   source: 'gasless_nonce_reservations';
   queriedAt: string;
+  /** Most recently used first. */
   signers: SignerNoncePosture[];
+  /** False when more signers hold reservations than this read returns. */
+  complete: boolean;
 }
 
 export interface RelayerNonceReader {
@@ -75,12 +78,15 @@ export class RelayerNoncePostureService implements RelayerNonceReader {
        LEFT JOIN gasless_transaction_outcomes o ON o.transaction_hash = n.signed_transaction_hash
        WHERE n.chain_id = $1
        GROUP BY n.signer_address ORDER BY max(n.updated_at) DESC LIMIT $2`,
-      [this.config.chainId, MAXIMUM_SIGNERS],
+      [this.config.chainId, MAXIMUM_SIGNERS + 1],
     );
     return {
       source: 'gasless_nonce_reservations',
       queriedAt: this.now().toISOString(),
-      signers: await Promise.all(signers.map((row) => this.signerPosture(row))),
+      signers: await Promise.all(
+        signers.slice(0, MAXIMUM_SIGNERS).map((row) => this.signerPosture(row)),
+      ),
+      complete: signers.length <= MAXIMUM_SIGNERS,
     };
   }
 

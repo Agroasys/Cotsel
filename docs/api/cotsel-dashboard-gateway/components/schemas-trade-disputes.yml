@@ -18,7 +18,8 @@ components:
       properties:
         proposalId: { type: string }
         resolution: { type: string, enum: [refund_buyer, release_supplier] }
-        state: { type: string, enum: [awaiting_approvals, executed, expired, cancelled] }
+        state:
+          { type: string, enum: [awaiting_approvals, executed, expired, cancelled, superseded] }
         approvalCount: { type: integer, minimum: 0 }
         requiredApprovals: { type: [integer, 'null'], minimum: 1 }
         proposer: { type: string }
@@ -43,7 +44,7 @@ components:
         data:
           type: object
           additionalProperties: false
-          required: [tradeId, proposals, complete]
+          required: [tradeId, proposals, complete, sourceFreshAt]
           properties:
             tradeId: { type: string }
             proposals:
@@ -51,4 +52,5 @@ components:
               maxItems: 50
               items: { $ref: '#/components/schemas/TradeDisputeProposal' }
             complete: { type: boolean }
+            sourceFreshAt: { type: string, format: date-time }
         timestamp: { type: string, format: date-time }

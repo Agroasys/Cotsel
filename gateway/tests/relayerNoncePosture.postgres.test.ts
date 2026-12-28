@@ -11,7 +11,13 @@ const signer = `0x${'1'.repeat(40)}`;
 const config = { ...baseTestGatewayConfig, chainId: 31337 };
 const transactionHash = (nonce: number) => `0x${nonce.toString(16).padStart(64, '0')}`;
 
-async function reserve(pool: Pool, nonce: number, outcome: string | null, chainId = 31337) {
+async function reserve(
+  pool: Pool,
+  nonce: number,
+  outcome: string | null,
+  chainId = 31337,
+  signerAddress = signer,
+) {
   const signed = outcome !== null;
   await pool.query(
     `INSERT INTO gasless_nonce_reservations
@@ -22,7 +28,7 @@ async function reserve(pool: Pool, nonce: number, outcome: string | null, chainI
     [
       randomUUID(),
       chainId,
-      signer,
+      signerAddress,
       nonce,
       `signing-${chainId}-${nonce}`,
       `request-${nonce}`,
@@ -46,7 +52,7 @@ async function reserve(pool: Pool, nonce: number, outcome: string | null, chainI
       `request-${nonce}`,
       `handoff-${nonce}`,
       chainId,
-      signer,
+      signerAddress,
       nonce,
       `0x${'a'.repeat(64)}`,
       outcome,
@@ -89,6 +95,23 @@ suite('relayer nonce posture under runtime privileges', () => {
         { nonce: '4', reservationStatus: 'signing', outcomeStatus: null, transactionHash: null },
       ]);
       expect((await read(3))[0].missingNonce).toBeNull();
+    } finally {
+      await database.close();
+    }
+  });
+
+  test('says when more signers exist than it returns', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const read = () => new RelayerNoncePostureService(config, pool, chainAt(0)).getNoncePosture();
+      for (let index = 1; index <= 5; index += 1)
+        await reserve(pool, index, 'reverted', 31337, `0x${String(index).repeat(40)}`);
+      expect((await read()).complete).toBe(true);
+      await reserve(pool, 6, 'reverted', 31337, `0x${'6'.repeat(40)}`);
+      const posture = await read();
+      expect(posture.signers).toHaveLength(5);
+      expect(posture.complete).toBe(false);
     } finally {
       await database.close();
     }

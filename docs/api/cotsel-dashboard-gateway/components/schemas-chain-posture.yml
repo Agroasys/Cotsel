@@ -46,10 +46,11 @@ components:
         data:
           type: object
           additionalProperties: false
-          required: [source, queriedAt, signers]
+          required: [source, queriedAt, signers, complete]
           properties:
             source: { const: gasless_nonce_reservations }
             queriedAt: { type: string, format: date-time }
+            complete: { type: boolean }
             signers:
               type: array
               maxItems: 5

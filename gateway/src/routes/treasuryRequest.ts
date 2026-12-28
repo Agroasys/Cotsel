@@ -57,9 +57,12 @@ export function parseOffset(raw: unknown): number {
   return offset;
 }
 
+/** Treasury stores its IDs as PostgreSQL integers. */
+const MAXIMUM_TREASURY_ID = 2_147_483_647;
+
 export function parsePositiveInt(raw: unknown, field: string): number {
   if (typeof raw === 'number') {
-    if (!Number.isInteger(raw) || raw < 1) {
+    if (!Number.isInteger(raw) || raw < 1 || raw > MAXIMUM_TREASURY_ID) {
       throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be a positive integer`);
     }
 
@@ -71,7 +74,7 @@ export function parsePositiveInt(raw: unknown, field: string): number {
   }
 
   const value = Number.parseInt(raw.trim(), 10);
-  if (!Number.isInteger(value) || value < 1) {
+  if (!Number.isInteger(value) || value < 1 || value > MAXIMUM_TREASURY_ID) {
     throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be a positive integer`);
   }
 

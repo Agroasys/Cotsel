@@ -104,6 +104,87 @@ describe('Oracle trigger outcomes', () => {
     expect(raced.recordExecutionEvent).not.toHaveBeenCalled();
   });
 
+  it('does not credit an approval that another operator made first', async () => {
+    const lateReply = harness([trigger(1)]);
+    lateReply.oracle.reply = () => {
+      lateReply.oracle.rows[0].approvedBy = 'someone-else';
+      return Response.json({ status: 'SUBMITTED', idempotent: true, txHash: TX });
+    };
+    const lostReply = harness([trigger(1)]);
+    lostReply.oracle.reply = () => {
+      lostReply.oracle.rows[0].approvedBy = 'someone-else';
+      throw new Error('timed out');
+    };
+    for (const h of [lateReply, lostReply]) {
+      expect((await h.act('approve')).status).toBe(409);
+      expect(h.recordExecutionEvent).not.toHaveBeenCalled();
+      expect(h.outcomes()).toEqual([
+        'oracle.trigger.approve:requested',
+        'oracle.trigger.approve:refused',
+      ]);
+    }
+  });
+
+  it('says that nothing was sent when the Oracle could not start', async () => {
+    const h = harness([trigger(1)]);
+    h.oracle.reply = () => Response.json({ error: 'NotStarted' }, { status: 503 });
+    const result = await h.act('approve');
+    expect(result.status).toBe(503);
+    expect(result.body.error.details.sent).toBe(false);
+
+    // Any other 503 proves nothing: the Oracle may have started.
+    h.oracle.rows = [trigger(1)];
+    h.oracle.reply = () => {
+      h.oracle.rows = [trigger(1)];
+      return Response.json({ error: 'ServiceUnavailable' }, { status: 503 });
+    };
+    expect((await h.act('approve')).body.data).toMatchObject({ outcome: 'unknown' });
+  });
+
+  it('records a refused attempt', async () => {
+    const h = harness([trigger(1, { status: 'CONFIRMED' })]);
+    expect((await h.act('approve')).status).toBe(409);
+    expect(h.outcomes()).toEqual(['oracle.trigger.approve:refused']);
+    expect(h.oracle.sent).toEqual([]);
+  });
+
+  it('records a sent transaction on a handoff that missed it, and sends nothing', async () => {
+    const h = harness([trigger(1, { status: 'SUBMITTED', txHash: TX, blockNumber: 5 })]);
+    expect((await h.read('/9001/1')).body.data.allowedActions).toEqual(['record']);
+
+    const result = await h.act('record');
+    expect(result.status).toBe(202);
+    expect(result.body.data).toMatchObject({ outcome: 'submitted', handoffRecorded: true });
+    expect(h.oracle.sent).toEqual([]);
+    expect(h.recordExecutionEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ txHash: TX, requestId: 'oracle-trigger-1' }),
+    );
+
+    h.record.txHash = TX;
+    expect((await h.act('record')).status).toBe(409);
+    expect(h.recordExecutionEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('never offers to record a trigger that sent nothing', async () => {
+    const h = harness([trigger(1)]);
+    expect((await h.act('record')).status).toBe(409);
+    expect(h.recordExecutionEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ended', '2020-01-01T00:00:00.000Z', 409],
+    ['open', '2999-01-01T00:00:00.000Z', 202],
+  ])('checks the compliance override window when it is %s', async (_name, ends, status) => {
+    const h = harness([trigger(1)]);
+    h.compliance.getTradeStatus.mockResolvedValue({
+      latestResult: 'ALLOW',
+      latestReasonCode: 'CMP_OVERRIDE_ACTIVE',
+    });
+    h.compliance.getLatestDecision.mockResolvedValue({ overrideWindowEndsAt: ends });
+    expect((await h.act('approve')).status).toBe(status);
+    expect(h.oracle.sent).toHaveLength(status === 202 ? 1 : 0);
+  });
+
   it('sends nothing when the intent cannot be audited', async () => {
     const h = harness([trigger(1)]);
     const append = h.auditLogStore.append.bind(h.auditLogStore);

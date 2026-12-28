@@ -153,7 +153,7 @@ components:
             offset:
               type: integer
               minimum: 0
-              maximum: 1000000
+              maximum: 999999
             hasMore:
               type: boolean
         items:

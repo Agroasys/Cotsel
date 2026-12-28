@@ -46,8 +46,11 @@ function parseCommand(req: Request, action: OracleTriggerAction): OracleTriggerC
   const principal = req.gatewayPrincipal;
   if (!principal) throw new GatewayError(401, 'AUTH_REQUIRED', 'Authentication is required');
   const body = parseObject(req.body, 'body');
-  // Evidence supports a decision to move funds. A rejection only needs its reason and ticket.
-  const { reason, ticketRef, evidenceReferences } = parseAudit(body.audit, action !== 'reject');
+  // Evidence supports a decision to move funds. Other actions only need a reason and a ticket.
+  const { reason, ticketRef, evidenceReferences } = parseAudit(
+    body.audit,
+    action === 'approve' || action === 'redrive',
+  );
   const actor = resolveGatewayActorKey(principal.session);
   const requestId = req.requestContext?.requestId || 'unknown';
   return {
@@ -130,4 +133,5 @@ export function registerOracleTriggerRoutes(
   router.post('/operations/oracle-triggers/:tradeId/:triggerId/approve', ...command('approve'));
   router.post('/operations/oracle-triggers/:tradeId/:triggerId/reject', ...command('reject'));
   router.post('/operations/oracle-triggers/:tradeId/:triggerId/redrive', ...command('redrive'));
+  router.post('/operations/oracle-triggers/:tradeId/:triggerId/record', ...command('record'));
 }

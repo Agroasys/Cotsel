@@ -23,7 +23,7 @@ components:
         - TERMINAL_FAILURE
         - PENDING_APPROVAL
         - REJECTED
-    OracleTriggerAction: { type: string, enum: [approve, reject, redrive] }
+    OracleTriggerAction: { type: string, enum: [approve, reject, redrive, record] }
     OracleTrigger:
       type: object
       additionalProperties: false

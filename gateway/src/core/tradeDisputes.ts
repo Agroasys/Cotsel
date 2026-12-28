@@ -35,6 +35,16 @@ export const tradeDisputesQuery = `
         }
       }
     }
+    systemEvents(
+      where: { eventName_eq: "GovernanceEpochAdvanced" }
+      orderBy: timestamp_DESC
+      limit: 1
+    ) {
+      timestamp
+    }
+    overviewSnapshotById(id: "singleton") {
+      lastIndexedAt
+    }
   }
 `;
 
@@ -62,7 +72,8 @@ interface DisputeRow {
 export interface TradeDisputeProposal {
   proposalId: string;
   resolution: 'refund_buyer' | 'release_supplier';
-  state: 'awaiting_approvals' | 'executed' | 'expired' | 'cancelled';
+  /** The contract refuses a superseded proposal: the administrators have changed since. */
+  state: 'awaiting_approvals' | 'executed' | 'expired' | 'cancelled' | 'superseded';
   approvalCount: number;
   /** Null until an approval event records the threshold. */
   requiredApprovals: number | null;
@@ -81,25 +92,36 @@ export interface TradeDisputes {
   proposals: TradeDisputeProposal[];
   /** False when the indexer holds more records than this read returns. */
   complete: boolean;
+  /** When the indexer last read the chain. Later proposals are not included. */
+  sourceFreshAt: string;
 }
 export interface TradeDisputeReader {
   read(tradeId: string): Promise<TradeDisputes | null>;
 }
 
-function proposalState(row: DisputeRow, now: number): TradeDisputeProposal['state'] {
+function proposalState(
+  row: DisputeRow,
+  now: number,
+  governanceChangedAt: number,
+): TradeDisputeProposal['state'] {
   if (row.executed) return 'executed';
   if (row.cancelled) return 'cancelled';
-  return row.expiresAt && Date.parse(row.expiresAt) < now ? 'expired' : 'awaiting_approvals';
+  if (row.expiresAt && Date.parse(row.expiresAt) < now) return 'expired';
+  return Date.parse(row.createdAt) < governanceChangedAt ? 'superseded' : 'awaiting_approvals';
 }
 
-function mapProposal(row: DisputeRow, now: number): TradeDisputeProposal {
+function mapProposal(
+  row: DisputeRow,
+  now: number,
+  governanceChangedAt: number,
+): TradeDisputeProposal {
   if (!['REFUND', 'RESOLVE'].includes(row.disputeStatus) || !Number.isInteger(row.approvalCount)) {
     throw new Error('Invalid dispute proposal');
   }
   return {
     proposalId: row.proposalId,
     resolution: row.disputeStatus === 'REFUND' ? 'refund_buyer' : 'release_supplier',
-    state: proposalState(row, now),
+    state: proposalState(row, now, governanceChangedAt),
     approvalCount: row.approvalCount,
     requiredApprovals:
       row.events
@@ -129,17 +151,25 @@ export class TradeDisputeService implements TradeDisputeReader {
   async read(tradeId: string): Promise<TradeDisputes | null> {
     const response = await this.indexer.query<{
       trades: Array<{ tradeId: string; disputes: DisputeRow[] }>;
+      systemEvents: Array<{ timestamp: string }>;
+      overviewSnapshotById: { lastIndexedAt: string };
     }>('DashboardTradeDisputes', tradeDisputesQuery, { tradeId });
     try {
-      const trades = response.data!.trades;
+      const { trades, systemEvents, overviewSnapshotById } = response.data!;
       if (!trades.length) return null;
       const rows = trades[0].disputes;
       const now = Date.now();
+      const governanceChangedAt = systemEvents.length
+        ? new Date(systemEvents[0].timestamp).getTime()
+        : 0;
       return {
         tradeId: trades[0].tradeId,
-        proposals: rows.slice(0, MAX_PROPOSALS).map((row) => mapProposal(row, now)),
+        proposals: rows
+          .slice(0, MAX_PROPOSALS)
+          .map((row) => mapProposal(row, now, governanceChangedAt)),
         complete:
           rows.length <= MAX_PROPOSALS && rows.every((row) => row.events.length <= MAX_EVENTS),
+        sourceFreshAt: new Date(overviewSnapshotById.lastIndexedAt).toISOString(),
       };
     } catch {
       throw new GatewayError(

@@ -29,10 +29,18 @@ const proposal = {
 
 async function read(
   disputes: unknown[] | null,
-  { role = 'admin', path = '7' }: { role?: 'admin' | 'buyer' | null; path?: string } = {},
+  {
+    role = 'admin',
+    path = '7',
+    governanceChangedAt,
+  }: { role?: 'admin' | 'buyer' | null; path?: string; governanceChangedAt?: string } = {},
 ) {
   const query = jest.fn(async () => ({
-    data: { trades: disputes ? [{ tradeId: '7', disputes }] : [] },
+    data: {
+      trades: disputes ? [{ tradeId: '7', disputes }] : [],
+      systemEvents: governanceChangedAt ? [{ timestamp: governanceChangedAt }] : [],
+      overviewSnapshotById: { lastIndexedAt: '2026-12-02T10:00:00.000000Z' },
+    },
   }));
   const indexer = { query } as unknown as Pick<IndexerGraphqlClient, 'query'>;
   const session = role && {
@@ -72,6 +80,18 @@ async function read(
 }
 
 describe('trade dispute proposals', () => {
+  it('closes an open proposal when the administrators change after it', async () => {
+    const stateAfter = async (governanceChangedAt: string) =>
+      (await read([proposal], { governanceChangedAt })).body.data;
+    expect(await stateAfter('2026-12-01T11:00:00.000000Z')).toMatchObject({
+      sourceFreshAt: '2026-12-02T10:00:00.000Z',
+      proposals: [{ state: 'superseded' }],
+    });
+    expect((await stateAfter('2026-11-30T11:00:00.000000Z')).proposals[0].state).toBe(
+      'awaiting_approvals',
+    );
+  });
+
   it('derives each state and the recorded threshold, and matches the contract', async () => {
     const approved = {
       ...event,
@@ -120,7 +140,11 @@ describe('trade dispute proposals', () => {
   });
 
   it('separates no proposals, no trade, missing records and a malformed owner reply', async () => {
-    expect((await read([])).body.data).toEqual({ tradeId: '7', proposals: [], complete: true });
+    expect((await read([])).body.data).toMatchObject({
+      tradeId: '7',
+      proposals: [],
+      complete: true,
+    });
     expect((await read(null)).status).toBe(404);
     const many = await read(Array.from({ length: 51 }, () => proposal));
     expect(many.body.data.proposals).toHaveLength(50);
