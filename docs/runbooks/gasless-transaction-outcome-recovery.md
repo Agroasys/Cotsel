@@ -188,7 +188,8 @@ Prerequisites:
 - Record the incident reference and the evidence that the pre-signing failure was corrected.
 - Check the relayer readiness alerts and the authoritative transaction and nonce evidence.
 
-1. Read `GET /operations/create-trade-commands/{commandId}`.
+1. Read `GET /operations/create-trade-commands/{commandId}`. If you do not have the ID, find it with
+   `GET /operations/create-trade-commands?unresolved=true`.
 2. Record the returned state, generation, failure code, request ID, and transaction hash if present.
 3. If state is `signing`, `unknown`, `observed`, or `completed`, do not redrive the command.
 4. For a signing-started command, follow the outcome and nonce recovery procedures above.

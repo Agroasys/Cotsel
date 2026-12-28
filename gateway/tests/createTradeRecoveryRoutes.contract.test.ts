@@ -13,6 +13,7 @@ import { baseTestGatewayConfig } from './support/testConfig';
 
 const id = 'a1234567-1234-5123-8123-123456789abc';
 const path = `/api/dashboard-gateway/v1/operations/create-trade-commands/${id}`;
+const listPath = '/api/dashboard-gateway/v1/operations/create-trade-commands';
 const body = { generation: '1', reason: 'simulation_restored', evidenceReference: 'incident/123' };
 const observation = {
   commandId: id,
@@ -42,6 +43,7 @@ function harness() {
     authentication: freshStepUp(10),
   };
   const inspect = jest.fn(async () => observation);
+  const list = jest.fn(async () => [observation, { ...observation, state: 'unknown' }]);
   const redrive = jest.fn(async () => ({ ...observation, state: 'pending', generation: '2' }));
   const config = { ...baseTestGatewayConfig, enableMutations: true, writeAllowlist: ['uid-admin'] };
   const store = createInMemoryIdempotencyStore();
@@ -54,7 +56,7 @@ function harness() {
     } satisfies AuthSessionClient,
     operationsSummaryService: { getOperationsSummary: jest.fn() },
     gaslessSettlementService: {
-      createTradeCommands: { inspect, redrive },
+      createTradeCommands: { inspect, list, redrive },
     } as unknown as GaslessSettlementExecutionService,
     idempotencyStore: store,
     auditLogStore: createInMemoryAuditLogStore(),
@@ -73,14 +75,17 @@ function harness() {
       Authorization: 'Bearer operator-session',
       'Idempotency-Key': 'key-646',
     },
+    readPath = path,
   ) =>
     sendInProcessRequest(app, {
       method,
-      path: method === 'GET' ? path : `${path}/redrive`,
+      path: method === 'GET' ? readPath : `${path}/redrive`,
       headers: { ...headers, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
-  return { session, inspect, redrive, request, createPending, config };
+  const requestList = (query = '', headers?: Record<string, string>) =>
+    request('GET', undefined, headers, `${listPath}${query}`);
+  return { session, inspect, list, redrive, request, requestList, createPending, config };
 }
 
 describe('create-trade recovery operator routes', () => {
@@ -107,6 +112,34 @@ describe('create-trade recovery operator routes', () => {
       hasOperation(spec, 'post', '/operations/create-trade-commands/{commandId}/redrive'),
     ).toBe(true);
     const validate = createSchemaValidator(spec, '#/components/schemas/CreateTradeCommandResponse');
+    expect(validate(payload)).toBe(true);
+  });
+
+  test('lists one bounded, sanitized page for operator readers only', async () => {
+    const h = harness();
+    expect((await h.requestList('', {})).status).toBe(401);
+    h.session.role = 'buyer';
+    expect((await h.requestList()).status).toBe(403);
+    h.session.role = 'admin';
+    for (const query of ['?unresolved=yes', '?limit=0', '?limit=201', '?offset=-1']) {
+      expect((await h.requestList(query)).status).toBe(400);
+    }
+    expect(h.list).not.toHaveBeenCalled();
+    h.list.mockResolvedValueOnce([
+      { ...observation, requestPayload: 'fixture-must-not-leak' } as typeof observation,
+      observation,
+    ]);
+    const response = await h.requestList('?unresolved=true&limit=1&offset=4');
+    expect(response.status).toBe(200);
+    expect(h.list).toHaveBeenCalledWith({ unresolvedOnly: true, limit: 2, offset: 4 });
+    const payload = response.json<{ data: { items: unknown[]; pagination: unknown } }>();
+    expect(payload.data.items).toHaveLength(1);
+    expect(payload.data.pagination).toEqual({ limit: 1, offset: 4, hasMore: true });
+    expect(JSON.stringify(payload)).not.toContain('fixture-must-not-leak');
+    const validate = createSchemaValidator(
+      loadOpenApiSpec(),
+      '#/components/schemas/CreateTradeCommandListResponse',
+    );
     expect(validate(payload)).toBe(true);
   });
 

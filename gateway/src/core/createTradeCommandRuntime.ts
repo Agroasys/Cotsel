@@ -5,10 +5,10 @@ import { Logger } from '../logging/logger';
 import {
   createTradeCommandDraft,
   type CreateTradeCommandClaim,
-  type CreateTradeCommandObservation,
   type CreateTradeCommandStore,
   type CreateTradeRedriveRequest,
 } from './createTradeCommandStore';
+import type { CreateTradeCommandObservation } from './createTradeCommandReads';
 import {
   assertCreateTradeAuthorization,
   normalizeCreateTradeRequest,
@@ -336,7 +336,8 @@ export function createTradeCommandRuntime(
     },
     runOnce,
     queueStatus: () => status,
-    inspect: (commandId: string) => commands.inspect(commandId),
+    inspect: commands.inspect,
+    list: commands.list,
     async redrive(input: CreateTradeRedriveRequest): Promise<CreateTradeCommandObservation | null> {
       if (stopping) {
         throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Command recovery is unavailable');

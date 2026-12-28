@@ -144,6 +144,7 @@ paths:
   /governance/registry-protection/{actionId}/review: {$ref: './cotsel-dashboard-gateway/paths/registry-protection.yml#/paths/~1governance~1registry-protection~1{actionId}~1review'}
   /operations/diagnostics: {$ref: ./cotsel-dashboard-gateway/paths/operations-diagnostics.yml#/paths/~1operations~1diagnostics}
   /operations/gasless-relayer/attempts: {$ref: ./cotsel-dashboard-gateway/paths/operations-diagnostics.yml#/paths/~1operations~1gasless-relayer~1attempts}
+  /operations/create-trade-commands: {$ref: ./cotsel-dashboard-gateway/paths/create-trade-recovery.yml#/paths/~1operations~1create-trade-commands}
   /operations/create-trade-commands/{commandId}: {$ref: './cotsel-dashboard-gateway/paths/create-trade-recovery.yml#/paths/~1operations~1create-trade-commands~1{commandId}'}
   /operations/create-trade-commands/{commandId}/redrive: {$ref: './cotsel-dashboard-gateway/paths/create-trade-recovery.yml#/paths/~1operations~1create-trade-commands~1{commandId}~1redrive'}
   /operations/failed-operations: {$ref: ./cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations}
@@ -429,6 +430,7 @@ components:
     RelayerAttemptsSnapshot: {$ref: ./cotsel-dashboard-gateway/components/schemas-operations-diagnostics.yml#/components/schemas/RelayerAttemptsSnapshot}
     CreateTradeCommandObservation: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandObservation}
     CreateTradeCommandResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandResponse}
+    CreateTradeCommandListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandListResponse}
     CreateTradeCommandNullableResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandNullableResponse}
     FailedOperation: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperation}
     FailedOperationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationResponse}

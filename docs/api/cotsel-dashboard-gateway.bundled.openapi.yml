@@ -4080,6 +4080,51 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '503':
           $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/create-trade-commands:
+    get:
+      tags:
+        - Operations
+      summary: List durable create-trade commands
+      description: Requires operator-read access. Latest change first, without the stored authorization payload.
+      operationId: listCreateTradeCommands
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: unresolved
+          description: When true, only commands with no recorded final result.
+          schema:
+            type: boolean
+            default: false
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: One page of command observations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTradeCommandListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
   /operations/create-trade-commands/{commandId}:
     get:
       tags:
@@ -12555,6 +12600,50 @@ components:
           const: true
         data:
           $ref: '#/components/schemas/CreateTradeCommandObservation'
+        timestamp:
+          type: string
+          format: date-time
+    CreateTradeCommandListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - items
+            - pagination
+            - generatedAt
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/CreateTradeCommandObservation'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+            generatedAt:
+              type: string
+              format: date-time
         timestamp:
           type: string
           format: date-time

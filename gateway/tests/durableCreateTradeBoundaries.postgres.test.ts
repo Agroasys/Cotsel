@@ -8,7 +8,11 @@ import {
 import { createPostgresSettlementStore } from '../src/core/settlementStore';
 import { SettlementService } from '../src/core/settlementService';
 import { config } from './helpers/gaslessManagedSignerFixtures';
-import { makeDurableTrade, recordLocalTransaction } from './helpers/durableCreateTradeFixture';
+import {
+  localTransactionHash,
+  makeDurableTrade,
+  recordLocalTransaction,
+} from './helpers/durableCreateTradeFixture';
 import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
 import { createPostgresGaslessNonceReservationStore } from '../src/core/gaslessNonceReservationStore';
 
@@ -58,6 +62,37 @@ suite('durable create-trade queue boundaries', () => {
       await commands.preSigningFailure(claim, 'pre_signing_validation');
       await overflow.admit();
       expect(await commands.inspect(overflow.draft.commandId)).toMatchObject({ state: 'pending' });
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
+  test('lists commands by latest change, pages them and can hide resolved ones', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const commands = createPostgresCreateTradeCommandStore(pool);
+      const items = [];
+      for (const label of ['a1', 'a2', 'a3']) {
+        const item = await accept(pool, label);
+        await item.admit();
+        items.push(item.draft.commandId);
+      }
+      const claim = (await commands.claim())!;
+      await commands.preSigningFailure(claim, 'pre_signing_validation');
+      const signing = (await commands.claim())!;
+      await commands.beginSigning(signing);
+      await recordLocalTransaction(pool, signing.input);
+      await commands.complete(signing, localTransactionHash);
+      const pending = items.find((id) => id !== claim.commandId && id !== signing.commandId)!;
+      const ids = async (unresolvedOnly: boolean, limit = 10, offset = 0) =>
+        (await commands.list({ unresolvedOnly, limit, offset })).map((row) => row.commandId);
+      expect(await ids(false)).toEqual([signing.commandId, claim.commandId, pending]);
+      expect(await ids(true)).toEqual([claim.commandId, pending]);
+      expect(await ids(true, 1, 1)).toEqual([pending]);
+      const [failed] = await commands.list({ unresolvedOnly: true, limit: 1, offset: 0 });
+      expect(failed).toEqual(await commands.inspect(claim.commandId));
+      expect(failed).toMatchObject({ state: 'dead_letter', redriveEligible: true });
     } finally {
       await database.close();
     }
