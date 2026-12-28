@@ -76,7 +76,7 @@ describeLocal('owned user-action inventory API with actual PostgreSQL projection
       extraRouter: router,
     });
     server = await new Promise<Server>((resolve) => {
-      const instance = app.listen(0, () => resolve(instance));
+      const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Address missing');

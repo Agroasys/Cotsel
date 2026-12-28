@@ -162,7 +162,7 @@ describe('gasless relayer service probe', () => {
       paths.push(req.url ?? '');
       respond(res);
     });
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `https://localhost:${(server.address() as AddressInfo).port}`;
   });
 
