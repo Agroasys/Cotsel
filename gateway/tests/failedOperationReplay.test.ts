@@ -152,6 +152,14 @@ describe('compliance replay cannot override a newer compliance state', () => {
 
     await expect(h.replayer.replay(id)).resolves.toMatchObject({ failureState: 'replayed' });
     expect(await h.service.getTradeStatus('TRD-1')).toMatchObject({ blockState: 'not_blocked' });
+
+    // A second request that passed the route check before the first one finished.
+    jest.advanceTimersByTime(1_000);
+    await expect(h.replayer.replay(id)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await h.failedOperations.get(id)).toMatchObject({
+      failureState: 'replayed',
+      metadata: { replayResult: 'succeeded' },
+    });
   });
 });
 

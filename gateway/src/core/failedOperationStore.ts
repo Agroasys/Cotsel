@@ -48,6 +48,7 @@ export interface FailedOperationStore {
     replayedAt: string,
     metadata?: Record<string, unknown>,
   ): Promise<void>;
+  /** Never replaces a recorded success: a second replay can lose the race and fail later. */
   markReplayFailed(
     failedOperationId: string,
     replayedAt: string,
@@ -371,7 +372,7 @@ export function createPostgresFailedOperationStore(pool: Pool): FailedOperationS
              terminal_error_message = $5,
              metadata = metadata || $6::jsonb,
              updated_at = NOW()
-         WHERE failed_operation_id = $1`,
+         WHERE failed_operation_id = $1 AND failure_state <> 'replayed'`,
         [
           failedOperationId,
           replayedAt,
@@ -510,7 +511,7 @@ export function createInMemoryFailedOperationStore(
 
     async markReplayFailed(failedOperationId, replayedAt, failure, metadata = {}) {
       const record = records.find((entry) => entry.failedOperationId === failedOperationId);
-      if (!record) {
+      if (!record || record.failureState === 'replayed') {
         return;
       }
 

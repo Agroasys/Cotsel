@@ -174,6 +174,16 @@ describePostgres('failed-operation replay against stored state', () => {
       await expect(replayer.replay(after.failedOperationId)).resolves.toMatchObject({
         failureState: 'replayed',
       });
+      // A second replay that lost the race reports its conflict last.
+      await failedOperations.markReplayFailed(after.failedOperationId, failedAt(2_000), {
+        terminalErrorClass: 'upstream_business',
+        terminalErrorCode: 'CONFLICT',
+        terminalErrorMessage: 'changed',
+      });
+      expect(await failedOperations.get(after.failedOperationId)).toMatchObject({
+        failureState: 'replayed',
+        metadata: { replayResult: 'succeeded' },
+      });
     } finally {
       await db.close();
     }
