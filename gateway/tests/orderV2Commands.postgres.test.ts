@@ -1,5 +1,5 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import { id } from 'ethers';
+import { id, keccak256, Wallet } from 'ethers';
 import { HELD_ORDER_EXECUTION } from '@agroasys/sdk';
 import { OrderCommandService } from '../src/core/orderV2/orderCommandService';
 import type { OrderRelayer } from '../src/core/orderV2/orderRelayer';
@@ -57,11 +57,28 @@ jest.setTimeout(90_000);
       });
       const request = await chain.signedRequest();
       const sent = await relayedTransactions();
+      const prepare = jest.spyOn(relayer, 'prepare');
       const waiting = await withService({ relayer: other }).fund(OWNER, operation(), request);
-      expect(waiting).toMatchObject({ state: 'waiting', transactionHash: null });
+      // No refusal: this is a failed check and not the answer of a contract.
+      expect(waiting).toMatchObject({ state: 'waiting', refusal: null, transactionHash: null });
       expect(await relayedTransactions()).toBe(sent);
       // The request is kept, so the reviewed escrow can still take it.
       await settle(await fixture.service.fund(OWNER, operation(), request));
+
+      const instructions = prepare.mock.calls.map(([instruction]) => instruction);
+      const empty = Object.assign(Object.create(relayer) as OrderRelayer, {
+        deployment: {
+          ...relayer.deployment,
+          escrowAddress: Wallet.createRandom().address,
+          codehash: keccak256('0x'),
+        },
+      });
+      for (const action of ['approve_enrollment', 'fund_order']) {
+        const instruction = instructions.find((one) => one.action.type === action);
+        if (!instruction) throw new Error(`${action} was not prepared`);
+        await expect(other.prepare(instruction)).rejects.toThrow('reviewed identity');
+        await expect(empty.prepare(instruction)).rejects.toThrow('no contract code');
+      }
     });
 
     test('an unreachable terms service stops funding without losing the request', async () => {

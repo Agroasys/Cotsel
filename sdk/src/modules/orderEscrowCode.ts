@@ -10,7 +10,10 @@ export async function requireReviewedOrderEscrowCode(
   { escrowAddress, codehash }: { escrowAddress: string; codehash: string },
   blockTag?: number,
 ): Promise<void> {
-  if (keccak256(await provider.getCode(escrowAddress, blockTag)) !== codehash)
+  const code = await provider.getCode(escrowAddress, blockTag);
+  // The hash of no code is a valid hash, so it could have been configured by mistake.
+  if (code === '0x') throw new Error('The node shows no contract code at the order escrow address');
+  if (keccak256(code) !== codehash)
     throw new Error('Order escrow deployment code does not match its reviewed identity');
 }
 
