@@ -165,11 +165,13 @@ export async function startServer(
     }),
   };
 
+  const simulateApproval = jest.fn().mockResolvedValue(true);
   const router = Router();
   router.use(
     createGovernanceRouter({
       authSessionClient,
       config,
+      simulateApproval,
       governanceStatusService,
       governanceActionStore,
       governanceMutationService: new GovernanceMutationService(
@@ -203,6 +205,7 @@ export async function startServer(
   return {
     governanceActionStore,
     governanceStatusService,
+    simulateApproval,
     server,
     baseUrl: `http://127.0.0.1:${address.port}/api/dashboard-gateway/v1`,
   };

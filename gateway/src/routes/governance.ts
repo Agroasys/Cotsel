@@ -31,6 +31,7 @@ import type { ClearanceEpisodeReader } from '../core/governanceClearanceReview';
 import type { RegistryProtectionService } from '../core/governanceRegistryProtection';
 
 export interface GovernanceRouterOptions {
+  simulateApproval?: import('../core/governanceStatusFactory').ApprovalSimulation;
   freezeReviewStore?: FreezeReviewStore;
   registryProtection?: RegistryProtectionService;
   readClearanceEpisode?: ClearanceEpisodeReader;

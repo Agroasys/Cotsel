@@ -21,6 +21,7 @@ test('reads current proposals for the exact signer and keeps unknown outcomes ne
     server,
     baseUrl,
     governanceStatusService: reader,
+    simulateApproval,
   } = await startServer('admin', [binding]);
   const read = (suffix: string) =>
     fetch(baseUrl + '/governance/reviews' + suffix, { headers: { Authorization: 'Bearer admin' } });
@@ -42,7 +43,12 @@ test('reads current proposals for the exact signer and keeps unknown outcomes ne
       (await (await read(suffix)).json()).data.items[0]?.state;
     expect(await state('')).toBe('pending');
     expect((await read('?signer=' + proposal.proposer)).status).toBe(403);
+    simulateApproval.mockResolvedValueOnce(false);
+    expect(await state()).toBe('pending');
+    simulateApproval.mockRejectedValueOnce(new Error('RPC timeout'));
+    expect(await state()).toBe('pending');
     expect(await state()).toBe('eligible');
+    expect(simulateApproval).toHaveBeenCalledWith({ category: 'oracle', id: 7 }, walletAddress);
     expect(vote).toHaveBeenCalledWith(7, walletAddress);
     vote.mockResolvedValueOnce(true);
     expect(await state()).toBe('reviewed');

@@ -20,6 +20,7 @@ import { GovernanceDirectSignMonitor } from './core/governanceDirectSignMonitor'
 import { GovernanceMutationService } from './core/governanceMutationService';
 import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
 import { createPostgresGovernanceTransitionStore } from './core/governancePostgresTransitionStore';
+import { createApprovalSimulation } from './core/governanceStatusFactory';
 import { createGovernanceStatusService } from './core/governanceStatusService';
 import { createDefaultTransactionVerifier } from './core/governanceTransactionVerifier';
 import { createPostgresGovernanceWriteStore } from './core/governanceWriteStore';
@@ -79,6 +80,7 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
         authSessionClient,
         config,
         governanceStatusService,
+        simulateApproval: createApprovalSimulation(config, provider),
         governanceActionStore,
         governanceMutationService,
         idempotencyStore,

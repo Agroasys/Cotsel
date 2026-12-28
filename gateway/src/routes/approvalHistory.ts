@@ -53,7 +53,19 @@ export function workflowRecord(
     ? [
         {
           actionId,
-          reviewType: approval ? 'approve' : 'execute',
+          reviewType: approval
+            ? 'approve'
+            : [
+                  'cancelExpiredOracleUpdateProposal',
+                  'cancelExpiredTreasuryPayoutAddressUpdateProposal',
+                  'cancelUnpauseProposal',
+                ].includes(contractMethod)
+              ? 'cancel'
+              : ['executeOracleUpdate', 'executeTreasuryPayoutAddressUpdate'].includes(
+                    contractMethod,
+                  )
+                ? 'execute'
+                : 'other',
           contractMethod,
           status,
           reviewedAt: executedAt,

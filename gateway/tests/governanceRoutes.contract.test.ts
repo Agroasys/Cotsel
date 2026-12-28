@@ -3,6 +3,7 @@ import { loadOpenApiSpec } from '../src/openapi/spec';
 import { createSchemaValidator, hasOperation } from '../src/openapi/contract';
 import type { SignerAuthorization } from '../src/core/authSessionClient';
 import { freshStepUp } from './support/stepUp';
+import { workflowRecord } from '../src/routes/approvalHistory';
 import { startServer } from './support/governanceHistoryServer';
 const corporateSigner: SignerAuthorization = {
   bindingId: 'binding-admin-1',
@@ -79,6 +80,31 @@ describe('gateway governance read routes contract', () => {
         ).toBe(true);
         expect(JSON.stringify(data)).not.toContain('private-session');
         expect((data.data.items?.[0] ?? data.data).review.approvalCount).toBeNull();
+      }
+      const action = await governanceActionStore.get('action-1');
+      if (!action) throw new Error('Missing fixture action');
+      for (const [contractMethod, reviewType] of Object.entries({
+        cancelExpiredOracleUpdateProposal: 'cancel',
+        cancelUnpauseProposal: 'cancel',
+        cancelExpiredTreasuryPayoutAddressUpdateProposal: 'cancel',
+        approveOracleUpdate: 'approve',
+        executeOracleUpdate: 'execute',
+        executeTreasuryPayoutAddressUpdate: 'execute',
+        proposeOracleUpdate: 'other',
+      })) {
+        const history = workflowRecord(
+          {
+            ...action,
+            status: 'executed',
+            verificationState: 'verified',
+            executedAt: at,
+            txHash: '0x' + '1'.repeat(64),
+            contractMethod,
+          },
+          2,
+          true,
+        );
+        expect(history.review.items?.[0]?.reviewType).toBe(reviewType);
       }
       expect((await get('/missing')).status).toBe(404);
       expect((await get('?cursor=invalid')).status).toBe(400);

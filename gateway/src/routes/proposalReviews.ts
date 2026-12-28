@@ -54,6 +54,7 @@ export function registerProposalReviews(
               expiresAt: string,
               target: string,
               proposer: string | undefined;
+            let proposal: Parameters<NonNullable<GovernanceRouterOptions['simulateApproval']>>[0];
             if (category === 'unpause') {
               const current = await api.getUnpauseProposalState();
               if (
@@ -65,6 +66,11 @@ export function registerProposalReviews(
                 !current.scope
               )
                 throw new Error('Unpause proposal changed');
+              proposal = {
+                category,
+                nonce: current.proposalNonce,
+                proposalHash: current.proposalHash,
+              };
               count = current.approvalCount;
               reference = current.proposalNonce;
               expiresAt = current.expiresAt;
@@ -84,6 +90,7 @@ export function registerProposalReviews(
               )
                 throw new Error('Proposal changed');
               count = current.approvalCount;
+              proposal = { category, id };
               reference = String(id);
               expiresAt = current.expiresAt;
               target = current.targetAddress;
@@ -100,7 +107,13 @@ export function registerProposalReviews(
                   : category === 'oracle'
                     ? api.hasApprovedOracleProposal(id, signer)
                     : api.hasApprovedTreasuryPayoutReceiverProposal(id, signer));
-                if (typeof voted === 'boolean') state = voted ? 'reviewed' : 'eligible';
+                if (voted === true) state = 'reviewed';
+                else if (
+                  voted === false &&
+                  options.simulateApproval &&
+                  (await options.simulateApproval(proposal, signer).catch(() => false))
+                )
+                  state = 'eligible';
               }
             }
             return { category, reference, target, count, required, expiresAt, state };
