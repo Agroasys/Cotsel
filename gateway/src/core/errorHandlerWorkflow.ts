@@ -284,6 +284,50 @@ export class GatewayFailedOperationReplayer {
     private readonly settlementCallbackDispatcher: SettlementCallbackDispatcher,
   ) {}
 
+  /**
+   * A replay reasserts an old intent. Once the trade's compliance state has
+   * moved on, replaying it would silently lift a newer hold or denial.
+   */
+  private async assertComplianceStateUnchanged(
+    record: FailedOperationRecord,
+    tradeId: string,
+  ): Promise<void> {
+    const status = await this.complianceService.getTradeStatus(tradeId);
+    if (status && Date.parse(status.updatedAt) >= Date.parse(record.lastFailedAt)) {
+      throw new GatewayError(
+        409,
+        'CONFLICT',
+        'The compliance state of this trade changed after the operation failed; record a new decision instead',
+        { failedOperationId: record.failedOperationId, tradeId },
+      );
+    }
+  }
+
+  /**
+   * The delivery row decides the outcome. An undelivered callback stays open so
+   * that it can be replayed again after the receiver recovers.
+   */
+  private async replayCallback(failedOperationId: string, deliveryId: string): Promise<void> {
+    const deliveryStatus =
+      await this.settlementCallbackDispatcher.replayDeadLetterDelivery(deliveryId);
+    if (deliveryStatus === 'delivered') return;
+    const details = { failedOperationId, deliveryStatus };
+    if (deliveryStatus === 'pending' || deliveryStatus === 'delivering') {
+      throw new GatewayError(
+        409,
+        'CONFLICT',
+        'Another delivery attempt is already in progress for this callback',
+        details,
+      );
+    }
+    throw new GatewayError(
+      502,
+      'UPSTREAM_UNAVAILABLE',
+      'The receiver did not accept the callback',
+      details,
+    );
+  }
+
   async replay(failedOperationId: string): Promise<FailedOperationRecord> {
     const record = await this.failedOperationStore.get(failedOperationId);
     if (!record) {
@@ -301,7 +345,16 @@ export class GatewayFailedOperationReplayer {
 
     const replayedAt = new Date().toISOString();
 
+    if (replaySpec.type === 'settlement.callback_delivery') {
+      await this.replayCallback(failedOperationId, replaySpec.deliveryId);
+      await this.failedOperationStore.markReplayed(failedOperationId, replayedAt, {
+        replayResult: 'succeeded',
+      });
+      return (await this.failedOperationStore.get(failedOperationId))!;
+    }
+
     try {
+      await this.assertComplianceStateUnchanged(record, replaySpec.payload.tradeId);
       const principalSnapshot = (record.metadata.principalSnapshot as
         FailedOperationPrincipalSnapshot | undefined) ?? {
         actorId: record.actorId || 'user:replay',
@@ -364,10 +417,6 @@ export class GatewayFailedOperationReplayer {
             routePath: replaySpec.routePath,
             idempotencyKey: record.idempotencyKey || record.operationKey,
           });
-          break;
-        }
-        case 'settlement.callback_delivery': {
-          await this.settlementCallbackDispatcher.replayDeadLetterDelivery(replaySpec.deliveryId);
           break;
         }
         default:

@@ -4159,6 +4159,122 @@ paths:
           $ref: '#/components/responses/ConflictError'
         '503':
           $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/failed-operations:
+    get:
+      tags:
+        - Operations
+      summary: List recorded failed operations
+      description: Requires operator-read access. Newest failure first.
+      operationId: listFailedOperations
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: failureState
+          schema:
+            type: string
+            enum:
+              - open
+              - replayed
+              - replay_failed
+        - in: query
+          name: replayEligible
+          schema:
+            type: boolean
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: One page of failed operations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedOperationListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/failed-operations/{failedOperationId}:
+    get:
+      tags:
+        - Operations
+      summary: Read one failed operation
+      operationId: getFailedOperation
+      parameters:
+        - $ref: '#/components/parameters/FailedOperationId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: The recorded failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedOperationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/failed-operations/{failedOperationId}/replay:
+    post:
+      tags:
+        - Operations
+      summary: Replay one open failed operation
+      description: |
+        Requires operator write access, operations:replay, recent step-up, and an idempotency key. Compliance operations also require compliance:write, and are refused when the trade's compliance state changed after the failure. A callback is replayed only when its receiver accepts it; otherwise the operation stays open.
+      operationId: replayFailedOperation
+      parameters:
+        - $ref: '#/components/parameters/FailedOperationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '202':
+          description: The operation was replayed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedOperationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '502':
+          description: The callback receiver did not accept the delivery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
 components:
   securitySchemes:
     sessionBearer:
@@ -4262,6 +4378,13 @@ components:
       schema:
         type: string
         format: uuid
+    FailedOperationId:
+      in: path
+      name: failedOperationId
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-zA-Z0-9-]{1,64}$
   responses:
     BadRequestError:
       description: Request validation failed.
@@ -12441,6 +12564,141 @@ components:
           anyOf:
             - $ref: '#/components/schemas/CreateTradeCommandObservation'
             - type: 'null'
+        timestamp:
+          type: string
+          format: date-time
+    FailedOperation:
+      type: object
+      additionalProperties: false
+      description: Operator view of a recorded failure. The stored payload, target URL and author session are never returned.
+      required:
+        - failedOperationId
+        - operationType
+        - targetService
+        - handoffId
+        - deliveryId
+        - tradeId
+        - requestId
+        - correlationId
+        - failureState
+        - replayEligible
+        - retryCount
+        - errorClass
+        - errorCode
+        - firstFailedAt
+        - lastFailedAt
+        - lastReplayedAt
+      properties:
+        failedOperationId:
+          type: string
+        operationType:
+          type: string
+        targetService:
+          type: string
+        handoffId:
+          type:
+            - string
+            - 'null'
+        deliveryId:
+          type:
+            - string
+            - 'null'
+        tradeId:
+          type:
+            - string
+            - 'null'
+        requestId:
+          type: string
+        correlationId:
+          type:
+            - string
+            - 'null'
+        failureState:
+          type: string
+          enum:
+            - open
+            - replayed
+            - replay_failed
+        replayEligible:
+          type: boolean
+        retryCount:
+          type: integer
+          minimum: 1
+        errorClass:
+          type: string
+          enum:
+            - client_contract
+            - upstream_business
+            - infrastructure
+            - unexpected
+        errorCode:
+          type: string
+        firstFailedAt:
+          type: string
+          format: date-time
+        lastFailedAt:
+          type: string
+          format: date-time
+        lastReplayedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+    FailedOperationResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          $ref: '#/components/schemas/FailedOperation'
+        timestamp:
+          type: string
+          format: date-time
+    FailedOperationListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - items
+            - pagination
+            - generatedAt
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/FailedOperation'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+            generatedAt:
+              type: string
+              format: date-time
         timestamp:
           type: string
           format: date-time

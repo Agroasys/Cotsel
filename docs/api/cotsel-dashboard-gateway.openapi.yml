@@ -146,6 +146,9 @@ paths:
   /operations/gasless-relayer/attempts: {$ref: ./cotsel-dashboard-gateway/paths/operations-diagnostics.yml#/paths/~1operations~1gasless-relayer~1attempts}
   /operations/create-trade-commands/{commandId}: {$ref: './cotsel-dashboard-gateway/paths/create-trade-recovery.yml#/paths/~1operations~1create-trade-commands~1{commandId}'}
   /operations/create-trade-commands/{commandId}/redrive: {$ref: './cotsel-dashboard-gateway/paths/create-trade-recovery.yml#/paths/~1operations~1create-trade-commands~1{commandId}~1redrive'}
+  /operations/failed-operations: {$ref: ./cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations}
+  /operations/failed-operations/{failedOperationId}: {$ref: './cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations~1{failedOperationId}'}
+  /operations/failed-operations/{failedOperationId}/replay: {$ref: './cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations~1{failedOperationId}~1replay'}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}
@@ -162,6 +165,7 @@ components:
     BatchId: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/parameters/BatchId}
     EntryId: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/parameters/EntryId}
     CreateTradeCommandId: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/parameters/CreateTradeCommandId}
+    FailedOperationId: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/parameters/FailedOperationId}
   responses:
     BadRequestError: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/responses/BadRequestError}
     UnauthorizedError: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/responses/UnauthorizedError}
@@ -426,6 +430,9 @@ components:
     CreateTradeCommandObservation: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandObservation}
     CreateTradeCommandResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandResponse}
     CreateTradeCommandNullableResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandNullableResponse}
+    FailedOperation: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperation}
+    FailedOperationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationResponse}
+    FailedOperationListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationListResponse}
     GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
     GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
     GovernanceUnpauseApprovalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseApprovalSignerRequest}

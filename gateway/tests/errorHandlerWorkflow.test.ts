@@ -233,7 +233,8 @@ describe('gateway error handler workflow', () => {
       createDecision: jest.fn().mockResolvedValue({
         decisionId: 'decision-1',
       }),
-    } as Pick<ComplianceService, 'createDecision'> as ComplianceService;
+      getTradeStatus: jest.fn().mockResolvedValue(null),
+    } as Pick<ComplianceService, 'createDecision' | 'getTradeStatus'> as ComplianceService;
 
     const replayer = new GatewayFailedOperationReplayer(
       failedOperationStore,

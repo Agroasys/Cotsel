@@ -1,0 +1,178 @@
+/** SPDX-License-Identifier: Apache-2.0 */
+import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
+import { baseTestGatewayConfig } from './support/testConfig';
+import { ComplianceService } from '../src/core/complianceService';
+import { createPostgresComplianceStore } from '../src/core/complianceStore';
+import { createPostgresComplianceWriteStore } from '../src/core/complianceWriteStore';
+import {
+  GatewayErrorHandlerWorkflow,
+  GatewayFailedOperationReplayer,
+} from '../src/core/errorHandlerWorkflow';
+import { createPostgresFailedOperationStore } from '../src/core/failedOperationStore';
+import { SettlementCallbackDispatcher } from '../src/core/settlementCallbackDispatcher';
+import { SettlementService } from '../src/core/settlementService';
+import { createPostgresSettlementStore } from '../src/core/settlementStore';
+
+const describePostgres =
+  process.env.GATEWAY_TEST_USE_LOCAL_POSTGRES === 'true' ||
+  Boolean(process.env.SETTLEMENT_ACTIVITY_DATABASE_URL)
+    ? describe
+    : describe.skip;
+
+describePostgres('failed-operation replay against stored state', () => {
+  jest.setTimeout(60_000);
+
+  test('a callback stays replayable until its receiver accepts it, and pages are bounded', async () => {
+    const db = await createUserActionEnginePostgres();
+    try {
+      const config = {
+        ...baseTestGatewayConfig,
+        settlementCallbackEnabled: true,
+        settlementCallbackUrl: 'http://127.0.0.1:1/unused-callback',
+        settlementCallbackApiKey: 'fixture-key',
+        settlementCallbackApiSecret: 'fixture-secret',
+        settlementCallbackMaxAttempts: 1,
+      };
+      const store = createPostgresSettlementStore(db.runtime);
+      const failedOperations = createPostgresFailedOperationStore(db.runtime);
+      const service = new SettlementService(config, store);
+      for (const name of ['first', 'second']) {
+        const { handoffId } = await service.createHandoff({
+          platformId: 'replay-test',
+          platformHandoffId: name,
+          tradeId: '1',
+          phase: 'lock',
+          settlementChannel: 'cotsel_escrow',
+          displayCurrency: 'USD',
+          displayAmount: '1.00',
+          requestId: 'replay-test',
+          sourceApiKeyId: 'fixture-key',
+        });
+        await service.recordExecutionEvent({
+          handoffId,
+          eventType: 'submitted',
+          executionStatus: 'submitted',
+          reconciliationStatus: 'pending',
+          observedAt: new Date().toISOString(),
+          requestId: 'replay-test',
+          sourceApiKeyId: 'fixture-key',
+        });
+      }
+      let receiverStatus = 503;
+      const dispatcher = new SettlementCallbackDispatcher(config, store, {
+        fetchImpl: (async () => new Response(null, { status: receiverStatus })) as typeof fetch,
+        failedOperationWorkflow: new GatewayErrorHandlerWorkflow(failedOperations),
+      });
+      await dispatcher.processDueDeliveries();
+
+      const firstPage = await failedOperations.list({ page: { limit: 1, offset: 0 } });
+      const secondPage = await failedOperations.list({ page: { limit: 1, offset: 1 } });
+      expect([firstPage.length, secondPage.length]).toEqual([1, 1]);
+      const id = firstPage[0].failedOperationId;
+      expect(secondPage[0].failedOperationId).not.toBe(id);
+
+      const replayer = new GatewayFailedOperationReplayer(
+        failedOperations,
+        {} as ComplianceService,
+        dispatcher,
+      );
+      await expect(replayer.replay(id)).rejects.toMatchObject({
+        statusCode: 502,
+        details: { deliveryStatus: 'dead_letter' },
+      });
+      expect(await failedOperations.get(id)).toMatchObject({ failureState: 'open', retryCount: 2 });
+
+      receiverStatus = 202;
+      await expect(replayer.replay(id)).resolves.toMatchObject({ failureState: 'replayed' });
+      expect(await failedOperations.list({ failureState: 'open' })).toHaveLength(1);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test('stored times decide whether a compliance replay is superseded', async () => {
+    const db = await createUserActionEnginePostgres();
+    try {
+      const store = createPostgresComplianceStore(db.runtime);
+      const compliance = new ComplianceService(
+        store,
+        createPostgresComplianceWriteStore(db.runtime, store),
+      );
+      const failedOperations = createPostgresFailedOperationStore(db.runtime);
+      const principal = {
+        sessionReference: 'session',
+        session: {
+          accountId: 'account',
+          userId: 'uid',
+          walletAddress: '0x00000000000000000000000000000000000000aa',
+          role: 'admin' as const,
+          capabilities: [],
+          signerAuthorizations: [],
+          issuedAt: Date.now(),
+          expiresAt: Date.now() + 60_000,
+        },
+        gatewayRoles: [],
+        operatorActionCapabilities: [],
+        treasuryCapabilities: [],
+        writeEnabled: true,
+      };
+      const payload = {
+        tradeId: 'TRD-1',
+        decisionType: 'KYT' as const,
+        result: 'DENY' as const,
+        reasonCode: 'CMP_PROVIDER_UNAVAILABLE' as const,
+        provider: 'provider',
+        providerRef: 'reference',
+        subjectId: 'subject',
+        subjectType: 'counterparty',
+        riskLevel: 'high' as const,
+        overrideWindowEndsAt: null,
+        correlationId: 'correlation',
+        attestation: null,
+        audit: { reason: 'Recorded decision.', evidenceLinks: [], ticketRef: 'INC-1' },
+      };
+      const requestContext = { requestId: 'request', correlationId: 'correlation', startedAtMs: 0 };
+      const failedAt = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+      const record = (operationKey: string, at: string) =>
+        failedOperations.recordFailure({
+          operationType: 'compliance.create_decision',
+          operationKey,
+          targetService: 'gateway_compliance_write',
+          route: '/compliance/decisions',
+          method: 'POST',
+          requestId: operationKey,
+          idempotencyKey: operationKey,
+          replayEligible: true,
+          terminalErrorClass: 'infrastructure',
+          terminalErrorCode: 'UPSTREAM_UNAVAILABLE',
+          terminalErrorMessage: 'unavailable',
+          failedAt: at,
+          metadata: {
+            replaySpec: { type: 'compliance.create_decision', routePath: '/compliance', payload },
+          },
+        });
+      const before = await record('before', failedAt(-1_000));
+      await compliance.createDecision({
+        ...payload,
+        principal,
+        requestContext,
+        routePath: '/compliance',
+        idempotencyKey: 'live',
+      });
+      const after = await record('after', failedAt(1_000));
+      const replayer = new GatewayFailedOperationReplayer(
+        failedOperations,
+        compliance,
+        {} as SettlementCallbackDispatcher,
+      );
+      await expect(replayer.replay(before.failedOperationId)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      await expect(replayer.replay(after.failedOperationId)).resolves.toMatchObject({
+        failureState: 'replayed',
+      });
+    } finally {
+      await db.close();
+    }
+  });
+});

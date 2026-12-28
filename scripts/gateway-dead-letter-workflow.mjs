@@ -7,9 +7,6 @@ require('ts-node/register/transpile-only');
 const { loadConfig } = require('../gateway/src/config/env');
 const { createPool, closeConnection } = require('../gateway/src/database/index');
 const { createPostgresFailedOperationStore } = require('../gateway/src/core/failedOperationStore');
-const { createPostgresGovernanceActionStore } = require('../gateway/src/core/governanceStore');
-const { createPostgresGovernanceWriteStore } = require('../gateway/src/core/governanceWriteStore');
-const { GovernanceMutationService } = require('../gateway/src/core/governanceMutationService');
 const { createPostgresComplianceStore } = require('../gateway/src/core/complianceStore');
 const { createPostgresComplianceWriteStore } = require('../gateway/src/core/complianceWriteStore');
 const { ComplianceService } = require('../gateway/src/core/complianceService');
@@ -17,7 +14,10 @@ const { createPostgresSettlementStore } = require('../gateway/src/core/settlemen
 const {
   SettlementCallbackDispatcher,
 } = require('../gateway/src/core/settlementCallbackDispatcher');
-const { GatewayFailedOperationReplayer } = require('../gateway/src/core/errorHandlerWorkflow');
+const {
+  GatewayErrorHandlerWorkflow,
+  GatewayFailedOperationReplayer,
+} = require('../gateway/src/core/errorHandlerWorkflow');
 
 async function main() {
   const config = loadConfig();
@@ -25,21 +25,15 @@ async function main() {
 
   try {
     const failedOperationStore = createPostgresFailedOperationStore(pool);
-    const governanceActionStore = createPostgresGovernanceActionStore(pool);
-    const governanceWriteStore = createPostgresGovernanceWriteStore(pool, governanceActionStore);
-    const governanceMutationService = new GovernanceMutationService(
-      config,
-      governanceActionStore,
-      governanceWriteStore,
-    );
     const complianceStore = createPostgresComplianceStore(pool);
     const complianceWriteStore = createPostgresComplianceWriteStore(pool, complianceStore);
     const complianceService = new ComplianceService(complianceStore, complianceWriteStore);
     const settlementStore = createPostgresSettlementStore(pool);
-    const settlementCallbackDispatcher = new SettlementCallbackDispatcher(config, settlementStore);
+    const settlementCallbackDispatcher = new SettlementCallbackDispatcher(config, settlementStore, {
+      failedOperationWorkflow: new GatewayErrorHandlerWorkflow(failedOperationStore),
+    });
     const replayer = new GatewayFailedOperationReplayer(
       failedOperationStore,
-      governanceMutationService,
       complianceService,
       settlementCallbackDispatcher,
     );

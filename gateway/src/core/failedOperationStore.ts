@@ -86,6 +86,7 @@ export interface RecordFailedOperationInput {
 export interface ListFailedOperationsInput {
   failureState?: FailedOperationState;
   replayEligible?: boolean;
+  page?: { limit: number; offset: number };
 }
 
 export class FailedOperationConflictError extends Error {
@@ -166,6 +167,38 @@ function buildPayloadHash(requestPayload: Record<string, unknown> | null | undef
   return crypto.createHash('sha256').update(serialized).digest('hex');
 }
 
+const RECORD_PROJECTION = `
+  failed_operation_id AS "failedOperationId",
+  operation_type AS "operationType",
+  operation_key AS "operationKey",
+  target_service AS "targetService",
+  route,
+  method,
+  payload_hash AS "payloadHash",
+  request_payload AS "requestPayload",
+  request_id AS "requestId",
+  correlation_id AS "correlationId",
+  idempotency_key AS "idempotencyKey",
+  action_key AS "actionKey",
+  actor_id AS "actorId",
+  actor_user_id AS "actorUserId",
+  actor_wallet_address AS "actorWalletAddress",
+  actor_role AS "actorRole",
+  session_reference AS "sessionReference",
+  replay_eligible AS "replayEligible",
+  failure_state AS "failureState",
+  first_failed_at AS "firstFailedAt",
+  last_failed_at AS "lastFailedAt",
+  retry_count AS "retryCount",
+  terminal_error_class AS "terminalErrorClass",
+  terminal_error_code AS "terminalErrorCode",
+  terminal_error_message AS "terminalErrorMessage",
+  metadata,
+  last_replayed_at AS "lastReplayedAt",
+  created_at AS "createdAt",
+  updated_at AS "updatedAt"
+`;
+
 function toScopedKey(operationType: string, operationKey: string): string {
   return `${operationType}\u0000${operationKey}`;
 }
@@ -230,36 +263,7 @@ export function createPostgresFailedOperationStore(pool: Pool): FailedOperationS
            metadata = EXCLUDED.metadata,
            updated_at = NOW()
          WHERE failed_operations.payload_hash = EXCLUDED.payload_hash
-         RETURNING
-           failed_operation_id AS "failedOperationId",
-           operation_type AS "operationType",
-           operation_key AS "operationKey",
-           target_service AS "targetService",
-           route,
-           method,
-           payload_hash AS "payloadHash",
-           request_payload AS "requestPayload",
-           request_id AS "requestId",
-           correlation_id AS "correlationId",
-           idempotency_key AS "idempotencyKey",
-           action_key AS "actionKey",
-           actor_id AS "actorId",
-           actor_user_id AS "actorUserId",
-           actor_wallet_address AS "actorWalletAddress",
-           actor_role AS "actorRole",
-           session_reference AS "sessionReference",
-           replay_eligible AS "replayEligible",
-           failure_state AS "failureState",
-           first_failed_at AS "firstFailedAt",
-           last_failed_at AS "lastFailedAt",
-           retry_count AS "retryCount",
-           terminal_error_class AS "terminalErrorClass",
-           terminal_error_code AS "terminalErrorCode",
-           terminal_error_message AS "terminalErrorMessage",
-           metadata,
-           last_replayed_at AS "lastReplayedAt",
-           created_at AS "createdAt",
-           updated_at AS "updatedAt"`,
+         RETURNING ${RECORD_PROJECTION}`,
         [
           input.operationType,
           input.operationKey,
@@ -297,36 +301,7 @@ export function createPostgresFailedOperationStore(pool: Pool): FailedOperationS
 
     async get(failedOperationId) {
       const result = await pool.query<FailedOperationRow>(
-        `SELECT
-           failed_operation_id AS "failedOperationId",
-           operation_type AS "operationType",
-           operation_key AS "operationKey",
-           target_service AS "targetService",
-           route,
-           method,
-           payload_hash AS "payloadHash",
-           request_payload AS "requestPayload",
-           request_id AS "requestId",
-           correlation_id AS "correlationId",
-           idempotency_key AS "idempotencyKey",
-           action_key AS "actionKey",
-           actor_id AS "actorId",
-           actor_user_id AS "actorUserId",
-           actor_wallet_address AS "actorWalletAddress",
-           actor_role AS "actorRole",
-           session_reference AS "sessionReference",
-           replay_eligible AS "replayEligible",
-           failure_state AS "failureState",
-           first_failed_at AS "firstFailedAt",
-           last_failed_at AS "lastFailedAt",
-           retry_count AS "retryCount",
-           terminal_error_class AS "terminalErrorClass",
-           terminal_error_code AS "terminalErrorCode",
-           terminal_error_message AS "terminalErrorMessage",
-           metadata,
-           last_replayed_at AS "lastReplayedAt",
-           created_at AS "createdAt",
-           updated_at AS "updatedAt"
+        `SELECT ${RECORD_PROJECTION}
          FROM failed_operations
          WHERE failed_operation_id = $1`,
         [failedOperationId],
@@ -349,41 +324,19 @@ export function createPostgresFailedOperationStore(pool: Pool): FailedOperationS
         conditions.push(`replay_eligible = $${params.length}`);
       }
 
+      let pageClause = '';
+      if (input.page) {
+        params.push(input.page.limit, input.page.offset);
+        pageClause = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
+      }
+
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const result = await pool.query<FailedOperationRow>(
-        `SELECT
-           failed_operation_id AS "failedOperationId",
-           operation_type AS "operationType",
-           operation_key AS "operationKey",
-           target_service AS "targetService",
-           route,
-           method,
-           payload_hash AS "payloadHash",
-           request_payload AS "requestPayload",
-           request_id AS "requestId",
-           correlation_id AS "correlationId",
-           idempotency_key AS "idempotencyKey",
-           action_key AS "actionKey",
-           actor_id AS "actorId",
-           actor_user_id AS "actorUserId",
-           actor_wallet_address AS "actorWalletAddress",
-           actor_role AS "actorRole",
-           session_reference AS "sessionReference",
-           replay_eligible AS "replayEligible",
-           failure_state AS "failureState",
-           first_failed_at AS "firstFailedAt",
-           last_failed_at AS "lastFailedAt",
-           retry_count AS "retryCount",
-           terminal_error_class AS "terminalErrorClass",
-           terminal_error_code AS "terminalErrorCode",
-           terminal_error_message AS "terminalErrorMessage",
-           metadata,
-           last_replayed_at AS "lastReplayedAt",
-           created_at AS "createdAt",
-           updated_at AS "updatedAt"
+        `SELECT ${RECORD_PROJECTION}
          FROM failed_operations
          ${whereClause}
-         ORDER BY last_failed_at DESC, failed_operation_id DESC`,
+         ORDER BY last_failed_at DESC, failed_operation_id DESC
+         ${pageClause}`,
         params,
       );
 
@@ -526,6 +479,7 @@ export function createInMemoryFailedOperationStore(
             : true,
         )
         .sort((left, right) => right.lastFailedAt.localeCompare(left.lastFailedAt))
+        .slice(input.page?.offset ?? 0, input.page && input.page.offset + input.page.limit)
         .map((record) => ({ ...record, metadata: { ...record.metadata } }));
     },
 

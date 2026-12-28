@@ -26,7 +26,8 @@
     "paths/freeze-requests-01.yml",
     "paths/registry-protection.yml",
     "paths/operations-diagnostics.yml",
-    "paths/create-trade-recovery.yml"
+    "paths/create-trade-recovery.yml",
+    "paths/failed-operations.yml"
   ],
   "components": [
     "components/shared.yml",
@@ -58,6 +59,7 @@
     "components/schemas-registry-protection.yml",
     "components/schemas-operations-diagnostics.yml",
     "components/schemas-create-trade-recovery.yml",
+    "components/schemas-failed-operations.yml",
     "components/schemas-governance-unpause.yml"
   ]
 }
