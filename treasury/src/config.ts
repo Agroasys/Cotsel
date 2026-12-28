@@ -57,6 +57,8 @@ export interface TreasuryConfig {
   rpcStallTimeoutMs?: number;
   chainId?: number;
   escrowAddress?: string;
+  /** The Order Escrow V2 deployment and its own indexer. Null until version 2 is accounted for. */
+  orderEscrowV2: { escrowAddress: string; indexerGraphqlUrl: string } | null;
   usdcAddress?: string;
   explorerBaseUrl?: string | null;
   reconciliationDb: {
@@ -181,6 +183,32 @@ function resolveNonceStoreMode(nodeEnv: string): NonceStoreMode {
   }
 
   throw new Error('NONCE_STORE must be one of: redis, postgres, inmemory');
+}
+
+/** Fees of version 2 are read only when its escrow, its indexer and the settlement chain are all named. */
+function resolveOrderEscrowV2(
+  runtime: { chainId?: number; escrowAddress?: string | null; usdcAddress?: string | null } | null,
+): TreasuryConfig['orderEscrowV2'] {
+  const escrowAddress = optionalEnv('TREASURY_ORDER_ESCROW_V2_ADDRESS')?.toLowerCase();
+  const indexer = optionalEnv('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL');
+  if (!escrowAddress && !indexer) return null;
+  assert(
+    escrowAddress && indexer,
+    'TREASURY_ORDER_ESCROW_V2_ADDRESS and TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL must be set together',
+  );
+  assert(
+    /^0x[0-9a-f]{40}$/.test(escrowAddress) &&
+      escrowAddress !== runtime?.escrowAddress?.toLowerCase(),
+    'TREASURY_ORDER_ESCROW_V2_ADDRESS must be the address of a separate escrow',
+  );
+  assert(
+    runtime?.chainId && runtime.usdcAddress,
+    'Order Escrow V2 accounting requires the settlement chain and TREASURY_USDC_ADDRESS',
+  );
+  return {
+    escrowAddress,
+    indexerGraphqlUrl: envUrl('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL'),
+  };
 }
 
 export function loadConfig(): TreasuryConfig {
@@ -366,6 +394,7 @@ export function loadConfig(): TreasuryConfig {
       : undefined,
     chainId: runtime?.chainId,
     escrowAddress: runtime?.escrowAddress ?? undefined,
+    orderEscrowV2: resolveOrderEscrowV2(runtime),
     usdcAddress: runtime?.usdcAddress ?? undefined,
     explorerBaseUrl: runtime?.explorerBaseUrl ?? null,
     reconciliationDb: reconciliationDbName

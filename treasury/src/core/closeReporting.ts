@@ -3,6 +3,7 @@ import {
   getAccountingPeriodById,
   getSweepBatchDetail,
   getTreasuryClaimEventByBatchId,
+  listQuarantinedOrderV2Fees,
   listLedgerEntryAccountingProjections,
   listSweepBatches,
 } from '../database/queries';
@@ -392,9 +393,10 @@ export async function loadTreasuryAccountingPeriodClosePacket(
     throw new CallerSafeError('Accounting period not found');
   }
 
-  const [entries, batches] = await Promise.all([
+  const [entries, batches, quarantinedFees] = await Promise.all([
     loadAllAccountingEntriesUpTo(period.ends_at),
     loadAllSweepBatchesForPeriod(periodId),
+    listQuarantinedOrderV2Fees(period.ends_at),
   ]);
 
   const batchReports = await Promise.all(
@@ -438,6 +440,16 @@ export async function loadTreasuryAccountingPeriodClosePacket(
 
   const blockingIssues = dedupeIssues([
     ...rollforward.blocking_issues,
+    ...quarantinedFees.map<TreasuryCloseIssue>((fee) => ({
+      code: 'ORDER_V2_FEE_QUARANTINED',
+      severity: 'BLOCKING',
+      owner: 'FINANCE',
+      message: fee.quarantine_reason,
+      trade_id: fee.order_key,
+      sweep_batch_id: null,
+      ledger_entry_id: null,
+      details: { feeEventId: fee.id, amountRaw: fee.amount_raw, transactionHash: fee.tx_hash },
+    })),
     ...(reconciliationSummary.status !== 'CLEAR'
       ? [
           {

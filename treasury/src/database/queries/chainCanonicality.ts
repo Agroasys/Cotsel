@@ -169,6 +169,14 @@ export async function recordLedgerEntryOrphaned(data: {
       [data.ledgerEntryId, data.observedBlockHash, data.reorgDepth, data.stableBlockNumber],
     );
 
+    // The earning is gone with its block, so the order can no longer count it.
+    await client.query(
+      `UPDATE treasury_order_v2_fee_events SET orphaned_at = NOW()
+       WHERE orphaned_at IS NULL
+         AND id = (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = $1)`,
+      [data.ledgerEntryId],
+    );
+
     // Revoking eligibility is the guarantee; cancelling the lifecycle is the
     // operator-visible consequence where the lifecycle can still move. An entry
     // already in a terminal state keeps it -- money that has left cannot be

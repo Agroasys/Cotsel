@@ -1,0 +1,84 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Books the fees of Order Escrow V2 up to one finalized block. It has its own cursor, because version 1 and
+ * version 2 are different contracts with different indexers.
+ */
+import { config } from '../config';
+import { recordOrderV2FeeEvent, sumOrderV2OutstandingFees } from '../database/queries';
+import type { OrderV2EventLocation, OrderV2IndexerClient } from '../indexer/orderV2Client';
+import type { OrderV2Deployment, OrderV2FeeReader } from './orderV2Fees';
+
+export interface OrderV2IngestionWindow {
+  fetched: number;
+  inserted: number;
+  nextBlockNumber: number;
+}
+
+export class OrderV2FeeIngestion {
+  constructor(
+    private readonly deployment: OrderV2Deployment,
+    private readonly indexer: Pick<OrderV2IndexerClient, 'fetchFeeEvents'>,
+    private readonly reader: Pick<OrderV2FeeReader, 'read' | 'readOutstandingFees'>,
+  ) {}
+
+  /**
+   * An event that cannot be proven stops the run with an error and leaves the cursor where it was. Events that
+   * were already stored are recognised when the same blocks are read again.
+   */
+  async ingest(fromBlock: number, toBlock: number): Promise<OrderV2IngestionWindow> {
+    let fetched = 0;
+    let inserted = 0;
+    let after = { blockNumber: fromBlock, logIndex: -1 };
+    while (fromBlock <= toBlock) {
+      const page = await this.indexer.fetchFeeEvents({
+        after,
+        toBlock,
+        limit: config.ingestBatchSize,
+      });
+      for (const location of page) {
+        requireNext(after, location, toBlock);
+        const event = await this.reader.read(location);
+        if (event) inserted += await recordOrderV2FeeEvent(this.deployment, event);
+        after = { blockNumber: location.blockNumber, logIndex: location.logIndex };
+        fetched += 1;
+      }
+      if (page.length < config.ingestBatchSize) {
+        await this.requireCompleteFees(toBlock);
+        return { fetched, inserted, nextBlockNumber: toBlock + 1 };
+      }
+      // A block is read whole or read again, so the run never stops inside its first one.
+      if (fetched >= config.ingestMaxEvents && after.blockNumber !== fromBlock)
+        return { fetched, inserted, nextBlockNumber: after.blockNumber };
+    }
+    return { fetched, inserted, nextBlockNumber: fromBlock };
+  }
+
+  /**
+   * An indexer that misses an event, or that follows another contract, looks the same as a quiet escrow. The
+   * escrow itself says how many fees it still holds, so the recorded events must explain exactly that amount.
+   */
+  private async requireCompleteFees(blockNumber: number): Promise<void> {
+    const [onChain, recorded] = await Promise.all([
+      this.reader.readOutstandingFees(blockNumber),
+      sumOrderV2OutstandingFees(this.deployment, blockNumber),
+    ]);
+    if (onChain !== recorded)
+      throw new Error(
+        `Order escrow V2 holds ${onChain} in fees at block ${blockNumber}, but the recorded events explain ${recorded}`,
+      );
+  }
+}
+
+function requireNext(
+  after: { blockNumber: number; logIndex: number },
+  next: OrderV2EventLocation,
+  toBlock: number,
+) {
+  if (
+    next.blockNumber > toBlock ||
+    next.blockNumber < after.blockNumber ||
+    (next.blockNumber === after.blockNumber && next.logIndex <= after.logIndex)
+  )
+    throw new Error('Order escrow V2 indexer returned events outside the requested order');
+}

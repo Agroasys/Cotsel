@@ -71,6 +71,13 @@
       "file": "010_export_bounds.sql",
       "sha256": "9e3093b9210e3c4d9086b681d364821676af3fdc11ba607f22ecccb529748cc6",
       "schema_sha256": "ed35fd10984980adc140a18219e33c4708ba5909a88b061960c8ea12450fecd4"
+    },
+    {
+      "version": "202612280011",
+      "name": "order_v2_fee_events",
+      "file": "011_order_v2_fee_events.sql",
+      "sha256": "d7488a8754a0d3f2f35548727487c6aa7d1d36aabfc665d6d0721de3010cfd4e",
+      "schema_sha256": "3d319fb893bca6303adf4c8a21f749ea093bbe8b006f223f9f62e34b30e20dee"
     }
   ]
 }
