@@ -18,6 +18,7 @@ import {
   publicFailureMessage,
   SignerPendingError,
   TradeContainedError,
+  tradePausedMessage,
   ValidationError,
 } from '../utils/errors';
 import { incrementOracleExhaustedRetries } from '../metrics/counters';
@@ -117,11 +118,7 @@ export async function executeTriggerWithRetry(
       await sdkClient.assertFundedBinding(binding);
       // Waiting for the signer takes time, so a pause can land after the first check.
       if (await sdkClient.isTradePaused(trigger.trade_id))
-        throw new TradeContainedError(
-          trigger.trade_id,
-          null,
-          `Trade ${trigger.trade_id} is paused; oracle actions are blocked until an admin resumes it`,
-        );
+        throw new TradeContainedError(trigger.trade_id, null, tradePausedMessage(trigger.trade_id));
       await containmentGuard.assertMayProgress(trigger.trade_id);
       const claimed = await reserveSigner(async () =>
         claimTriggerDispatch(

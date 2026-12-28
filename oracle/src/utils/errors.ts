@@ -65,6 +65,9 @@ export class TradeContainedError extends OracleError {
   }
 }
 
+export const tradePausedMessage = (tradeId: string) =>
+  `Trade ${tradeId} is paused; oracle actions are blocked until an admin resumes it`;
+
 /**
  * The signer cannot send yet, because an earlier command or transaction still holds it.
  *

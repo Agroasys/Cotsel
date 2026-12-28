@@ -9,7 +9,12 @@ import {
   updateTrigger,
 } from '../database/queries';
 import { generateActionKey, generateRequestId, generateIdempotencyKey } from '../utils/crypto';
-import { getErrorMessage, SignerPendingError, ValidationError } from '../utils/errors';
+import {
+  getErrorMessage,
+  SignerPendingError,
+  tradePausedMessage,
+  ValidationError,
+} from '../utils/errors';
 import { Logger } from '../utils/logger';
 import {
   incrementOracleRedriveAttempts,
@@ -201,9 +206,7 @@ export class TriggerManager {
    */
   private async assertTradeMayProgress(tradeId: string): Promise<void> {
     if (await this.sdkClient.isTradePaused(tradeId)) {
-      throw new ValidationError(
-        `Trade ${tradeId} is paused; oracle actions are blocked until an admin resumes it`,
-      );
+      throw new ValidationError(tradePausedMessage(tradeId));
     }
 
     await this.containmentGuard.assertMayProgress(tradeId);
