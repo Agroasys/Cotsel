@@ -6,6 +6,12 @@ import { config } from '../config';
 import { Logger } from '../utils/logger';
 import type { TradeReconciliationGate } from './reconciliationGate';
 
+/**
+ * How far the reviewed block may lie behind the clock, on top of the allowed age of a run. Finality and the indexer
+ * need part of it. Without this limit a new signature would make an old view of the chain look fresh.
+ */
+const CHECKPOINT_LAG_SECONDS = 3_600;
+
 type QueryReader = Pick<Pool, 'query'>;
 
 /** The deployment that Treasury accounts for, and who may sign its reviews. */
@@ -120,6 +126,8 @@ async function readVerdicts(
   const completedAt = manifest ? new Date(manifest.completedAt) : null;
   const ageMs = completedAt ? now.getTime() - completedAt.getTime() : NaN;
   const fresh = ageMs >= 0 && ageMs <= maxAgeSeconds * 1000;
+  const checkpointAgeMs = manifest ? now.getTime() - Date.parse(manifest.checkpointAt) : NaN;
+  const currentView = checkpointAgeMs <= (maxAgeSeconds + CHECKPOINT_LAG_SECONDS) * 1000;
   const staleRunningRunCount = stuck.rows[0].count;
   const runReasons = [
     ...(verified.ok
@@ -127,6 +135,9 @@ async function readVerdicts(
       : [`Latest order escrow V2 run failed evidence verification: ${verified.reason}`]),
     ...(manifest && !fresh
       ? [`Latest order escrow V2 run is not from the last ${maxAgeSeconds} seconds`]
+      : []),
+    ...(manifest && !currentView
+      ? ['Latest order escrow V2 run reviewed a block that is too old']
       : []),
     ...(manifest && !manifest.coverageComplete
       ? ['Latest order escrow V2 run found gaps between the chain and the indexer']
@@ -160,7 +171,7 @@ async function readVerdicts(
           status: !blockedReasons.length ? 'CLEAR' : undecided ? 'UNKNOWN' : 'BLOCKED',
           runKey,
           driftCount: incident ? 1 : 0,
-          freshness: fresh ? 'FRESH' : 'STALE',
+          freshness: fresh && currentView ? 'FRESH' : 'STALE',
           completedAt,
           staleRunningRunCount,
           coverageFromBlock: manifest?.deploymentBlock ?? null,

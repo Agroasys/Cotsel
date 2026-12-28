@@ -4,7 +4,7 @@ import type { FindingSigner } from './core/findingSigner';
 import { RunLease, createLeaseOwner } from './core/runLease';
 import type { OrderRunResult, OrderRuns } from './database/orderRuns';
 import { readDeployment } from './order-v2-coverage-cli';
-import { connectWitnesses } from './order-v2-inputs';
+import { connectWitnesses, describeError } from './order-v2-inputs';
 import { reviewAllOrders } from './orderV2DeploymentReview';
 
 /** One durable, signed review. A review that cannot decide is stored as failed and is no evidence. */
@@ -102,9 +102,7 @@ if (require.main === module) {
         process.exitCode = 1;
     },
     (error: unknown) => {
-      process.stderr.write(
-        (error instanceof Error ? error.message : 'Order review run failed') + '\n',
-      );
+      process.stderr.write(describeError(error) + '\n');
       process.exitCode = 1;
     },
   );

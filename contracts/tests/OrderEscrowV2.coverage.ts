@@ -359,6 +359,8 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
         { rows },
       );
       expect(found.coverageComplete).to.equal(true);
+      const block = await ethers.provider.getBlock(found.checkpoint.number);
+      expect(Date.parse(found.checkpointAt)).to.equal(block!.timestamp * 1000);
       expect(found.result).to.deep.equal({
         [refunded.orderKey]: 'reconciled',
         [paid.orderKey]: 'reconciled',

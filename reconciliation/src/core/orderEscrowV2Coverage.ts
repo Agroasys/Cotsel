@@ -66,12 +66,14 @@ export async function collectDeploymentEvidence(provider: JsonRpcProvider, scope
     ['function balanceOf(address) view returns (uint256)'],
     provider,
   );
-  const [asset, totalProtected, treasuryAccrued, balance] = await Promise.all([
+  const [asset, totalProtected, treasuryAccrued, balance, block] = await Promise.all([
     escrow.asset({ blockTag }),
     escrow.totalProtected({ blockTag }),
     escrow.treasuryAccrued({ blockTag }),
     token.getFunction('balanceOf')(scope.escrow, { blockTag }) as Promise<bigint>,
+    provider.getBlock(blockTag),
   ]);
+  if (!block) throw new Error('The chain witness does not have the checkpoint');
   if (asset.toLowerCase() !== scope.asset) throw new Error('The escrow holds a different asset');
   const explained = explainBalances(events);
   if (explained.protected !== totalProtected || explained.accrued !== treasuryAccrued)
@@ -81,6 +83,7 @@ export async function collectDeploymentEvidence(provider: JsonRpcProvider, scope
   const funded = events.filter(({ eventName }) => eventName === 'OrderFunded');
   return {
     finalizedBlock,
+    checkpointAt: new Date(block.timestamp * 1000).toISOString(),
     events,
     orders: funded.map(({ orderKey }) => String(orderKey)).sort(),
     totalProtected: String(totalProtected),

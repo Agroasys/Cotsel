@@ -6,6 +6,13 @@ import type { DeploymentEvent } from './core/orderEscrowV2Coverage';
 export const WORD = /^0x[a-f0-9]{64}$/;
 export const ADDRESS = /^0x[a-f0-9]{40}$/;
 
+/** For the log. The full message of an ethers error contains the request, and so the key in an RPC address. */
+export function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown error';
+  const { shortMessage } = error as { shortMessage?: unknown };
+  return typeof shortMessage === 'string' ? shortMessage : error.message;
+}
+
 export function requireValue(value: string | undefined, pattern: RegExp, name: string) {
   if (!value || !pattern.test(value)) throw new Error(`Invalid or missing --${name}`);
   return value;

@@ -1,4 +1,5 @@
 import { CallerSafeError } from '@agroasys/shared-http';
+import { findUnreadOrderV2Period } from './orderV2PeriodCoverage';
 import {
   getAccountingPeriodById,
   getSweepBatchDetail,
@@ -394,6 +395,7 @@ export async function loadTreasuryAccountingPeriodClosePacket(
     throw new CallerSafeError('Accounting period not found');
   }
 
+  const unreadOrderV2 = await findUnreadOrderV2Period(period.ends_at);
   const [entries, batches, quarantinedFees, unmatchedSweeps] = await Promise.all([
     loadAllAccountingEntriesUpTo(period.ends_at),
     loadAllSweepBatchesForPeriod(periodId),
@@ -442,6 +444,20 @@ export async function loadTreasuryAccountingPeriodClosePacket(
 
   const blockingIssues = dedupeIssues([
     ...rollforward.blocking_issues,
+    ...(unreadOrderV2
+      ? [
+          {
+            code: 'ORDER_V2_PERIOD_UNREAD',
+            severity: 'BLOCKING',
+            owner: 'TREASURY',
+            message: unreadOrderV2,
+            trade_id: null,
+            sweep_batch_id: null,
+            ledger_entry_id: null,
+            details: {},
+          } satisfies TreasuryCloseIssue,
+        ]
+      : []),
     ...quarantinedFees.map<TreasuryCloseIssue>((fee) => ({
       code: 'ORDER_V2_FEE_QUARANTINED',
       severity: 'BLOCKING',

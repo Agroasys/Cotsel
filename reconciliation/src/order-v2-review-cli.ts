@@ -23,6 +23,7 @@ import {
   safeEndpoint,
   witnessEndpoints,
   WORD,
+  describeError,
 } from './order-v2-inputs';
 import type { OrderContainments } from './database/orderContainments';
 
@@ -234,9 +235,7 @@ if (require.main === module) {
   void review().then(
     (report) => process.stdout.write(JSON.stringify(report) + '\n'),
     (error: unknown) => {
-      process.stderr.write(
-        (error instanceof Error ? error.message : 'Order reconciliation failed') + '\n',
-      );
+      process.stderr.write(describeError(error) + '\n');
       process.exitCode = 1;
     },
   );
