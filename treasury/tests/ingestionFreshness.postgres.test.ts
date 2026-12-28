@@ -50,6 +50,7 @@ function completedResult(
     ingestedThroughBlockNumber: 990,
     nextTradeBlockNumber: 991,
     nextClaimBlockNumber: 991,
+    nextOrderV2BlockNumber: null,
     windowExhausted: true,
     blockedReason: null,
     ...overrides,

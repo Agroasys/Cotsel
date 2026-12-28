@@ -48,6 +48,7 @@ function completedResult(
     ingestedThroughBlockNumber: 980,
     nextTradeBlockNumber: 981,
     nextClaimBlockNumber: 981,
+    nextOrderV2BlockNumber: null,
     windowExhausted: true,
     blockedReason: null,
     ...overrides,

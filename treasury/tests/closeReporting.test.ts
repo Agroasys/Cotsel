@@ -12,6 +12,7 @@ jest.mock('../src/database/queries', () => ({
   getSweepBatchDetail: jest.fn(),
   getTreasuryClaimEventByBatchId: jest.fn(),
   listLedgerEntryAccountingProjections: jest.fn(),
+  listQuarantinedOrderV2Fees: jest.fn().mockResolvedValue([]),
   listSweepBatches: jest.fn(),
 }));
 
@@ -431,6 +432,31 @@ describe('treasury close reporting', () => {
     expect(packet.ready_for_close).toBe(false);
     expect(packet.blocking_issues.map((issue) => issue.code)).toContain('SWEEP_TX_UNMATCHED');
     expect(packet.batches).toHaveLength(501);
+  });
+
+  test('a quarantined version 2 fee blocks the close', async () => {
+    jest.mocked(queries.getAccountingPeriodById).mockResolvedValue(makePeriod());
+    jest.mocked(queries.listLedgerEntryAccountingProjections).mockResolvedValue([]);
+    jest.mocked(queries.listSweepBatches).mockResolvedValue([]);
+    jest.mocked(queries.listQuarantinedOrderV2Fees).mockResolvedValueOnce([
+      {
+        id: 4,
+        order_key: '0xorder',
+        amount_raw: '5',
+        tx_hash: '0xtx',
+        quarantine_reason: 'No approved rule says which component was kept',
+      },
+    ] as never);
+
+    const packet = await loadTreasuryAccountingPeriodClosePacket(7, {
+      assessTrades: jest.fn(),
+      summarizeTrades: jest.fn(),
+    } as never);
+
+    expect(packet.ready_for_close).toBe(false);
+    expect(packet.blocking_issues).toEqual([
+      expect.objectContaining({ code: 'ORDER_V2_FEE_QUARANTINED', trade_id: '0xorder' }),
+    ]);
   });
 
   test('warning-only close issues surface without blocking close readiness', async () => {

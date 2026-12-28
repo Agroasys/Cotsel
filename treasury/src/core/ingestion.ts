@@ -1,6 +1,7 @@
 import { splitPlatformFeeComponents } from '@agroasys/sdk';
 import { config } from '../config';
 import { IndexerClient } from '../indexer/client';
+import { OrderV2IndexerClient } from '../indexer/orderV2Client';
 import {
   getIngestionWatermark,
   setIngestionWatermark,
@@ -8,6 +9,8 @@ import {
   upsertTreasuryClaimEvent,
 } from '../database/queries';
 import { ChainCanonicalityVerifier } from './chainCanonicality';
+import { OrderV2FeeIngestion } from './orderV2FeeIngestion';
+import { OrderV2FeeReader } from './orderV2Fees';
 import { createSettlementProvider } from './settlementProvider';
 import { Logger } from '../utils/logger';
 import type { IndexerTradeEvent } from '../indexer/types';
@@ -34,8 +37,13 @@ function resolvePlatformFeeSplit(event: {
 
 export const TRADE_EVENT_CURSOR = 'trade_events';
 export const CLAIM_EVENT_CURSOR = 'claim_events';
-/** Both cursors advance in the same run, so freshness is judged across both. */
-export const INGESTION_CURSORS = [TRADE_EVENT_CURSOR, CLAIM_EVENT_CURSOR];
+export const ORDER_V2_FEE_CURSOR = 'order_v2_fee_events';
+/** All cursors advance in the same run, so freshness is judged across all of them. */
+export const INGESTION_CURSORS = [
+  TRADE_EVENT_CURSOR,
+  CLAIM_EVENT_CURSOR,
+  ...(config.orderEscrowV2 ? [ORDER_V2_FEE_CURSOR] : []),
+];
 
 export interface TreasuryIngestionResult {
   fetched: number;
@@ -59,6 +67,8 @@ export interface TreasuryIngestionResult {
   windowExhausted: boolean;
   nextTradeBlockNumber: number;
   nextClaimBlockNumber: number;
+  /** Null while version 2 is not configured. */
+  nextOrderV2BlockNumber: number | null;
   /** Set when the run refused to ingest; `fetched` is then 0 by construction. */
   blockedReason: string | null;
 }
@@ -72,19 +82,35 @@ function provenCoverage(nextBlockNumber: number): number | null {
   return nextBlockNumber > 0 ? nextBlockNumber - 1 : null;
 }
 
-/** Both cursors advance in one run, so the weaker one bounds the run's claim. */
-function lowestCoverage(first: number | null, second: number | null): number | null {
-  if (first === null || second === null) {
-    return null;
-  }
-
-  return Math.min(first, second);
+/** All cursors advance in one run, so the weakest one bounds the run's claim. */
+function lowestCoverage(coverages: Array<number | null>): number | null {
+  return coverages.reduce((lowest, coverage) =>
+    lowest === null || coverage === null ? null : Math.min(lowest, coverage),
+  );
 }
 
 interface WindowOutcome {
   fetched: number;
   inserted: number;
   nextBlockNumber: number;
+}
+
+export interface OrderV2Accounting {
+  indexer: Pick<OrderV2IndexerClient, 'fetchProcessedBlock'>;
+  ingestion: Pick<OrderV2FeeIngestion, 'ingest'>;
+}
+
+function createOrderV2Accounting(
+  chain: ReturnType<typeof createSettlementProvider>,
+): OrderV2Accounting | null {
+  const { orderEscrowV2, chainId, usdcAddress } = config;
+  if (!orderEscrowV2) return null;
+  if (!chain || !chainId || !usdcAddress)
+    throw new Error('Order escrow V2 accounting requires the settlement chain');
+  const deployment = { chainId, escrowAddress: orderEscrowV2.escrowAddress, usdcAddress };
+  const indexer = new OrderV2IndexerClient(orderEscrowV2.indexerGraphqlUrl, deployment);
+  const reader = new OrderV2FeeReader(chain, deployment, (key) => indexer.fetchFunding(key));
+  return { indexer, ingestion: new OrderV2FeeIngestion(deployment, indexer, reader) };
 }
 
 /**
@@ -105,13 +131,12 @@ interface WindowOutcome {
 export class TreasuryIngestionService {
   private readonly indexerClient = new IndexerClient(config.indexerGraphqlUrl);
   private readonly verifier: ChainCanonicalityVerifier;
+  private readonly orderV2: OrderV2Accounting | null;
 
-  constructor(deps?: { verifier?: ChainCanonicalityVerifier }) {
-    this.verifier =
-      deps?.verifier ??
-      new ChainCanonicalityVerifier({
-        provider: createSettlementProvider(),
-      });
+  constructor(deps?: { verifier?: ChainCanonicalityVerifier; orderV2?: OrderV2Accounting | null }) {
+    const provider = deps?.verifier ? null : createSettlementProvider();
+    this.verifier = deps?.verifier ?? new ChainCanonicalityVerifier({ provider });
+    this.orderV2 = deps?.orderV2 !== undefined ? deps.orderV2 : createOrderV2Accounting(provider);
   }
 
   async ingestOnce(): Promise<TreasuryIngestionResult> {
@@ -167,15 +192,26 @@ export class TreasuryIngestionService {
     await setIngestionWatermark(trades.nextBlockNumber, TRADE_EVENT_CURSOR, tradeCoverage);
     await setIngestionWatermark(claims.nextBlockNumber, CLAIM_EVENT_CURSOR, claimCoverage);
 
+    // After version 1 is stored, so a problem in version 2 never repeats or loses version 1 work.
+    const orderV2 = await this.ingestOrderV2(head.finalizedBlockNumber);
+
     const result: TreasuryIngestionResult = {
-      fetched: trades.fetched + claims.fetched,
-      inserted: trades.inserted + claims.inserted,
+      fetched: trades.fetched + claims.fetched + (orderV2?.fetched ?? 0),
+      inserted: trades.inserted + claims.inserted + (orderV2?.inserted ?? 0),
       stableBlockNumber: head.finalizedBlockNumber,
       indexerProcessedBlockNumber: indexerProcessed,
-      ingestedThroughBlockNumber: lowestCoverage(tradeCoverage, claimCoverage),
-      windowExhausted: trades.nextBlockNumber > toBlock && claims.nextBlockNumber > toBlock,
+      ingestedThroughBlockNumber: lowestCoverage([
+        tradeCoverage,
+        claimCoverage,
+        ...(orderV2 ? [provenCoverage(orderV2.nextBlockNumber)] : []),
+      ]),
+      windowExhausted:
+        trades.nextBlockNumber > toBlock &&
+        claims.nextBlockNumber > toBlock &&
+        (orderV2 === null || orderV2.nextBlockNumber > orderV2.toBlock),
       nextTradeBlockNumber: trades.nextBlockNumber,
       nextClaimBlockNumber: claims.nextBlockNumber,
+      nextOrderV2BlockNumber: orderV2?.nextBlockNumber ?? null,
       blockedReason: null,
     };
 
@@ -202,8 +238,29 @@ export class TreasuryIngestionService {
       windowExhausted: false,
       nextTradeBlockNumber: state.tradeWatermark,
       nextClaimBlockNumber: state.claimWatermark,
+      nextOrderV2BlockNumber: null,
       blockedReason,
     };
+  }
+
+  /** An error here fails the whole run, because Treasury may not call its evidence complete without version 2. */
+  private async ingestOrderV2(finalizedBlock: number) {
+    if (!this.orderV2) return null;
+    const { indexer, ingestion } = this.orderV2;
+    const processed = await indexer.fetchProcessedBlock();
+    if (processed === null)
+      throw new Error('Order escrow V2 indexer did not report a processed block height');
+    const toBlock = Math.min(finalizedBlock, processed);
+    const window = await ingestion.ingest(
+      await getIngestionWatermark(ORDER_V2_FEE_CURSOR),
+      toBlock,
+    );
+    await setIngestionWatermark(
+      window.nextBlockNumber,
+      ORDER_V2_FEE_CURSOR,
+      provenCoverage(window.nextBlockNumber),
+    );
+    return { ...window, toBlock };
   }
 
   /**

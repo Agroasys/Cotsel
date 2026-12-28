@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import type { PoolClient } from 'pg';
 import { pool } from '../connection';
 import { assertCanonicalRawAmount } from '../../core/canonicalAmount';
 import { normalizeBlockHash, normalizeLogAddress } from '../../core/chainCanonicality';
@@ -44,7 +45,7 @@ const PROOF_UNCHANGED = [
   .map((column) => `treasury_ledger_entries.${column} IS NOT DISTINCT FROM EXCLUDED.${column}`)
   .join('\n              AND ');
 
-export async function upsertLedgerEntryWithInitialState(data: {
+export interface LedgerEntryWrite {
   entryKey: string;
   tradeId: string;
   txHash: string;
@@ -60,7 +61,32 @@ export async function upsertLedgerEntryWithInitialState(data: {
   metadata: Record<string, unknown>;
   initialStateNote?: string;
   initialStateActor?: string;
-}): Promise<{ entry: LedgerEntry; initialStateCreated: boolean }> {
+  /** The version 2 fee event that earned this entry. Version 1 has none. */
+  orderV2FeeEventId?: number;
+}
+
+export async function upsertLedgerEntryWithInitialState(
+  data: LedgerEntryWrite,
+): Promise<{ entry: LedgerEntry; initialStateCreated: boolean }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const written = await writeLedgerEntry(client, data);
+    await client.query('COMMIT');
+    return written;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Writes one entry and its first state inside the transaction of the caller. */
+export async function writeLedgerEntry(
+  client: Pick<PoolClient, 'query'>,
+  data: LedgerEntryWrite,
+): Promise<{ entry: LedgerEntry; initialStateCreated: boolean }> {
   // Ingress is the last point where a non-canonical amount can still be
   // attributed to its source event rather than discovered during a close.
   assertCanonicalRawAmount(data.amountRaw, 'amountRaw');
@@ -80,126 +106,115 @@ export async function upsertLedgerEntryWithInitialState(data: {
     throw new Error(`logAddress is not a canonical contract address: ${data.logAddress}`);
   }
 
-  const client = await pool.connect();
+  const entryResult = await client.query<LedgerEntry>(
+    // The `WHERE` on the conflict path is what keeps a revocation from being
+    // undone by a routine re-ingest. An ORPHANED entry is preserved exactly as
+    // the reorganization left it; returning it to service is an approved
+    // correction, never a side effect of the ingester running again.
+    //
+    // A CANONICAL verdict is a proof about one exact row: this amount, for
+    // this trade, from this log. So the verdict survives only a byte-identical
+    // re-ingest. If any field the proof covered changed -- including the
+    // payable amount -- the proof no longer describes what is stored, and the
+    // entry returns to UNVERIFIED and has to earn CANONICAL again from the
+    // chain. Comparing only the block hash and log position here would let a
+    // later source correction move the payable amount underneath a recorded
+    // proof.
+    `INSERT INTO treasury_ledger_entries (
+        entry_key,
+        trade_id,
+        tx_hash,
+        block_number,
+        block_hash,
+        log_index,
+        log_address,
+        log_identity_hash,
+        event_name,
+        component_type,
+        amount_raw,
+        source_timestamp,
+        metadata,
+        order_v2_fee_event_id
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14)
+      ON CONFLICT (entry_key)
+      DO UPDATE SET
+        trade_id = EXCLUDED.trade_id,
+        tx_hash = EXCLUDED.tx_hash,
+        block_number = EXCLUDED.block_number,
+        block_hash = EXCLUDED.block_hash,
+        log_index = EXCLUDED.log_index,
+        log_address = EXCLUDED.log_address,
+        log_identity_hash = EXCLUDED.log_identity_hash,
+        event_name = EXCLUDED.event_name,
+        component_type = EXCLUDED.component_type,
+        amount_raw = EXCLUDED.amount_raw,
+        source_timestamp = EXCLUDED.source_timestamp,
+        metadata = EXCLUDED.metadata,
+        canonicality_state = CASE
+          WHEN ${PROOF_UNCHANGED} THEN treasury_ledger_entries.canonicality_state
+          ELSE 'UNVERIFIED'
+        END,
+        canonicality_verified_at = CASE
+          WHEN ${PROOF_UNCHANGED} THEN treasury_ledger_entries.canonicality_verified_at
+          ELSE NULL
+        END
+      WHERE treasury_ledger_entries.canonicality_state <> 'ORPHANED'
+      RETURNING *`,
+    [
+      data.entryKey,
+      data.tradeId,
+      data.txHash,
+      data.blockNumber,
+      blockHash,
+      data.logIndex,
+      logAddress,
+      data.logIdentityHash,
+      data.eventName,
+      data.componentType,
+      data.amountRaw,
+      data.sourceTimestamp,
+      JSON.stringify(data.metadata),
+      data.orderV2FeeEventId ?? null,
+    ],
+  );
 
-  try {
-    await client.query('BEGIN');
+  // No row comes back when the conflict target exists but the `WHERE` above
+  // declined the update, which is the orphaned case. Read it so the caller
+  // still receives the entry it asked about instead of a crash.
+  const entry =
+    entryResult.rows[0] ??
+    (
+      await client.query<LedgerEntry>(
+        'SELECT * FROM treasury_ledger_entries WHERE entry_key = $1',
+        [data.entryKey],
+      )
+    ).rows[0];
 
-    const entryResult = await client.query<LedgerEntry>(
-      // The `WHERE` on the conflict path is what keeps a revocation from being
-      // undone by a routine re-ingest. An ORPHANED entry is preserved exactly as
-      // the reorganization left it; returning it to service is an approved
-      // correction, never a side effect of the ingester running again.
-      //
-      // A CANONICAL verdict is a proof about one exact row: this amount, for
-      // this trade, from this log. So the verdict survives only a byte-identical
-      // re-ingest. If any field the proof covered changed -- including the
-      // payable amount -- the proof no longer describes what is stored, and the
-      // entry returns to UNVERIFIED and has to earn CANONICAL again from the
-      // chain. Comparing only the block hash and log position here would let a
-      // later source correction move the payable amount underneath a recorded
-      // proof.
-      `INSERT INTO treasury_ledger_entries (
-          entry_key,
-          trade_id,
-          tx_hash,
-          block_number,
-          block_hash,
-          log_index,
-          log_address,
-          log_identity_hash,
-          event_name,
-          component_type,
-          amount_raw,
-          source_timestamp,
-          metadata
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)
-        ON CONFLICT (entry_key)
-        DO UPDATE SET
-          trade_id = EXCLUDED.trade_id,
-          tx_hash = EXCLUDED.tx_hash,
-          block_number = EXCLUDED.block_number,
-          block_hash = EXCLUDED.block_hash,
-          log_index = EXCLUDED.log_index,
-          log_address = EXCLUDED.log_address,
-          log_identity_hash = EXCLUDED.log_identity_hash,
-          event_name = EXCLUDED.event_name,
-          component_type = EXCLUDED.component_type,
-          amount_raw = EXCLUDED.amount_raw,
-          source_timestamp = EXCLUDED.source_timestamp,
-          metadata = EXCLUDED.metadata,
-          canonicality_state = CASE
-            WHEN ${PROOF_UNCHANGED} THEN treasury_ledger_entries.canonicality_state
-            ELSE 'UNVERIFIED'
-          END,
-          canonicality_verified_at = CASE
-            WHEN ${PROOF_UNCHANGED} THEN treasury_ledger_entries.canonicality_verified_at
-            ELSE NULL
-          END
-        WHERE treasury_ledger_entries.canonicality_state <> 'ORPHANED'
-        RETURNING *`,
-      [
-        data.entryKey,
-        data.tradeId,
-        data.txHash,
-        data.blockNumber,
-        blockHash,
-        data.logIndex,
-        logAddress,
-        data.logIdentityHash,
-        data.eventName,
-        data.componentType,
-        data.amountRaw,
-        data.sourceTimestamp,
-        JSON.stringify(data.metadata),
-      ],
-    );
+  const initialStateResult = await client.query(
+    `INSERT INTO payout_lifecycle_events (
+        ledger_entry_id,
+        state,
+        note,
+        actor
+      )
+      SELECT $1, $2, $3, $4
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM payout_lifecycle_events
+        WHERE ledger_entry_id = $1
+      )`,
+    [
+      entry.id,
+      'PENDING_REVIEW',
+      data.initialStateNote || 'Auto-created from indexer ingestion',
+      data.initialStateActor || 'system:indexer-ingest',
+    ],
+  );
 
-    // No row comes back when the conflict target exists but the `WHERE` above
-    // declined the update, which is the orphaned case. Read it so the caller
-    // still receives the entry it asked about instead of a crash.
-    const entry =
-      entryResult.rows[0] ??
-      (
-        await client.query<LedgerEntry>(
-          'SELECT * FROM treasury_ledger_entries WHERE entry_key = $1',
-          [data.entryKey],
-        )
-      ).rows[0];
-
-    const initialStateResult = await client.query(
-      `INSERT INTO payout_lifecycle_events (
-          ledger_entry_id,
-          state,
-          note,
-          actor
-        )
-        SELECT $1, $2, $3, $4
-        WHERE NOT EXISTS (
-          SELECT 1
-          FROM payout_lifecycle_events
-          WHERE ledger_entry_id = $1
-        )`,
-      [
-        entry.id,
-        'PENDING_REVIEW',
-        data.initialStateNote || 'Auto-created from indexer ingestion',
-        data.initialStateActor || 'system:indexer-ingest',
-      ],
-    );
-
-    await client.query('COMMIT');
-
-    return {
-      entry,
-      initialStateCreated: (initialStateResult.rowCount ?? 0) > 0,
-    };
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
+  return {
+    entry,
+    initialStateCreated: (initialStateResult.rowCount ?? 0) > 0,
+  };
 }
 
 export async function appendPayoutState(data: {

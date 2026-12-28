@@ -365,8 +365,8 @@
     },
     {
       "component": "treasury",
-      "headIdentity": "202611020010_export_bounds",
-      "checksumSha256": "eb04c0980a6ce07254b28dbf66b30c42f6a898a81a8f0d6d7b0bad9390abc3d4"
+      "headIdentity": "202612280011_order_v2_fee_events",
+      "checksumSha256": "9c16d7630380d904a3442ae83470cc79d4f86698ec5e0635a7c565d68cf3d11b"
     }
   ],
   "chain": {

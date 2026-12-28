@@ -13,6 +13,11 @@ export {
   getLedgerEntryAccountingProjection,
   listLedgerEntryAccountingProjections,
 } from './queries/accountingProjections';
+export {
+  listQuarantinedOrderV2Fees,
+  recordOrderV2FeeEvent,
+  sumOrderV2OutstandingFees,
+} from './queries/orderV2Fees';
 export { upsertBankPayoutConfirmation } from './queries/bankPayouts';
 export {
   countLedgerEntriesByCanonicality,

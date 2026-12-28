@@ -36,6 +36,15 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+const defaultTerms = () => ({
+  ricardianHash: id('signed fixture'),
+  total: 112_500_000n,
+  logisticsFee: 8_000_000n,
+  platformFees: 5_000_000n,
+  firstTranche: 59_500_000n,
+  finalTranche: 40_000_000n,
+});
+
 /** A disposable local chain with the real contracts. Every key and amount is synthetic. */
 export class OrderChain {
   readonly provider: JsonRpcProvider;
@@ -179,7 +188,7 @@ export class OrderChain {
   /** What both companies signed for one new order, not yet sent to the chain. */
   async signedRequest(
     signed: Partial<OrderSettlementPolicyV2> = {},
-    terms: { orderId?: string; ricardianHash?: string } = {},
+    terms: Partial<ReturnType<typeof defaultTerms>> & { orderId?: string } = {},
   ): Promise<OrderFundingRequestV2> {
     const now = BigInt(await this.now());
     const policy: OrderSettlementPolicyV2 = {
@@ -201,17 +210,13 @@ export class OrderChain {
       ...signed,
     };
     const agreement = {
-      orderId: terms.orderId ?? id(`order ${(this.orders += 1)}`),
       revision: 1n,
       buyer: this.buyer.address,
       supplier: this.supplier.address,
-      ricardianHash: terms.ricardianHash ?? id('signed fixture'),
       policyHash: hashOrderSettlementPolicyV2(policy),
-      total: 112_500_000n,
-      logisticsFee: 8_000_000n,
-      platformFees: 5_000_000n,
-      firstTranche: 59_500_000n,
-      finalTranche: 40_000_000n,
+      ...defaultTerms(),
+      ...terms,
+      orderId: terms.orderId ?? id(`order ${(this.orders += 1)}`),
     };
     const { domain, types, value } = buildOrderFundingTypedDataV2(
       {
@@ -279,8 +284,11 @@ export class OrderChain {
   }
 
   /** Funds one order through the real signatures and returns its complete binding. */
-  async fund(signed: Partial<OrderSettlementPolicyV2> = {}): Promise<OrderFundingBindingV2> {
-    const request = await this.signedRequest(signed);
+  async fund(
+    signed: Partial<OrderSettlementPolicyV2> = {},
+    terms: Parameters<OrderChain['signedRequest']>[1] = {},
+  ): Promise<OrderFundingBindingV2> {
+    const request = await this.signedRequest(signed, terms);
     const approvedUntil = BigInt(await this.now()) + 900n;
     const send = async (data: string) => {
       const sent = await this.relayer.sendTransaction({ to: this.escrowAddress, data });

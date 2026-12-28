@@ -313,6 +313,9 @@ export class TreasuryIngestionWorker {
         blockedReason: completed ? null : input.blockedReason,
         durationMs,
         startedAt: input.startedAt,
+        ...(input.result && input.result.nextOrderV2BlockNumber !== null
+          ? { metadata: { nextOrderV2BlockNumber: input.result.nextOrderV2BlockNumber } }
+          : {}),
       });
     } catch (error: unknown) {
       // Losing the evidence row must not also lose the run. The watermark
