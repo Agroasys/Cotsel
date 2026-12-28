@@ -37,6 +37,16 @@ Governance can divide what remains between the funded buyer and supplier when an
 
 In an ordinary trade, funded value equals protected balance, supplier transfers and treasury liabilities. A refund or a governed allocation adds the amount returned to the buyer to the same equation. Treasury can withdraw an exact approved batch up to the total accrued fees. The receiver comes from the approved governance source. Treasury and customer principal remain in distinct accounting balances. Direct token transfers occur in the authorized transaction. A reverted transfer reverts the associated accounting and status changes.
 
+## Pause scopes
+
+| Call             | Payments of orders      | Withdrawal of accrued fees                  |
+| ---------------- | ----------------------- | ------------------------------------------- |
+| `pause()`        | Stopped for every order | Still possible                              |
+| `pauseClaims()`  | Still possible          | Stopped, also through the recovery registry |
+| `pauseTrade(id)` | Stopped for this order  | Still possible                              |
+
+An incident that must contain customer funds and fees needs both `pause()` and `pauseClaims()`. Read `globallyPaused`, `claimsPaused` and `orderPaused` back after each call.
+
 ## Threat controls and verification
 
 | Risk                                                      | Control and verification                                                                                                                                                                                                                                                                |
