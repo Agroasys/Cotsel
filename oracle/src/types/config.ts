@@ -30,6 +30,8 @@ export interface OracleConfig {
   usdcAddress: string;
   /** Order escrow V2 beside the V1 escrow. Naming it does not activate it. */
   orderEscrowV2Address?: string;
+  /** Reviewed runtime code at that address. Nothing is signed for other code. */
+  orderEscrowV2Codehash?: string;
   /** Without it this service sends no payment of a version 2 order. */
   orderPaymentPermits?: OrderPaymentPermitConfig;
   settlementRuntimeKey?: string;

@@ -151,9 +151,15 @@ export async function startOracle(orderGate: OrderExecutionGate): Promise<void> 
     containmentGuard = buildContainmentGuard(config);
 
     const actionLock = createPostgresOracleActionLock(pool);
-    const orderClient = config.orderEscrowV2Address
-      ? createOrderEscrowClient(config, config.orderEscrowV2Address, signerConfig)
-      : undefined;
+    const { orderEscrowV2Address, orderEscrowV2Codehash } = config;
+    const orderClient =
+      orderEscrowV2Address && orderEscrowV2Codehash
+        ? createOrderEscrowClient(
+            config,
+            { escrowAddress: orderEscrowV2Address, codehash: orderEscrowV2Codehash },
+            signerConfig,
+          )
+        : undefined;
     const orderActions = new OrderActionController(
       orderClient
         ? new OrderActionService({

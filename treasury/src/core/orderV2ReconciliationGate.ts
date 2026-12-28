@@ -18,6 +18,7 @@ type QueryReader = Pick<Pool, 'query'>;
 export interface OrderV2Evidence {
   chainId: number;
   escrowAddress: string;
+  codehash: string;
   publicKeys: ReadonlyMap<string, KeyObject>;
 }
 
@@ -26,6 +27,7 @@ export function configuredOrderV2Evidence(): OrderV2Evidence | null {
   return {
     chainId: config.chainId,
     escrowAddress: config.orderEscrowV2.escrowAddress,
+    codehash: config.orderEscrowV2.codehash,
     publicKeys: config.reconciliationFindingPublicKeys,
   };
 }

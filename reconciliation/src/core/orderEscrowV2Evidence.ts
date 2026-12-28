@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { OrderEscrowV2__factory, hashOrderFundingV2 } from '@agroasys/sdk';
+import {
+  OrderEscrowV2__factory,
+  hashOrderFundingV2,
+  requireReviewedOrderEscrowCode,
+} from '@agroasys/sdk';
 import { keccak256, type JsonRpcProvider, type Log, type TransactionReceipt } from 'ethers';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
@@ -229,8 +233,11 @@ export async function requireReviewedCode(
   >,
 ) {
   const blockTag = scope.checkpoint.number;
-  if (keccak256(await provider.getCode(scope.escrow, blockTag)) !== scope.codehash)
-    throw new Error('Order escrow deployment code does not match its reviewed identity');
+  await requireReviewedOrderEscrowCode(
+    provider,
+    { escrowAddress: scope.escrow, codehash: scope.codehash },
+    blockTag,
+  );
 
   const escrow = OrderEscrowV2__factory.connect(scope.escrow, provider);
   const [governanceSource, governanceCode] = await Promise.all([

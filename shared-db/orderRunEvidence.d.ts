@@ -19,6 +19,8 @@ export interface OrderRunManifest {
   completedAt: string;
   /** Both witnesses and the indexer have the same events, and these explain the money in the escrow. */
   coverageComplete: boolean;
+  /** Runtime code of the escrow that both witnesses showed at the checkpoint. */
+  codehash: string;
   deploymentBlock: number;
   checkpoint: { number: number; hash: string };
   /** The chain time of the checkpoint. A run says nothing about later events, however late it was signed. */
@@ -48,5 +50,5 @@ export type OrderRunVerification =
 export function verifyOrderRun(
   row: OrderRunRow,
   publicKeys: ReadonlyMap<string, KeyObject>,
-  deployment: { chainId: number | string; escrowAddress: string },
+  deployment: { chainId: number | string; escrowAddress: string; codehash: string },
 ): OrderRunVerification;

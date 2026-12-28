@@ -5,16 +5,18 @@
  * test decodes what the contract would really have produced.
  */
 import { OrderEscrowV2__factory, hashOrderFundingV2 } from '@agroasys/sdk';
-import { id, toBeHex } from 'ethers';
+import { id, keccak256, toBeHex } from 'ethers';
 import type { OrderV2ChainReader } from '../../src/core/orderV2Fees';
 import type { OrderV2EventLocation } from '../../src/indexer/orderV2Client';
 
 const abi = OrderEscrowV2__factory.createInterface();
 const address = (byte: string) => `0x${byte.repeat(20)}`;
+const CODE = '0x60';
 export const DEPLOYMENT = {
   chainId: 84532,
   escrowAddress: address('e2'),
   usdcAddress: address('cc'),
+  codehash: keccak256(CODE),
   deploymentBlock: 5,
 };
 const BUYER = address('b1');
@@ -155,8 +157,10 @@ export class OrderV2Chain implements OrderV2ChainReader {
   /** A node without old state can call every early block empty. */
   oldestState = DEPLOYMENT.deploymentBlock;
 
+  code = CODE;
+
   async getCode(_address: string, blockTag: number) {
-    return blockTag < this.oldestState ? '0x' : '0x60';
+    return blockTag < this.oldestState ? '0x' : this.code;
   }
 
   async getLogs(filter: { fromBlock: number; toBlock: number; topics: string[][] }) {

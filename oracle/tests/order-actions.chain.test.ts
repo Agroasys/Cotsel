@@ -237,6 +237,23 @@ suite('Oracle order escrow V2 actions on a local chain and PostgreSQL', () => {
     await settle(result);
   });
 
+  test('signs nothing, not even a hold, for an escrow with other code than the reviewed one', async () => {
+    const binding = await f.chain.fund();
+    const { chainId, escrowAddress, tokenAddress } = f.chain.deployment;
+    const other = new OrderEscrowClient(
+      { chainId, escrowAddress, tokenAddress, codehash: id('another contract') },
+      f.chain.provider,
+      f.chain.oracle,
+      [],
+    );
+    const sent = await f.chain.oracleTransactions();
+    for (const action of [await handover(), hold('wrong code')])
+      expect((await service({ client: other }).execute(request(binding, action))).outcome).toBe(
+        'unsent',
+      );
+    expect(await f.chain.oracleTransactions()).toBe(sent);
+  });
+
   test('managed custody signs only the stored instruction, once', async () => {
     const binding = await f.chain.fund();
     const authority = createOracleTransactionAuthority(

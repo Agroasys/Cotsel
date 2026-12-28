@@ -65,7 +65,12 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     const { config } = await import('../src/config');
     config.rpcUrl = chain.provider._getConnection().url;
     config.chainId = chain.deployment.chainId;
-    config.orderEscrowV2 = { escrowAddress, indexerGraphqlUrl: 'unused', deploymentBlock: 0 };
+    config.orderEscrowV2 = {
+      escrowAddress,
+      indexerGraphqlUrl: 'unused',
+      codehash: chain.codehash,
+      deploymentBlock: 0,
+    };
     const { FinalizedTransactionVerifier } = await import('../src/core/finalizedTransaction');
     const { SweepExecutionMatcherService } = await import('../src/core/sweepExecutionMatcher');
     const { loadTreasuryAccountingPeriodClosePacket } = await import('../src/core/closeReporting');

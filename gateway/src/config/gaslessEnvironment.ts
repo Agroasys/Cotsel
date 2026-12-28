@@ -3,6 +3,7 @@
  */
 import { strict as assert } from 'assert';
 import { getAddress } from 'ethers';
+import { isCodehash } from '@agroasys/sdk';
 import { calculateGaslessExecutorCapacityPolicy } from '../core/gaslessExecutorCapacityPolicy';
 import type { GatewayConfig } from './gatewayConfig';
 import {
@@ -23,6 +24,7 @@ type GaslessGatewayConfig = Pick<
   GatewayConfig,
   | 'newTradeIntakePaused'
   | 'orderEscrowV2Address'
+  | 'orderEscrowV2Codehash'
   | 'orderV2OracleServiceId'
   | 'gaslessExecutionEnabled'
   | 'gaslessExecutorPrivateKey'
@@ -214,11 +216,18 @@ export function loadGaslessEnvironment({
   }
 
   const orderEscrowV2Address = optionalEnv('GATEWAY_ORDER_ESCROW_V2_ADDRESS');
+  const orderEscrowV2Codehash = optionalEnv('GATEWAY_ORDER_ESCROW_V2_CODEHASH')?.toLowerCase();
+  assert(
+    Boolean(orderEscrowV2Address) === Boolean(orderEscrowV2Codehash) &&
+      (!orderEscrowV2Codehash || isCodehash(orderEscrowV2Codehash)),
+    'GATEWAY_ORDER_ESCROW_V2_ADDRESS needs GATEWAY_ORDER_ESCROW_V2_CODEHASH, the 32-byte hash of its reviewed code',
+  );
   return {
     orderV2OracleServiceId: optionalEnv('GATEWAY_ORDER_V2_ORACLE_SERVICE_ID'),
     orderEscrowV2Address: orderEscrowV2Address
       ? assertAddress('GATEWAY_ORDER_ESCROW_V2_ADDRESS', orderEscrowV2Address)
       : undefined,
+    orderEscrowV2Codehash,
     newTradeIntakePaused: envBool('GATEWAY_NEW_TRADE_INTAKE_PAUSED', true),
     gaslessExecutionEnabled,
     gaslessExecutorPrivateKey,

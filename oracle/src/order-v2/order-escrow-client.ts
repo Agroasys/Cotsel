@@ -3,6 +3,7 @@ import { Transaction, type Provider, type Signer, type TransactionLike } from 'e
 import {
   encodeOrderInstructionV2,
   OrderEscrowV2__factory,
+  requireReviewedOrderEscrowCode,
   verifyOrderInstructionReceiptV2,
   type OrderInstructionV2,
   type OrderOracleActionV2,
@@ -33,6 +34,7 @@ export interface OrderEscrowDeployment {
   chainId: number;
   escrowAddress: string;
   tokenAddress: string;
+  codehash: string;
 }
 
 function refusalOf(error: unknown): string | null {
@@ -70,6 +72,7 @@ export class OrderEscrowClient {
    */
   async prepare(instruction: Instruction): Promise<TransactionLike<string>> {
     const { orderKey, agreementDigest, escrowAddress } = instruction.binding;
+    await requireReviewedOrderEscrowCode(this.provider, this.deployment);
     const escrow = OrderEscrowV2__factory.connect(escrowAddress, this.provider);
     if ((await escrow.fundedAgreement(orderKey)) !== agreementDigest)
       throw new ValidationError('The escrow holds no order with this signed agreement');

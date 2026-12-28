@@ -166,11 +166,13 @@ export and close fail closed once its freshness watermark lapses:
 - [`../docs/runbooks/treasury-ingestion-freshness.md`](../docs/runbooks/treasury-ingestion-freshness.md)
 
 Order Escrow V2 fees are booked from the finalized chain when `TREASURY_ORDER_ESCROW_V2_ADDRESS`,
-`TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK` and `TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL` are all set. Before activation, know these limits:
+`TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK`, `TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL` and
+`TREASURY_ORDER_ESCROW_V2_CODEHASH`, the keccak256 of the reviewed runtime code, are all set. Nothing is booked while the
+address has other code. Before activation, know these limits:
 
 - The settlement RPC must serve state and logs of old blocks. A node that has pruned them stops the run.
-- Reconciliation does not cover version 2 yet. An export leaves its entries out and states their count and amount in
-  `omittedOrderV2`. No version 2 entry is eligible for payout.
+- A version 2 entry is eligible for payout only while the latest signed reconciliation run of the same code clears its
+  order. An export still leaves these entries out and states their count and amount in `omittedOrderV2`.
 - A fee without a proven division into components is quarantined and blocks the period close. There is no approved
   way to resolve it yet.
 

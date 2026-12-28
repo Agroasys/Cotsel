@@ -55,6 +55,7 @@ export async function reviewAllOrders(
     if (!onChain.has(orderKey)) orders.push({ orderKey, result: 'not_on_chain' });
   return {
     coverageComplete: report.complete,
+    codehash: input.deployment.codehash,
     deploymentBlock: report.deploymentBlock,
     checkpoint: report.checkpoint,
     checkpointAt: report.checkpointAt,

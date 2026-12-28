@@ -35,8 +35,9 @@ export function createOrderCommandService(
   },
 ): OrderCommandService | null {
   const { pool, orchestrator, ricardian, gate, reconciliation } = dependencies;
-  const { orderEscrowV2Address } = config;
-  if (!orderEscrowV2Address || !config.gaslessExecutionEnabled) return null;
+  const { orderEscrowV2Address, orderEscrowV2Codehash } = config;
+  if (!orderEscrowV2Address || !orderEscrowV2Codehash || !config.gaslessExecutionEnabled)
+    return null;
 
   const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
     chainId: config.chainId,
@@ -61,6 +62,7 @@ export function createOrderCommandService(
         chainId: config.chainId,
         escrowAddress: orderEscrowV2Address,
         tokenAddress: config.usdcAddress,
+        codehash: orderEscrowV2Codehash,
       },
       provider,
       signer,
