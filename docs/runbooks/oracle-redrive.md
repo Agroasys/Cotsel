@@ -53,6 +53,8 @@ Logistics event signal
 
 If the pre-condition fails, the trigger is moved to `TERMINAL_FAILURE` (non-retryable) and must not be re-driven.
 
+The Oracle signer sends one transaction at a time. While an earlier command or transaction still holds the signer, a new trigger waits for its retries. Then it moves to `EXHAUSTED_NEEDS_REDRIVE`. Re-drive it after the earlier transaction is final.
+
 **[5] Transaction submission** — oracle signs and submits the release transaction. Execution is bounded by `ORACLE_RETRY_ATTEMPTS` with exponential backoff capped at `30 s`.
 
 **[6] Confirmation polling** — oracle polls for on-chain confirmation at `10 s` intervals, with soft-timeout warning at `5 m` and hard-timeout at `30 m` (trigger moves to `EXHAUSTED_NEEDS_REDRIVE` if confirmation is not observed).

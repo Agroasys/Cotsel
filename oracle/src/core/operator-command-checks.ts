@@ -28,7 +28,7 @@ export const signerBusy = () =>
   new HttpError(
     409,
     'SignerBusy',
-    'An earlier Oracle transaction is not final yet. This trigger did not change. Try again after that transaction is final.',
+    'The Oracle signer still handles an earlier command or transaction. This trigger did not change. Try again after that transaction is final.',
   );
 
 /** A failure here comes before anything is stored or sent, so the caller must learn exactly that. */

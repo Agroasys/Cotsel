@@ -33,10 +33,7 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
 
   const key = (requestId: string) => `RELEASE_STAGE_1:${tradeId}:${requestId}`;
   const signerScope = () => `31337:0x${String(tradeId).padStart(40, '0')}`;
-  const manager = (
-    sdk: Record<string, unknown> = {},
-    { attempts = 1, approval = true, lockPool = mockRuntimePool } = {},
-  ) =>
+  const manager = (sdk: Record<string, unknown> = {}, { attempts = 1, approval = true } = {}) =>
     new TriggerManager(
       {
         getDispatchSignerScope: async () => signerScope(),
@@ -51,7 +48,7 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       attempts === 1 ? 0 : 200,
       undefined,
       approval,
-      createPostgresOracleActionLock(lockPool),
+      createPostgresOracleActionLock(mockRuntimePool),
       {
         assertMayProgress,
         checkReadiness: async () => undefined,
@@ -260,8 +257,8 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       expect(await stored(second)).toEqual([{ status: 'PENDING_APPROVAL', approved_by: null }]);
     });
 
-    const platformRelease = (id: string, options: { attempts?: number; lockPool?: Pool }) =>
-      manager({}, { approval: false, ...options }).executeTrigger({
+    const platformRelease = (id: string, { attempts = 1 } = {}) =>
+      manager({}, { approval: false, attempts }).executeTrigger({
         tradeId: id,
         requestId: 'platform',
         triggerType: TriggerType.RELEASE_STAGE_1,
@@ -284,29 +281,35 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       expect(release).toHaveBeenCalledTimes(1);
     });
 
-    it('sends a claimed release even when the signer lock connection breaks', async () => {
-      const lockPool = {
-        connect: async () => {
-          const client = await mockRuntimePool.connect();
-          let signer = false;
-          return {
-            query: async (text: string, values: unknown[]) => {
-              if (text.includes('pg_try_advisory_lock')) signer = true;
-              if (signer && text.includes('pg_advisory_unlock'))
-                throw new Error('Connection terminated unexpectedly');
-              return client.query(text, values);
-            },
-            release: (destroy?: boolean) => client.release(destroy),
-          };
+    it('keeps a platform release recoverable when the operator command does send', async () => {
+      await put(first, TriggerStatus.PENDING_APPROVAL);
+      const notFinal = {
+        verifyDispatchFinality: async () => {
+          throw new ValidationError('Original Oracle dispatch remains unresolved');
         },
-      } as unknown as Pool;
-      expect((await platformRelease(first, { lockPool })).status).toBe(TriggerStatus.SUBMITTED);
+      };
+      const operator = await manager().resumeAfterApproval(triggerKey(first), 'operator');
+      expect(operator.status).toBe(TriggerStatus.SUBMITTED);
+      const waiting = await manager(notFinal, { approval: false, attempts: 2 }).executeTrigger({
+        tradeId: second,
+        requestId: 'platform',
+        triggerType: TriggerType.RELEASE_STAGE_1,
+        fundedBinding: fundedBindingFixture(TriggerType.RELEASE_STAGE_1, second),
+      });
+      expect(waiting.status).toBe(TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
       expect(release).toHaveBeenCalledTimes(1);
-      // The broken connection is closed, so the signer is free again.
-      const { rows: held } = await mockRuntimePool.query(
-        "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
-      );
-      expect(held).toEqual([]);
+    });
+
+    it('sends a claimed release once when Postgres closes the lock connections', async () => {
+      release.mockImplementationOnce(async () => {
+        await mockRuntimePool.query(
+          "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return { txHash: `0x${'7'.repeat(64)}`, blockNumber: 7 };
+      });
+      expect((await platformRelease(first)).status).toBe(TriggerStatus.SUBMITTED);
+      expect(release).toHaveBeenCalledTimes(1);
     });
 
     it('does not use up the re-drive that has to wait', async () => {
@@ -323,6 +326,19 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       );
       expect(await stored(second)).toHaveLength(1);
     });
+  });
+
+  it('keeps the request ID of a reviewed re-drive on the trigger that it creates', async () => {
+    await insert('r1', TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+    expect(await redrive(key('r1'))).toMatchObject({
+      status: TriggerStatus.SUBMITTED,
+      requestId: 'operator-request',
+    });
+    const { rows: stored } = await mockRuntimePool.query(
+      "SELECT 1 FROM oracle_triggers WHERE trade_id = $1 AND request_id = 'operator-request'",
+      [String(tradeId)],
+    );
+    expect(stored).toHaveLength(1);
   });
 
   it('checks the funding before it uses up an approval', async () => {

@@ -9,7 +9,7 @@ import {
   updateTrigger,
 } from '../database/queries';
 import { generateActionKey, generateRequestId, generateIdempotencyKey } from '../utils/crypto';
-import { getErrorMessage, NetworkError, ValidationError } from '../utils/errors';
+import { getErrorMessage, SignerPendingError, ValidationError } from '../utils/errors';
 import { Logger } from '../utils/logger';
 import {
   incrementOracleRedriveAttempts,
@@ -214,14 +214,14 @@ export class TriggerManager {
     try {
       await resolveEarlierDispatch(this.sdkClient, idempotencyKey);
     } catch (error) {
-      if (!(error instanceof ValidationError)) throw error;
+      if (!(error instanceof SignerPendingError)) throw error;
       throw signerBusy();
     }
   }
 
   /**
    * All trades share one signer. An operator decision holds it from the first check until its
-   * send is claimed, so a decision for another trade cannot take the signer in between.
+   * command ends, so a decision for another trade cannot take the signer in between.
    */
   private async withReservedSigner<T>(work: () => Promise<T>): Promise<T> {
     const signerScope = await beforeStart(() => this.sdkClient.getDispatchSignerScope());
@@ -272,7 +272,8 @@ export class TriggerManager {
         tradeStatus: trade.status,
       });
 
-      const newRequestId = generateRequestId();
+      // A reviewed re-drive keeps its request ID, so a lost reply can be matched to its command.
+      const newRequestId = request.expectedIdempotencyKey ? request.requestId : generateRequestId();
       const newIdempotencyKey = generateIdempotencyKey(exhaustedTrigger.action_key);
 
       const newTrigger = await createTrigger({
@@ -432,8 +433,7 @@ export class TriggerManager {
           : this.actionLock.withFreeLock(
               `signer:${await this.sdkClient.getDispatchSignerScope()}`,
               claim,
-              // Not terminal: the operator command may end without a send.
-              () => new NetworkError('The Oracle signer is reserved by another command'),
+              () => new SignerPendingError('The Oracle signer is reserved by another command'),
             ),
       handleExistingTrigger: this.handleExistingTrigger.bind(this),
       notifyTerminalStatus: this.notifyTerminalStatus.bind(this),

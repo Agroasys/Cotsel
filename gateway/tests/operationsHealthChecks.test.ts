@@ -19,5 +19,5 @@ it('raises no notifications alert when no notifications service is deployed', as
 
 it('still reports a deployed notifications service that is down', async () => {
   const { services } = await summary({ notificationsBaseUrl: 'http://notifications:3010' });
-  expect(services.find(({ key }) => key === 'notifications')?.state).not.toBe('healthy');
+  expect(services.find(({ key }) => key === 'notifications')?.state).toBe('unavailable');
 });
