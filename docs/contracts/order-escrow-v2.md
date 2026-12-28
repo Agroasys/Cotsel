@@ -107,7 +107,7 @@ The review command first reads the order, its events and every receipt, and chec
 - A clean review moves the incident to `RECONCILED_PENDING_APPROVAL`. Payments stay stopped. `pnpm --dir reconciliation run reconcile:order-containment release` then records the finalized recovery that the administrators approved on chain. That recovery must name the incident reference and the order and reach the quorum. Its proposal and its execution must both come after the last finding, and it must lift the pause that the last review saw. After a new finding, pause the order again if it is not paused, and make a new proposal.
 - An incident cannot reverse a transfer that is already final.
 
-A person or a scheduler must start each review. No service lists all version 2 orders yet, and version 2 reviews have no sealed run manifest. Both are requirements before activation. Deploy the reconciliation migration before the Gateway and the Oracle that ask for incidents, because both refuse payments when they cannot get an answer.
+A person or a scheduler must start each review. `reconcile:order-v2-coverage` lists all version 2 orders of one escrow on demand, but no service runs it on a schedule, and version 2 reviews have no sealed run manifest. Both are requirements before activation. Deploy the reconciliation migration before the Gateway and the Oracle that ask for incidents, because both refuse payments when they cannot get an answer.
 
 ## Promotion dependencies
 

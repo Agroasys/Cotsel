@@ -245,14 +245,16 @@ export async function requireReviewedCode(
   return escrow;
 }
 
+/** Returns the final block of this witness, which can be far after the checkpoint. */
 export async function requireFinalizedCheckpoint(
   provider: JsonRpcProvider,
   checkpoint: ReviewScope['checkpoint'],
-) {
+): Promise<number> {
   const [finalized, anchor] = await Promise.all([
     provider.getBlock('finalized'),
     provider.getBlock(checkpoint.number),
   ]);
   if (!finalized || finalized.number < checkpoint.number || anchor?.hash !== checkpoint.hash)
     throw new Error('The review block is missing or not finalized on the reviewed chain');
+  return finalized.number;
 }
