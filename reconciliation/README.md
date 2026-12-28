@@ -57,6 +57,25 @@ See `docs/cotsel-cli.md` and `docs/runbooks/reconciliation.md`.
 Licensed under Apache-2.0.
 See the repository root `LICENSE` file.
 
+## Check that no V2 order is missing
+
+`pnpm run reconcile:order-v2-coverage` needs no list of orders. It takes the arguments of the review below, without
+the three that name an order, and `--deployment-block`, the block that created the escrow. It writes nothing.
+
+It reads every event of the escrow from both RPC witnesses, from that block to the final block that the indexer
+reached. The events must add up to the protected total and the outstanding fees that the contract keeps. It then
+compares them with the indexer in both directions.
+
+| Result                         | Meaning                                                                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exit 0, `complete: true`       | The indexer has every event unchanged. `orders` lists every order found on chain                                                                   |
+| Exit 1, `complete: false`      | `gaps` names each event that is missing, changed or unknown on chain, and its order. A negative `unexplainedBalance` means that tokens are missing |
+| Exit 1, an error and no report | Nothing was decided: a source was unavailable, incomplete, or the witnesses differ                                                                 |
+
+Review each order that `gaps` names with the command below. A positive `unexplainedBalance` is tokens that somebody
+sent to the escrow. They belong to no order and are no fee. The command does not compare the records of the Gateway,
+Treasury or the marketplace, and its report is not signed evidence.
+
 ## Review one V2 commercial order
 
 Run `pnpm run reconcile:order-v2` against a V2 indexer and two independently operated RPC

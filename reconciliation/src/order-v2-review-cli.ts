@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { FetchRequest, JsonRpcProvider } from 'ethers';
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import {
   isOrderPausedAt,
@@ -13,6 +12,16 @@ import {
   reconcileOrderEscrowV2,
   type IndexedOrderObservation,
 } from './core/orderEscrowV2Reconciliation';
+import {
+  ADDRESS,
+  connectWitnesses,
+  isIndexedEvent,
+  readIndexerCheckpoint,
+  requireValue,
+  safeEndpoint,
+  witnessEndpoints,
+  WORD,
+} from './order-v2-inputs';
 import type { OrderContainments } from './database/orderContainments';
 
 const query = `query OrderFinancialEvents($key: String!, $height: Int!, $names: [String!]!) {
@@ -24,16 +33,10 @@ const query = `query OrderFinancialEvents($key: String!, $height: Int!, $names: 
   }
 }`;
 
-function requireValue(value: string | undefined, pattern: RegExp, name: string) {
-  if (!value || !pattern.test(value)) throw new Error(`Invalid or missing --${name}`);
-  return value;
-}
+const isObservation = (row: unknown): row is IndexedOrderObservation =>
+  isIndexedEvent(row, orderFinancialEvents) && row.orderKey !== null;
 
-function requireOriginalFunding(
-  value: unknown,
-  word: RegExp,
-  address: RegExp,
-): OriginalOrderFunding {
+function requireOriginalFunding(value: unknown): OriginalOrderFunding {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('The original order funding binding must be an object');
   const record = value as Record<string, unknown>;
@@ -44,60 +47,20 @@ function requireOriginalFunding(
       `funding-binding.${name}`,
     );
   return {
-    fundingTxHash: get('fundingTxHash', word),
-    fundingBlockHash: get('fundingBlockHash', word),
-    fundedAgreementDigest: get('fundedAgreementDigest', word),
-    settlementPolicyHash: get('settlementPolicyHash', word),
-    buyerAddress: get('buyerAddress', address),
-    supplierAddress: get('supplierAddress', address),
+    fundingTxHash: get('fundingTxHash', WORD),
+    fundingBlockHash: get('fundingBlockHash', WORD),
+    fundedAgreementDigest: get('fundedAgreementDigest', WORD),
+    settlementPolicyHash: get('settlementPolicyHash', WORD),
+    buyerAddress: get('buyerAddress', ADDRESS),
+    supplierAddress: get('supplierAddress', ADDRESS),
     revision: BigInt(get('revision', /^[1-9][0-9]{0,19}$/)),
-    ricardianHash: get('ricardianHash', word),
+    ricardianHash: get('ricardianHash', WORD),
     logisticsFee: BigInt(get('logisticsFee', /^(0|[1-9][0-9]{0,77})$/)),
     platformFees: BigInt(get('platformFees', /^(0|[1-9][0-9]{0,77})$/)),
     totalAmount: BigInt(get('totalAmount', /^[1-9][0-9]{0,77}$/)),
     firstTranche: BigInt(get('firstTranche', /^[1-9][0-9]{0,77}$/)),
     finalTranche: BigInt(get('finalTranche', /^[1-9][0-9]{0,77}$/)),
   };
-}
-
-/** Whether the indexer gave this row in its own format. Any other row is no statement about the order. */
-function isObservation(value: unknown): value is IndexedOrderObservation {
-  if (typeof value !== 'object' || value === null) return false;
-  const row = value as Record<string, unknown>;
-  const text = (name: string, pattern: RegExp) =>
-    typeof row[name] === 'string' && pattern.test(row[name]);
-  const { parameters } = row;
-  return (
-    text('chainId', /^[1-9][0-9]{0,15}$/) &&
-    text('escrowAddress', /^0x[a-f0-9]{40}$/) &&
-    ['orderKey', 'blockHash', 'txHash'].every((name) => text(name, /^0x[a-f0-9]{64}$/)) &&
-    orderFinancialEvents.some((name) => name === row.eventName) &&
-    [row.blockNumber, row.logIndex].every((at) => Number.isSafeInteger(at) && Number(at) >= 0) &&
-    typeof parameters === 'object' &&
-    parameters !== null &&
-    Object.values(parameters).every((given) => ['string', 'boolean'].includes(typeof given))
-  );
-}
-
-function safeEndpoint(value: string | undefined, name: string): URL {
-  if (!value) throw new Error(`Missing --${name}`);
-  const url = new URL(value);
-  if (
-    url.username ||
-    url.password ||
-    url.hash ||
-    (url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
-  )
-    throw new Error(`Invalid --${name} endpoint`);
-  return url;
-}
-
-export function witnessEndpoints(rpc: string | undefined, witness: string | undefined): URL[] {
-  const endpoints = [safeEndpoint(rpc, 'rpc'), safeEndpoint(witness, 'witness-rpc')];
-  if (endpoints[0].origin === endpoints[1].origin)
-    throw new Error('Order reconciliation requires distinct RPC origins');
-  return endpoints;
 }
 
 /** Reviews one order. A difference that both witnesses prove stops the payments of this order. */
@@ -124,61 +87,34 @@ export async function main(
       'funding-binding': { type: 'string' },
     },
   });
-  const word = /^0x[a-f0-9]{64}$/;
-  const address = /^0x[a-f0-9]{40}$/;
   const chainId = BigInt(requireValue(values.chain, /^[1-9][0-9]{0,15}$/, 'chain'));
-  const escrow = requireValue(values.escrow?.toLowerCase(), address, 'escrow');
-  const asset = requireValue(values.asset?.toLowerCase(), address, 'asset');
-  const codehash = requireValue(values['code-hash']?.toLowerCase(), word, 'code-hash');
+  const escrow = requireValue(values.escrow?.toLowerCase(), ADDRESS, 'escrow');
+  const asset = requireValue(values.asset?.toLowerCase(), ADDRESS, 'asset');
+  const codehash = requireValue(values['code-hash']?.toLowerCase(), WORD, 'code-hash');
   const governanceSource = requireValue(
     values['governance-source']?.toLowerCase(),
-    address,
+    ADDRESS,
     'governance-source',
   );
   const governanceCodehash = requireValue(
     values['governance-code-hash']?.toLowerCase(),
-    word,
+    WORD,
     'governance-code-hash',
   );
   const logRange = Number(requireValue(values['log-range'], /^[1-9][0-9]{0,5}$/, 'log-range'));
-  const orderKey = requireValue(values['order-key']?.toLowerCase(), word, 'order-key');
+  const orderKey = requireValue(values['order-key']?.toLowerCase(), WORD, 'order-key');
   const fundingBlock = Number(
     requireValue(values['funding-block'], /^[1-9][0-9]{0,9}$/, 'funding-block'),
   );
   if (!values['funding-binding']) throw new Error('Missing --funding-binding');
   const originalFunding = requireOriginalFunding(
     JSON.parse(await readFile(values['funding-binding'], 'utf8')) as unknown,
-    word,
-    address,
   );
   const endpoints = witnessEndpoints(values.rpc, values['witness-rpc']);
   const coverage = safeEndpoint(values.coverage, 'coverage');
   const graphql = safeEndpoint(values.graphql, 'graphql');
 
-  const indexedCoverage = await fetchWithTimeout(coverage.href, { redirect: 'error' }, 10_000);
-  if (!indexedCoverage.ok) throw new Error('Finalized indexer coverage is unavailable');
-  const report = (await indexedCoverage.json()) as {
-    ready?: unknown;
-    checkpoint?: {
-      protocolVersion?: string;
-      escrowAddress?: string;
-      chainId?: string;
-      blockNumber?: string;
-      blockHash?: string;
-    };
-  } | null;
-  const checkpoint = report?.checkpoint;
-  if (report?.ready !== true) throw new Error('The indexer has no finalized coverage yet');
-  if (
-    checkpoint?.protocolVersion !== 'order_v2' ||
-    checkpoint.escrowAddress !== escrow ||
-    checkpoint.chainId !== String(chainId)
-  )
-    throw new Error('The indexer checkpoint belongs to a different protocol deployment');
-  const height = Number(
-    requireValue(checkpoint.blockNumber, /^[1-9][0-9]{0,9}$/, 'indexer-height'),
-  );
-  const hash = requireValue(checkpoint.blockHash, word, 'indexer-block-hash');
+  const { number: height, hash } = await readIndexerCheckpoint(coverage, { chainId, escrow });
   if (height > 2147483647 || height < fundingBlock)
     throw new Error('The indexer has not reached the order funding block');
 
@@ -218,11 +154,7 @@ export async function main(
     originalFunding,
     checkpoint: { number: height, hash },
   };
-  const providers = endpoints.map((endpoint) => {
-    const request = new FetchRequest(endpoint.href);
-    request.timeout = 10_000;
-    return new JsonRpcProvider(request, chainId, { cacheTimeout: -1 });
-  });
+  const providers = connectWitnesses(endpoints, chainId);
   try {
     const [primary, secondary] = await Promise.allSettled(
       providers.map((provider) => reconcileOrderEscrowV2(provider, scope, rows)),

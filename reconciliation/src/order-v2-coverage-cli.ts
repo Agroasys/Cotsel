@@ -1,0 +1,167 @@
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import {
+  collectDeploymentEvidence,
+  findCoverageGaps,
+  orderEscrowEvents,
+  type DeploymentEvent,
+} from './core/orderEscrowV2Coverage';
+import {
+  ADDRESS,
+  connectWitnesses,
+  isIndexedEvent,
+  readIndexerCheckpoint,
+  requireValue,
+  safeEndpoint,
+  witnessEndpoints,
+  WORD,
+} from './order-v2-inputs';
+import { fetchWithTimeout } from './utils/fetchWithTimeout';
+
+const PAGE = 1000;
+// The position after the last row, never an offset, so a page cannot skip or repeat an event.
+const query = `query OrderEscrowEvents($chain: String!, $escrow: String!, $block: Int!, $logIndex: Int!, $height: Int!, $limit: Int!) {
+  orderEscrowV2Events(
+    where: {
+      chainId_eq: $chain, escrowAddress_eq: $escrow, blockNumber_eq: $block, logIndex_gt: $logIndex
+      OR: { chainId_eq: $chain, escrowAddress_eq: $escrow, blockNumber_gt: $block, blockNumber_lte: $height }
+    }
+    orderBy: [blockNumber_ASC, logIndex_ASC], limit: $limit
+  ) {
+    chainId escrowAddress orderKey eventName blockNumber blockHash txHash logIndex parameters
+  }
+}`;
+
+async function readIndexedEvents(
+  endpoint: URL,
+  { chainId, escrow, height }: { chainId: bigint; escrow: string; height: number },
+): Promise<DeploymentEvent[]> {
+  const found: DeploymentEvent[] = [];
+  for (;;) {
+    const last = found[found.length - 1];
+    const response = await fetchWithTimeout(
+      endpoint.href,
+      {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          variables: {
+            chain: String(chainId),
+            escrow,
+            block: last?.blockNumber ?? 0,
+            logIndex: last?.logIndex ?? -1,
+            height,
+            limit: PAGE,
+          },
+        }),
+      },
+      10_000,
+    );
+    if (!response.ok) throw new Error('The events of the indexer are unavailable');
+    const { data, errors } = ((await response.json()) ?? {}) as {
+      data?: { orderEscrowV2Events?: unknown };
+      errors?: unknown;
+    };
+    const rows = data?.orderEscrowV2Events;
+    if (errors || !Array.isArray(rows) || rows.length > PAGE)
+      throw new Error('The indexer returned an invalid page of events');
+    for (const row of rows as unknown[]) {
+      const previous = found[found.length - 1];
+      if (
+        !isIndexedEvent(row, orderEscrowEvents) ||
+        row.blockNumber > height ||
+        (previous &&
+          (row.blockNumber < previous.blockNumber ||
+            (row.blockNumber === previous.blockNumber && row.logIndex <= previous.logIndex)))
+      )
+        throw new Error('The indexer returned an invalid or misplaced event');
+      found.push(row);
+    }
+    if (rows.length < PAGE) return found;
+  }
+}
+
+/**
+ * Finds every order of one deployment from the chain, and what the indexer misses, invents or changed. It needs
+ * no list of orders. It writes nothing: `reconcile:order-v2` reviews and contains a named order.
+ */
+export async function main(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      rpc: { type: 'string' },
+      'witness-rpc': { type: 'string' },
+      graphql: { type: 'string' },
+      coverage: { type: 'string' },
+      chain: { type: 'string' },
+      escrow: { type: 'string' },
+      asset: { type: 'string' },
+      'code-hash': { type: 'string' },
+      'governance-source': { type: 'string' },
+      'governance-code-hash': { type: 'string' },
+      'log-range': { type: 'string', default: '10000' },
+      'deployment-block': { type: 'string' },
+    },
+  });
+  const required = (name: keyof typeof values, pattern: RegExp) =>
+    requireValue(values[name]?.toLowerCase(), pattern, name);
+  const chainId = BigInt(required('chain', /^[1-9][0-9]{0,15}$/));
+  const escrow = required('escrow', ADDRESS);
+  const deployment = {
+    chainId,
+    escrow,
+    asset: required('asset', ADDRESS),
+    codehash: required('code-hash', WORD),
+    governanceSource: required('governance-source', ADDRESS),
+    governanceCodehash: required('governance-code-hash', WORD),
+    logRange: Number(required('log-range', /^[1-9][0-9]{0,5}$/)),
+    deploymentBlock: Number(required('deployment-block', /^[1-9][0-9]{0,9}$/)),
+  };
+  const endpoints = witnessEndpoints(values.rpc, values['witness-rpc']);
+  const graphql = safeEndpoint(values.graphql, 'graphql');
+  const checkpoint = await readIndexerCheckpoint(safeEndpoint(values.coverage, 'coverage'), {
+    chainId,
+    escrow,
+  });
+  const indexed = await readIndexedEvents(graphql, { chainId, escrow, height: checkpoint.number });
+
+  const providers = connectWitnesses(endpoints, chainId);
+  try {
+    const [first, second] = await Promise.all(
+      providers.map((provider) =>
+        collectDeploymentEvidence(provider, { ...deployment, checkpoint }),
+      ),
+    );
+    if (!isDeepStrictEqual(first, second))
+      throw new Error('The event history of the escrow differs between RPC witnesses');
+    const { events, ...held } = first;
+    const gaps = findCoverageGaps(events, indexed);
+    return {
+      complete: gaps.length === 0 && BigInt(held.unexplainedBalance) >= 0n,
+      checkpoint,
+      deploymentBlock: deployment.deploymentBlock,
+      witnesses: 2,
+      eventsOnChain: events.length,
+      eventsIndexed: indexed.length,
+      ...held,
+      gaps,
+    };
+  } finally {
+    for (const provider of providers) provider.destroy();
+  }
+}
+
+if (require.main === module)
+  void main(process.argv.slice(2)).then(
+    (report) => {
+      process.stdout.write(JSON.stringify(report) + '\n');
+      if (!report.complete) process.exitCode = 1;
+    },
+    (error: unknown) => {
+      process.stderr.write(
+        (error instanceof Error ? error.message : 'Order coverage failed') + '\n',
+      );
+      process.exitCode = 1;
+    },
+  );

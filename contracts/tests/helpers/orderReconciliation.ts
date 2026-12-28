@@ -122,15 +122,11 @@ export const refund = async (local: Local, order: Funded) => {
   await escrow.connect(oracle).refundUnperformed(order.orderKey, ethers.id('no handover'));
 };
 
-/** What the indexer stores for this order, in its own format. */
-export const observe = async ({ deployment }: Local, { orderKey }: Funded) => {
-  const logs = await ethers.provider.getLogs({
-    address: deployment.escrow,
-    fromBlock: 0,
-  });
-  return logs.flatMap((log): IndexedOrderObservation[] => {
-    const event = events.parseLog(log);
-    if (event?.args.toObject().key !== orderKey) return [];
+/** What the indexer stores for the whole escrow, in its own format. */
+export const observeDeployment = async ({ deployment }: Local) => {
+  const logs = await ethers.provider.getLogs({ address: deployment.escrow, fromBlock: 0 });
+  return logs.map((log) => {
+    const event = events.parseLog(log)!;
     const parameters = Object.fromEntries(
       event.fragment.inputs.map((input, index) => {
         const value: unknown = event.args[index];
@@ -138,21 +134,24 @@ export const observe = async ({ deployment }: Local, { orderKey }: Funded) => {
         return [input.name, String(value).toLowerCase()];
       }),
     );
-    return [
-      {
-        chainId: String(deployment.chainId),
-        escrowAddress: deployment.escrow.toLowerCase(),
-        orderKey,
-        eventName: event.name,
-        blockNumber: log.blockNumber,
-        blockHash: log.blockHash,
-        txHash: log.transactionHash,
-        logIndex: log.index,
-        parameters,
-      },
-    ];
+    return {
+      chainId: String(deployment.chainId),
+      escrowAddress: deployment.escrow.toLowerCase(),
+      orderKey: (event.args.toObject().key as string | undefined) ?? null,
+      eventName: event.name,
+      blockNumber: log.blockNumber,
+      blockHash: log.blockHash,
+      txHash: log.transactionHash,
+      logIndex: log.index,
+      parameters,
+    };
   });
 };
+/** The rows of one order. */
+export const observe = async (local: Local, { orderKey }: Funded) =>
+  (await observeDeployment(local)).filter(
+    (row): row is IndexedOrderObservation => row.orderKey === orderKey,
+  );
 export const scopeOf = async (
   { governance, deployment }: Local,
   order: Funded,
