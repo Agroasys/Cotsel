@@ -18,6 +18,7 @@ import type {
   LedgerChainReorgEvent,
 } from '../../core/chainCanonicality';
 import { assertSweepEntriesCanonical } from '../../core/sweepCanonicality';
+import { canTransition } from '../../core/payout';
 import type { PayoutState } from '../../types';
 
 /**
@@ -102,7 +103,91 @@ export async function markLedgerEntryCanonical(data: {
  * receipt must not silently clear the revocation; returning an entry to service
  * is an approved correction, not a side effect of a retry.
  */
-export async function recordLedgerEntryOrphaned(data: {
+export async function recordLedgerEntryOrphaned(
+  data: OrphanedEntry,
+): Promise<{ evidenceId: number; payoutCancelled: boolean }> {
+  const client: PoolClient = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const components = await lockOrderV2FeeComponents(client, data.ledgerEntryId);
+    const own = components.find(({ id }) => id === data.ledgerEntryId);
+    if (own?.canonicality_state === 'ORPHANED') {
+      const known = await client.query<{ id: number }>(
+        'SELECT max(id) AS id FROM treasury_chain_reorg_events WHERE ledger_entry_id = $1',
+        [data.ledgerEntryId],
+      );
+      await client.query('COMMIT');
+      return { evidenceId: known.rows[0].id, payoutCancelled: false };
+    }
+
+    const revoked = await revokeEntry(client, data);
+    for (const component of components) {
+      if (component === own || component.canonicality_state === 'ORPHANED') continue;
+      await revokeEntry(client, {
+        ...data,
+        ledgerEntryId: component.id,
+        entryKey: component.entry_key,
+        cancelFromState: canTransition(component.payout_state, 'CANCELLED')
+          ? component.payout_state
+          : null,
+      });
+    }
+
+    // The earning is gone with its block, so the order can no longer count it.
+    await client.query(
+      `UPDATE treasury_order_v2_fee_events SET orphaned_at = NOW()
+       WHERE orphaned_at IS NULL
+         AND id = (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = $1)`,
+      [data.ledgerEntryId],
+    );
+
+    // Replay from the affected height so the canonical events that now occupy
+    // it are ingested. The watermark only ever moves backwards here; a run that
+    // has already passed this block must return to it.
+    await client.query(
+      `UPDATE treasury_ingestion_state
+       SET next_block_number = LEAST(next_block_number, $1),
+           updated_at = NOW()
+       WHERE next_block_number > $1`,
+      [data.blockNumber],
+    );
+
+    await client.query('COMMIT');
+    return revoked;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * One Order Escrow V2 fee is one event on the chain and several ledger entries. The event is there or it is not,
+ * so its entries lose their standing together. Empty for an entry of version 1.
+ */
+async function lockOrderV2FeeComponents(client: PoolClient, ledgerEntryId: number) {
+  const components = await client.query<{
+    id: number;
+    entry_key: string;
+    canonicality_state: ChainCanonicalityState;
+    payout_state: PayoutState | null;
+  }>(
+    `SELECT e.id, e.entry_key, e.canonicality_state,
+            (SELECT p.state FROM payout_lifecycle_events p WHERE p.ledger_entry_id = e.id
+             ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS payout_state
+     FROM treasury_ledger_entries e
+     WHERE e.order_v2_fee_event_id = (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = $1)
+     ORDER BY e.id
+     FOR UPDATE OF e`,
+    [ledgerEntryId],
+  );
+  return components.rows;
+}
+
+interface OrphanedEntry {
   ledgerEntryId: number;
   entryKey: string;
   tradeId: string;
@@ -118,14 +203,14 @@ export async function recordLedgerEntryOrphaned(data: {
   detail: string;
   cancelFromState: PayoutState | null;
   actor: string;
-}): Promise<{ evidenceId: number; payoutCancelled: boolean }> {
-  const client: PoolClient = await pool.connect();
+}
 
-  try {
-    await client.query('BEGIN');
-
-    const evidence = await client.query<{ id: number }>(
-      `INSERT INTO treasury_chain_reorg_events (
+async function revokeEntry(
+  client: PoolClient,
+  data: OrphanedEntry,
+): Promise<{ evidenceId: number; payoutCancelled: boolean }> {
+  const evidence = await client.query<{ id: number }>(
+    `INSERT INTO treasury_chain_reorg_events (
           ledger_entry_id,
           entry_key,
           trade_id,
@@ -141,80 +226,54 @@ export async function recordLedgerEntryOrphaned(data: {
           detail
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING id`,
-      [
-        data.ledgerEntryId,
-        data.entryKey,
-        data.tradeId,
-        data.txHash,
-        data.blockNumber,
-        data.expectedBlockHash,
-        data.observedBlockHash,
-        data.observedBlockNumber,
-        data.observedLogIndex,
-        data.reorgDepth,
-        data.stableBlockNumber,
-        data.mismatchReason,
-        data.detail,
-      ],
-    );
+    [
+      data.ledgerEntryId,
+      data.entryKey,
+      data.tradeId,
+      data.txHash,
+      data.blockNumber,
+      data.expectedBlockHash,
+      data.observedBlockHash,
+      data.observedBlockNumber,
+      data.observedLogIndex,
+      data.reorgDepth,
+      data.stableBlockNumber,
+      data.mismatchReason,
+      data.detail,
+    ],
+  );
 
-    await client.query(
-      `UPDATE treasury_ledger_entries
+  await client.query(
+    `UPDATE treasury_ledger_entries
        SET canonicality_state = 'ORPHANED',
            canonicality_verified_at = NOW(),
            canonicality_observed_block_hash = $2,
            canonicality_depth = $3,
            canonicality_stable_block_number = $4
        WHERE id = $1`,
-      [data.ledgerEntryId, data.observedBlockHash, data.reorgDepth, data.stableBlockNumber],
-    );
+    [data.ledgerEntryId, data.observedBlockHash, data.reorgDepth, data.stableBlockNumber],
+  );
 
-    // The earning is gone with its block, so the order can no longer count it.
+  // Revoking eligibility is the guarantee; cancelling the lifecycle is the
+  // operator-visible consequence where the lifecycle can still move. An entry
+  // already in a terminal state keeps it -- money that has left cannot be
+  // un-sent by a state write -- and stays blocked on the canonicality axis
+  // until an approved correction.
+  let payoutCancelled = false;
+  if (data.cancelFromState !== null) {
     await client.query(
-      `UPDATE treasury_order_v2_fee_events SET orphaned_at = NOW()
-       WHERE orphaned_at IS NULL
-         AND id = (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = $1)`,
-      [data.ledgerEntryId],
-    );
-
-    // Revoking eligibility is the guarantee; cancelling the lifecycle is the
-    // operator-visible consequence where the lifecycle can still move. An entry
-    // already in a terminal state keeps it -- money that has left cannot be
-    // un-sent by a state write -- and stays blocked on the canonicality axis
-    // until an approved correction.
-    let payoutCancelled = false;
-    if (data.cancelFromState !== null) {
-      await client.query(
-        `INSERT INTO payout_lifecycle_events (ledger_entry_id, state, note, actor)
+      `INSERT INTO payout_lifecycle_events (ledger_entry_id, state, note, actor)
          VALUES ($1, 'CANCELLED', $2, $3)`,
-        [
-          data.ledgerEntryId,
-          `Chain canonicality revoked (${data.mismatchReason}): ${data.detail}`,
-          data.actor,
-        ],
-      );
-      payoutCancelled = true;
-    }
-
-    // Replay from the affected height so the canonical events that now occupy
-    // it are ingested. The watermark only ever moves backwards here; a run that
-    // has already passed this block must return to it.
-    await client.query(
-      `UPDATE treasury_ingestion_state
-       SET next_block_number = LEAST(next_block_number, $1),
-           updated_at = NOW()
-       WHERE next_block_number > $1`,
-      [data.blockNumber],
+      [
+        data.ledgerEntryId,
+        `Chain canonicality revoked (${data.mismatchReason}): ${data.detail}`,
+        data.actor,
+      ],
     );
-
-    await client.query('COMMIT');
-    return { evidenceId: evidence.rows[0].id, payoutCancelled };
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
+    payoutCancelled = true;
   }
+
+  return { evidenceId: evidence.rows[0].id, payoutCancelled };
 }
 
 export async function listChainReorgEvents(params: {

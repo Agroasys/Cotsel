@@ -19,9 +19,14 @@ import {
   type SettlementLog,
   type SettlementReceipt,
 } from './chainCanonicality';
-import type { OrderV2EventLocation } from '../indexer/orderV2Client';
+import { ORDER_V2_FEE_EVENTS, type OrderV2EventLocation } from '../indexer/orderV2Client';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
+const FEE_TOPICS = ORDER_V2_FEE_EVENTS.map(
+  (name) => escrowAbi.getEvent(name as 'OriginReleased').topicHash,
+);
+/** Public nodes refuse wide log queries, or cut their answers. */
+const LOG_RANGE_BLOCKS = 2000;
 
 export interface OrderV2Deployment {
   chainId: number;
@@ -34,6 +39,13 @@ export interface OrderV2ChainReader {
   getTransactionReceipt(txHash: string): Promise<SettlementReceipt | null>;
   getTransaction(txHash: string): Promise<{ to: string | null; data: string } | null>;
   call(request: { to: string; data: string; blockTag: number }): Promise<string>;
+  getCode(address: string, blockTag: number): Promise<string>;
+  getLogs(filter: {
+    address: string;
+    topics: string[][];
+    fromBlock: number;
+    toBlock: number;
+  }): Promise<ReadonlyArray<{ transactionHash: string; blockNumber: number; index: number }>>;
 }
 
 export interface OrderV2FeeComponent {
@@ -92,6 +104,12 @@ export class OrderV2FeeReader {
     if (amount === 0n) return null;
     const orderKey = String(event.args.key).toLowerCase();
     const signed = await this.readSignedFees(orderKey, location.blockNumber);
+    if (!signed)
+      return found(amount, {
+        disposition: 'QUARANTINED',
+        orderKey,
+        reason: `The escrow kept ${amount}, and the signed division of the fees cannot be read from its funding call`,
+      });
     const total = signed.logisticsFee + signed.platformFees;
     if (amount > total || (isRelease && amount !== total))
       throw new Error('Order escrow V2 fees differ from the signed agreement');
@@ -112,6 +130,48 @@ export class OrderV2FeeReader {
       blockTag: blockNumber,
     });
     return escrowAbi.decodeFunctionResult('treasuryAccrued', result)[0];
+  }
+
+  /** Where the chain itself has the fee events of a closed block range. */
+  async findFeeEvents(
+    fromBlock: number,
+    toBlock: number,
+  ): Promise<Array<Omit<OrderV2EventLocation, 'eventName'>>> {
+    const found: Array<Omit<OrderV2EventLocation, 'eventName'>> = [];
+    let from = await this.skipBlocksBeforeDeployment(fromBlock, toBlock);
+    for (; from <= toBlock; from += LOG_RANGE_BLOCKS) {
+      const logs = await this.chain.getLogs({
+        address: this.deployment.escrowAddress,
+        topics: [FEE_TOPICS],
+        fromBlock: from,
+        toBlock: Math.min(from + LOG_RANGE_BLOCKS - 1, toBlock),
+      });
+      found.push(
+        ...logs.map(({ transactionHash, blockNumber, index }) => ({
+          txHash: transactionHash,
+          blockNumber,
+          logIndex: index,
+        })),
+      );
+    }
+    return found;
+  }
+
+  /** The first run starts at block 0, far below the escrow, and an address without code has no events. */
+  private async skipBlocksBeforeDeployment(fromBlock: number, toBlock: number): Promise<number> {
+    if (toBlock - fromBlock < LOG_RANGE_BLOCKS) return fromBlock;
+    const exists = async (block: number) =>
+      (await this.chain.getCode(this.deployment.escrowAddress, block)) !== '0x';
+    if (!(await exists(toBlock)))
+      throw new Error('Order escrow V2 has no code at the end of the accounting window');
+    let first = fromBlock;
+    let last = toBlock;
+    while (first < last) {
+      const middle = Math.floor((first + last) / 2);
+      if (await exists(middle)) last = middle;
+      else first = middle + 1;
+    }
+    return first;
   }
 
   private async readLog(location: OrderV2EventLocation) {
@@ -138,6 +198,7 @@ export class OrderV2FeeReader {
     return { event, log, blockHash, occurredAt: new Date(block.timestamp * 1000) };
   }
 
+  /** Null when the order is genuine, but was funded in a way that does not show the signed fees. */
   private async readSignedFees(orderKey: string, earnedAtBlock: number) {
     const location = await this.findFunding(orderKey);
     const { event } = await this.readLog(location);
@@ -146,13 +207,14 @@ export class OrderV2FeeReader {
       event.name !== 'OrderFunded' ||
       String(event.args.key).toLowerCase() !== orderKey ||
       location.blockNumber > earnedAtBlock ||
-      transaction?.to?.toLowerCase() !== this.deployment.escrowAddress
+      !transaction
     )
       throw new Error('Order escrow V2 funding transaction does not belong to this order');
+    // A relayer can be a contract that calls the escrow inside its own transaction.
+    if (transaction.to?.toLowerCase() !== this.deployment.escrowAddress) return null;
     // Another version of the escrow has another selector. Its terms are not read with this ABI.
     const call = escrowAbi.parseTransaction({ data: transaction.data });
-    if (call?.name !== 'fundOrder')
-      throw new Error('Order escrow V2 funding call is not supported by this version');
+    if (call?.name !== 'fundOrder') return null;
     const agreement = call.args[0];
     const terms = {
       orderKey,

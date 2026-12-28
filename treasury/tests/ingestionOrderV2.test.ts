@@ -1,9 +1,11 @@
 const mockGetIngestionWatermark = jest.fn();
 const mockSetIngestionWatermark = jest.fn();
+const mockAdvanceIngestionWatermark = jest.fn();
 
 jest.mock('../src/database/queries', () => ({
   getIngestionWatermark: mockGetIngestionWatermark,
   setIngestionWatermark: mockSetIngestionWatermark,
+  advanceIngestionWatermark: mockAdvanceIngestionWatermark,
 }));
 
 process.env.PORT = process.env.PORT || '3001';
@@ -55,7 +57,9 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     expect(mockSetIngestionWatermark.mock.calls).toEqual([
       [FINALIZED_BLOCK + 1, 'trade_events', FINALIZED_BLOCK],
       [FINALIZED_BLOCK + 1, 'claim_events', FINALIZED_BLOCK],
-      [301, 'order_v2_fee_events', 300],
+    ]);
+    expect(mockAdvanceIngestionWatermark.mock.calls).toEqual([
+      ['order_v2_fee_events', 210, 301, 300],
     ]);
     expect(result).toMatchObject({
       fetched: 3,
@@ -99,6 +103,7 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
         'trade_events',
         'claim_events',
       ]);
+      expect(mockAdvanceIngestionWatermark).not.toHaveBeenCalled();
     },
   );
 
@@ -110,5 +115,6 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
       windowExhausted: true,
     });
     expect(mockSetIngestionWatermark).toHaveBeenCalledTimes(2);
+    expect(mockAdvanceIngestionWatermark).not.toHaveBeenCalled();
   });
 });
