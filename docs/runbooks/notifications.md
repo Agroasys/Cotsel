@@ -103,7 +103,7 @@ Only this allowlist is rendered. Other metadata, including the original alert's,
 
 ## Inspect the outbox
 
-Readiness reports `notificationOutbox` counts on reconciliation `/ready`. For any service, connect as the service's runtime role:
+Readiness reports `notificationOutbox` counts on reconciliation `/ready`. Operators can read the undelivered rows of each service in Cotsel Dash, under Operations. The gateway reads them from `GET /notifications` on the private port of the service (`/api/oracle/notifications` for the oracle). To query the table directly, connect as the service's runtime role:
 
 ```sql
 SELECT state, severity, COUNT(*), MIN(created_at) AS oldest

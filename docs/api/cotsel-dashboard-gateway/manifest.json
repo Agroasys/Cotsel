@@ -28,7 +28,8 @@
     "paths/operations-diagnostics.yml",
     "paths/create-trade-recovery.yml",
     "paths/failed-operations.yml",
-    "paths/chain-posture.yml"
+    "paths/chain-posture.yml",
+    "paths/notification-backlog.yml"
   ],
   "components": [
     "components/shared.yml",
@@ -62,6 +63,7 @@
     "components/schemas-create-trade-recovery.yml",
     "components/schemas-failed-operations.yml",
     "components/schemas-chain-posture.yml",
+    "components/schemas-notification-backlog.yml",
     "components/schemas-governance-unpause.yml"
   ]
 }

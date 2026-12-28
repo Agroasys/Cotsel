@@ -116,6 +116,44 @@ test(
         );
 
         await scenario(
+          'the backlog read shows undelivered alerts only, without their text',
+          async (pool) => {
+            const outbox = new NotificationOutbox(pool);
+            await outbox.enqueue(event({ dedupKey: 'delivered' }), 0);
+            await dispatcher(outbox, new Transport()).runOnce();
+            await outbox.enqueue(event({ dedupKey: 'dead' }), 0);
+            await dispatcher(outbox, new Transport(true), { maxAttempts: 1 }).runOnce();
+            await outbox.enqueue(event({ dedupKey: 'waiting', severity: 'warning' }), 0);
+
+            const items = await outbox.listUndelivered({ limit: 10, offset: 0 });
+            assert.deepEqual(
+              items.map((item) => [item.state, item.severity, item.tradeId, item.redrivenAs]),
+              [
+                ['PENDING', 'warning', '7', null],
+                ['DEAD_LETTER', 'critical', '7', null],
+              ],
+            );
+            const dead = items[1];
+            assert.equal(dead.nextAttemptAt, null);
+            assert.equal(dead.lastError, 'Webhook responded 503 Service Unavailable');
+            assert.ok(Date.parse(dead.deadLetteredAt!) > 0);
+            assert.ok(!JSON.stringify(items).includes('drift detected'));
+            assert.equal((await outbox.listUndelivered({ limit: 1, offset: 1 }))[0].id, dead.id);
+
+            // The runbook redrive: a new row that names the dead letter.
+            await pool.query(
+              `INSERT INTO notification_outbox
+                 (source, event_type, severity, dedup_key, event, redriven_from)
+               SELECT source, event_type, severity, dedup_key, event, id
+               FROM notification_outbox WHERE id = $1::bigint AND state = 'DEAD_LETTER'`,
+              [dead.id],
+            );
+            const [redriven, , original] = await outbox.listUndelivered({ limit: 10, offset: 0 });
+            assert.equal(original.redrivenAs, redriven.id);
+          },
+        );
+
+        await scenario(
           'a repeat merges into the pending row and cooldown survives a restart',
           async (pool) => {
             const outbox = new NotificationOutbox(pool);

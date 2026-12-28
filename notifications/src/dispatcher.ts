@@ -8,6 +8,7 @@ import {
   type ClaimedNotification,
   type NotificationOutbox,
   type OutboxStats,
+  type UndeliveredNotification,
 } from './outbox';
 
 export const DEFAULT_OUTBOX_MAX_ATTEMPTS = 8;
@@ -188,6 +189,10 @@ export class NotificationDispatcher {
       this.timer = null;
     }
     await this.inFlight?.catch(() => undefined);
+  }
+
+  undelivered(page: { limit: number; offset: number }): Promise<UndeliveredNotification[]> {
+    return this.config.outbox.listUndelivered(page);
   }
 
   stats(): Promise<OutboxStats> {

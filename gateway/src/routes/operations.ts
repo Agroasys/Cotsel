@@ -15,6 +15,7 @@ import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { successResponse } from '../responses';
 import { GatewayError } from '../errors';
 import type { ChainPostureReader } from '../core/chainPosture';
+import type { NotificationBacklogReader } from '../core/notificationBacklog';
 import type { RelayerNonceReader } from '../core/relayerNoncePosture';
 import type { OperationsDiagnosticsReader } from '../core/operationsDiagnosticsService';
 import { registerCreateTradeRecoveryRoutes } from './createTradeRecovery';
@@ -28,6 +29,7 @@ export interface OperationsRouterOptions {
   operationsDiagnosticsService?: OperationsDiagnosticsReader;
   chainPostureService?: ChainPostureReader;
   relayerNonceService?: RelayerNonceReader;
+  notificationBacklogService?: NotificationBacklogReader;
   gaslessSettlementService?: GaslessSettlementExecutionService | null;
   failedOperationStore?: FailedOperationStore | null;
   failedOperationReplayer?: GatewayFailedOperationReplayer | null;
@@ -65,6 +67,7 @@ export function createOperationsRouter(options: OperationsRouterOptions): Router
     diagnostics: options.operationsDiagnosticsService,
     chainPosture: options.chainPostureService,
     relayerNonces: options.relayerNonceService,
+    notifications: options.notificationBacklogService,
   });
 
   router.get('/operations', respondWithOperationsSummary);

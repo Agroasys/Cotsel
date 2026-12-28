@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { Router } from 'express';
+import { NOTIFICATION_OWNERS, type NotificationBacklogReader } from '../core/notificationBacklog';
 import type { ChainPostureReader } from '../core/chainPosture';
 import type { OperationsDiagnosticsReader } from '../core/operationsDiagnosticsService';
 import type { RelayerNonceReader } from '../core/relayerNoncePosture';
@@ -14,6 +15,7 @@ export function registerOperationsDiagnosticRoutes(
     diagnostics?: OperationsDiagnosticsReader;
     chainPosture?: ChainPostureReader;
     relayerNonces?: RelayerNonceReader;
+    notifications?: NotificationBacklogReader;
   },
 ): void {
   const configured = <T>(reader: T | undefined): T => {
@@ -31,6 +33,30 @@ export function registerOperationsDiagnosticRoutes(
       res
         .status(200)
         .json(successResponse(await configured(readers.chainPosture).getChainPosture()));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operations/notifications', async (_req, res, next) => {
+    try {
+      res
+        .status(200)
+        .json(successResponse({ services: await configured(readers.notifications).getSummary() }));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operations/notifications/:service', async (req, res, next) => {
+    try {
+      const service = NOTIFICATION_OWNERS.find((owner) => owner === req.params.service);
+      if (!service)
+        throw new GatewayError(400, 'VALIDATION_ERROR', 'Unknown notification service', {
+          allowed: NOTIFICATION_OWNERS,
+        });
+      const page = parsePageQuery(req.query);
+      res
+        .status(200)
+        .json(successResponse(await configured(readers.notifications).getPage(service, page)));
     } catch (error) {
       next(error);
     }

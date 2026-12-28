@@ -1,0 +1,102 @@
+components:
+  schemas:
+    NotificationBacklogStats:
+      type: object
+      additionalProperties: false
+      required: [pending, oldestPendingAgeMs, deadLetters, awaitingEscalation]
+      properties:
+        pending: { type: integer, minimum: 0 }
+        oldestPendingAgeMs: { type: [integer, 'null'], minimum: 0 }
+        deadLetters: { type: integer, minimum: 0 }
+        awaitingEscalation: { type: integer, minimum: 0 }
+    UndeliveredNotification:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          eventType,
+          severity,
+          state,
+          attempts,
+          occurrences,
+          lastError,
+          createdAt,
+          lastSeenAt,
+          nextAttemptAt,
+          deadLetteredAt,
+          escalatedAt,
+          escalationReason,
+          escalationAttempts,
+          escalationLastError,
+          redrivenAs,
+          tradeId,
+          requestId,
+        ]
+      properties:
+        id: { type: string }
+        eventType: { type: string }
+        severity: { type: string, enum: [info, warning, critical] }
+        state: { type: string, enum: [PENDING, DEAD_LETTER] }
+        attempts: { type: integer, minimum: 0 }
+        occurrences: { type: integer, minimum: 0 }
+        lastError: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        nextAttemptAt: { type: [string, 'null'], format: date-time }
+        deadLetteredAt: { type: [string, 'null'], format: date-time }
+        escalatedAt: { type: [string, 'null'], format: date-time }
+        escalationReason: { type: [string, 'null'], enum: [DEAD_LETTER, DELIVERY_OVERDUE, null] }
+        escalationAttempts: { type: integer, minimum: 0 }
+        escalationLastError: { type: [string, 'null'] }
+        redrivenAs: { type: [string, 'null'] }
+        tradeId: { type: [string, 'null'] }
+        requestId: { type: [string, 'null'] }
+    NotificationBacklogSummaryResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [services]
+          properties:
+            services:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [service, state, observedAt, stats]
+                properties:
+                  service: { type: string, enum: [oracle, reconciliation, indexer] }
+                  state: { type: string, enum: [available, unavailable, not_configured] }
+                  observedAt: { type: [string, 'null'], format: date-time }
+                  stats:
+                    anyOf:
+                      - $ref: '#/components/schemas/NotificationBacklogStats'
+                      - { type: 'null' }
+        timestamp: { type: string, format: date-time }
+    NotificationBacklogPageResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [service, observedAt, stats, items, pagination]
+          properties:
+            service: { type: string, enum: [oracle, reconciliation, indexer] }
+            observedAt: { type: string, format: date-time }
+            stats: { $ref: '#/components/schemas/NotificationBacklogStats' }
+            items: { type: array, items: { $ref: '#/components/schemas/UndeliveredNotification' } }
+            pagination:
+              type: object
+              additionalProperties: false
+              required: [limit, offset, hasMore]
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 200 }
+                offset: { type: integer, minimum: 0 }
+                hasMore: { type: boolean }
+        timestamp: { type: string, format: date-time }

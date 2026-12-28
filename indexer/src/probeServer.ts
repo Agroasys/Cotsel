@@ -1,6 +1,7 @@
 import { serviceVersion } from '@agroasys/shared-edge';
 import { createIndexerReadinessCheck, type IndexerReadinessDependencies } from './chainReadiness';
 import type { IndexerConfig } from './config';
+import { readNotificationBacklog } from '@agroasys/notifications';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { ReadinessResult } from '@agroasys/shared-edge';
 
@@ -8,6 +9,7 @@ export interface ProbeServerOptions {
   port: number;
   host?: string;
   readiness: () => Promise<ReadinessResult>;
+  notifications?: Parameters<typeof readNotificationBacklog>[1];
   coverage?: () => Promise<{
     chainId: string;
     escrowAddress: string;
@@ -27,7 +29,7 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
  * `/ready` reports whether the projection may be trusted right now.
  */
 export function createProbeServer(
-  options: Pick<ProbeServerOptions, 'readiness' | 'coverage'>,
+  options: Pick<ProbeServerOptions, 'readiness' | 'coverage' | 'notifications'>,
 ): Server {
   return createServer((request, response) => {
     const path = (request.url ?? '').split('?')[0];
@@ -61,6 +63,18 @@ export function createProbeServer(
           sendJson(response, 503, { service: 'indexer', ready: false, checkpoint: null });
         }
       })();
+      return;
+    }
+
+    if (path === '/notifications') {
+      const { searchParams } = new URL(request.url ?? '/', 'http://indexer.internal');
+      const backlog = options.notifications
+        ? readNotificationBacklog('indexer', options.notifications, searchParams)
+        : Promise.reject(new Error('not configured'));
+      backlog.then(
+        ({ status, body }) => sendJson(response, status, body),
+        () => sendJson(response, 503, { error: 'notification_backlog_unavailable' }),
+      );
       return;
     }
 
@@ -107,6 +121,7 @@ export function createIndexerCoverageRead(
 
 export function createIndexerProbeOptions(
   config: IndexerConfig,
+  notifications: ProbeServerOptions['notifications'],
   dependencies: Pick<
     IndexerReadinessDependencies,
     'startupComplete' | 'rpcUrl' | 'readCheckpoint' | 'countUnresolvedQuarantine'
@@ -114,6 +129,7 @@ export function createIndexerProbeOptions(
 ): ProbeServerOptions {
   return {
     port: config.readinessPort,
+    notifications,
     coverage: createIndexerCoverageRead(config, dependencies.readCheckpoint),
     readiness: createIndexerReadinessCheck({
       ...dependencies,

@@ -2,6 +2,7 @@
 import type { Pool } from 'pg';
 import type { GatewayConfig } from '../config/env';
 import { ChainPostureService } from './chainPosture';
+import { NotificationBacklogService } from './notificationBacklog';
 import { OperationsDiagnosticsService } from './operationsDiagnosticsService';
 import { OperationsServiceVersions } from './operationsServiceVersions';
 import { RelayerNoncePostureService } from './relayerNoncePosture';
@@ -25,6 +26,7 @@ export function createOperationsDiagnosticReaders(
     chainPostureService: new ChainPostureService(config, () =>
       operationsDiagnosticsService.readIndexer(),
     ),
+    notificationBacklogService: new NotificationBacklogService(config, orchestrator),
     relayerNonceService: new RelayerNoncePostureService(config, pool),
   };
 }

@@ -943,7 +943,7 @@ export async function bootstrap(
   database = new TypeormDatabase({ initializeStateSchema: false }),
 ): Promise<void> {
   await startProbeServer(
-    createIndexerProbeOptions(config, {
+    createIndexerProbeOptions(config, notificationDispatcher, {
       startupComplete: () => startupComplete,
       rpcUrl: () => selectedRpcUrl,
       readCheckpoint,

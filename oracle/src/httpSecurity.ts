@@ -13,6 +13,13 @@ const ORACLE_VERSION_RATE_LIMIT: RouteRateLimitPolicy = {
   sustained: { limit: 120, windowSeconds: 60 },
 };
 
+/** Separate from mutations, so dashboard reads cannot use up the budget of a release. */
+const ORACLE_OPERATOR_READ_RATE_LIMIT: RouteRateLimitPolicy = {
+  name: 'operator_read',
+  burst: { limit: 20, windowSeconds: 10 },
+  sustained: { limit: 120, windowSeconds: 60 },
+};
+
 const ORACLE_MUTATION_RATE_LIMIT: RouteRateLimitPolicy = {
   name: 'mutation',
   burst: { limit: 20, windowSeconds: 10 },
@@ -27,6 +34,8 @@ export function oracleRateLimitPolicy(req: Pick<Request, 'path'>): RouteRateLimi
   if (path === '/health' || path === '/ready') {
     return ORACLE_HEALTH_RATE_LIMIT;
   }
+
+  if (path === '/triggers' || path === '/notifications') return ORACLE_OPERATOR_READ_RATE_LIMIT;
 
   return ORACLE_MUTATION_RATE_LIMIT;
 }

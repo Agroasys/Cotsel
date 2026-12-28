@@ -27,6 +27,8 @@ removal only after gateway access logs, contract tests, and dashboard live parit
 | `GET /operations/create-trade-commands/:commandId`        | `gateway/src/routes/createTradeRecovery.ts`   | `command-recovery.ts`      |
 | `GET /operations/chain-posture`                           | `gateway/src/routes/operationsDiagnostics.ts` | `chain-posture.ts`         |
 | `GET /operations/gasless-relayer/nonces`                  | `gateway/src/routes/operationsDiagnostics.ts` | `chain-posture.ts`         |
+| `GET /operations/notifications`                           | `gateway/src/routes/operationsDiagnostics.ts` | `notification-backlog.ts`  |
+| `GET /operations/notifications/:service`                  | `gateway/src/routes/operationsDiagnostics.ts` | `notification-backlog.ts`  |
 | `GET /trades`                                             | `gateway/src/routes/trades.ts`                | `trades.ts`                |
 | `GET /trades/:tradeId`                                    | `gateway/src/routes/trades.ts`                | `trades.ts`                |
 | `GET /reconciliation`                                     | `gateway/src/routes/reconciliation.ts`        | `reconciliation.ts`        |

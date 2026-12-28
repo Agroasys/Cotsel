@@ -50,6 +50,30 @@ export interface OutboxStats {
   awaitingEscalation: number;
 }
 
+/** Delivery evidence for one alert that has not reached its route. */
+export interface UndeliveredNotification {
+  id: string;
+  eventType: string;
+  severity: NotificationSeverity;
+  state: Exclude<OutboxState, 'DELIVERED'>;
+  attempts: number;
+  occurrences: number;
+  lastError: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  /** Null once the bounded attempts are spent. */
+  nextAttemptAt: string | null;
+  deadLetteredAt: string | null;
+  escalatedAt: string | null;
+  escalationReason: EscalationReason | null;
+  escalationAttempts: number;
+  escalationLastError: string | null;
+  /** The newer alert that repeats this dead letter, when its owner redrove it. */
+  redrivenAs: string | null;
+  tradeId: string | null;
+  requestId: string | null;
+}
+
 interface ClaimRow {
   id: string;
   event: NotificationEvent;
@@ -336,6 +360,41 @@ export class NotificationOutbox {
        WHERE id = $1::bigint AND escalated_at IS NULL`,
       [id, sanitizeDeliveryError(error), retryDelayMs],
     );
+  }
+
+  /** Everything still undelivered, newest first. Stored errors are already sanitized. */
+  async listUndelivered(page: {
+    limit: number;
+    offset: number;
+  }): Promise<UndeliveredNotification[]> {
+    const result = await this.executor.query(
+      `SELECT n.id::text AS id, n.event_type AS "eventType", n.severity, n.state,
+         n.attempts, n.occurrences, n.last_error AS "lastError",
+         n.created_at AS "createdAt", n.last_seen_at AS "lastSeenAt",
+         CASE WHEN n.state = 'PENDING' THEN n.next_attempt_at END AS "nextAttemptAt",
+         n.dead_lettered_at AS "deadLetteredAt", n.escalated_at AS "escalatedAt",
+         n.escalation_reason AS "escalationReason",
+         n.escalation_attempts AS "escalationAttempts",
+         n.escalation_last_error AS "escalationLastError",
+         (SELECT MAX(r.id)::text FROM notification_outbox r WHERE r.redriven_from = n.id)
+           AS "redrivenAs",
+         n.event #>> '{correlation,tradeId}' AS "tradeId",
+         n.event #>> '{correlation,requestId}' AS "requestId"
+       FROM notification_outbox n
+       WHERE n.state <> 'DELIVERED'
+       ORDER BY n.created_at DESC, n.id DESC
+       LIMIT $1 OFFSET $2`,
+      [page.limit, page.offset],
+    );
+    const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : null);
+    return (result.rows as Array<Record<string, unknown>>).map((row) => ({
+      ...(row as unknown as UndeliveredNotification),
+      createdAt: iso(row.createdAt)!,
+      lastSeenAt: iso(row.lastSeenAt)!,
+      nextAttemptAt: iso(row.nextAttemptAt),
+      deadLetteredAt: iso(row.deadLetteredAt),
+      escalatedAt: iso(row.escalatedAt),
+    }));
   }
 
   /** Backlog and failure counts for readiness, metrics and the release gate. */

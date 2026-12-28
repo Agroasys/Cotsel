@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { serviceVersion } from '@agroasys/shared-edge';
+import { readNotificationBacklog } from '@agroasys/notifications';
 import http from 'http';
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import { config } from './config';
@@ -105,6 +106,19 @@ export function startHealthServer(): http.Server {
           json(res, served?.status ?? 404, served?.body ?? { error: 'not_found' });
         } catch {
           json(res, 503, { error: 'containment_evidence_unavailable' });
+        }
+        return;
+      }
+      if (path.pathname === '/notifications') {
+        try {
+          const served = await readNotificationBacklog(
+            'reconciliation',
+            serviceNotifications.dispatcher,
+            path.searchParams,
+          );
+          json(res, served.status, served.body);
+        } catch {
+          json(res, 503, { error: 'notification_backlog_unavailable' });
         }
         return;
       }
