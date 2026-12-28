@@ -23,7 +23,7 @@ import {
   listIngestionCursorStates,
   type IngestionCursorState,
 } from '../database/queries/ingestion';
-import { INGESTION_CURSORS } from './ingestion';
+import { SCOPE_CURSORS, type SettlementScope } from './settlementScope';
 
 /**
  * `NEVER_RUN` is separated from `STALE` because they call for different
@@ -71,17 +71,18 @@ export class TreasuryIngestionFreshnessService {
     this.maxLagBlocks = deps?.maxLagBlocks ?? config.ingestionMaxLagBlocks;
   }
 
-  async assess(options?: {
-    stableBlockNumber?: number | null;
-    executor?: PoolClient;
-  }): Promise<IngestionFreshnessAssessment> {
+  async assess(
+    scope: SettlementScope,
+    options?: { stableBlockNumber?: number | null; executor?: PoolClient },
+  ): Promise<IngestionFreshnessAssessment> {
+    const cursors = SCOPE_CURSORS[scope];
     const stableBlockNumber = options?.stableBlockNumber ?? null;
     let states: IngestionCursorState[];
 
     try {
       states = options?.executor
-        ? await listIngestionCursorStates(INGESTION_CURSORS, options.executor)
-        : await this.reader.listStates(INGESTION_CURSORS);
+        ? await listIngestionCursorStates(cursors, options.executor)
+        : await this.reader.listStates(cursors);
     } catch {
       // The store that holds the answer is unreachable, so the honest verdict
       // is that freshness is unknown -- and unknown blocks, like every other
@@ -89,12 +90,12 @@ export class TreasuryIngestionFreshnessService {
       return this.unknown(stableBlockNumber);
     }
 
-    const missingCursors = INGESTION_CURSORS.filter(
+    const missingCursors = cursors.filter(
       (cursorName) => !states.some((state) => state.cursorName === cursorName),
     );
     const neverSucceeded = states.filter((state) => state.lastSuccessAt === null);
 
-    // Both cursors advance in the same run, so the weakest one governs: a fresh
+    // The cursors of a scope advance in the same run, so the weakest one governs: a fresh
     // trade cursor beside a stalled claim cursor is a stalled ingester.
     const lastSuccessAt = states.reduce<Date | null>((oldest, state) => {
       if (!state.lastSuccessAt) {

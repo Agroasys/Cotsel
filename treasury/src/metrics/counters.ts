@@ -1,3 +1,4 @@
+import type { SettlementScope } from '../core/settlementScope';
 import { Logger } from '../utils/logger';
 
 const counters = {
@@ -59,6 +60,7 @@ export function recordIngestionRunOutcome(
  * operator can still repair the worker without one.
  */
 export function recordIngestionFreshness(sample: {
+  scope: SettlementScope;
   status: string;
   ageSeconds: number | null;
   maxAgeSeconds: number;

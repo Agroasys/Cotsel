@@ -32,28 +32,35 @@ import {
 } from '../database/queries/ingestion';
 import { recordIngestionFreshness, recordIngestionRunOutcome } from '../metrics/counters';
 import { Logger } from '../utils/logger';
-import {
-  INGESTION_CURSORS,
-  TreasuryIngestionService,
-  type TreasuryIngestionResult,
-} from './ingestion';
+import { TreasuryIngestionService, type TreasuryIngestionResult } from './ingestion';
 import { TreasuryIngestionFreshnessService } from './ingestionFreshness';
 import type { IngestionFreshnessReader } from './exportEligibilityContext';
+import { configuredScopes, SCOPE_CURSORS, type SettlementScope } from './settlementScope';
 
 const INGESTION_LOCK_NAMESPACE = 91401;
 const INGESTION_LOCK_KEY = 'treasury:ingestion';
 
 export interface IngestionWorkerRun {
+  scope: SettlementScope;
   runKey: string;
   outcome: IngestionRunOutcome;
   result: TreasuryIngestionResult | null;
   error: string | null;
 }
 
+/** From the best result to the worst, to name the scope that needs attention. */
+const OUTCOME_ORDER: IngestionRunOutcome[] = [
+  'COMPLETED',
+  'PARTIAL',
+  'NOT_OWNER',
+  'BLOCKED',
+  'FAILED',
+];
+
 type PoolLike = Pick<Pool, 'connect'>;
 
 interface IngestionRunner {
-  ingestOnce(): Promise<TreasuryIngestionResult>;
+  ingestOnce(scope: SettlementScope): Promise<TreasuryIngestionResult>;
 }
 
 export function resolveWorkerIdentity(): string {
@@ -66,6 +73,7 @@ export class TreasuryIngestionWorker {
   private readonly intervalMs: number;
   private readonly workerIdentity: string;
   private readonly freshness: IngestionFreshnessReader;
+  private readonly scopes: SettlementScope[];
   private timer: NodeJS.Timeout | null = null;
   private inFlight: Promise<IngestionWorkerRun> | null = null;
   private stopped = false;
@@ -76,12 +84,14 @@ export class TreasuryIngestionWorker {
     intervalMs?: number;
     workerIdentity?: string;
     freshness?: IngestionFreshnessReader;
+    scopes?: SettlementScope[];
   }) {
     this.ingestion = deps?.ingestion ?? new TreasuryIngestionService();
     this.pool = deps?.pool ?? pool;
     this.intervalMs = deps?.intervalMs ?? config.ingestionIntervalMs;
     this.workerIdentity = deps?.workerIdentity ?? resolveWorkerIdentity();
     this.freshness = deps?.freshness ?? new TreasuryIngestionFreshnessService();
+    this.scopes = deps?.scopes ?? configuredScopes();
   }
 
   /**
@@ -150,9 +160,17 @@ export class TreasuryIngestionWorker {
    * rather than when someone first tries to export against stale evidence.
    */
   private async recordFreshness(stableBlockNumber: number | null): Promise<void> {
+    for (const scope of this.scopes) await this.recordScopeFreshness(scope, stableBlockNumber);
+  }
+
+  private async recordScopeFreshness(
+    scope: SettlementScope,
+    stableBlockNumber: number | null,
+  ): Promise<void> {
     try {
-      const ingestion = await this.freshness.assess({ stableBlockNumber });
+      const ingestion = await this.freshness.assess(scope, { stableBlockNumber });
       recordIngestionFreshness({
+        scope,
         status: ingestion.status,
         ageSeconds: ingestion.ageSeconds,
         maxAgeSeconds: ingestion.maxAgeSeconds,
@@ -162,11 +180,13 @@ export class TreasuryIngestionWorker {
       });
     } catch (error: unknown) {
       Logger.error('Treasury ingestion freshness could not be sampled', {
+        scope,
         error: error instanceof Error ? error.message : error,
       });
     }
   }
 
+  /** Reads every scope and returns the run that did worst, so that a caller never misses a failure. */
   async runOnce(triggerSource: IngestionRunTriggerSource): Promise<IngestionWorkerRun> {
     const run = this.executeRun(triggerSource);
     this.inFlight = run;
@@ -181,8 +201,6 @@ export class TreasuryIngestionWorker {
   }
 
   private async executeRun(triggerSource: IngestionRunTriggerSource): Promise<IngestionWorkerRun> {
-    const runKey = randomUUID();
-    const startedAt = new Date();
     const client = await this.pool.connect();
     let acquired = false;
 
@@ -193,77 +211,12 @@ export class TreasuryIngestionWorker {
       );
       acquired = lock.rows[0]?.acquired === true;
 
-      if (!acquired) {
-        return await this.finish({
-          runKey,
-          startedAt,
-          triggerSource,
-          outcome: 'NOT_OWNER',
-          result: null,
-          error: null,
-          blockedReason: 'Another treasury replica holds the ingestion lease',
-        });
-      }
-
-      await markIngestionAttemptStarted(INGESTION_CURSORS);
-      const result = await this.ingestion.ingestOnce();
-
-      if (result.blockedReason) {
-        await markIngestionRunUnsuccessful(INGESTION_CURSORS, result.blockedReason);
-        return await this.finish({
-          runKey,
-          startedAt,
-          triggerSource,
-          outcome: 'BLOCKED',
-          result,
-          error: null,
-          blockedReason: result.blockedReason,
-        });
-      }
-
-      // A run that stopped at the event cap read everything it claims to have
-      // read, but it did not reach the end of its window. Advancing the
-      // freshness watermark here would report a permanently-behind ingester as
-      // level with the chain, which is the same false-green this control exists
-      // to remove -- only now produced by a worker that is running.
-      if (!result.windowExhausted) {
-        const partialReason = `Ingestion stopped at the event cap with coverage through block ${result.ingestedThroughBlockNumber ?? 'none'}, short of block ${result.stableBlockNumber ?? 'unknown'}`;
-        await markIngestionRunPartial(INGESTION_CURSORS, partialReason);
-        return await this.finish({
-          runKey,
-          startedAt,
-          triggerSource,
-          outcome: 'PARTIAL',
-          result,
-          error: null,
-          blockedReason: partialReason,
-        });
-      }
-
-      await markIngestionRunCompleted(INGESTION_CURSORS);
-      return await this.finish({
-        runKey,
-        startedAt,
-        triggerSource,
-        outcome: 'COMPLETED',
-        result,
-        error: null,
-        blockedReason: null,
-      });
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Ingestion run failed';
-      // A throw is recorded with the same weight as a refusal. Both leave the
-      // freshness watermark where it was, which is what blocks export.
-      await markIngestionRunUnsuccessful(INGESTION_CURSORS, message).catch(() => undefined);
-      return await this.finish({
-        runKey,
-        startedAt,
-        triggerSource,
-        outcome: 'FAILED',
-        result: null,
-        error: message,
-        blockedReason: message,
-      });
+      const runs: IngestionWorkerRun[] = [];
+      for (const scope of this.scopes)
+        runs.push(await this.runScope(scope, triggerSource, acquired));
+      return runs.reduce((worst, run) =>
+        OUTCOME_ORDER.indexOf(run.outcome) > OUTCOME_ORDER.indexOf(worst.outcome) ? run : worst,
+      );
     } finally {
       try {
         if (acquired) {
@@ -278,7 +231,81 @@ export class TreasuryIngestionWorker {
     }
   }
 
+  /** Each scope has its own outcome and evidence, so a failure in one does not touch the freshness of the other. */
+  private async runScope(
+    scope: SettlementScope,
+    triggerSource: IngestionRunTriggerSource,
+    acquired: boolean,
+  ): Promise<IngestionWorkerRun> {
+    const run = { scope, runKey: randomUUID(), startedAt: new Date(), triggerSource };
+    const cursors = SCOPE_CURSORS[scope];
+    if (!acquired) {
+      return this.finish({
+        ...run,
+        outcome: 'NOT_OWNER',
+        result: null,
+        error: null,
+        blockedReason: 'Another treasury replica holds the ingestion lease',
+      });
+    }
+
+    try {
+      await markIngestionAttemptStarted(cursors);
+      const result = await this.ingestion.ingestOnce(scope);
+
+      if (result.blockedReason) {
+        await markIngestionRunUnsuccessful(cursors, result.blockedReason);
+        return await this.finish({
+          ...run,
+          outcome: 'BLOCKED',
+          result,
+          error: null,
+          blockedReason: result.blockedReason,
+        });
+      }
+
+      // A run that stopped at the event cap read everything it claims to have
+      // read, but it did not reach the end of its window. Advancing the
+      // freshness watermark here would report a permanently-behind ingester as
+      // level with the chain, which is the same false-green this control exists
+      // to remove -- only now produced by a worker that is running.
+      if (!result.windowExhausted) {
+        const partialReason = `Ingestion stopped at the event cap with coverage through block ${result.ingestedThroughBlockNumber ?? 'none'}, short of block ${result.stableBlockNumber ?? 'unknown'}`;
+        await markIngestionRunPartial(cursors, partialReason);
+        return await this.finish({
+          ...run,
+          outcome: 'PARTIAL',
+          result,
+          error: null,
+          blockedReason: partialReason,
+        });
+      }
+
+      await markIngestionRunCompleted(cursors);
+      return await this.finish({
+        ...run,
+        outcome: 'COMPLETED',
+        result,
+        error: null,
+        blockedReason: null,
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Ingestion run failed';
+      // A throw is recorded with the same weight as a refusal. Both leave the
+      // freshness watermark where it was, which is what blocks export.
+      await markIngestionRunUnsuccessful(cursors, message).catch(() => undefined);
+      return await this.finish({
+        ...run,
+        outcome: 'FAILED',
+        result: null,
+        error: message,
+        blockedReason: message,
+      });
+    }
+  }
+
   private async finish(input: {
+    scope: SettlementScope;
     runKey: string;
     startedAt: Date;
     triggerSource: IngestionRunTriggerSource;
@@ -313,8 +340,13 @@ export class TreasuryIngestionWorker {
         blockedReason: completed ? null : input.blockedReason,
         durationMs,
         startedAt: input.startedAt,
-        ...(input.result && input.result.nextOrderV2BlockNumber !== null
-          ? { metadata: { nextOrderV2BlockNumber: input.result.nextOrderV2BlockNumber } }
+        ...(input.scope === 'V2'
+          ? {
+              metadata: {
+                scope: input.scope,
+                nextOrderV2BlockNumber: input.result?.nextOrderV2BlockNumber ?? null,
+              },
+            }
           : {}),
       });
     } catch (error: unknown) {
@@ -328,6 +360,7 @@ export class TreasuryIngestionWorker {
     }
 
     recordIngestionRunOutcome(input.outcome, {
+      scope: input.scope,
       runKey: input.runKey,
       workerIdentity: this.workerIdentity,
       triggerSource: input.triggerSource,
@@ -339,6 +372,7 @@ export class TreasuryIngestionWorker {
     });
 
     return {
+      scope: input.scope,
       runKey: input.runKey,
       outcome: input.outcome,
       result: input.result,

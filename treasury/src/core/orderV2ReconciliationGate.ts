@@ -32,9 +32,6 @@ export function configuredOrderV2Evidence(): OrderV2Evidence | null {
   };
 }
 
-/** The ledger names a version 2 order by its 32-byte key. A version 1 trade id is a decimal number. */
-export const isOrderKey = (tradeId: string) => /^0x[0-9a-f]{64}$/.test(tradeId);
-
 /**
  * Whether the latest signed review of the version 2 deployment clears each order. It reads its own tables in its
  * own transaction, so that a missing grant blocks version 2 only.

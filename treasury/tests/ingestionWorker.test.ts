@@ -330,8 +330,9 @@ describe('TreasuryIngestionWorker', () => {
     await worker.stop();
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(assess).toHaveBeenCalledWith({ stableBlockNumber: 1000 });
+    expect(assess).toHaveBeenCalledWith('V1', { stableBlockNumber: 1000 });
     expect(mockRecordIngestionFreshness).toHaveBeenCalledWith({
+      scope: 'V1',
       status: 'STALE',
       ageSeconds: 1200,
       maxAgeSeconds: 900,
@@ -340,6 +341,34 @@ describe('TreasuryIngestionWorker', () => {
       consecutiveFailureCount: 3,
     });
   });
+
+  it.each([
+    ['V2', ['trade_events', 'claim_events'], ['order_v2_fee_events']],
+    ['V1', ['order_v2_fee_events'], ['trade_events', 'claim_events']],
+  ])(
+    'a failure in %s leaves the other version fresh and is still returned',
+    async (broken, completed, failed) => {
+      const worker = new TreasuryIngestionWorker({
+        ingestion: {
+          ingestOnce: async (scope) => {
+            if (scope === broken) throw new Error('indexer unavailable');
+            return completedResult();
+          },
+        },
+        pool: createPool().pool,
+        freshness: { assess: async () => staleAssessment() },
+        scopes: ['V1', 'V2'],
+      });
+
+      expect(await worker.runOnce('WORKER')).toMatchObject({ scope: broken, outcome: 'FAILED' });
+      expect(mockMarkRunCompleted.mock.calls).toEqual([[completed]]);
+      expect(mockMarkRunUnsuccessful.mock.calls).toEqual([[failed, 'indexer unavailable']]);
+      expect(mockRecordIngestionRun.mock.calls.map(([run]) => run.outcome).sort()).toEqual([
+        'COMPLETED',
+        'FAILED',
+      ]);
+    },
+  );
 
   it('keeps the loop alive when freshness cannot be sampled', async () => {
     const assess = jest.fn(async () => {

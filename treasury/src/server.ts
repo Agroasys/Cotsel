@@ -156,7 +156,10 @@ async function bootstrap(): Promise<void> {
       mutationAuthMiddleware,
       providerCallbackMiddleware,
       readinessCheck,
-      ingestionFreshnessCheck: () => ingestionFreshness.assess(),
+      ingestionFreshnessCheck: () => ingestionFreshness.assess('V1'),
+      ...(config.orderEscrowV2
+        ? { orderV2IngestionFreshnessCheck: () => ingestionFreshness.assess('V2') }
+        : {}),
     }),
   );
 

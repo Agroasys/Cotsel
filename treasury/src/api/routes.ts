@@ -21,6 +21,8 @@ export interface TreasuryRouterOptions {
    * against, and this is the signal that says which of the two it is.
    */
   ingestionFreshnessCheck?: () => Promise<IngestionFreshnessAssessment>;
+  /** Set while order escrow V2 is configured. One stale version keeps the other in service. */
+  orderV2IngestionFreshnessCheck?: () => Promise<IngestionFreshnessAssessment>;
 }
 
 function serializeIngestionFreshness(assessment: IngestionFreshnessAssessment): {
@@ -80,8 +82,14 @@ export function createRouter(
       const ingestion = options.ingestionFreshnessCheck
         ? await options.ingestionFreshnessCheck()
         : null;
+      const orderV2Ingestion = options.orderV2IngestionFreshnessCheck
+        ? await options.orderV2IngestionFreshnessCheck()
+        : null;
+      const orderV2Evidence = orderV2Ingestion
+        ? { orderV2Ingestion: serializeIngestionFreshness(orderV2Ingestion) }
+        : {};
 
-      if (ingestion && ingestion.status !== 'FRESH') {
+      if (ingestion && ingestion.status !== 'FRESH' && orderV2Ingestion?.status !== 'FRESH') {
         // The blocked reasons are returned rather than summarized. An operator
         // reading a red probe needs the cause on the probe, not a pointer to a
         // log they then have to correlate by timestamp.
@@ -91,6 +99,7 @@ export function createRouter(
           ready: false,
           error: 'Treasury chain-evidence ingestion is not fresh',
           ingestion: serializeIngestionFreshness(ingestion),
+          ...orderV2Evidence,
           dependencies,
         });
         return;
@@ -101,6 +110,7 @@ export function createRouter(
         service: 'treasury',
         ready: true,
         ingestion: ingestion ? serializeIngestionFreshness(ingestion) : null,
+        ...orderV2Evidence,
         dependencies,
         timestamp: new Date().toISOString(),
       });

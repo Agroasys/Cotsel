@@ -14,9 +14,9 @@ import {
 import {
   assessOrders,
   configuredOrderV2Evidence,
-  isOrderKey,
   type OrderV2Evidence,
 } from './orderV2ReconciliationGate';
+import { isOrderKey } from './settlementScope';
 
 export interface TradeReconciliationGate {
   tradeId: string;

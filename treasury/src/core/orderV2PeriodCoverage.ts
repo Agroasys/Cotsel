@@ -1,7 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { config } from '../config';
 import { listIngestionCursorStates } from '../database/queries';
-import { ORDER_V2_FEE_CURSOR } from './ingestion';
+import { ORDER_V2_FEE_CURSOR } from './settlementScope';
 import { createSettlementProvider } from './settlementProvider';
 
 /**

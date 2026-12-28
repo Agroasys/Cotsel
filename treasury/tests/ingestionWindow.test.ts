@@ -71,7 +71,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     const window = fetchTreasuryEvents.mock.calls[0][0] as IndexerBlockWindow;
     expect(window.fromBlock).toBe(120);
@@ -94,7 +94,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader({ finalized: null }));
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(0);
     expect(result.stableBlockNumber).toBeNull();
@@ -124,7 +124,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents, undefined, jest.fn().mockResolvedValue(300));
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect((fetchTreasuryEvents.mock.calls[0][0] as IndexerBlockWindow).toBlock).toBe(300);
     expect(result.stableBlockNumber).toBe(FINALIZED_BLOCK);
@@ -140,7 +140,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents, undefined, jest.fn().mockResolvedValue(null));
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(0);
     expect(result.blockedReason).toMatch(/processed block height/);
@@ -153,7 +153,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents, undefined, jest.fn().mockResolvedValue(9_999_999));
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect((fetchTreasuryEvents.mock.calls[0][0] as IndexerBlockWindow).toBlock).toBe(
       FINALIZED_BLOCK,

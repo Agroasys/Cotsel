@@ -2,6 +2,7 @@
 import type { PoolClient } from 'pg';
 import type { SnapshotRunSelection } from './reconciliationSnapshot';
 import type { IngestionFreshnessAssessment } from './ingestionFreshness';
+import type { SettlementScope } from './settlementScope';
 import type { ReconciliationRunAnchor, TradeReconciliationGate } from './reconciliationGate';
 
 export interface ReconciliationGateReader {
@@ -13,10 +14,10 @@ export interface ReconciliationGateReader {
 }
 
 export interface IngestionFreshnessReader {
-  assess(options?: {
-    stableBlockNumber?: number | null;
-    executor?: PoolClient;
-  }): Promise<IngestionFreshnessAssessment>;
+  assess(
+    scope: SettlementScope,
+    options?: { stableBlockNumber?: number | null; executor?: PoolClient },
+  ): Promise<IngestionFreshnessAssessment>;
 }
 
 export interface SettlementHeadProvider {
@@ -26,6 +27,8 @@ export interface SettlementHeadProvider {
 }
 
 export interface SnapshotEligibilityContext {
+  /** An export holds the entries of one scope, and only the evidence of that scope decides about it. */
+  scope: SettlementScope;
   heads: {
     latestBlockNumber: number;
     safeBlockNumber: number | null;
@@ -73,9 +76,7 @@ export function sameIngestionEvidence(
 export async function verifySnapshotEvidence(input: {
   context: SnapshotEligibilityContext;
   provider: SettlementHeadProvider | null;
-  ingestion: {
-    assess(options: { stableBlockNumber: number }): Promise<IngestionFreshnessAssessment>;
-  };
+  ingestion: IngestionFreshnessReader;
   reconciliation: {
     assessTrades(
       tradeIds: string[],
@@ -90,7 +91,9 @@ export async function verifySnapshotEvidence(input: {
   const [anchor, finalized, ingestion] = await Promise.all([
     provider.getBlock(context.heads.finalizedBlockNumber),
     provider.getBlock('finalized'),
-    input.ingestion.assess({ stableBlockNumber: context.heads.finalizedBlockNumber }),
+    input.ingestion.assess(context.scope, {
+      stableBlockNumber: context.heads.finalizedBlockNumber,
+    }),
   ]);
   if (
     !anchor ||
@@ -186,9 +189,8 @@ export async function readSettlementHeads(provider: SettlementHeadProvider | nul
 
 export async function createEligibilitySnapshotContext(
   provider: SettlementHeadProvider | null,
-  ingestionReader: {
-    assess(options: { stableBlockNumber: number }): Promise<IngestionFreshnessAssessment>;
-  },
+  ingestionReader: IngestionFreshnessReader,
+  scope: SettlementScope,
 ): Promise<SnapshotEligibilityContext> {
   const { heads, finalizedBlockHash } = await readSettlementHeads(provider);
   if (
@@ -207,13 +209,14 @@ export async function createEligibilitySnapshotContext(
   ) {
     throw new Error('Finalized chain anchor is unavailable');
   }
-  const ingestion = await ingestionReader.assess({
+  const ingestion = await ingestionReader.assess(scope, {
     stableBlockNumber: heads.finalizedBlockNumber,
   });
   if (ingestion.status !== 'FRESH' || ingestion.blockedReasons.length > 0) {
     throw new Error('Ingestion evidence is unavailable or stale');
   }
   return {
+    scope,
     heads: { ...heads, finalizedBlockNumber: heads.finalizedBlockNumber },
     finalizedBlockHash: finalizedBlockHash.toLowerCase(),
     ingestion,
@@ -226,12 +229,7 @@ export async function createEligibilitySnapshotContext(
 export async function verifyPublicationEvidence(
   context: SnapshotEligibilityContext,
   client: PoolClient,
-  ingestionReader: {
-    assess(options: {
-      stableBlockNumber: number;
-      executor?: PoolClient;
-    }): Promise<IngestionFreshnessAssessment>;
-  },
+  ingestionReader: IngestionFreshnessReader,
   reconciliation: {
     snapshotRunAnchor?(selection?: SnapshotRunSelection): Promise<ReconciliationRunAnchor>;
   },
@@ -239,7 +237,7 @@ export async function verifyPublicationEvidence(
   if (!context.reconciliationRunAnchor || !reconciliation.snapshotRunAnchor)
     throw new Error('Reconciliation evidence is unavailable or incomplete');
   const [ingestion, anchor] = await Promise.all([
-    ingestionReader.assess({
+    ingestionReader.assess(context.scope, {
       stableBlockNumber: context.heads.finalizedBlockNumber,
       executor: client,
     }),

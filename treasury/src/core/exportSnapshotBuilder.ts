@@ -47,7 +47,7 @@ export class ExportSnapshotBuilder {
     if (!job) return false;
     try {
       const omittedOrderV2 = await this.store.capture(jobId, owner, maxRows);
-      const context = await this.eligibility.createSnapshotContext();
+      const context = await this.eligibility.createSnapshotContext('V1');
       let position = 0;
       for (;;) {
         await this.renew(jobId, owner);

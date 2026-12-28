@@ -12,7 +12,11 @@ import {
   type ChainCanonicalityState,
   type ChainCanonicalityVerdict,
 } from './chainCanonicality';
-import { TreasuryIngestionFreshnessService } from './ingestionFreshness';
+import {
+  TreasuryIngestionFreshnessService,
+  type IngestionFreshnessAssessment,
+} from './ingestionFreshness';
+import { scopeOfTrade, type SettlementScope } from './settlementScope';
 import { canTransition } from './payout';
 import { createSettlementProvider } from './settlementProvider';
 import {
@@ -73,7 +77,7 @@ function buildBlockedReasons(input: {
 }): string[] {
   const reasons: string[] = [];
 
-  // WP-4 B-09 / FAIL-10. This is a property of the whole assessment, not of the
+  // WP-4 B-09 / FAIL-10. This is a property of the entry's scope, not of the
   // entry: stale ingestion does not make any one entry wrong, it makes the
   // absence of a *later* entry meaningless. Every entry therefore carries the
   // reason, so a blocked export names the outage rather than looking like a set
@@ -181,8 +185,12 @@ export class TreasuryEligibilityService {
     this.ingestionFreshness = deps?.ingestionFreshness ?? new TreasuryIngestionFreshnessService();
   }
 
-  async createSnapshotContext(): Promise<SnapshotEligibilityContext> {
-    const context = await createEligibilitySnapshotContext(this.provider, this.ingestionFreshness);
+  async createSnapshotContext(scope: SettlementScope): Promise<SnapshotEligibilityContext> {
+    const context = await createEligibilitySnapshotContext(
+      this.provider,
+      this.ingestionFreshness,
+      scope,
+    );
     await this.establishSnapshotRunAnchor(context);
     return context;
   }
@@ -357,6 +365,42 @@ export class TreasuryEligibilityService {
     };
   }
 
+  /** Freshness of every scope that the entries belong to. One scope never decides about the other. */
+  private async assessIngestion(
+    entries: LedgerEntryForExport[],
+    stableBlockNumber: number | null,
+    context?: SnapshotEligibilityContext,
+  ): Promise<Map<SettlementScope, IngestionFreshnessAssessment>> {
+    const byScope = new Map<SettlementScope, IngestionFreshnessAssessment>();
+    for (const scope of new Set(entries.map((entry) => scopeOfTrade(entry.trade_id)))) {
+      if (context && context.scope !== scope)
+        throw new Error('An export cannot hold entries of another settlement scope');
+      const ingestion =
+        context?.ingestion ?? (await this.ingestionFreshness.assess(scope, { stableBlockNumber }));
+      byScope.set(scope, ingestion);
+      recordIngestionFreshness({
+        scope,
+        status: ingestion.status,
+        ageSeconds: ingestion.ageSeconds,
+        maxAgeSeconds: ingestion.maxAgeSeconds,
+        lagBlocks: ingestion.lagBlocks,
+        maxLagBlocks: ingestion.maxLagBlocks,
+        consecutiveFailureCount: ingestion.consecutiveFailureCount,
+      });
+      if (ingestion.blockedReasons.length > 0) {
+        Logger.error('Treasury eligibility blocked by stale chain-evidence ingestion', {
+          scope,
+          status: ingestion.status,
+          ageSeconds: ingestion.ageSeconds,
+          lagBlocks: ingestion.lagBlocks,
+          entryCount: entries.length,
+          blockedReasons: ingestion.blockedReasons,
+        });
+      }
+    }
+    return byScope;
+  }
+
   async assessEntries(
     entries: LedgerEntryForExport[],
     context?: SnapshotEligibilityContext,
@@ -376,26 +420,7 @@ export class TreasuryEligibilityService {
     // freshness check costs nothing extra. Readiness cannot do this -- it must
     // not depend on the settlement RPC -- which is why the assessment takes the
     // head as an option rather than reading it itself.
-    const ingestion =
-      context?.ingestion ?? (await this.ingestionFreshness.assess({ stableBlockNumber }));
-    recordIngestionFreshness({
-      status: ingestion.status,
-      ageSeconds: ingestion.ageSeconds,
-      maxAgeSeconds: ingestion.maxAgeSeconds,
-      lagBlocks: ingestion.lagBlocks,
-      maxLagBlocks: ingestion.maxLagBlocks,
-      consecutiveFailureCount: ingestion.consecutiveFailureCount,
-    });
-
-    if (ingestion.blockedReasons.length > 0) {
-      Logger.error('Treasury eligibility blocked by stale chain-evidence ingestion', {
-        status: ingestion.status,
-        ageSeconds: ingestion.ageSeconds,
-        lagBlocks: ingestion.lagBlocks,
-        entryCount: entries.length,
-        blockedReasons: ingestion.blockedReasons,
-      });
-    }
+    const ingestionByScope = await this.assessIngestion(entries, stableBlockNumber, context);
 
     const reconciliationByTradeId = await this.reconciliationGate.assessTrades(
       entries.map((entry) => entry.trade_id),
@@ -464,7 +489,8 @@ export class TreasuryEligibilityService {
         reconciliationBlockedReasons: reconciliationGate.blockedReasons,
         bankConfirmationState: latestBankConfirmation?.bank_state ?? null,
         canonicalityBlockedReason: canonicality.blockedReason,
-        ingestionBlockedReasons: ingestion.blockedReasons,
+        ingestionBlockedReasons:
+          ingestionByScope.get(scopeOfTrade(entry.trade_id))?.blockedReasons ?? [],
         reconciliationCoverageBlockedReason,
       });
       const eligibleForPayout = blockedReasons.length === 0;
