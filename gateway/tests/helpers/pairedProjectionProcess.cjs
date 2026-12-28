@@ -97,13 +97,14 @@ async function initialize(input) {
   const indexerDb = `rev2_indexer_${suffix}`,
     reconDb = `rev2_recon_${suffix}`;
   const indexerRole = `rev2_indexer_app_${suffix}`,
+    indexerReader = `rev2_indexer_reader_${suffix}`,
     reconRole = `rev2_recon_app_${suffix}`;
   const password = randomBytes(24).toString('hex');
   const admin = new Pool({
     connectionString: `postgresql://postgres:postgres@127.0.0.1:${PG_PORT}/postgres`,
   });
   try {
-    for (const name of [indexerRole, reconRole]) {
+    for (const name of [indexerRole, indexerReader, reconRole]) {
       await admin.query(
         `CREATE ROLE "${name}" LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`,
       );
@@ -166,6 +167,9 @@ async function initialize(input) {
     DB_NAME: indexerDb,
     DB_USER: indexerRole,
     READINESS_PORT: String(await port()),
+    // The migration grants the projection only to the identities that it is told.
+    INDEXER_DB_RUNTIME_USER: indexerRole,
+    INDEXER_DB_READER_USER: indexerReader,
   };
   const migration = spawn(process.execPath, ['migrate.js'], {
     cwd: path.join(root, 'indexer'),
