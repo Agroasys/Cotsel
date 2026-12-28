@@ -25,6 +25,8 @@ export interface OrderRunManifest {
   checkpoint: { number: number; hash: string };
   /** The chain time of the checkpoint. A run says nothing about later events, however late it was signed. */
   checkpointAt: string;
+  /** Fees that the escrow holds for Treasury at the checkpoint, in raw units. The events explain exactly this. */
+  treasuryAccrued: string;
   /** Every order that the chain or the application names, with its own financial review. */
   orders: Array<{ orderKey: string; result: OrderReviewResult }>;
   gaps: Array<{ kind: string; orderKey: string | null; eventName: string }>;

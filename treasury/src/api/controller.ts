@@ -50,10 +50,12 @@ import {
   loadTreasuryBatchTraceReport,
   renderTreasuryAccountingPeriodClosePacketMarkdown,
 } from '../core/closeReporting';
+import { SETTLEMENT_SCOPES, type SettlementScope } from '../core/settlementScope';
 import { assertFiatDepositState, FiatDepositConflictError } from '../core/fiatDeposit';
 import { assertValidTransition } from '../core/payout';
 import type { ChainCanonicalityState, LedgerChainReorgEvent } from '../core/chainCanonicality';
 import {
+  closeAccountingPeriodScope,
   appendPayoutState,
   addSweepBatchEntry,
   appendTreasuryPartnerHandoffEvidence,
@@ -89,6 +91,7 @@ import {
   TreasuryAccountingState,
   TreasuryPartnerCode,
   TreasuryPartnerHandoffStatus,
+  TreasuryAccountingPeriodClosePacket,
 } from '../types';
 
 const PAYOUT_STATES: PayoutState[] = [
@@ -269,6 +272,22 @@ function parseEntryId(value: unknown): number {
 
 function parsePeriodId(value: unknown): number {
   return requireInteger(value, 'periodId', { min: 1 });
+}
+
+function parseScope(value: unknown): SettlementScope {
+  const scope = optionalEnum(value, SETTLEMENT_SCOPES, 'scope');
+  if (!scope) throw new HttpError(400, 'ValidationError', 'scope is required');
+  return scope;
+}
+
+function assertReadyForClose(packet: TreasuryAccountingPeriodClosePacket): void {
+  if (packet.ready_for_close) return;
+  throw new HttpError(
+    409,
+    'CloseBlocked',
+    'Accounting period cannot close while blocking treasury close issues remain',
+    { blockingIssues: packet.blocking_issues, reconciliation: packet.reconciliation },
+  );
 }
 
 function parseBatchId(value: unknown): number {
@@ -487,6 +506,7 @@ export class TreasuryController {
       const packet = await loadTreasuryAccountingPeriodClosePacket(
         periodId,
         this.reconciliationGate,
+        optionalEnum(req.query.scope, SETTLEMENT_SCOPES, 'scope'),
       );
 
       if (format === 'markdown') {
@@ -588,17 +608,7 @@ export class TreasuryController {
         this.reconciliationGate,
       );
 
-      if (!closePacket.ready_for_close) {
-        throw new HttpError(
-          409,
-          'CloseBlocked',
-          'Accounting period cannot close while blocking treasury close issues remain',
-          {
-            blockingIssues: closePacket.blocking_issues,
-            reconciliation: closePacket.reconciliation,
-          },
-        );
-      }
+      assertReadyForClose(closePacket);
 
       const period = await updateAccountingPeriodStatus({
         periodId,
@@ -611,6 +621,39 @@ export class TreasuryController {
       res.status(200).json(success(period));
     } catch (error: unknown) {
       sendMappedError(req, res, error, 'Failed to close accounting period');
+    }
+  }
+
+  /** Closes one settlement version while the other cannot be closed yet. The period itself stays open. */
+  async closeAccountingPeriodScope(
+    req: Request<
+      { periodId: string; scope: string },
+      Record<string, never>,
+      UpdateAccountingPeriodStatusBody
+    >,
+    res: Response,
+  ): Promise<void> {
+    try {
+      const periodId = parsePeriodId(req.params.periodId);
+      const scope = parseScope(req.params.scope);
+      const body = requireObject<UpdateAccountingPeriodStatusBody>(req.body, 'body');
+      const packet = await loadTreasuryAccountingPeriodClosePacket(
+        periodId,
+        this.reconciliationGate,
+        scope,
+      );
+      assertReadyForClose(packet);
+      const closed = await closeAccountingPeriodScope({
+        periodId,
+        scope,
+        actor: actorFor(req, body.actor),
+        closeReason: optionalNullableString(body.closeReason, 'closeReason') ?? null,
+        packet,
+      });
+
+      res.status(200).json(success(closed));
+    } catch (error: unknown) {
+      sendMappedError(req, res, error, 'Failed to close accounting period scope');
     }
   }
 

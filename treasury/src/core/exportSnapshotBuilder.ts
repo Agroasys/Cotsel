@@ -47,7 +47,7 @@ export class ExportSnapshotBuilder {
     if (!job) return false;
     try {
       const omittedOrderV2 = await this.store.capture(jobId, owner, maxRows);
-      const context = await this.eligibility.createSnapshotContext('V1');
+      const context = await this.eligibility.createSnapshotContext(job.scope);
       let position = 0;
       for (;;) {
         await this.renew(jobId, owner);
@@ -126,7 +126,15 @@ export class ExportSnapshotBuilder {
       await this.eligibility.verifySnapshotContext(context);
       await this.renew(jobId, owner);
       const generation = await captureQuiescentSourceGeneration(this.db);
-      if (!(await compareCapturedSourcesWithTimeout(this.db, jobId, job.attempt, job.cutoff)))
+      if (
+        !(await compareCapturedSourcesWithTimeout(
+          this.db,
+          jobId,
+          job.attempt,
+          job.cutoff,
+          job.scope,
+        ))
+      )
         throw new Error('Captured ledger sources changed');
       // Cross-database evidence verification never holds financial table locks.
       const client = await this.db.connect();

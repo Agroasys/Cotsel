@@ -117,6 +117,7 @@ export async function verifySnapshotEvidence(input: {
     if (!input.reconciliation.snapshotRunAnchor)
       throw new Error('Reconciliation evidence is unavailable or incomplete');
     const current = await input.reconciliation.snapshotRunAnchor({
+      scope: context.scope,
       runKey: context.reconciliationRunKey,
       requireImmutable: true,
     });
@@ -131,6 +132,7 @@ export async function verifySnapshotEvidence(input: {
   for (let offset = 0; offset < tradeIds.length; offset += 1000) {
     const batch = tradeIds.slice(offset, offset + 1000);
     const current = await input.reconciliation.assessTrades(batch, {
+      scope: context.scope,
       runKey: context.reconciliationRunKey,
       requireImmutable: true,
     });
@@ -242,6 +244,7 @@ export async function verifyPublicationEvidence(
       executor: client,
     }),
     reconciliation.snapshotRunAnchor({
+      scope: context.scope,
       runKey: context.reconciliationRunKey ?? undefined,
       requireImmutable: true,
     }),

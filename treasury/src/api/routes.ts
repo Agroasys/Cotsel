@@ -207,7 +207,7 @@ export function createRouter(
   router.get('/export', ...protectedMiddlewares, controller.exportEntries.bind(controller));
   let exportsController: Promise<import('./exportSnapshots').ExportSnapshotsController> | undefined;
   const snapshotHandler =
-    (method: 'create' | 'status' | 'entries'): RequestHandler =>
+    (method: 'create' | 'status' | 'entries' | 'consolidated'): RequestHandler =>
     async (req, res, next) => {
       try {
         exportsController ??= import('./exportSnapshots').then(
@@ -219,6 +219,8 @@ export function createRouter(
       }
     };
   router.post('/exports', ...protectedMiddlewares, snapshotHandler('create'));
+  // Before the export with an ID, which would match the same path.
+  router.get('/exports/consolidated', ...protectedMiddlewares, snapshotHandler('consolidated'));
   router.get('/exports/:id', ...protectedMiddlewares, snapshotHandler('status'));
   router.get('/exports/:id/entries', ...protectedMiddlewares, snapshotHandler('entries'));
   router.post(
@@ -265,6 +267,11 @@ export function createRouter(
     '/internal/accounting-periods/:periodId/close',
     ...internalMutationMiddlewares,
     controller.closeAccountingPeriod.bind(controller),
+  );
+  router.post(
+    '/internal/accounting-periods/:periodId/scopes/:scope/close',
+    ...internalMutationMiddlewares,
+    controller.closeAccountingPeriodScope.bind(controller),
   );
   router.post(
     '/internal/sweep-batches',

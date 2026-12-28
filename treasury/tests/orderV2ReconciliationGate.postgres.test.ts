@@ -124,6 +124,7 @@ describePostgres('the payout gate of order escrow V2', () => {
       deploymentBlock: 5,
       checkpoint: { number: 100, hash: word('c') },
       checkpointAt: ago(1_800).toISOString(),
+      treasuryAccrued: '0',
       orders: [
         { orderKey: paid, result: 'reconciled' },
         { orderKey: wrong, result: 'not_reconciled' },

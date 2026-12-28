@@ -8,7 +8,11 @@ import {
   assertAccountingPeriodTransition,
 } from '../../core/accountingPolicy';
 import { assertTransitionApplied } from '../../core/transitionConcurrency';
-import type { AccountingPeriod, AccountingPeriodStatus } from '../../types';
+import type {
+  AccountingPeriod,
+  AccountingPeriodStatus,
+  TreasuryAccountingPeriodClosePacket,
+} from '../../types';
 import { pool } from '../connection';
 import { listTransitionActors, recordTransitionActor } from './transitionActors';
 
@@ -174,6 +178,64 @@ export async function updateAccountingPeriodStatus(data: {
 
     await client.query('COMMIT');
     return result.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export interface AccountingPeriodScopeClose {
+  id: number;
+  accounting_period_id: number;
+  scope: 'V1' | 'V2';
+  closed_by: string;
+  close_reason: string | null;
+  closed_at: Date;
+}
+
+/**
+ * Records that one settlement version of a period is closed, with the packet that allowed it. The same rules decide
+ * who may do it as for the whole period, which stays in PENDING_CLOSE until every version is ready.
+ */
+export async function closeAccountingPeriodScope(data: {
+  periodId: number;
+  scope: AccountingPeriodScopeClose['scope'];
+  actor: string;
+  closeReason: string | null;
+  packet: TreasuryAccountingPeriodClosePacket;
+}): Promise<AccountingPeriodScopeClose> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = await client.query<AccountingPeriod>(
+      'SELECT * FROM accounting_periods WHERE id = $1 FOR UPDATE',
+      [data.periodId],
+    );
+    const period = existing.rows[0];
+    if (!period) throw new CallerSafeError('Accounting period not found');
+    assertAccountingPeriodTransition(period.status, 'CLOSED');
+    assertAccountingPeriodRoleSeparation({
+      nextStatus: 'CLOSED',
+      actor: data.actor,
+      createdBy: period.created_by,
+      transitionChain: await listTransitionActors(client, 'ACCOUNTING_PERIOD', data.periodId),
+    });
+    const closed = await client.query<AccountingPeriodScopeClose>(
+      `INSERT INTO accounting_period_scope_closes
+         (accounting_period_id, scope, closed_by, close_reason, close_packet)
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       ON CONFLICT (accounting_period_id, scope) DO NOTHING
+       RETURNING id, accounting_period_id, scope, closed_by, close_reason, closed_at`,
+      [data.periodId, data.scope, data.actor, data.closeReason, JSON.stringify(data.packet)],
+    );
+    if (!closed.rows[0])
+      throw new CallerSafeError(
+        `Accounting period ${data.periodId} is already closed for ${data.scope}`,
+      );
+    await client.query('COMMIT');
+    return closed.rows[0];
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

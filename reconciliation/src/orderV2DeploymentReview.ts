@@ -59,6 +59,7 @@ export async function reviewAllOrders(
     deploymentBlock: report.deploymentBlock,
     checkpoint: report.checkpoint,
     checkpointAt: report.checkpointAt,
+    treasuryAccrued: report.treasuryAccrued,
     orders,
     gaps: report.gaps,
   };

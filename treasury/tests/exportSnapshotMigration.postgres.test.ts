@@ -211,7 +211,7 @@ describePostgres('treasury export snapshot migration', () => {
         const client = await servicePool.connect();
         try {
           await client.query('BEGIN');
-          const matches = await capturedSourcesMatch(client, job.id, 2, cutoff);
+          const matches = await capturedSourcesMatch(client, job.id, 2, cutoff, 'V1');
           await client.query('COMMIT');
           return matches;
         } finally {
@@ -224,7 +224,7 @@ describePostgres('treasury export snapshot migration', () => {
       try {
         await verification.query('BEGIN');
         const before = await readSourceGeneration(verification);
-        expect(await capturedSourcesMatch(verification, job.id, 2, cutoff)).toBe(true);
+        expect(await capturedSourcesMatch(verification, job.id, 2, cutoff, 'V1')).toBe(true);
         await writer.query("SET lock_timeout = '100ms'");
         // Expensive comparison holds no financial write lock. Even a no-op write
         // advances the nontransactional fence and invalidates publication.

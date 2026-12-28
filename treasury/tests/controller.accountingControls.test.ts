@@ -131,6 +131,8 @@ describe('TreasuryController accounting controls', () => {
 
   test('closeAccountingPeriod fails closed when reconciliation is not clear for batch trades', async () => {
     jest.mocked(closeReportingModule.loadTreasuryAccountingPeriodClosePacket).mockResolvedValue({
+      scopes: ['V1'],
+      order_v2_liability: null,
       period: {
         id: 7,
         period_key: '2026-Q1',
@@ -224,6 +226,8 @@ describe('TreasuryController accounting controls', () => {
 
   test('closeAccountingPeriod delegates blocking close truth to the close packet loader', async () => {
     jest.mocked(closeReportingModule.loadTreasuryAccountingPeriodClosePacket).mockResolvedValue({
+      scopes: ['V1'],
+      order_v2_liability: null,
       period: {
         id: 7,
         period_key: '2026-Q1',

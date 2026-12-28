@@ -5,7 +5,8 @@ import { config } from '../config';
  * The two escrow deployments that Treasury accounts for. Each has its own indexer, cursors, reconciliation run and
  * freshness, so that a problem in one does not stop the money of the other.
  */
-export type SettlementScope = 'V1' | 'V2';
+export const SETTLEMENT_SCOPES = ['V1', 'V2'] as const;
+export type SettlementScope = (typeof SETTLEMENT_SCOPES)[number];
 
 export const TRADE_EVENT_CURSOR = 'trade_events';
 export const CLAIM_EVENT_CURSOR = 'claim_events';

@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { Pool, PoolClient } from 'pg';
+import type { SettlementScope } from '../core/settlementScope';
 
 export async function readSourceGeneration(client: Pool | PoolClient): Promise<string> {
   const guards = await client.query<{ count: string }>(`SELECT count(*)::text AS count
@@ -24,6 +25,7 @@ export async function capturedSourcesMatch(
   jobId: string,
   attempt: number,
   cutoff: Date,
+  scope: SettlementScope,
 ): Promise<boolean> {
   const result = await client.query<{ mismatches: string }>(
     `WITH captured AS (
@@ -33,7 +35,7 @@ export async function capturedSourcesMatch(
        FROM treasury_ledger_entries e
        LEFT JOIN LATERAL (SELECT * FROM payout_lifecycle_events WHERE ledger_entry_id=e.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON TRUE
        LEFT JOIN LATERAL (SELECT * FROM bank_payout_confirmations WHERE ledger_entry_id=e.id ORDER BY confirmed_at DESC, id DESC LIMIT 1) b ON TRUE
-       WHERE e.created_at <= $3 AND e.order_v2_fee_event_id IS NULL
+       WHERE e.created_at <= $3 AND (e.order_v2_fee_event_id IS NOT NULL) = ($4 = 'V2')
      )
      SELECT COUNT(*)::text AS mismatches FROM captured c FULL JOIN current_rows s ON s.id=c.ledger_entry_id
      WHERE c.ledger_entry_id IS NULL OR s.id IS NULL OR c.eligibility IS NULL
@@ -42,7 +44,7 @@ export async function capturedSourcesMatch(
        OR COALESCE(s.payout, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'payout'
        OR COALESCE(s.bank, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'bank'
        OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'`,
-    [jobId, attempt, cutoff],
+    [jobId, attempt, cutoff, scope],
   );
   return result.rows[0]?.mismatches === '0';
 }
@@ -53,12 +55,13 @@ export async function compareCapturedSourcesWithTimeout(
   jobId: string,
   attempt: number,
   cutoff: Date,
+  scope: SettlementScope,
 ): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN READ ONLY');
     await client.query("SET LOCAL statement_timeout='30s'");
-    const matches = await capturedSourcesMatch(client, jobId, attempt, cutoff);
+    const matches = await capturedSourcesMatch(client, jobId, attempt, cutoff, scope);
     await client.query('COMMIT');
     return matches;
   } catch (error) {

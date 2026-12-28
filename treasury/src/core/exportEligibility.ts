@@ -207,7 +207,10 @@ export class TreasuryEligibilityService {
   async establishSnapshotRunAnchor(context: SnapshotEligibilityContext): Promise<void> {
     if (!this.reconciliationGate.snapshotRunAnchor)
       throw new Error('Reconciliation evidence is unavailable or incomplete');
-    const anchor = await this.reconciliationGate.snapshotRunAnchor({ requireImmutable: true });
+    const anchor = await this.reconciliationGate.snapshotRunAnchor({
+      scope: context.scope,
+      requireImmutable: true,
+    });
     if (anchor.evidenceVersion !== 1)
       throw new Error('Reconciliation evidence is unavailable or incomplete');
     context.reconciliationRunKey = anchor.runKey;
@@ -425,7 +428,11 @@ export class TreasuryEligibilityService {
     const reconciliationByTradeId = await this.reconciliationGate.assessTrades(
       entries.map((entry) => entry.trade_id),
       context
-        ? { runKey: context.reconciliationRunKey ?? undefined, requireImmutable: true }
+        ? {
+            scope: context.scope,
+            runKey: context.reconciliationRunKey ?? undefined,
+            requireImmutable: true,
+          }
         : undefined,
     );
 
@@ -440,7 +447,9 @@ export class TreasuryEligibilityService {
           gate.coverageToBlock === null ||
           entry.block_number > gate.coverageToBlock ||
           gate.staleRunningRunCount > 0 ||
-          gate.status === 'UNKNOWN'
+          // The signed run of version 2 covers the whole deployment. An order that it could not decide is a
+          // finding that the export shows, not missing evidence.
+          (gate.status === 'UNKNOWN' && context.scope === 'V1')
         ) {
           throw new Error('Reconciliation evidence is unavailable or incomplete');
         }

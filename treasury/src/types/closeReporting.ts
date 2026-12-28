@@ -41,6 +41,15 @@ export interface TreasuryPeriodRollforwardReport {
   warning_issues: TreasuryCloseIssue[];
 }
 
+/** Fees that the order escrow V2 owes Treasury: opening + accruals - reversals - withdrawals = closing. */
+export interface OrderV2Liability {
+  opening_raw: string;
+  accruals_raw: string;
+  reversals_raw: string;
+  withdrawals_raw: string;
+  closing_raw: string;
+}
+
 export interface TreasuryBatchTraceEntry {
   ledger_entry_id: number;
   trade_id: string;
@@ -76,10 +85,14 @@ export interface TreasuryBatchTraceReport {
 }
 
 export interface TreasuryAccountingPeriodClosePacket {
+  /** The settlement versions that this packet covers. Only a packet with every version closes the period. */
+  scopes: Array<'V1' | 'V2'>;
   period: AccountingPeriod;
   generated_at: string;
   ready_for_close: boolean;
   rollforward: TreasuryPeriodRollforwardReport;
+  /** Null when the packet leaves order escrow V2 out. */
+  order_v2_liability: OrderV2Liability | null;
   reconciliation: {
     status: 'CLEAR' | 'BLOCKED' | 'STALE' | 'MISSING' | 'UNKNOWN';
     freshness: 'FRESH' | 'STALE' | 'MISSING';

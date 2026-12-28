@@ -1,18 +1,37 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { config } from '../config';
-import { listIngestionCursorStates } from '../database/queries';
-import { ORDER_V2_FEE_CURSOR } from './settlementScope';
+import {
+  hasOrderV2FeeEvents,
+  listIngestionCursorStates,
+  sumOrderV2OutstandingFees,
+} from '../database/queries';
+import type { TreasuryCloseIssue } from '../types';
+import type { OrderV2Review } from './orderV2ReconciliationGate';
+import { configuredScopes, ORDER_V2_FEE_CURSOR, type SettlementScope } from './settlementScope';
 import { createSettlementProvider } from './settlementProvider';
+
+/**
+ * Every scope that a full close must cover. Recorded version 2 money counts also when the settings are gone:
+ * otherwise removing a setting would close a period without it.
+ */
+export async function requiredScopes(): Promise<SettlementScope[]> {
+  return config.orderEscrowV2 || (await hasOrderV2FeeEvents()) ? ['V1', 'V2'] : configuredScopes();
+}
+
+/** The last block below the cursor. After an orphaning the cursor goes back, and the last height that was read stays. */
+async function readThroughBlock(): Promise<number> {
+  const [cursor] = await listIngestionCursorStates([ORDER_V2_FEE_CURSOR]);
+  return (cursor?.nextBlockNumber ?? 0) - 1;
+}
 
 /**
  * Why Treasury cannot know yet which order escrow V2 fees and sweeps belong to a period, or null when it read the
  * final chain past the end of it. Read this before the events of the period: later runs only add later events.
  */
 export async function findUnreadOrderV2Period(endsAt: Date): Promise<string | null> {
-  if (!config.orderEscrowV2) return null;
-  const [cursor] = await listIngestionCursorStates([ORDER_V2_FEE_CURSOR]);
-  // Not the last height that was read: after an orphaning the cursor goes back, and that height stays.
-  const readThrough = (cursor?.nextBlockNumber ?? 0) - 1;
+  if (!config.orderEscrowV2)
+    return 'Treasury recorded order escrow V2 fees, but the order escrow V2 is not configured';
+  const readThrough = await readThroughBlock();
   if (readThrough < 0) return 'Treasury has not read any block of the order escrow V2';
   const provider = createSettlementProvider();
   try {
@@ -22,9 +41,70 @@ export async function findUnreadOrderV2Period(endsAt: Date): Promise<string | nu
       ? null
       : 'Treasury has not read the order escrow V2 past the end of the period';
   } catch {
-    // The message of the provider can contain its address.
+    // The error can contain the address of the RPC provider with its key.
     return 'The settlement RPC cannot say when the last read order escrow V2 block was';
   } finally {
-    void provider?.destroy();
+    provider?.destroy();
   }
+}
+
+/**
+ * What the signed review of the whole deployment says against closing the period. The entries of Treasury alone
+ * cannot show a fee that Treasury never recorded, so the total that the escrow holds must equal the books.
+ */
+export async function findOrderV2ReviewIssues(
+  endsAt: Date,
+  readReview: () => Promise<OrderV2Review>,
+): Promise<TreasuryCloseIssue[]> {
+  const issue = (
+    code: string,
+    message: string,
+    details: Record<string, unknown> = {},
+  ): TreasuryCloseIssue => ({
+    code,
+    severity: 'BLOCKING',
+    owner: 'RECONCILIATION',
+    message,
+    trade_id: null,
+    sweep_batch_id: null,
+    ledger_entry_id: null,
+    details,
+  });
+  if (!config.orderEscrowV2 || !config.chainId) return [];
+  const { runKey, manifest, blockedReasons } = await readReview();
+  if (!manifest || blockedReasons.length > 0)
+    return [
+      issue('ORDER_V2_REVIEW_UNAVAILABLE', blockedReasons.join('; '), { runKey, blockedReasons }),
+    ];
+  const { checkpoint, checkpointAt, treasuryAccrued } = manifest;
+  const evidence = { runKey, checkpointBlock: checkpoint.number, checkpointAt };
+  if (!(Date.parse(checkpointAt) > endsAt.getTime()))
+    return [
+      issue(
+        'ORDER_V2_REVIEW_BEFORE_PERIOD_END',
+        'The latest signed review of the order escrow V2 does not reach the end of the period',
+        evidence,
+      ),
+    ];
+  if ((await readThroughBlock()) < checkpoint.number)
+    return [
+      issue(
+        'ORDER_V2_REVIEW_AHEAD_OF_BOOKS',
+        'Treasury has not read all order escrow V2 blocks that the signed review covers',
+        evidence,
+      ),
+    ];
+  const recorded = await sumOrderV2OutstandingFees(
+    { chainId: config.chainId, escrowAddress: config.orderEscrowV2.escrowAddress },
+    checkpoint.number,
+  );
+  return String(recorded) === treasuryAccrued
+    ? []
+    : [
+        issue(
+          'ORDER_V2_FEES_DIFFER',
+          'The fees in the order escrow V2 differ from the fees that Treasury recorded',
+          { ...evidence, reviewedAmountRaw: treasuryAccrued, recordedAmountRaw: String(recorded) },
+        ),
+      ];
 }

@@ -187,6 +187,7 @@ describe('admin bridge route safety — close/sweep consumption paths', () => {
       createAccountingPeriod: createAccountingPeriodHandler,
       requestAccountingPeriodClose: requestAccountingPeriodCloseHandler,
       closeAccountingPeriod: closeAccountingPeriodHandler,
+      closeAccountingPeriodScope: closeAccountingPeriodHandler,
       listSweepBatches: respond(200, { success: true, data: [] }),
       createSweepBatch: createSweepBatchHandler,
       getSweepBatch: respond(200, { success: true, data: null }),
@@ -918,6 +919,8 @@ describe('admin bridge route safety — state guard tests', () => {
 
   test('closeAccountingPeriod rejects when close packet indicates blocking issues', async () => {
     jest.mocked(closeReportingModule.loadTreasuryAccountingPeriodClosePacket).mockResolvedValue({
+      scopes: ['V1'],
+      order_v2_liability: null,
       period: {
         id: 7,
         period_key: '2026-Q1',
@@ -1011,6 +1014,8 @@ describe('admin bridge route safety — state guard tests', () => {
 
   test('closeAccountingPeriod succeeds when close packet is ready', async () => {
     jest.mocked(closeReportingModule.loadTreasuryAccountingPeriodClosePacket).mockResolvedValue({
+      scopes: ['V1'],
+      order_v2_liability: null,
       period: {
         id: 7,
         period_key: '2026-Q1',

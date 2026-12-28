@@ -83,6 +83,9 @@ describe('treasury rate-limit wiring', () => {
       async closeAccountingPeriod(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },
+      async closeAccountingPeriodScope(_req: express.Request, res: express.Response) {
+        res.status(200).json({ success: true });
+      },
       async listSweepBatches(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },

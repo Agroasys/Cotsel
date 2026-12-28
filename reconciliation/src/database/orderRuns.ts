@@ -16,6 +16,7 @@ export type OrderRunResult = Pick<
   | 'deploymentBlock'
   | 'checkpoint'
   | 'checkpointAt'
+  | 'treasuryAccrued'
   | 'orders'
   | 'gaps'
 >;

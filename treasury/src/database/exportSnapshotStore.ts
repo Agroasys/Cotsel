@@ -1,13 +1,15 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import type { SettlementScope } from '../core/settlementScope';
 import { pool as defaultPool } from './connection';
 
-interface JobRow {
+export interface ExportJob {
   id: string;
   caller_id: string;
   request_hash: string;
   cutoff: Date;
+  scope: SettlementScope;
   status: 'BUILDING' | 'FAILED' | 'COMPLETE';
   attempt: number;
   lease_owner: string | null;
@@ -37,7 +39,12 @@ export class ExportJobLimit extends Error {}
 export class ExportSnapshotStore {
   constructor(private readonly db: Pool = defaultPool) {}
 
-  async create(caller: string, idempotencyKey: string, cutoff: Date): Promise<JobRow> {
+  async create(
+    caller: string,
+    idempotencyKey: string,
+    cutoff: Date,
+    scope: SettlementScope = 'V1',
+  ): Promise<ExportJob> {
     if (
       !caller ||
       caller.length > 600 ||
@@ -49,15 +56,15 @@ export class ExportSnapshotStore {
     }
     const keyHash = createHash('sha256').update(idempotencyKey).digest('hex');
     const requestHash = createHash('sha256')
-      .update(`treasury-export-v1|${cutoff.toISOString()}`)
+      .update(`treasury-export-v1|${cutoff.toISOString()}${scope === 'V1' ? '' : `|${scope}`}`)
       .digest('hex');
     const inserted = await this.db
-      .query<JobRow>(
+      .query<ExportJob>(
         `INSERT INTO treasury_export_jobs
-       (id, caller_id, idempotency_key_hash, request_hash, cutoff, status, attempt, access_expires_at)
-       VALUES ($1, $2, $3, $4, $5, 'BUILDING', 1, NOW() + interval '24 hours')
+       (id, caller_id, idempotency_key_hash, request_hash, cutoff, scope, status, attempt, access_expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'BUILDING', 1, NOW() + interval '24 hours')
        ON CONFLICT (caller_id, idempotency_key_hash) DO NOTHING RETURNING *`,
-        [randomUUID(), caller, keyHash, requestHash, cutoff],
+        [randomUUID(), caller, keyHash, requestHash, cutoff, scope],
       )
       .catch((error: unknown) => {
         if (error instanceof Error && error.message === 'treasury_export_storage_budget_exceeded')
@@ -67,7 +74,7 @@ export class ExportSnapshotStore {
     const existing =
       inserted.rows[0] ??
       (
-        await this.db.query<JobRow>(
+        await this.db.query<ExportJob>(
           'SELECT * FROM treasury_export_jobs WHERE caller_id = $1 AND idempotency_key_hash = $2 AND access_expires_at > NOW()',
           [caller, keyHash],
         )
@@ -78,8 +85,8 @@ export class ExportSnapshotStore {
     return existing;
   }
 
-  async get(caller: string, jobId: string): Promise<JobRow | null> {
-    const result = await this.db.query<JobRow>(
+  async get(caller: string, jobId: string): Promise<ExportJob | null> {
+    const result = await this.db.query<ExportJob>(
       'SELECT * FROM treasury_export_jobs WHERE id = $1 AND caller_id = $2 AND access_expires_at > NOW()',
       [jobId, caller],
     );
@@ -87,10 +94,10 @@ export class ExportSnapshotStore {
   }
 
   /** Claim an abandoned or failed build. Each retry captures a fresh snapshot. */
-  async claim(jobId: string, owner: string, leaseSeconds: number): Promise<JobRow | null> {
+  async claim(jobId: string, owner: string, leaseSeconds: number): Promise<ExportJob | null> {
     if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1)
       throw new Error('Invalid lease duration');
-    const result = await this.db.query<JobRow>(
+    const result = await this.db.query<ExportJob>(
       `UPDATE treasury_export_jobs SET
          attempt = CASE WHEN status = 'FAILED' OR lease_owner IS NOT NULL THEN attempt + 1 ELSE attempt END,
          status = 'BUILDING', lease_owner = $2, lease_expires_at = NOW() + ($3 * interval '1 second'),
@@ -113,8 +120,8 @@ export class ExportSnapshotStore {
   }
 
   /**
-   * Reconciliation does not cover Order Escrow V2 yet, and an export needs its evidence for every entry. The
-   * entries of version 2 are therefore left out, and the export states what it left out.
+   * An export holds the entries of one settlement version, because each version has its own reconciliation run. It
+   * states the order escrow V2 money that it left out: all of it for version 1, the quarantined fees for version 2.
    */
   async capture(jobId: string, owner: string, maxRows: number): Promise<OmittedOrderV2> {
     if (!Number.isSafeInteger(maxRows) || maxRows <= 5000 || maxRows > 1000000)
@@ -122,7 +129,7 @@ export class ExportSnapshotStore {
     const client = await this.db.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
-      const locked = await client.query<JobRow>(
+      const locked = await client.query<ExportJob>(
         `SELECT * FROM treasury_export_jobs WHERE id = $1 AND status = 'BUILDING'
          AND lease_owner = $2 AND lease_expires_at > NOW() FOR UPDATE`,
         [jobId, owner],
@@ -131,8 +138,8 @@ export class ExportSnapshotStore {
       if (!job) throw new ExportJobConflict('Export build lease is unavailable');
       const totals = await client.query<{ count: string; total: string }>(
         `SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
-         FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NULL`,
-        [job.cutoff],
+         FROM treasury_ledger_entries WHERE created_at <= $1 AND (order_v2_fee_event_id IS NOT NULL) = ($2 = 'V2')`,
+        [job.cutoff, job.scope],
       );
       const { count, total } = totals.rows[0];
       const omitted = await client.query<OmittedOrderV2>(
@@ -140,11 +147,11 @@ export class ExportSnapshotStore {
                 q.count AS "quarantinedFeeCount", q.total AS "quarantinedFeeAmountRaw"
          FROM (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
                FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NOT NULL
-                 AND canonicality_state <> 'ORPHANED') e,
+                 AND canonicality_state <> 'ORPHANED' AND $2 = 'V1') e,
               (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
                FROM treasury_order_v2_fee_events WHERE created_at <= $1 AND disposition = 'QUARANTINED'
                  AND orphaned_at IS NULL) q`,
-        [job.cutoff],
+        [job.cutoff, job.scope],
       );
       if (BigInt(count) > BigInt(maxRows)) throw new Error('Export job size limit exceeded');
       await client.query(
@@ -155,8 +162,8 @@ export class ExportSnapshotStore {
          FROM treasury_ledger_entries e
          LEFT JOIN LATERAL (SELECT * FROM payout_lifecycle_events WHERE ledger_entry_id=e.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON TRUE
          LEFT JOIN LATERAL (SELECT * FROM bank_payout_confirmations WHERE ledger_entry_id=e.id ORDER BY confirmed_at DESC, id DESC LIMIT 1) b ON TRUE
-         WHERE e.created_at <= $3 AND e.order_v2_fee_event_id IS NULL`,
-        [jobId, job.attempt, job.cutoff],
+         WHERE e.created_at <= $3 AND (e.order_v2_fee_event_id IS NOT NULL) = ($4 = 'V2')`,
+        [jobId, job.attempt, job.cutoff, job.scope],
       );
       await client.query(
         'UPDATE treasury_export_jobs SET candidate_count=$2, candidate_amount_raw=$3, updated_at=NOW() WHERE id=$1',

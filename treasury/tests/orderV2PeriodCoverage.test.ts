@@ -1,13 +1,26 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-jest.mock('../src/config', () => ({ config: { orderEscrowV2: {} } }));
-jest.mock('../src/database/queries', () => ({ listIngestionCursorStates: jest.fn() }));
-jest.mock('../src/core/ingestion', () => ({ ORDER_V2_FEE_CURSOR: 'order_v2_fee_events' }));
+jest.mock('../src/config', () => ({
+  config: { chainId: 31337, orderEscrowV2: { escrowAddress: '0xescrow' } },
+}));
+jest.mock('../src/database/queries', () => ({
+  hasOrderV2FeeEvents: jest.fn(),
+  listIngestionCursorStates: jest.fn(),
+  sumOrderV2OutstandingFees: jest.fn(),
+}));
 jest.mock('../src/core/settlementProvider', () => ({ createSettlementProvider: jest.fn() }));
 
 import { config } from '../src/config';
-import { findUnreadOrderV2Period } from '../src/core/orderV2PeriodCoverage';
+import {
+  findOrderV2ReviewIssues,
+  findUnreadOrderV2Period,
+  requiredScopes,
+} from '../src/core/orderV2PeriodCoverage';
 import { createSettlementProvider } from '../src/core/settlementProvider';
-import { listIngestionCursorStates } from '../src/database/queries';
+import {
+  hasOrderV2FeeEvents,
+  listIngestionCursorStates,
+  sumOrderV2OutstandingFees,
+} from '../src/database/queries';
 
 const END = new Date('2026-12-28T00:00:00.000Z');
 const getBlock = jest.fn();
@@ -51,12 +64,73 @@ describe('whether Treasury read order escrow V2 past the end of a period', () =>
     expect(reason).not.toContain('key');
   });
 
-  it('asks nothing while version 2 is not configured', async () => {
+  it('still counts version 2 when its settings are gone but its money was recorded', async () => {
     const { orderEscrowV2 } = config;
     config.orderEscrowV2 = null;
-    jest.mocked(listIngestionCursorStates).mockClear();
-    expect(await findUnreadOrderV2Period(END)).toBeNull();
-    expect(listIngestionCursorStates).not.toHaveBeenCalled();
+    jest.mocked(hasOrderV2FeeEvents).mockResolvedValue(true);
+    expect(await requiredScopes()).toEqual(['V1', 'V2']);
+    expect(await findUnreadOrderV2Period(END)).toMatch(/not configured/);
+    jest.mocked(hasOrderV2FeeEvents).mockResolvedValue(false);
+    expect(await requiredScopes()).toEqual(['V1']);
     config.orderEscrowV2 = orderEscrowV2;
+  });
+});
+
+describe('what the signed review says against closing a period', () => {
+  const issues = async ({ manifest = {}, blockedReasons = [] as string[], readTo = 100 } = {}) => {
+    given(readTo + 1);
+    jest.mocked(sumOrderV2OutstandingFees).mockResolvedValue(1_004n);
+    const found = await findOrderV2ReviewIssues(END, async () => ({
+      runKey: 'run',
+      manifest: {
+        checkpoint: { number: 100, hash: '0xhash' },
+        checkpointAt: new Date(END.getTime() + 1000).toISOString(),
+        treasuryAccrued: '1004',
+        ...manifest,
+      } as never,
+      completedAt: END,
+      freshness: 'FRESH',
+      staleRunningRunCount: 0,
+      blockedReasons,
+    }));
+    return found.map(({ code, details }) => [code, details]);
+  };
+
+  it('has nothing against it when the escrow holds exactly the recorded fees', async () => {
+    expect(await issues()).toEqual([]);
+    expect(sumOrderV2OutstandingFees).toHaveBeenCalledWith(
+      { chainId: 31337, escrowAddress: '0xescrow' },
+      100,
+    );
+  });
+
+  it.each([
+    ['one unit less', '1003'],
+    ['one unit more, as when Treasury never recorded a fee', '1005'],
+    ['no total', undefined],
+  ])('refuses %s', async (_, treasuryAccrued) => {
+    expect(await issues({ manifest: { treasuryAccrued } })).toEqual([
+      [
+        'ORDER_V2_FEES_DIFFER',
+        expect.objectContaining({ reviewedAmountRaw: treasuryAccrued, recordedAmountRaw: '1004' }),
+      ],
+    ]);
+  });
+
+  it.each([
+    ['a run that cannot be relied on', { blockedReasons: ['old'] }, 'ORDER_V2_REVIEW_UNAVAILABLE'],
+    [
+      'a run that ends with the period',
+      { manifest: { checkpointAt: END.toISOString() } },
+      'ORDER_V2_REVIEW_BEFORE_PERIOD_END',
+    ],
+    [
+      'a run without a block time',
+      { manifest: { checkpointAt: undefined } },
+      'ORDER_V2_REVIEW_BEFORE_PERIOD_END',
+    ],
+    ['books that end before the review', { readTo: 99 }, 'ORDER_V2_REVIEW_AHEAD_OF_BOOKS'],
+  ])('refuses %s', async (_, given, code) => {
+    expect((await issues(given)).map(([found]) => found)).toEqual([code]);
   });
 });

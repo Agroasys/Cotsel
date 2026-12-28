@@ -7,6 +7,11 @@ process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'postgres';
 process.env.INDEXER_GRAPHQL_URL =
   process.env.INDEXER_GRAPHQL_URL || 'http://127.0.0.1:3100/graphql';
 
+jest.mock('../src/core/orderV2PeriodCoverage', () => ({
+  requiredScopes: jest.fn().mockResolvedValue(['V1']),
+  findUnreadOrderV2Period: jest.fn().mockResolvedValue(null),
+  findOrderV2ReviewIssues: jest.fn().mockResolvedValue([]),
+}));
 jest.mock('../src/database/queries', () => ({
   getAccountingPeriodById: jest.fn(),
   getSweepBatchDetail: jest.fn(),
@@ -15,6 +20,7 @@ jest.mock('../src/database/queries', () => ({
   listQuarantinedOrderV2Fees: jest.fn().mockResolvedValue([]),
   listUnmatchedOrderV2Sweeps: jest.fn().mockResolvedValue([]),
   listSweepBatches: jest.fn(),
+  readOrderV2Liability: jest.fn().mockResolvedValue(null),
 }));
 
 import {
@@ -449,10 +455,11 @@ describe('treasury close reporting', () => {
       },
     ] as never);
 
-    const packet = await loadTreasuryAccountingPeriodClosePacket(7, {
-      assessTrades: jest.fn(),
-      summarizeTrades: jest.fn(),
-    } as never);
+    const packet = await loadTreasuryAccountingPeriodClosePacket(
+      7,
+      { assessTrades: jest.fn(), summarizeTrades: jest.fn() } as never,
+      'V2',
+    );
 
     expect(packet.ready_for_close).toBe(false);
     expect(packet.blocking_issues).toEqual([

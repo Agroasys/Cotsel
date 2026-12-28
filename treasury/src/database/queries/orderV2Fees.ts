@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { OrderV2Deployment, OrderV2FeeEvent } from '../../core/orderV2Fees';
+import type { OrderV2Liability } from '../../types';
 import { pool } from '../connection';
 import { getIngestionWatermark } from './ingestion';
 import { writeLedgerEntry } from './ledger';
@@ -180,6 +181,42 @@ export async function sumOrderV2OutstandingFees(
     [chainId, escrowAddress, throughBlock],
   );
   return BigInt(result.rows[0].outstanding);
+}
+
+export async function hasOrderV2FeeEvents(): Promise<boolean> {
+  const result = await pool.query('SELECT 1 FROM treasury_order_v2_fee_events LIMIT 1');
+  return result.rows.length > 0;
+}
+
+/**
+ * What Treasury is owed by the order escrow V2 over a period: opening + accruals - reversals - withdrawals =
+ * closing. An event that left the chain stays in the period that recorded it and is reversed in the period that
+ * found out, so a closed period never changes.
+ */
+export async function readOrderV2Liability(
+  startsAt: Date,
+  endsAt: Date,
+): Promise<OrderV2Liability> {
+  const result = await pool.query<OrderV2Liability>(
+    `WITH events AS (
+       SELECT disposition, amount_raw::numeric AS amount, occurred_at, orphaned_at,
+              CASE WHEN disposition = 'SWEPT' THEN -amount_raw::numeric ELSE amount_raw::numeric END AS owed
+       FROM treasury_order_v2_fee_events
+       WHERE occurred_at <= $2 AND (orphaned_at IS NULL OR orphaned_at >= $1)
+     ), totals AS (
+       SELECT COALESCE(SUM(owed) FILTER (WHERE occurred_at < $1), 0) AS opening,
+              COALESCE(SUM(amount) FILTER (WHERE occurred_at >= $1 AND disposition <> 'SWEPT'), 0) AS accruals,
+              COALESCE(SUM(owed) FILTER (WHERE orphaned_at <= $2), 0) AS reversals,
+              COALESCE(SUM(amount) FILTER (WHERE occurred_at >= $1 AND disposition = 'SWEPT'), 0) AS withdrawals
+       FROM events
+     )
+     SELECT opening::text AS opening_raw, accruals::text AS accruals_raw, reversals::text AS reversals_raw,
+            withdrawals::text AS withdrawals_raw,
+            (opening + accruals - reversals - withdrawals)::text AS closing_raw
+     FROM totals`,
+    [startsAt, endsAt],
+  );
+  return result.rows[0];
 }
 
 export interface QuarantinedOrderV2Fee {

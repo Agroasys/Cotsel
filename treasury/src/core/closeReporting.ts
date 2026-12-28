@@ -1,5 +1,10 @@
 import { CallerSafeError } from '@agroasys/shared-http';
-import { findUnreadOrderV2Period } from './orderV2PeriodCoverage';
+import {
+  findOrderV2ReviewIssues,
+  findUnreadOrderV2Period,
+  requiredScopes,
+} from './orderV2PeriodCoverage';
+import { isOrderKey, scopeOfTrade, type SettlementScope } from './settlementScope';
 import {
   getAccountingPeriodById,
   getSweepBatchDetail,
@@ -8,6 +13,7 @@ import {
   listUnmatchedOrderV2Sweeps,
   listLedgerEntryAccountingProjections,
   listSweepBatches,
+  readOrderV2Liability,
 } from '../database/queries';
 import {
   AccountingPeriod,
@@ -386,29 +392,104 @@ export async function loadTreasuryBatchTraceReport(
   });
 }
 
+/** A batch without entries belongs to no version yet, so every scope sees it. */
+const batchScopes = (batch: TreasuryBatchTraceReport) =>
+  new Set(batch.entries.map((entry) => scopeOfTrade(entry.trade_id)));
+
+function periodIssue(
+  code: string,
+  owner: TreasuryCloseIssue['owner'],
+  message: string,
+  details: Record<string, unknown> = {},
+  tradeId: string | null = null,
+): TreasuryCloseIssue {
+  return {
+    code,
+    severity: 'BLOCKING',
+    owner,
+    message,
+    trade_id: tradeId,
+    sweep_batch_id: null,
+    ledger_entry_id: null,
+    details,
+  };
+}
+
+/** Everything about the money of order escrow V2 that holds the close, beyond its entries and batches. */
+async function loadOrderV2PeriodIssues(
+  endsAt: Date,
+  unread: string | null,
+  reconciliationGate: Pick<ReconciliationGateService, 'readOrderV2Review'>,
+): Promise<TreasuryCloseIssue[]> {
+  const [quarantinedFees, unmatchedSweeps, reviewIssues] = await Promise.all([
+    listQuarantinedOrderV2Fees(endsAt),
+    listUnmatchedOrderV2Sweeps(endsAt),
+    findOrderV2ReviewIssues(endsAt, () => reconciliationGate.readOrderV2Review()),
+  ]);
+  return [
+    ...(unread ? [periodIssue('ORDER_V2_PERIOD_UNREAD', 'TREASURY', unread)] : []),
+    ...reviewIssues,
+    ...quarantinedFees.map((fee) =>
+      periodIssue(
+        'ORDER_V2_FEE_QUARANTINED',
+        'FINANCE',
+        fee.quarantine_reason,
+        { feeEventId: fee.id, amountRaw: fee.amount_raw, transactionHash: fee.tx_hash },
+        fee.order_key,
+      ),
+    ),
+    ...unmatchedSweeps.map((sweep) =>
+      periodIssue(
+        'ORDER_V2_SWEEP_UNMATCHED',
+        'TREASURY',
+        'Fees left the order escrow V2, and no executed batch of Treasury accounts for them',
+        {
+          feeEventId: sweep.id,
+          amountRaw: sweep.amount_raw,
+          batchReference: sweep.sweep_batch_reference,
+          transactionHash: sweep.tx_hash,
+        },
+      ),
+    ),
+  ];
+}
+
+/** Without `onlyScope` the packet covers every version, as closing the period needs. */
 export async function loadTreasuryAccountingPeriodClosePacket(
   periodId: number,
   reconciliationGate: ReconciliationGateService,
+  onlyScope?: SettlementScope,
 ): Promise<TreasuryAccountingPeriodClosePacket> {
   const period = await getAccountingPeriodById(periodId);
   if (!period) {
     throw new CallerSafeError('Accounting period not found');
   }
 
-  const unreadOrderV2 = await findUnreadOrderV2Period(period.ends_at);
-  const [entries, batches, quarantinedFees, unmatchedSweeps] = await Promise.all([
+  const scopes = onlyScope ? [onlyScope] : await requiredScopes();
+  const withOrderV2 = scopes.includes('V2');
+  // Before the events are read: a later run only adds later events.
+  const unreadOrderV2 = withOrderV2 ? await findUnreadOrderV2Period(period.ends_at) : null;
+  const [allEntries, batches, orderV2Issues, orderV2Liability] = await Promise.all([
     loadAllAccountingEntriesUpTo(period.ends_at),
     loadAllSweepBatchesForPeriod(periodId),
-    listQuarantinedOrderV2Fees(period.ends_at),
-    listUnmatchedOrderV2Sweeps(period.ends_at),
+    withOrderV2 ? loadOrderV2PeriodIssues(period.ends_at, unreadOrderV2, reconciliationGate) : [],
+    withOrderV2 ? readOrderV2Liability(period.starts_at, period.ends_at) : null,
   ]);
+  const entries = allEntries.filter((entry) => scopes.includes(scopeOfTrade(entry.trade_id)));
 
-  const batchReports = await Promise.all(
-    batches.map((batch) => loadTreasuryBatchTraceReport(batch.id)),
-  );
+  const batchReports = (
+    await Promise.all(batches.map((batch) => loadTreasuryBatchTraceReport(batch.id)))
+  ).filter((batch) => {
+    const inBatch = batchScopes(batch);
+    return inBatch.size === 0 || scopes.some((scope) => inBatch.has(scope));
+  });
 
+  // A version 2 fee must be reconciled also while no batch holds it.
   const tradeIds = Array.from(
-    new Set(batchReports.flatMap((batch) => batch.entries.map((entry) => entry.trade_id))),
+    new Set([
+      ...batchReports.flatMap((batch) => batch.entries.map((entry) => entry.trade_id)),
+      ...entries.map((entry) => entry.trade_id).filter(isOrderKey),
+    ]),
   ).sort((a, b) => a.localeCompare(b));
 
   const [reconciliationAssessments, reconciliationSummary] =
@@ -444,30 +525,6 @@ export async function loadTreasuryAccountingPeriodClosePacket(
 
   const blockingIssues = dedupeIssues([
     ...rollforward.blocking_issues,
-    ...(unreadOrderV2
-      ? [
-          {
-            code: 'ORDER_V2_PERIOD_UNREAD',
-            severity: 'BLOCKING',
-            owner: 'TREASURY',
-            message: unreadOrderV2,
-            trade_id: null,
-            sweep_batch_id: null,
-            ledger_entry_id: null,
-            details: {},
-          } satisfies TreasuryCloseIssue,
-        ]
-      : []),
-    ...quarantinedFees.map<TreasuryCloseIssue>((fee) => ({
-      code: 'ORDER_V2_FEE_QUARANTINED',
-      severity: 'BLOCKING',
-      owner: 'FINANCE',
-      message: fee.quarantine_reason,
-      trade_id: fee.order_key,
-      sweep_batch_id: null,
-      ledger_entry_id: null,
-      details: { feeEventId: fee.id, amountRaw: fee.amount_raw, transactionHash: fee.tx_hash },
-    })),
     ...(reconciliationSummary.status !== 'CLEAR'
       ? [
           {
@@ -489,34 +546,20 @@ export async function loadTreasuryAccountingPeriodClosePacket(
         ]
       : []),
   ]);
-  // Not merged by the key above: these issues have no trade, batch or entry that tells them apart.
-  blockingIssues.push(
-    ...unmatchedSweeps.map<TreasuryCloseIssue>((sweep) => ({
-      code: 'ORDER_V2_SWEEP_UNMATCHED',
-      severity: 'BLOCKING',
-      owner: 'TREASURY',
-      message: 'Fees left the order escrow V2, and no executed batch of Treasury accounts for them',
-      trade_id: null,
-      sweep_batch_id: null,
-      ledger_entry_id: null,
-      details: {
-        feeEventId: sweep.id,
-        amountRaw: sweep.amount_raw,
-        batchReference: sweep.sweep_batch_reference,
-        transactionHash: sweep.tx_hash,
-      },
-    })),
-  );
+  // Not merged by the key above: several of these can have no trade, batch or entry that tells them apart.
+  blockingIssues.push(...orderV2Issues);
   const warningIssues = dedupeIssues([
     ...rollforward.warning_issues,
     ...batchReports.flatMap((batch) => batch.warning_issues),
   ]);
 
   return {
+    scopes,
     period,
     generated_at: new Date().toISOString(),
     ready_for_close: blockingIssues.length === 0,
     rollforward,
+    order_v2_liability: orderV2Liability,
     reconciliation: {
       status: reconciliationSummary.status,
       freshness: reconciliationSummary.freshness,
@@ -541,6 +584,7 @@ export function renderTreasuryAccountingPeriodClosePacketMarkdown(
   lines.push(`# Treasury Close Packet: ${packet.period.period_key}`);
   lines.push('');
   lines.push(`- Generated at: ${packet.generated_at}`);
+  lines.push(`- Settlement versions: ${packet.scopes.join(', ')}`);
   lines.push(`- Ready for close: ${packet.ready_for_close ? 'yes' : 'no'}`);
   lines.push(`- Reconciliation status: ${packet.reconciliation.status}`);
   lines.push(`- Reconciliation freshness: ${packet.reconciliation.freshness}`);
@@ -555,6 +599,18 @@ export function renderTreasuryAccountingPeriodClosePacketMarkdown(
   lines.push(`- Realized: ${packet.rollforward.realized_raw}`);
   lines.push(`- Ending held: ${packet.rollforward.ending_held_raw}`);
   lines.push(`- Unresolved exceptions: ${packet.rollforward.unresolved_exception_raw}`);
+  if (packet.order_v2_liability) {
+    const { opening_raw, accruals_raw, reversals_raw, withdrawals_raw, closing_raw } =
+      packet.order_v2_liability;
+    lines.push('');
+    lines.push('## Fees held by the order escrow V2');
+    lines.push('');
+    lines.push(`- Opening: ${opening_raw}`);
+    lines.push(`- Accruals: ${accruals_raw}`);
+    lines.push(`- Reversals: ${reversals_raw}`);
+    lines.push(`- Withdrawals: ${withdrawals_raw}`);
+    lines.push(`- Closing: ${closing_raw}`);
+  }
   lines.push('');
   lines.push('## Blocking Issues');
   lines.push('');

@@ -309,6 +309,20 @@ export async function addSweepBatchEntry(data: {
       throw new CallerSafeError('Ledger entry is already allocated to an active sweep batch');
     }
 
+    // One batch is one withdrawal from one escrow, so it cannot pay out entries of both versions.
+    const otherVersion = await client.query(
+      `SELECT 1 FROM sweep_batch_entries allocated
+       JOIN treasury_ledger_entries entry ON entry.id = allocated.ledger_entry_id
+       WHERE allocated.sweep_batch_id = $1 AND allocated.allocation_status = 'ALLOCATED'
+         AND (entry.order_v2_fee_event_id IS NULL) <>
+             (SELECT order_v2_fee_event_id IS NULL FROM treasury_ledger_entries WHERE id = $2)
+       LIMIT 1`,
+      [data.sweepBatchId, data.ledgerEntryId],
+    );
+    if (otherVersion.rows[0]) {
+      throw new CallerSafeError('A sweep batch cannot hold fees of two escrow versions');
+    }
+
     // Both rows are read inside this transaction, so the bound is checked
     // against the same ledger amount the allocation is written against.
     const entryAmountRaw = data.entryAmountRaw ?? ledgerEntry.amount_raw;

@@ -84,6 +84,9 @@ describe('treasury router auth scope', () => {
       closeAccountingPeriod: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { closed: true } });
       },
+      closeAccountingPeriodScope: (_req: Request, res: Response) => {
+        res.status(200).json({ success: true, data: { closed: true } });
+      },
       listSweepBatches: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: [] });
       },
@@ -172,6 +175,8 @@ describe('treasury router auth scope', () => {
 
   test.each([
     ['POST', '/exports'],
+    ['GET', '/exports/consolidated'],
+    ['GET', '/accounting-periods/1/close-packet'],
     ['GET', '/exports/8f8b1320-e081-4887-8c3b-87497d39c483'],
     ['GET', '/exports/8f8b1320-e081-4887-8c3b-87497d39c483/entries'],
   ])('snapshot route %s %s rejects unauthenticated requests', async (method, route) => {

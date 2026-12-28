@@ -3,6 +3,7 @@
  */
 
 export {
+  closeAccountingPeriodScope,
   createAccountingPeriod,
   getAccountingPeriodById,
   listAccountingPeriods,
@@ -19,6 +20,8 @@ export {
   listUnmatchedOrderV2Sweeps,
   advanceOrderV2Cursor,
   readOrderV2Cursor,
+  hasOrderV2FeeEvents,
+  readOrderV2Liability,
   recordOrderV2FeeEvent,
   sumOrderV2OutstandingFees,
 } from './queries/orderV2Fees';

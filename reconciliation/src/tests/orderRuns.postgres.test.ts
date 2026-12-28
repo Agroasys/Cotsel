@@ -30,6 +30,7 @@ const result: OrderRunResult = {
   deploymentBlock: 1,
   checkpoint,
   checkpointAt: '2026-12-28T12:00:00.000Z',
+  treasuryAccrued: '0',
   orders: [{ orderKey, result: 'reconciled' }],
   gaps: [],
 };

@@ -14,7 +14,9 @@ import {
 import {
   assessOrders,
   configuredOrderV2Evidence,
+  readOrderV2Review,
   type OrderV2Evidence,
+  type OrderV2Review,
 } from './orderV2ReconciliationGate';
 import { isOrderKey } from './settlementScope';
 
@@ -183,7 +185,40 @@ export class ReconciliationGateService {
   /** Evidence for an empty export, which has no trade on which to hang a gate. */
   async snapshotRunAnchor(selection?: SnapshotRunSelection): Promise<ReconciliationRunAnchor> {
     if (!this.pool) throw new Error('Reconciliation evidence is unavailable or incomplete');
+    if (selection?.scope === 'V2') return this.orderV2RunAnchor(selection.runKey);
     return this.consistentRead((reader) => this.readSnapshotRunAnchor(reader, selection));
+  }
+
+  /** The signed review of the whole order escrow V2 deployment. */
+  readOrderV2Review(runKey?: string): Promise<OrderV2Review> {
+    return readOrderV2Review((read) => this.consistentRead(read), this.orderV2Options(runKey));
+  }
+
+  private orderV2Options(runKey?: string) {
+    return {
+      evidence: this.orderV2,
+      now: this.now(),
+      maxAgeSeconds: this.maxAgeSeconds,
+      maxRunningRunAgeSeconds: this.maxRunningRunAgeSeconds,
+      runKey,
+    };
+  }
+
+  private async orderV2RunAnchor(pinned?: string): Promise<ReconciliationRunAnchor> {
+    const { runKey, manifest, completedAt, staleRunningRunCount, blockedReasons } =
+      await this.readOrderV2Review(pinned);
+    if (!runKey || !manifest || !completedAt || blockedReasons.length > 0)
+      throw new Error('Reconciliation evidence is unavailable or incomplete');
+    return {
+      runKey,
+      completedAt,
+      coverageFromBlock: manifest.deploymentBlock,
+      coverageToBlock: manifest.checkpoint.number,
+      coverageComplete: true,
+      staleRunningRunCount,
+      // A finished run cannot change: the database refuses it, and the signature would no longer verify.
+      evidenceVersion: 1,
+    };
   }
 
   private async readSnapshotRunAnchor(
@@ -237,19 +272,21 @@ export class ReconciliationGateService {
     selection?: SnapshotRunSelection,
   ): Promise<Map<string, TradeReconciliationGate>> {
     if (!this.pool) return this.assessTradesFromReader(tradeIds, null);
-    // A pinned run is a version 1 run. It can never stand for a version 2 order.
-    const orderKeys = selection ? [] : tradeIds.filter(isOrderKey);
-    const version1 = selection ? tradeIds : tradeIds.filter((id) => !isOrderKey(id));
+    // A pinned run belongs to one version. It can never stand for a trade of the other.
+    const pinned = selection && (selection.scope ?? 'V1');
+    const orderKeys = pinned === 'V1' ? [] : tradeIds.filter(isOrderKey);
+    const version1 = pinned === 'V1' ? tradeIds : tradeIds.filter((id) => !isOrderKey(id));
+    if (pinned === 'V2' && version1.length > 0)
+      throw new Error('A pinned order escrow V2 run cannot decide about a version 1 trade');
     const gates = await this.consistentRead((reader) =>
       this.assessTradesFromReader(version1, reader, selection),
     );
     if (orderKeys.length === 0) return gates;
-    const orders = await assessOrders(orderKeys, (read) => this.consistentRead(read), {
-      evidence: this.orderV2,
-      now: this.now(),
-      maxAgeSeconds: this.maxAgeSeconds,
-      maxRunningRunAgeSeconds: this.maxRunningRunAgeSeconds,
-    });
+    const orders = await assessOrders(
+      orderKeys,
+      (read) => this.consistentRead(read),
+      this.orderV2Options(selection?.runKey),
+    );
     return new Map([...gates, ...orders]);
   }
 

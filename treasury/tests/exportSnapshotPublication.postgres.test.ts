@@ -1,10 +1,17 @@
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { runVersionedMigrations } from '@agroasys/shared-db/migrate';
+import { manifestBytes } from '@agroasys/shared-db/reconciliationEvidence';
+import type { OrderRunManifest } from '@agroasys/shared-db/orderRunEvidence';
+import type { SettlementScope } from '../src/core/settlementScope';
+import { alwaysCanonicalVerifier, recordingCanonicalityWriter } from './helpers/chainCanonicality';
 import { completeAndSealRun, testRunVerifier } from './helpers/sealedReconciliationRun';
 
 const describePostgres = process.env.TREASURY_POSTGRES_TESTS === 'true' ? describe : describe.skip;
+const ESCROW = `0x${'e2'.repeat(20)}`;
+const word = (digit: string) => `0x${digit.repeat(64)}`;
+const orderRunKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 describePostgres('snapshot evidence publication across databases', () => {
   const suffix = randomBytes(6).toString('hex');
   const treasuryName = `publication_t_${suffix}`;
@@ -31,6 +38,7 @@ describePostgres('snapshot evidence publication across databases', () => {
       | 'ingestion-expiry'
       | 'reconciliation-expiry'
       | 'source-race',
+    scope?: SettlementScope,
   ) => Promise<boolean>;
   let nowOffset = 0;
   let reconciliationOffset = 0;
@@ -67,7 +75,8 @@ describePostgres('snapshot evidence publication across databases', () => {
     }
     await reconciliation.query(`GRANT USAGE ON SCHEMA public TO "${readerRole}"`);
     await reconciliation.query(
-      `GRANT SELECT ON reconcile_runs, reconcile_run_trades, reconcile_drifts, reconcile_run_manifests TO "${readerRole}"`,
+      `GRANT SELECT ON reconcile_runs, reconcile_run_trades, reconcile_drifts, reconcile_run_manifests,
+        reconcile_order_runs, reconcile_order_containments TO "${readerRole}"`,
     );
     reader = new Pool({
       ...connection,
@@ -112,11 +121,23 @@ describePostgres('snapshot evidence publication across databases', () => {
     service = new ReconciliationGateService({
       pool: reader,
       verifyRun: testRunVerifier,
+      orderV2: {
+        chainId: 84532,
+        escrowAddress: ESCROW,
+        codehash: word('e'),
+        publicKeys: new Map([['key', orderRunKeys.publicKey]]),
+      },
       now: () => new Date(Date.now() + reconciliationOffset),
     });
-    build = async (key, mode) => {
+    build = async (key, mode, scope = 'V1') => {
       let reads = 0;
       const eligibility = new TreasuryEligibilityService({
+        ...(scope === 'V2'
+          ? {
+              canonicalityVerifier: alwaysCanonicalVerifier(),
+              canonicalityWriter: recordingCanonicalityWriter().writer,
+            }
+          : {}),
         provider: {
           getBlock: async (tag) => {
             const transactions = await treasury.query(
@@ -170,12 +191,13 @@ describePostgres('snapshot evidence publication across databases', () => {
           await treasury.query('UPDATE treasury_ledger_entries SET trade_id=trade_id');
         await verifyPublication(context, client);
       };
+      const caller = `publication-review-${scope}`;
       const store = new ExportSnapshotStore(treasury);
-      const job = await store.create('publication-review', key, new Date('2001-01-01'));
+      const job = await store.create(caller, key, new Date('2001-01-01'), scope);
       try {
         return await new ExportSnapshotBuilder(treasury, eligibility).build(job.id, 6000);
       } catch (error) {
-        expect((await store.get('publication-review', job.id))?.status).toBe('FAILED');
+        expect((await store.get(caller, job.id))?.status).toBe('FAILED');
         throw error;
       }
     };
@@ -278,6 +300,117 @@ describePostgres('snapshot evidence publication across databases', () => {
         quarantinedFeeCount: '1',
         quarantinedFeeAmountRaw: '5',
       });
+    } finally {
+      await treasury.query(
+        'DELETE FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NOT NULL',
+      );
+    }
+  });
+
+  test('exports order escrow V2 with its own signed run, and shows an order that is not reconciled', async () => {
+    const [clear, refused] = [word('7'), word('8')];
+    for (const [orderKey, amount] of [
+      [clear, '17'],
+      [refused, '23'],
+    ])
+      await treasury.query(
+        `WITH event AS (
+           INSERT INTO treasury_order_v2_fee_events (chain_id,escrow_address,event_name,order_key,amount_raw,
+             disposition,tx_hash,log_index,log_identity_hash,block_number,block_hash,occurred_at)
+           VALUES (84532,$1,'OriginReleased',$2,$3,'BOOKED',$2,0,repeat('3',64),100,'0x'||repeat('4',64),
+             TIMESTAMP '2000-01-01') RETURNING *)
+         INSERT INTO treasury_ledger_entries (entry_key,trade_id,tx_hash,block_number,event_name,component_type,
+           amount_raw,source_timestamp,created_at,order_v2_fee_event_id,log_address,block_hash,log_index,log_identity_hash,
+           canonicality_state,canonicality_verified_at)
+         SELECT 'v2-'||order_key,order_key,tx_hash,100,event_name,'PLATFORM_FEE',amount_raw,occurred_at,occurred_at,id,
+           escrow_address,block_hash,0,log_identity_hash,'CANONICAL',NOW() FROM event`,
+        [ESCROW, orderKey, amount],
+      );
+    const publish = async (changes: Partial<OrderRunManifest> = {}) => {
+      const finishedAt = new Date();
+      const runKey = `order-run-${randomBytes(4).toString('hex')}`;
+      const manifest: OrderRunManifest = {
+        schemaVersion: 'cotsel.order-escrow-v2-run.v1',
+        runKey,
+        keyId: 'key',
+        chainId: '84532',
+        escrowAddress: ESCROW,
+        completedAt: finishedAt.toISOString(),
+        coverageComplete: true,
+        codehash: word('e'),
+        deploymentBlock: 5,
+        checkpoint: { number: 110, hash: word('c') },
+        checkpointAt: finishedAt.toISOString(),
+        treasuryAccrued: '40',
+        orders: [
+          { orderKey: clear, result: 'reconciled' },
+          { orderKey: refused, result: 'missing_binding' },
+        ],
+        gaps: [],
+        containedOrders: [],
+        ...changes,
+      };
+      await reconciliation.query(
+        `INSERT INTO reconcile_order_runs (run_key,chain_id,escrow_address,status,lease_owner,lease_expires_at,
+           finished_at,manifest,signature,key_id) VALUES ($1,84532,$2,'COMPLETED','test',NOW(),$3,$4,$5,'key')`,
+        [
+          runKey,
+          ESCROW,
+          finishedAt,
+          JSON.stringify(manifest),
+          sign('sha256', manifestBytes(manifest), orderRunKeys.privateKey).toString('base64'),
+        ],
+      );
+      return runKey;
+    };
+    const setCursor = (age: string) =>
+      treasury.query(
+        `INSERT INTO treasury_ingestion_state (cursor_name,next_block_number,last_ingested_through_block_number,last_success_at)
+         VALUES ('order_v2_fee_events',111,110,NOW()-$1::interval)
+         ON CONFLICT (cursor_name) DO UPDATE SET last_success_at=EXCLUDED.last_success_at`,
+        [age],
+      );
+    try {
+      await setCursor('1 hour');
+      await publish();
+      await expect(build('v2-stale', undefined, 'V2')).rejects.toThrow('Ingestion evidence');
+      // The same stopped feed of version 2 does not hold version 1.
+      expect(await build('v1-beside-stale-v2')).toBe(true);
+
+      await setCursor('0 seconds');
+      await publish({ coverageComplete: false });
+      await expect(build('v2-gaps', undefined, 'V2')).rejects.toThrow('Reconciliation evidence');
+
+      const runKey = await publish();
+      expect(await build('v2', undefined, 'V2')).toBe(true);
+      const job = await treasury.query(
+        "SELECT * FROM treasury_export_jobs WHERE status='COMPLETE' AND scope='V2'",
+      );
+      expect(job.rows).toEqual([
+        expect.objectContaining({
+          candidate_count: '2',
+          candidate_amount_raw: '40',
+          reconciliation_context: expect.objectContaining({
+            runKey,
+            omittedOrderV2: expect.objectContaining({ entryCount: '0' }),
+          }),
+        }),
+      ]);
+      const rows = await treasury.query(
+        `SELECT captured_row->>'trade_id' AS key, eligibility->'eligibleForPayout' AS payable,
+                eligibility->'blockedReasons' AS reasons
+         FROM treasury_export_rows WHERE job_id=$1 ORDER BY key`,
+        [job.rows[0].id],
+      );
+      expect(rows.rows).toEqual([
+        { key: clear, payable: true, reasons: [] },
+        { key: refused, payable: false, reasons: [expect.stringContaining('missing_binding')] },
+      ]);
+      await expect(
+        treasury.query(
+          "UPDATE treasury_export_jobs SET scope='V1' WHERE status='FAILED' AND scope='V2'",
+        ),
+      ).rejects.toThrow('identity_is_immutable');
     } finally {
       await treasury.query(
         'DELETE FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NOT NULL',

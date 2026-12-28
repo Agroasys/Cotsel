@@ -42,11 +42,13 @@ describePostgres('treasury ledger export coverage', () => {
       process.env.INDEXER_GRAPHQL_URL || 'http://127.0.0.1:3100/graphql';
 
     pool = new Pool({ host, port, database: dbName, user, password });
-    const databaseDir = resolve(__dirname, '../src/database');
-    await pool.query(readFileSync(resolve(databaseDir, 'schema.sql'), 'utf8'));
-    await pool.query(
-      readFileSync(resolve(databaseDir, '002_canonical_monetary_amounts.sql'), 'utf8'),
-    );
+    const { migrations } = JSON.parse(
+      readFileSync(resolve(__dirname, '../src/database/migrations.json'), 'utf8'),
+    ) as { migrations: Array<{ file: string }> };
+    for (const { file } of migrations)
+      await pool.query(
+        `BEGIN; ${readFileSync(resolve(__dirname, '../src/database', file), 'utf8')}; COMMIT`,
+      );
 
     jest.resetModules();
     queries = await import('../src/database/queries/ledger');
