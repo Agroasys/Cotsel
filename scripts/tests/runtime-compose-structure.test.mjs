@@ -35,6 +35,18 @@ test('Compose and its example pass every Order Escrow V2 setting that Treasury r
   }
 });
 
+test('Compose and its example pass every order escrow setting that the Gateway reads', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const source = read('gateway/src/config/gaslessEnvironment.ts');
+  const names = [...new Set(source.match(/GATEWAY_ORDER_(?:ESCROW_)?V2_[A-Z_]+/g))];
+  const { environment } = yaml.load(read('docker-compose.gateway.yml')).services.gateway;
+  assert.equal(names.length, 4);
+  for (const name of names) {
+    assert.equal(environment[name], `\${${name}:-}`);
+    assert.match(read('.env.runtime.example'), new RegExp(`^${name}=$`, 'm'));
+  }
+});
+
 test('release-gate database integration jobs retain valid service wiring', () => {
   const workflow = yaml.load(
     readFileSync(new URL('../../.github/workflows/release-gate.yml', import.meta.url), 'utf8'),

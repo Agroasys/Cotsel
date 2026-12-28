@@ -101,7 +101,11 @@ export {
 export type { OrderFundingRequestV2, OrderRelayRequestV2 } from './modules/orderFundingRequestV2';
 export { HELD_ORDER_EXECUTION, OrderExecutionHeldError } from './modules/orderExecutionGate';
 export type { OrderExecutionGate } from './modules/orderExecutionGate';
-export { isCodehash, requireReviewedOrderEscrowCode } from './modules/orderEscrowCode';
+export {
+  isCodehash,
+  OrderEscrowCodeMismatchError,
+  requireReviewedOrderEscrowCode,
+} from './modules/orderEscrowCode';
 export type {
   OrderEscrowDomainV2,
   OrderFundingAgreementV2,

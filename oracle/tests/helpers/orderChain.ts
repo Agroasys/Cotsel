@@ -189,6 +189,20 @@ export class OrderChain {
     return this.provider.getTransactionCount(this.oracle.address);
   }
 
+  /** Two administrators change who receives the fees. The timelock moves the local clock by a day. */
+  async rotatePayoutReceiver(receiver: string): Promise<void> {
+    const governance = AgroasysEscrow__factory.connect(
+      await this.escrow.governanceSource(),
+      this.provider,
+    );
+    const [proposer, approver] = this.admins.map((admin) => governance.connect(admin));
+    const proposal = await governance.treasuryPayoutAddressUpdateCounter();
+    await (await proposer!.proposeTreasuryPayoutAddressUpdate(receiver)).wait();
+    await (await approver!.approveTreasuryPayoutAddressUpdate(proposal)).wait();
+    await this.advance(86_400);
+    await (await proposer!.executeTreasuryPayoutAddressUpdate(proposal)).wait();
+  }
+
   /** What both companies signed for one new order, not yet sent to the chain. */
   async signedRequest(
     signed: Partial<OrderSettlementPolicyV2> = {},

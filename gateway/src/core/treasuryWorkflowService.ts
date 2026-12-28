@@ -7,13 +7,18 @@ import { GatewayError } from '../errors';
 import type { RequestContext } from '../middleware/requestContext';
 import { resolveGatewayActorKey, type AuthorizedSignerBinding } from '../middleware/auth';
 import type { Pool } from 'pg';
+import { HELD_ORDER_EXECUTION, type OrderExecutionGate } from '@agroasys/sdk';
 import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
   type EmergencyApprovalResolution,
 } from './treasuryPreparationEvidence';
 import type { GatewayConfig } from '../config/gatewayConfig';
-import { buildExactTreasurySweep, type EmergencySweepAction } from './treasuryExactSweep';
+import {
+  buildExactTreasurySweep,
+  exactTreasurySweepAvailable,
+  type EmergencySweepAction,
+} from './treasuryExactSweep';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 
 import {
@@ -134,6 +139,11 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
     context: TreasuryWorkflowMutationContext,
   ): Promise<unknown>;
   approveSweepBatch(batchId: number, context: TreasuryWorkflowMutationContext): Promise<unknown>;
+  exactSweepAvailable?(
+    batchId: number,
+    config: GatewayConfig,
+    requestContext?: RequestContext,
+  ): Promise<boolean>;
   prepareExactSweep?(
     batchId: number,
     config: GatewayConfig,
@@ -186,6 +196,8 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly auditLogStore: AuditLogStore,
     private readonly exactSweepEvidence?: { pool: Pool; config: GatewayConfig },
+    /** No setting can open it. */
+    private readonly orderV2Gate: OrderExecutionGate = HELD_ORDER_EXECUTION,
   ) {}
 
   async listAccountingPeriods(query: {
@@ -476,6 +488,24 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     );
   }
 
+  /** The fees of a batch come from one escrow, and only that escrow can pay them out. */
+  async exactSweepAvailable(
+    batchId: number,
+    config: GatewayConfig,
+    requestContext?: RequestContext,
+  ): Promise<boolean> {
+    const detail = assertRecord(
+      await this.getSweepBatch(batchId, requestContext),
+      'Invalid Treasury sweep batch response',
+    );
+    const entries = Array.isArray(detail.entries) ? detail.entries : [];
+    const holdsOrderFees = entries.some(({ trade_id }) => /^0x[0-9a-f]{64}$/.test(trade_id));
+    if (!holdsOrderFees) return exactTreasurySweepAvailable(config);
+    return config.orderEscrowV2Address
+      ? exactTreasurySweepAvailable(config, config.orderEscrowV2Address, this.orderV2Gate)
+      : false;
+  }
+
   async prepareExactSweep(
     batchId: number,
     config: GatewayConfig,
@@ -501,6 +531,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       authorization,
       context,
       emergencyAction,
+      this.orderV2Gate,
     );
     await this.auditLogStore.append({
       eventType:
@@ -522,7 +553,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
         reason: context.audit.reason,
         evidenceReferences: context.audit.evidenceReferences ?? [],
         signerBindingId: context.signerPolicy?.binding?.bindingId,
-        preparation: { ...prepared, escrowAddress: config.escrowAddress, simulationBlockNumber },
+        preparation: { ...prepared, simulationBlockNumber },
       },
     });
     return prepared;
@@ -554,7 +585,6 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       metadata: {
         batchId,
         chainId: config.chainId,
-        escrowAddress: config.escrowAddress,
         ...(approval
           ? {
               approvalIntentHash: approval.intentHash,

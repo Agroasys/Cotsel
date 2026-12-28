@@ -9,6 +9,8 @@ import { treasurySweepBatchReference } from '@agroasys/sdk';
 import { id, Wallet, type TransactionReceipt } from 'ethers';
 import { OrderChain } from '../../oracle/tests/helpers/orderChain';
 import type { SweepBatch, TreasuryCloseIssue } from '../src/types';
+// The Gateway source reads its own fields of an Express request.
+import type {} from '../../gateway/src/types/express';
 import { ingestionOf } from './helpers/orderV2LocalChain';
 import {
   applyTreasuryTestEnv,
@@ -105,23 +107,7 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     });
     ingest = await ingestionOf(chain);
 
-    const { orderKey } = await chain.fund({}, TERMS);
-    await (
-      await chain.escrow
-        .connect(chain.oracle)
-        .releaseOrigin(
-          orderKey,
-          id('origin requirements'),
-          id('custody'),
-          2_000_000_000n,
-          await chain.now(),
-        )
-    ).wait();
-    await chain.finalize();
-    await ingest();
-    await database.query(
-      `UPDATE treasury_ledger_entries SET canonicality_state = 'CANONICAL', canonicality_verified_at = NOW()`,
-    );
+    await accrueFees();
     const period = await queries.createAccountingPeriod({
       periodKey: 'order-v2-sweep',
       startsAt: new Date('2020-01-01'),
@@ -138,18 +124,46 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     await cleanup?.();
   });
 
-  const approvedBatch = async (component: string, amount: string): Promise<SweepBatch> => {
+  /** Funds one order and pays its first tranche, which earns the fees that Treasury then records. */
+  const accrueFees = async () => {
+    const { orderKey } = await chain.fund({}, TERMS);
+    await (
+      await chain.escrow
+        .connect(chain.oracle)
+        .releaseOrigin(
+          orderKey,
+          id('origin requirements'),
+          id('custody'),
+          2_000_000_000n,
+          await chain.now(),
+        )
+    ).wait();
+    await chain.finalize();
+    await ingest();
+    await database.query(
+      `UPDATE treasury_ledger_entries SET canonicality_state = 'CANONICAL', canonicality_verified_at = NOW()
+       WHERE log_address = $1`,
+      [chain.escrowAddress.toLowerCase()],
+    );
+  };
+
+  const approvedBatch = async (
+    component: string,
+    amount: string,
+    receiver = treasury.address,
+  ): Promise<SweepBatch> => {
     const batch = await queries.createSweepBatch({
-      batchKey: `batch ${component}`,
+      batchKey: `batch ${component} ${receiver.slice(0, 8)}`,
       accountingPeriodId: periodId,
       assetSymbol: 'USDC',
       expectedTotalRaw: amount,
-      payoutReceiverAddress: treasury.address,
+      payoutReceiverAddress: receiver,
       createdBy: 'maker',
     });
     const { rows } = await database.query(
-      'SELECT id FROM treasury_ledger_entries WHERE component_type = $1',
-      [component],
+      `SELECT id FROM treasury_ledger_entries WHERE component_type = $1 AND log_address = $2
+       ORDER BY id DESC LIMIT 1`,
+      [component, chain.escrowAddress.toLowerCase()],
     );
     await queries.addSweepBatchEntry({
       sweepBatchId: batch.id,
@@ -325,5 +339,64 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     // A block that the chain does not have proves nothing.
     await readThrough(1_000_000);
     expect(await unread(endsWithLast)).toBe(1);
+  });
+
+  it('executes a batch that the Gateway prepared, from the authorization to the match', async () => {
+    const receiver = new Wallet(id('payout receiver')).address;
+    await chain.rotatePayoutReceiver(receiver);
+    await accrueFees();
+    const batch = await approvedBatch('PLATFORM_FEE', '10000000', receiver);
+
+    process.env.SETTLEMENT_ACTIVITY_DATABASE_URL ??= `postgres://${process.env.DB_HOST}:${process.env.DB_PORT}/postgres`;
+    const { createUserActionEnginePostgres } =
+      await import('../../gateway/tests/helpers/userActionEnginePostgres');
+    const { withdrawalConfig, withdrawalOperator, withdrawalService } =
+      await import('../../gateway/tests/helpers/treasuryWithdrawals');
+    const { readApprovedSweepExecution } =
+      await import('../src/database/queries/sweepBatchTransitions');
+    const gateway = await createUserActionEnginePostgres();
+    try {
+      const config = await withdrawalConfig(chain);
+      const service = withdrawalService(
+        gateway.runtime,
+        config,
+        async (path, body) =>
+          path.endsWith('authorize-exact-execution')
+            ? readApprovedSweepExecution(batch.id, 'executor')
+            : matcher.matchApprovedBatch({
+                batchId: batch.id,
+                txHash: body.matchedSweepTxHash as string,
+                actor: 'executor',
+                exactPreparation: body.exactPreparation as Record<string, unknown>,
+              }),
+        { assertEnabled: () => undefined },
+      );
+      const now = await chain.now();
+      const operator = withdrawalOperator(treasury.address, now);
+      jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+      const prepared = (await service.prepareExactSweep(batch.id, config, operator)) as {
+        txRequest: { to: string; data: string };
+      };
+      jest.restoreAllMocks();
+      const { to, data } = prepared.txRequest;
+      const receipt = (await (await treasury.sendTransaction({ to, data })).wait())!;
+      await chain.finalize();
+      await ingest();
+      expect(await unmatched()).toContain(receipt.hash);
+
+      const input = { matchedSweepTxHash: receipt.hash };
+      expect(await service.markSweepBatchExecuted(batch.id, input, operator)).toMatchObject({
+        status: 'EXECUTED',
+        matched_sweep_tx_hash: receipt.hash,
+      });
+      expect(await unmatched()).not.toContain(receipt.hash);
+      expect(await service.resolveExactSweep(batch.id, referenceOf(batch), operator)).toMatchObject(
+        { status: 'executed', protocol: 'order_v2' },
+      );
+      await expect(service.prepareExactSweep(batch.id, config, operator)).rejects.toThrow();
+    } finally {
+      jest.restoreAllMocks();
+      await gateway.close();
+    }
   });
 });

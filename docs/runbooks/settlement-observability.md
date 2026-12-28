@@ -193,6 +193,11 @@ the input is the `recoveryRegistry` of the accepted Base Sepolia manifest, or
 `none` when the manifest has no registry.
 The Gateway reports a scan failure if the escrow has no scan start block, if
 the registry setting is missing, or if the registry on chain is different.
+Order escrow V2 has its own scan and cursor, from
+`GATEWAY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK`. It needs no registry setting: the
+reviewed code names the registry, and the scan fails if the code is different.
+For a rewind of this scan, use its deployment block where the steps below name
+`GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK`.
 The Gateway advances its per-chain and per-escrow cursor with the audit
 writes in one transaction.
 For a recovery-enabled escrow, the scan also verifies the immutable registry

@@ -4,7 +4,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
-import { exactTreasurySweepAvailable } from '../core/treasuryExactSweep';
 import { TreasuryReadReader } from '../core/treasuryReadService';
 import { TreasuryWorkflowClient } from '../core/treasuryWorkflowService';
 import { GatewayError } from '../errors';
@@ -470,8 +469,13 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     requireTreasuryCapability('treasury:execute_match'),
     async (req, res, next) => {
       try {
-        parsePositiveInt(req.params.batchId, 'batchId');
-        const available = await exactTreasurySweepAvailable(options.config);
+        const batchId = parsePositiveInt(req.params.batchId, 'batchId');
+        const available =
+          (await options.treasuryWorkflowService.exactSweepAvailable?.(
+            batchId,
+            options.config,
+            req.requestContext,
+          )) ?? false;
         res.status(200).json(successResponse({ available }));
       } catch (error) {
         next(error);

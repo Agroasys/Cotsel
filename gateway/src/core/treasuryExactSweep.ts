@@ -2,13 +2,24 @@
 import {
   AgroasysEscrow__factory,
   EscrowRecoveryRegistry__factory,
+  HELD_ORDER_EXECUTION,
+  OrderExecutionHeldError,
   createManagedRpcProvider,
   treasurySweepBatchReference,
+  type OrderExecutionGate,
 } from '@agroasys/sdk';
-import { AbiCoder, getAddress, Interface, isAddress, isError, keccak256, MaxUint256 } from 'ethers';
+import { AbiCoder, getAddress, Interface, isAddress, keccak256, MaxUint256 } from 'ethers';
 import { resolveStepUpPolicy, type GatewayConfig } from '../config/gatewayConfig';
 import { GatewayError } from '../errors';
 import { evaluateStepUp } from '../middleware/stepUp';
+import {
+  findSweepRail,
+  isMissingGetter,
+  readSweepRail,
+  requireOrderV2Unpaused,
+  requireRailCode,
+  type TreasurySweepRail,
+} from './treasurySweepRail';
 import type { TreasuryWorkflowMutationContext } from './treasuryWorkflowService';
 
 const abi = new Interface(AgroasysEscrow__factory.abi);
@@ -16,8 +27,32 @@ const registryAbi: Interface = EscrowRecoveryRegistry__factory.createInterface()
 const ttlSeconds = 300;
 export type EmergencySweepAction = 'approve' | 'execute';
 
-export async function exactTreasurySweepAvailable(config: GatewayConfig): Promise<boolean> {
-  if (!isAddress(config.escrowAddress)) return false;
+/** A prepared withdrawal can be signed and sent, so an address in the settings must not be enough for version 2. */
+function requireOpenRail(rail: TreasurySweepRail, gate: OrderExecutionGate): void {
+  if (rail.protocol !== 'order_v2') return;
+  try {
+    gate.assertEnabled('withdraw order fees');
+  } catch (error) {
+    if (!(error instanceof OrderExecutionHeldError)) throw error;
+    throw new GatewayError(409, 'CONFLICT', 'Fee withdrawals of the order escrow are not active', {
+      reason: 'ORDER_V2_WITHDRAWALS_HELD',
+    });
+  }
+}
+
+/** Whether an exact withdrawal can be prepared on the escrow that holds the fees of a batch. */
+export async function exactTreasurySweepAvailable(
+  config: GatewayConfig,
+  escrowAddress: string = config.escrowAddress,
+  gate: OrderExecutionGate = HELD_ORDER_EXECUTION,
+): Promise<boolean> {
+  const rail = findSweepRail(config, escrowAddress);
+  if (!rail) return false;
+  try {
+    requireOpenRail(rail, gate);
+  } catch {
+    return false;
+  }
   const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
     chainId: config.chainId,
     stallTimeoutMs: config.rpcReadTimeoutMs,
@@ -30,17 +65,11 @@ export async function exactTreasurySweepAvailable(config: GatewayConfig): Promis
     let result: string;
     try {
       result = await provider.call({
-        to: config.escrowAddress,
+        to: rail.escrowAddress,
         data: abi.encodeFunctionData('treasurySweepExecuted', ['0x' + '0'.repeat(64)]),
       });
     } catch (error) {
-      // Older escrows lack this getter. Providers report an empty revert in several forms.
-      if (
-        isError(error, 'CALL_EXCEPTION') &&
-        (error.data === null || error.data === undefined || error.data === '0x')
-      ) {
-        return false;
-      }
+      if (isMissingGetter(error)) return false;
       throw error;
     }
     if (result === '0x') return false;
@@ -61,9 +90,11 @@ export async function buildExactTreasurySweep(
   approved: Record<string, unknown>,
   context: TreasuryWorkflowMutationContext,
   emergencyAction?: EmergencySweepAction,
+  gate: OrderExecutionGate = HELD_ORDER_EXECUTION,
 ) {
   const { batchKey, amountRaw, payoutReceiver, escrowAddress } = approved;
   const signer = context.signerPolicy?.binding?.walletAddress;
+  const rail = findSweepRail(config, escrowAddress);
   if (emergencyAction && context.signerPolicy?.actionClass !== 'governance') {
     throw new GatewayError(403, 'FORBIDDEN', 'A registered governance signer is required');
   }
@@ -78,9 +109,7 @@ export async function buildExactTreasurySweep(
     BigInt(amountRaw) > MaxUint256 ||
     typeof payoutReceiver !== 'string' ||
     !isAddress(payoutReceiver) ||
-    typeof escrowAddress !== 'string' ||
-    !isAddress(escrowAddress) ||
-    getAddress(escrowAddress) !== getAddress(config.escrowAddress)
+    !rail
   ) {
     throw new GatewayError(
       409,
@@ -89,8 +118,9 @@ export async function buildExactTreasurySweep(
     );
   }
 
+  requireOpenRail(rail, gate);
   const from = getAddress(signer);
-  const to = getAddress(escrowAddress);
+  const to = rail.escrowAddress;
   const receiver = getAddress(payoutReceiver);
   const batchReference = treasurySweepBatchReference(batchId, batchKey);
   const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
@@ -107,28 +137,27 @@ export async function buildExactTreasurySweep(
     );
   }
 
+  await requireRailCode(provider, rail, block.number);
   let tokenAddress: string;
   let treasury: string;
   let chainReceiver: string;
   try {
-    const results = await Promise.all(
-      ['treasurySweepExecuted', 'usdcToken', 'treasuryAddress', 'treasuryPayoutAddress'].map(
-        async (method) => {
-          const args = method === 'treasurySweepExecuted' ? [batchReference] : [];
-          const data = abi.encodeFunctionData(method, args);
-          const result = await provider.call({ to, data, blockTag: block.number });
-          return abi.decodeFunctionResult(method, result)[0];
-        },
-      ),
-    );
-    if (results[0]) {
+    const state = await readSweepRail(provider, rail, batchReference, block.number);
+    if (state.executed) {
       throw new GatewayError(409, 'CONFLICT', 'Treasury batch already executed on chain');
     }
-    tokenAddress = getAddress(results[1]);
-    treasury = getAddress(results[2]);
-    chainReceiver = getAddress(results[3]);
+    ({ token: tokenAddress, treasury, receiver: chainReceiver } = state);
+    await requireOrderV2Unpaused(provider, rail, block.number);
   } catch (error) {
     if (error instanceof GatewayError) throw error;
+    // The reviewed code has every getter, so only the node can have failed.
+    if (rail.protocol === 'order_v2') {
+      throw new GatewayError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The state of the order escrow could not be verified',
+      );
+    }
     throw new GatewayError(
       409,
       'CONFLICT',
@@ -278,6 +307,8 @@ export async function buildExactTreasurySweep(
     simulationBlockNumber: block.number,
     batchId,
     batchReference,
+    protocol: rail.protocol,
+    escrowAddress: to,
     amountRaw,
     payoutReceiver: receiver,
     tokenAddress,

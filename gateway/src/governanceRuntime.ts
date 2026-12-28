@@ -47,6 +47,9 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
   const scan = config.governanceActivityStartBlock
     ? createGovernanceActivityMonitor(pool, config, config.governanceActivityStartBlock)
     : undefined;
+  const scanOrderEscrow = config.orderEscrowV2DeploymentBlock
+    ? createGovernanceActivityMonitor(pool, config, config.orderEscrowV2DeploymentBlock, 'order_v2')
+    : undefined;
   const publish =
     config.governanceAlertLogGroup && config.governanceAlertLogStream
       ? cloudWatchGovernanceAlerts(config.governanceAlertLogGroup, config.governanceAlertLogStream)
@@ -58,6 +61,10 @@ export function createGovernanceRuntime(config: GatewayConfig, pool: Pool) {
           reportGovernanceScanFailure('Persisted governance alerts could not be delivered'),
         );
       }
+      // A failure of one version must not stop the scan of the other.
+      await scanOrderEscrow?.().catch((error: unknown) =>
+        reportGovernanceScanFailure('Finalized scan of the order escrow failed', undefined, error),
+      );
       await scan?.();
     },
   });
