@@ -1,0 +1,178 @@
+components:
+  parameters:
+    OracleTriggerTradeId:
+      in: path
+      name: tradeId
+      required: true
+      schema: { type: string, pattern: '^[0-9]{1,78}$' }
+    OracleTriggerId:
+      in: path
+      name: triggerId
+      required: true
+      schema: { type: integer, minimum: 1 }
+  schemas:
+    OracleTriggerStatus:
+      type: string
+      enum:
+        - PENDING
+        - EXECUTING
+        - SUBMITTED
+        - CONFIRMED
+        - FAILED
+        - EXHAUSTED_NEEDS_REDRIVE
+        - TERMINAL_FAILURE
+        - PENDING_APPROVAL
+        - REJECTED
+    OracleTriggerAction: { type: string, enum: [approve, reject, redrive] }
+    OracleTrigger:
+      type: object
+      additionalProperties: false
+      description: Operator view of a trigger. The funded instruction, idempotency key and signer are never returned.
+      required:
+        - id
+        - tradeId
+        - triggerType
+        - status
+        - actionKey
+        - requestId
+        - attemptCount
+        - txHash
+        - blockNumber
+        - confirmationStage
+        - errorType
+        - lastError
+        - createdAt
+        - updatedAt
+        - submittedAt
+        - confirmedAt
+        - dispatchStartedAt
+        - approvedBy
+        - approvedAt
+        - rejectedBy
+        - rejectedAt
+        - rejectionReason
+      properties:
+        id: { type: integer, minimum: 1 }
+        tradeId: { type: string }
+        triggerType: { type: string }
+        status: { $ref: '#/components/schemas/OracleTriggerStatus' }
+        actionKey: { type: string }
+        requestId: { type: string }
+        attemptCount: { type: integer, minimum: 0 }
+        txHash: { type: [string, 'null'] }
+        blockNumber: { type: [integer, 'null'], minimum: 0 }
+        confirmationStage: { type: [string, 'null'] }
+        errorType: { type: [string, 'null'] }
+        lastError: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        submittedAt: { type: [string, 'null'], format: date-time }
+        confirmedAt: { type: [string, 'null'], format: date-time }
+        dispatchStartedAt: { type: [string, 'null'], format: date-time }
+        approvedBy: { type: [string, 'null'] }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        rejectedBy: { type: [string, 'null'] }
+        rejectedAt: { type: [string, 'null'], format: date-time }
+        rejectionReason: { type: [string, 'null'] }
+    OracleTriggerCheck:
+      type: object
+      additionalProperties: false
+      required: [name, state, detail]
+      properties:
+        name:
+          type: string
+          enum: [latest_trigger, first_decision, nothing_sent, funded_instruction, compliance_clear]
+        state: { type: string, enum: [passed, blocked, unavailable] }
+        detail: { type: [string, 'null'] }
+    OracleTriggerAudit:
+      type: object
+      required: [reason, ticketRef]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 2000 }
+        ticketRef: { type: string, minLength: 2, maxLength: 128 }
+        evidenceReferences:
+          type: array
+          maxItems: 20
+          items: { type: string, minLength: 3, maxLength: 500 }
+    OracleTriggerEvidencedAudit:
+      allOf:
+        - $ref: '#/components/schemas/OracleTriggerAudit'
+        - type: object
+          required: [evidenceReferences]
+          properties:
+            evidenceReferences: { type: array, minItems: 1 }
+    OracleTriggerApproveRequest:
+      type: object
+      required: [audit]
+      properties:
+        audit: { $ref: '#/components/schemas/OracleTriggerEvidencedAudit' }
+    OracleTriggerRejectRequest:
+      type: object
+      required: [audit]
+      properties:
+        audit: { $ref: '#/components/schemas/OracleTriggerAudit' }
+    OracleTriggerRedriveRequest:
+      type: object
+      required: [audit, decidedBy]
+      properties:
+        audit: { $ref: '#/components/schemas/OracleTriggerEvidencedAudit' }
+        decidedBy:
+          type: string
+          minLength: 1
+          description: The on-call engineer who decided on the re-drive.
+    OracleTriggerListResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, pagination]
+          properties:
+            items: { type: array, items: { $ref: '#/components/schemas/OracleTrigger' } }
+            pagination:
+              type: object
+              additionalProperties: false
+              required: [limit, offset, hasMore]
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 100 }
+                offset: { type: integer, minimum: 0 }
+                hasMore: { type: boolean }
+        timestamp: { type: string, format: date-time }
+    OracleTriggerReviewResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [trigger, handoffId, checks, allowedActions]
+          properties:
+            trigger: { $ref: '#/components/schemas/OracleTrigger' }
+            handoffId: { type: [string, 'null'] }
+            checks: { type: array, items: { $ref: '#/components/schemas/OracleTriggerCheck' } }
+            allowedActions:
+              { type: array, items: { $ref: '#/components/schemas/OracleTriggerAction' } }
+        timestamp: { type: string, format: date-time }
+    OracleTriggerCommandResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [action, outcome, trigger, handoffRecorded]
+          properties:
+            action: { $ref: '#/components/schemas/OracleTriggerAction' }
+            outcome: { type: string, enum: [submitted, rejected, exhausted, failed, unknown] }
+            trigger:
+              oneOf:
+                - $ref: '#/components/schemas/OracleTrigger'
+                - { type: 'null' }
+            handoffRecorded:
+              type: [boolean, 'null']
+              description: False when a transaction was sent but its settlement handoff could not be updated.
+        timestamp: { type: string, format: date-time }

@@ -192,6 +192,21 @@ scripts/cotsel.sh logs reconciliation
 scripts/cotsel.sh logs indexer-graphql
 ```
 
+### Redrive, approve, or reject in Cotsel Dash
+
+Use **Operations > Oracle triggers** for a trade of the current deployment. Your account must be in
+`GATEWAY_ORACLE_OPERATOR_ALLOWLIST` and you must have a recent step-up.
+
+1. Open the trigger and read its checks.
+2. Enter the ticket, the reason, and the evidence. For a redrive, also enter the on-call engineer
+   who made the decision.
+3. Submit the command one time.
+4. If the outcome is `unknown`, do not submit it again. Read the trigger until its status changes.
+
+The gateway applies the approval checklist and the limit of one redrive for each incident. If it
+refuses a second redrive, escalate to the Service Owner. The gateway does not serve triggers of an
+earlier deployment. For those, use the signed request below.
+
 Example re-drive request:
 
 ```bash

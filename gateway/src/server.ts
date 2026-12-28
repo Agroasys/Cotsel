@@ -61,6 +61,7 @@ import { ReconciliationReadService } from './core/reconciliationReadService';
 import { RicardianClient } from './core/ricardianClient';
 import { createConfiguredDownstreamServiceRegistry } from './core/configuredServiceRegistry';
 import { ServiceOrchestrator } from './core/serviceOrchestrator';
+import { OracleTriggerOperations } from './core/oracleTriggerOperations';
 import { OracleSettlementProgressionService } from './core/oracleSettlementProgressionService';
 import { Logger } from './logging/logger';
 import { createAccessLogRouter } from './routes/accessLogs';
@@ -428,6 +429,11 @@ async function bootstrap(): Promise<void> {
       operationsSummaryService,
       ...createOperationsDiagnosticReaders(config, loadPackageVersion(), pool, orchestrator),
       gaslessSettlementService,
+      oracleTriggerOperator: new OracleTriggerOperations(
+        orchestrator,
+        { settlementStore, complianceStore, progression: oracleSettlementProgressionService },
+        auditLogStore,
+      ),
       failedOperationStore,
       failedOperationReplayer,
       idempotencyStore,

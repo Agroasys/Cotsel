@@ -72,6 +72,7 @@ Minimum gateway env contract:
 - `GATEWAY_USDC_ADDRESS`
 - `GATEWAY_ENABLE_MUTATIONS`
 - `GATEWAY_WRITE_ALLOWLIST`
+- `GATEWAY_ORACLE_OPERATOR_ALLOWLIST` (default empty)
 - `GATEWAY_OPERATOR_SIGNER_ENVIRONMENT`
 - `GATEWAY_GOVERNANCE_PREPARATION_TTL_SECONDS`
 - `GATEWAY_STEP_UP_MAX_AGE_SECONDS` (default `300`)
@@ -133,6 +134,7 @@ Safety rules:
 
 - If `GATEWAY_ENABLE_MUTATIONS=false`, all gateway mutation routes must reject writes.
 - If `GATEWAY_WRITE_ALLOWLIST` is empty, mutations must reject writes even when enabled.
+- If `GATEWAY_ORACLE_OPERATOR_ALLOWLIST` is empty, no account can approve, reject, or redrive an Oracle trigger. An administrator role is not sufficient. The Ops/security owner approves each entry.
 - The gateway process must never hold the human governance signer key.
 - No governance executor secret is part of the supported current runtime.
 - Approved write operators for later enablement are Aston and `czpyioe`. Set `GATEWAY_WRITE_ALLOWLIST` to the exact local principal IDs from the auth service. Do not guess identifiers.

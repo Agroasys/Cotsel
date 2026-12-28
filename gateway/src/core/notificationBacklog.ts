@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { GatewayConfig } from '../config/env';
 import { GatewayError } from '../errors';
+import { count, oneOf, optional, pick, text, time } from './ownerContract';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 
 export const NOTIFICATION_OWNERS = ['oracle', 'reconciliation', 'indexer'] as const;
@@ -36,19 +37,6 @@ export interface NotificationBacklogReader {
   ): Promise<NotificationBacklogPage>;
 }
 
-const text = (value: unknown) => typeof value === 'string' && value.length > 0;
-const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
-const time = (value: unknown) =>
-  text(value) &&
-  /^\d{4}-\d{2}-\d{2}T/.test(String(value)) &&
-  !Number.isNaN(Date.parse(String(value)));
-const optional = (check: (value: unknown) => boolean) => (value: unknown) =>
-  value === null || check(value);
-const oneOf =
-  (...allowed: string[]) =>
-  (value: unknown) =>
-    allowed.includes(String(value));
-
 const STATS = {
   pending: count,
   oldestPendingAgeMs: optional(count),
@@ -75,17 +63,6 @@ const ITEM = {
   tradeId: optional(text),
   requestId: optional(text),
 };
-
-/** Keeps only the listed fields, so nothing an owner adds later can pass through unreviewed. */
-function pick(value: unknown, fields: Record<string, (value: unknown) => boolean>) {
-  const row = (value ?? {}) as Record<string, unknown>;
-  return Object.fromEntries(
-    Object.entries(fields).map(([name, valid]) => {
-      if (!valid(row[name])) throw new Error(`Invalid owner field ${name}`);
-      return [name, row[name] as string | number | null];
-    }),
-  );
-}
 
 /** Read-only. Each service owns its outbox; the gateway stores and retries nothing here. */
 export class NotificationBacklogService implements NotificationBacklogReader {

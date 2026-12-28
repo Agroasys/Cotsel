@@ -184,6 +184,7 @@ components:
         - governanceWrite
         - complianceWrite
         - operationsReplay
+        - oracleTriggerOperate
         - treasuryRead
         - treasuryPrepare
         - treasuryApprove
@@ -197,6 +198,9 @@ components:
         operationsReplay:
           type: boolean
           description: True only when the operator has explicit authority to replay failed control-plane operations.
+        oracleTriggerOperate:
+          type: boolean
+          description: True when the account is listed in GATEWAY_ORACLE_OPERATOR_ALLOWLIST and may write.
         treasuryRead:
           type: boolean
         treasuryPrepare:

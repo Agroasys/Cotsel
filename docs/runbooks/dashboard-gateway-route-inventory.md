@@ -29,6 +29,8 @@ removal only after gateway access logs, contract tests, and dashboard live parit
 | `GET /operations/gasless-relayer/nonces`                  | `gateway/src/routes/operationsDiagnostics.ts` | `chain-posture.ts`         |
 | `GET /operations/notifications`                           | `gateway/src/routes/operationsDiagnostics.ts` | `notification-backlog.ts`  |
 | `GET /operations/notifications/:service`                  | `gateway/src/routes/operationsDiagnostics.ts` | `notification-backlog.ts`  |
+| `GET /operations/oracle-triggers`                         | `gateway/src/routes/oracleTriggers.ts`        | `oracle-triggers.ts`       |
+| `GET /operations/oracle-triggers/:tradeId/:triggerId`     | `gateway/src/routes/oracleTriggers.ts`        | `oracle-triggers.ts`       |
 | `GET /trades`                                             | `gateway/src/routes/trades.ts`                | `trades.ts`                |
 | `GET /trades/:tradeId`                                    | `gateway/src/routes/trades.ts`                | `trades.ts`                |
 | `GET /trades/:tradeId/disputes`                           | `gateway/src/routes/trades.ts`                | `trades.ts`                |
@@ -70,6 +72,9 @@ This service-authenticated route supports retained operation recovery. It is not
 | Route                                                          | Cotsel module                               | Dashboard adapter         |
 | -------------------------------------------------------------- | ------------------------------------------- | ------------------------- |
 | `POST /operations/failed-operations/:failedOperationId/replay` | `gateway/src/routes/failedOperations.ts`    | `failed-operations.ts`    |
+| `POST /operations/oracle-triggers/:tradeId/:triggerId/approve` | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
+| `POST /operations/oracle-triggers/:tradeId/:triggerId/reject`  | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
+| `POST /operations/oracle-triggers/:tradeId/:triggerId/redrive` | `gateway/src/routes/oracleTriggers.ts`      | `oracle-triggers.ts`      |
 | `POST /access-logs`                                            | `gateway/src/routes/accessLogs.ts`          | `accessLogs.ts`           |
 | `POST /evidence/bundles`                                       | `gateway/src/routes/evidenceBundles.ts`     | `evidence.ts`             |
 | `POST /compliance/decisions`                                   | `gateway/src/routes/compliance.ts`          | `compliance.ts`           |

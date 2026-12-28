@@ -157,6 +157,11 @@ paths:
   /trades/{tradeId}/disputes: {$ref: './cotsel-dashboard-gateway/paths/trade-disputes.yml#/paths/~1trades~1{tradeId}~1disputes'}
   /treasury/entries/{recordId}/history: {$ref: './cotsel-dashboard-gateway/paths/treasury-history.yml#/paths/~1treasury~1entries~1{recordId}~1history'}
   /treasury/sweep-batches/{recordId}/history: {$ref: './cotsel-dashboard-gateway/paths/treasury-history.yml#/paths/~1treasury~1sweep-batches~1{recordId}~1history'}
+  /operations/oracle-triggers: {$ref: ./cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers}
+  /operations/oracle-triggers/{tradeId}/{triggerId}: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}'}
+  /operations/oracle-triggers/{tradeId}/{triggerId}/approve: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1approve'}
+  /operations/oracle-triggers/{tradeId}/{triggerId}/reject: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1reject'}
+  /operations/oracle-triggers/{tradeId}/{triggerId}/redrive: {$ref: './cotsel-dashboard-gateway/paths/oracle-triggers.yml#/paths/~1operations~1oracle-triggers~1{tradeId}~1{triggerId}~1redrive'}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}
@@ -174,6 +179,8 @@ components:
     EntryId: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/parameters/EntryId}
     CreateTradeCommandId: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/parameters/CreateTradeCommandId}
     FailedOperationId: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/parameters/FailedOperationId}
+    OracleTriggerTradeId: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/parameters/OracleTriggerTradeId}
+    OracleTriggerId: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/parameters/OracleTriggerId}
   responses:
     BadRequestError: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/responses/BadRequestError}
     UnauthorizedError: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/responses/UnauthorizedError}
@@ -453,6 +460,18 @@ components:
     TradeDisputesResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-trade-disputes.yml#/components/schemas/TradeDisputesResponse}
     TreasuryHistoryRecord: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-history.yml#/components/schemas/TreasuryHistoryRecord}
     TreasuryRecordHistoryResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-history.yml#/components/schemas/TreasuryRecordHistoryResponse}
+    OracleTriggerStatus: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerStatus}
+    OracleTriggerAction: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerAction}
+    OracleTrigger: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTrigger}
+    OracleTriggerCheck: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerCheck}
+    OracleTriggerAudit: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerAudit}
+    OracleTriggerEvidencedAudit: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerEvidencedAudit}
+    OracleTriggerApproveRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerApproveRequest}
+    OracleTriggerRejectRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerRejectRequest}
+    OracleTriggerRedriveRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerRedriveRequest}
+    OracleTriggerListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerListResponse}
+    OracleTriggerReviewResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerReviewResponse}
+    OracleTriggerCommandResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-oracle-triggers.yml#/components/schemas/OracleTriggerCommandResponse}
     GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
     GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
     GovernanceUnpauseApprovalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseApprovalSignerRequest}

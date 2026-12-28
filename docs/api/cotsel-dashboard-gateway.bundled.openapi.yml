@@ -4553,6 +4553,202 @@ paths:
           $ref: '#/components/responses/UpstreamUnavailableError'
         '503':
           $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers:
+    get:
+      tags:
+        - Operations
+      summary: List Oracle triggers
+      description: |
+        Requires operator-read access. Reads the Oracle of the current deployment only, most recently updated first. Triggers of earlier deployments are not included.
+      operationId: listOracleTriggers
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: status
+          schema:
+            $ref: '#/components/schemas/OracleTriggerStatus'
+        - in: query
+          name: tradeId
+          schema:
+            type: string
+            pattern: ^[0-9]{1,78}$
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
+      responses:
+        '200':
+          description: One page of Oracle triggers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}:
+    get:
+      tags:
+        - Operations
+      summary: Review one Oracle trigger
+      description: |
+        Requires operator-read access. Returns the evidence checks and the actions that they allow. Each command runs the same checks again before it sends anything.
+      operationId: reviewOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: The trigger, its checks and its permitted actions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerReviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/approve:
+    post:
+      tags:
+        - Operations
+      summary: Approve a trigger that waits for a decision
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. The Oracle then sends the settlement transaction. An outcome of unknown means that the Oracle may still act. Read the trigger again and do not send the command again.
+      operationId: approveOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerApproveRequest'
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/reject:
+    post:
+      tags:
+        - Operations
+      summary: Reject a trigger that waits for a decision
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. No evidence check can stop a rejection. An outcome of unknown means that the Oracle may still act. Read the trigger again and do not send the command again.
+      operationId: rejectOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerRejectRequest'
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/redrive:
+    post:
+      tags:
+        - Operations
+      summary: Re-drive an exhausted trigger once
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. Refused after a dispatch has started, or when an earlier attempt also ran out. An outcome of unknown means that the Oracle may still act. Read the trigger again and do not send the command again.
+      operationId: redriveOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerRedriveRequest'
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
 components:
   securitySchemes:
     sessionBearer:
@@ -4663,6 +4859,20 @@ components:
       schema:
         type: string
         pattern: ^[a-zA-Z0-9-]{1,64}$
+    OracleTriggerTradeId:
+      in: path
+      name: tradeId
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]{1,78}$
+    OracleTriggerId:
+      in: path
+      name: triggerId
+      required: true
+      schema:
+        type: integer
+        minimum: 1
   responses:
     BadRequestError:
       description: Request validation failed.
@@ -4885,6 +5095,7 @@ components:
         - governanceWrite
         - complianceWrite
         - operationsReplay
+        - oracleTriggerOperate
         - treasuryRead
         - treasuryPrepare
         - treasuryApprove
@@ -4898,6 +5109,9 @@ components:
         operationsReplay:
           type: boolean
           description: True only when the operator has explicit authority to replay failed control-plane operations.
+        oracleTriggerOperate:
+          type: boolean
+          description: True when the account is listed in GATEWAY_ORACLE_OPERATOR_ALLOWLIST and may write.
         treasuryRead:
           type: boolean
         treasuryPrepare:
@@ -13670,6 +13884,330 @@ components:
                 $ref: '#/components/schemas/TreasuryHistoryRecord'
             complete:
               type: boolean
+        timestamp:
+          type: string
+          format: date-time
+    OracleTriggerStatus:
+      type: string
+      enum:
+        - PENDING
+        - EXECUTING
+        - SUBMITTED
+        - CONFIRMED
+        - FAILED
+        - EXHAUSTED_NEEDS_REDRIVE
+        - TERMINAL_FAILURE
+        - PENDING_APPROVAL
+        - REJECTED
+    OracleTriggerAction:
+      type: string
+      enum:
+        - approve
+        - reject
+        - redrive
+    OracleTrigger:
+      type: object
+      additionalProperties: false
+      description: Operator view of a trigger. The funded instruction, idempotency key and signer are never returned.
+      required:
+        - id
+        - tradeId
+        - triggerType
+        - status
+        - actionKey
+        - requestId
+        - attemptCount
+        - txHash
+        - blockNumber
+        - confirmationStage
+        - errorType
+        - lastError
+        - createdAt
+        - updatedAt
+        - submittedAt
+        - confirmedAt
+        - dispatchStartedAt
+        - approvedBy
+        - approvedAt
+        - rejectedBy
+        - rejectedAt
+        - rejectionReason
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        tradeId:
+          type: string
+        triggerType:
+          type: string
+        status:
+          $ref: '#/components/schemas/OracleTriggerStatus'
+        actionKey:
+          type: string
+        requestId:
+          type: string
+        attemptCount:
+          type: integer
+          minimum: 0
+        txHash:
+          type:
+            - string
+            - 'null'
+        blockNumber:
+          type:
+            - integer
+            - 'null'
+          minimum: 0
+        confirmationStage:
+          type:
+            - string
+            - 'null'
+        errorType:
+          type:
+            - string
+            - 'null'
+        lastError:
+          type:
+            - string
+            - 'null'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        confirmedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        dispatchStartedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        approvedBy:
+          type:
+            - string
+            - 'null'
+        approvedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        rejectedBy:
+          type:
+            - string
+            - 'null'
+        rejectedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        rejectionReason:
+          type:
+            - string
+            - 'null'
+    OracleTriggerCheck:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - state
+        - detail
+      properties:
+        name:
+          type: string
+          enum:
+            - latest_trigger
+            - first_decision
+            - nothing_sent
+            - funded_instruction
+            - compliance_clear
+        state:
+          type: string
+          enum:
+            - passed
+            - blocked
+            - unavailable
+        detail:
+          type:
+            - string
+            - 'null'
+    OracleTriggerAudit:
+      type: object
+      required:
+        - reason
+        - ticketRef
+      properties:
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 2000
+        ticketRef:
+          type: string
+          minLength: 2
+          maxLength: 128
+        evidenceReferences:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 3
+            maxLength: 500
+    OracleTriggerEvidencedAudit:
+      allOf:
+        - $ref: '#/components/schemas/OracleTriggerAudit'
+        - type: object
+          required:
+            - evidenceReferences
+          properties:
+            evidenceReferences:
+              type: array
+              minItems: 1
+    OracleTriggerApproveRequest:
+      type: object
+      required:
+        - audit
+      properties:
+        audit:
+          $ref: '#/components/schemas/OracleTriggerEvidencedAudit'
+    OracleTriggerRejectRequest:
+      type: object
+      required:
+        - audit
+      properties:
+        audit:
+          $ref: '#/components/schemas/OracleTriggerAudit'
+    OracleTriggerRedriveRequest:
+      type: object
+      required:
+        - audit
+        - decidedBy
+      properties:
+        audit:
+          $ref: '#/components/schemas/OracleTriggerEvidencedAudit'
+        decidedBy:
+          type: string
+          minLength: 1
+          description: The on-call engineer who decided on the re-drive.
+    OracleTriggerListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - items
+            - pagination
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OracleTrigger'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+        timestamp:
+          type: string
+          format: date-time
+    OracleTriggerReviewResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - trigger
+            - handoffId
+            - checks
+            - allowedActions
+          properties:
+            trigger:
+              $ref: '#/components/schemas/OracleTrigger'
+            handoffId:
+              type:
+                - string
+                - 'null'
+            checks:
+              type: array
+              items:
+                $ref: '#/components/schemas/OracleTriggerCheck'
+            allowedActions:
+              type: array
+              items:
+                $ref: '#/components/schemas/OracleTriggerAction'
+        timestamp:
+          type: string
+          format: date-time
+    OracleTriggerCommandResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - action
+            - outcome
+            - trigger
+            - handoffRecorded
+          properties:
+            action:
+              $ref: '#/components/schemas/OracleTriggerAction'
+            outcome:
+              type: string
+              enum:
+                - submitted
+                - rejected
+                - exhausted
+                - failed
+                - unknown
+            trigger:
+              oneOf:
+                - $ref: '#/components/schemas/OracleTrigger'
+                - type: 'null'
+            handoffRecorded:
+              type:
+                - boolean
+                - 'null'
+              description: False when a transaction was sent but its settlement handoff could not be updated.
         timestamp:
           type: string
           format: date-time

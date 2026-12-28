@@ -31,7 +31,8 @@
     "paths/chain-posture.yml",
     "paths/notification-backlog.yml",
     "paths/trade-disputes.yml",
-    "paths/treasury-history.yml"
+    "paths/treasury-history.yml",
+    "paths/oracle-triggers.yml"
   ],
   "components": [
     "components/shared.yml",
@@ -68,6 +69,7 @@
     "components/schemas-notification-backlog.yml",
     "components/schemas-trade-disputes.yml",
     "components/schemas-treasury-history.yml",
+    "components/schemas-oracle-triggers.yml",
     "components/schemas-governance-unpause.yml"
   ]
 }

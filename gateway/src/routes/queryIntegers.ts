@@ -13,9 +13,12 @@ export function parseIntegerQuery(
   return parsed;
 }
 
-export function parsePageQuery(query: Record<string, unknown>): { limit: number; offset: number } {
+export function parsePageQuery(
+  query: Record<string, unknown>,
+  max = 200,
+): { limit: number; offset: number } {
   return {
-    limit: parseIntegerQuery(query.limit, 'limit', { fallback: 50, min: 1, max: 200 }),
+    limit: parseIntegerQuery(query.limit, 'limit', { fallback: 50, min: 1, max }),
     offset: parseIntegerQuery(query.offset, 'offset', { fallback: 0, min: 0, max: 1_000_000 }),
   };
 }

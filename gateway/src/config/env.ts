@@ -429,6 +429,7 @@ export function loadConfig(): GatewayConfig {
     operatorSignerEnvironment,
     enableMutations,
     writeAllowlist,
+    oracleOperatorAllowlist: parseAllowlist(process.env.GATEWAY_ORACLE_OPERATOR_ALLOWLIST),
     governancePreparationTtlSeconds,
     stepUpMaxAgeSeconds,
     stepUpAcceptedStrengths,

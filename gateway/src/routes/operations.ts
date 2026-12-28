@@ -14,6 +14,7 @@ import { createAuthenticationMiddleware, requireGatewayRole } from '../middlewar
 import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { successResponse } from '../responses';
 import { GatewayError } from '../errors';
+import type { OracleTriggerOperator } from '../core/oracleTriggerOperations';
 import type { ChainPostureReader } from '../core/chainPosture';
 import type { NotificationBacklogReader } from '../core/notificationBacklog';
 import type { RelayerNonceReader } from '../core/relayerNoncePosture';
@@ -21,6 +22,7 @@ import type { OperationsDiagnosticsReader } from '../core/operationsDiagnosticsS
 import { registerCreateTradeRecoveryRoutes } from './createTradeRecovery';
 import { registerFailedOperationRoutes } from './failedOperations';
 import { registerOperationsDiagnosticRoutes } from './operationsDiagnostics';
+import { registerOracleTriggerRoutes } from './oracleTriggers';
 
 export interface OperationsRouterOptions {
   authSessionClient: AuthSessionClient;
@@ -31,6 +33,7 @@ export interface OperationsRouterOptions {
   relayerNonceService?: RelayerNonceReader;
   notificationBacklogService?: NotificationBacklogReader;
   gaslessSettlementService?: GaslessSettlementExecutionService | null;
+  oracleTriggerOperator?: OracleTriggerOperator;
   failedOperationStore?: FailedOperationStore | null;
   failedOperationReplayer?: GatewayFailedOperationReplayer | null;
   idempotencyStore?: IdempotencyStore | null;
@@ -44,11 +47,7 @@ export function createOperationsRouter(options: OperationsRouterOptions): Router
     ? createIdempotencyMiddleware(options.idempotencyStore)
     : (_req: Request, _res: Response, next: NextFunction) =>
         next(
-          new GatewayError(
-            503,
-            'UPSTREAM_UNAVAILABLE',
-            'Failed-operation replay idempotency is not configured',
-          ),
+          new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Operation idempotency is not configured'),
         );
 
   router.use('/operations', authenticate, requireGatewayRole('operator:read'));
@@ -89,6 +88,7 @@ export function createOperationsRouter(options: OperationsRouterOptions): Router
   });
 
   registerFailedOperationRoutes(router, options, replayIdempotency);
+  registerOracleTriggerRoutes(router, options, replayIdempotency);
 
   return router;
 }

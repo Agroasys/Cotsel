@@ -43,6 +43,8 @@ export interface GatewayConfig {
   operatorSignerEnvironment?: string;
   enableMutations: boolean;
   writeAllowlist: string[];
+  /** Accounts that may approve, reject or re-drive an Oracle trigger. Empty means nobody. */
+  oracleOperatorAllowlist?: string[];
   governancePreparationTtlSeconds?: number;
   /**
    * Privileged mutations require an upstream step-up at most this many seconds

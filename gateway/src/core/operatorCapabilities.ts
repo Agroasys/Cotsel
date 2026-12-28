@@ -3,7 +3,12 @@
  */
 import type { AuthServiceRole, OperatorCapability } from './authSessionClient';
 import type { GatewayConfig } from '../config/env';
-import { type GatewayPrincipal, type GatewayRole, matchesAllowlist } from '../middleware/auth';
+import {
+  type GatewayPrincipal,
+  type GatewayRole,
+  isOracleOperator,
+  matchesAllowlist,
+} from '../middleware/auth';
 
 export interface OperatorRouteCapabilities {
   overviewRead: boolean;
@@ -17,6 +22,7 @@ export interface OperatorActionCapabilities {
   governanceWrite: boolean;
   complianceWrite: boolean;
   operationsReplay: boolean;
+  oracleTriggerOperate: boolean;
   treasuryRead: boolean;
   treasuryPrepare: boolean;
   treasuryApprove: boolean;
@@ -81,6 +87,7 @@ export function buildOperatorCapabilitySnapshot(
       operationsReplay:
         canWriteOperatorActions &&
         principal.operatorActionCapabilities.includes('operations:replay'),
+      oracleTriggerOperate: canWriteOperatorActions && isOracleOperator(principal.session, config),
       treasuryRead: principal.treasuryCapabilities.includes('treasury:read'),
       treasuryPrepare:
         canWriteOperatorActions && principal.treasuryCapabilities.includes('treasury:prepare'),
