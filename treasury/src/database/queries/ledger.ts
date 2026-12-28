@@ -338,8 +338,8 @@ export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
         COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NULL)::text AS row_count,
         COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NULL), 0)::text
           AS total_amount_raw,
-        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL)::text AS v2_count,
-        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL), 0)::text
+        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED')::text AS v2_count,
+        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED'), 0)::text
           AS v2_amount_raw
       FROM treasury_ledger_entries e
       WHERE e.created_at <= $1`,
