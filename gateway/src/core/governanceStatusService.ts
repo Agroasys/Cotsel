@@ -23,6 +23,7 @@ export interface GovernanceStatusSnapshot {
 }
 
 export interface UnpauseProposalState {
+  proposer?: string;
   proposalHash?: string | null;
   clearanceCertificateHash?: string | null;
   proposalNonce: string | null;
@@ -41,6 +42,8 @@ export interface UnpauseProposalState {
 const PAUSE_SCOPES = ['GLOBAL', 'CLAIMS', 'TRADE'] as const;
 
 export interface GovernanceProposalState {
+  expiresAt?: string;
+  proposer?: string;
   proposalId: number;
   approvalCount: number;
   executed: boolean;
@@ -402,6 +405,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
               clearanceCertificateHash: snapshot.certificateHash,
             }
           : {}),
+        ...(hasActiveProposal ? { proposer: proposal.proposer } : {}),
         proposalNonce: hasActiveProposal ? proposal.proposalNonce.toString() : null,
         createdAt: hasActiveProposal
           ? new Date(
@@ -458,6 +462,8 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         approvalCount: toSafeInteger(proposal.approvalCount, 'oracleUpdateProposal.approvalCount'),
         executed: proposal.executed,
         cancelled,
+        proposer: proposal.proposer,
+        expiresAt: new Date(expirySeconds * 1000).toISOString(),
         expired: expirySeconds < Math.floor(Date.now() / 1000),
         etaSeconds: toSafeInteger(proposal.eta, 'oracleUpdateProposal.eta'),
         targetAddress: proposal.newOracle,
@@ -507,6 +513,8 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         ),
         executed: proposal.executed,
         cancelled,
+        proposer: proposal.proposer,
+        expiresAt: new Date(expirySeconds * 1000).toISOString(),
         expired: expirySeconds < Math.floor(Date.now() / 1000),
         etaSeconds: toSafeInteger(proposal.eta, 'treasuryPayoutAddressUpdateProposal.eta'),
         targetAddress: proposal.newPayoutReceiver,

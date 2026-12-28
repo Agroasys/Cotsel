@@ -58,6 +58,7 @@ export type SettlementCallbackStatus = (typeof SETTLEMENT_CALLBACK_STATUSES)[num
 export type SettlementEventType = (typeof SETTLEMENT_EVENT_TYPES)[number];
 
 export interface SettlementHandoffRecord {
+  exactAmounts?: ReturnType<typeof import('./settlementAmount').exactSettlementAmounts>;
   executionBinding?: SettlementExecutionBinding | null;
   handoffId: string;
   platformId: string;
@@ -184,6 +185,7 @@ export interface SettlementCallbackPlan {
 }
 
 export interface TradeSettlementProjection {
+  exactAmounts?: ReturnType<typeof import('./settlementAmount').exactSettlementAmounts>;
   handoffId: string;
   platformId: string;
   platformHandoffId: string;
@@ -210,6 +212,7 @@ export interface TradeSettlementProjection {
 }
 
 export interface ListSettlementHandoffsInput {
+  queue?: import('./settlementQueue').Queue;
   tradeId?: string;
   reconciliationStatus?: SettlementReconciliationStatus;
   executionStatus?: SettlementExecutionStatus;

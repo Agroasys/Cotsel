@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { byPriority, inQueue } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'util';
@@ -13,6 +14,7 @@ import { AGROASYS_LAUNCH_TEMPLATE_V1, settlementTemplateHash } from '@agroasys/s
 import {
   ASSET_AMOUNT_SPEC,
   DISPLAY_AMOUNT_SPEC,
+  exactSettlementAmounts,
   assertSameMonetaryIntent,
   parseOptionalSettlementAmount,
   parseSettlementAmount,
@@ -119,6 +121,7 @@ export function createInMemorySettlementStore(
         phase: input.phase,
         settlementChannel: input.settlementChannel,
         displayCurrency: input.displayCurrency,
+        exactAmounts: exactSettlementAmounts(intent),
         displayAmount: settlementAmountToNumber(intent.displayAmount),
         assetSymbol: intent.assetSymbol,
         assetAmount:
@@ -170,7 +173,9 @@ export function createInMemorySettlementStore(
         .filter((record) =>
           input.executionStatus ? record.executionStatus === input.executionStatus : true,
         )
+        .filter((h) => !input.queue || inQueue(h, input.queue))
         .sort((left, right) => {
+          if (input.queue) return byPriority(left, right);
           const updatedOrder = right.updatedAt.localeCompare(left.updatedAt);
           if (updatedOrder !== 0) {
             return updatedOrder;
@@ -184,7 +189,11 @@ export function createInMemorySettlementStore(
           .slice(input.offset, input.offset + input.limit)
           .map((record) => structuredClone(record)),
         total: filtered.length,
-        sourceFreshAt: filtered[0]?.updatedAt ?? null,
+        sourceFreshAt:
+          filtered
+            .map((h) => h.updatedAt)
+            .sort()
+            .pop() ?? null,
       };
     },
 

@@ -43,6 +43,7 @@ export interface CreateTradeCommandObservation {
   handoffId: string;
   requestId: string;
   state: CommandState;
+  redriveEligible?: boolean;
   generation: string;
   attempts: number;
   transactionHash: string | null;

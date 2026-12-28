@@ -1,4 +1,60 @@
 paths:
+  /governance/reviews:
+    get:
+      tags: [Governance]
+      operationId: listGovernanceReviews
+      summary: Read active proposals and signer-specific review conflicts
+      description: Eligibility is an observation. Preparation revalidates the proposal and requires current signer authority.
+      parameters:
+        - name: signer
+          in: query
+          schema: { type: string, pattern: '^0x[a-fA-F0-9]{40}$' }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 999999 }
+      responses:
+        '200':
+          description: Up to eight proposals from the active governance scan.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data, timestamp]
+                properties:
+                  success: { type: boolean, const: true }
+                  timestamp: { type: string, format: date-time }
+                  data:
+                    type: object
+                    required: [items, signer, partial, nextOffset, queriedAt]
+                    properties:
+                      signer: { type: ['string', 'null'] }
+                      partial: { type: boolean }
+                      nextOffset: { type: ['integer', 'null'] }
+                      queriedAt: { type: string, format: date-time }
+                      items:
+                        type: array
+                        maxItems: 8
+                        items:
+                          type: object
+                          required: [category, reference, target, count, required, expiresAt, state]
+                          properties:
+                            category: { type: string, enum: [oracle, payout, unpause] }
+                            reference: { type: string }
+                            target: { type: string }
+                            count: { type: integer }
+                            required: { type: integer }
+                            expiresAt: { type: string, format: date-time }
+                            state:
+                              {
+                                type: string,
+                                enum: [pending, expired, quorum, proposer, reviewed, eligible],
+                              }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
   /governance/status:
     get:
       tags:

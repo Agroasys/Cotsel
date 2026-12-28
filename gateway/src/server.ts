@@ -7,6 +7,7 @@ import {
   createContainmentEvidenceService,
   UNCONFIGURED_CONTAINMENT_EVIDENCE,
 } from './core/containmentEvidence';
+import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
 import { createReconciliationContainmentRouter } from './routes/reconciliationContainments';
 import { createPostgresFreezeReviewStore } from './core/freezeReviewStore';
 /**
@@ -156,7 +157,7 @@ const failedOperationReplayer = new GatewayFailedOperationReplayer(
   settlementCallbackDispatcher,
 );
 const treasuryReadService = new TreasuryReadService(governanceStatusService);
-const reconciliationReadService = new ReconciliationReadService(settlementStore);
+const reconciliationReadService = ReconciliationReadService.fromPostgres(settlementStore, pool);
 const oracleSettlementProgressionService = new OracleSettlementProgressionService(
   settlementStore,
   orchestrator,
@@ -361,6 +362,7 @@ async function bootstrap(): Promise<void> {
   );
   extraRouter.use(
     createReconciliationContainmentRouter({
+      governanceActionStore: createPostgresGovernanceActionStore(pool),
       authSessionClient,
       config,
       containmentEvidence,

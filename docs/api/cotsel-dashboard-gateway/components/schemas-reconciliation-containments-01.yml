@@ -15,6 +15,49 @@ components:
         - findings
         - evidence
       properties:
+        recoveryActions:
+          type: ['object', 'null']
+          description: Governance records bound to this trade and incident. An unpause approval does not establish a commercial correction.
+          required: [items, partial]
+          properties:
+            partial: { type: boolean }
+            items:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  [
+                    tradeId,
+                    incidentReference,
+                    actionId,
+                    requestId,
+                    method,
+                    requestedBy,
+                    ticketRef,
+                    createdAt,
+                    status,
+                    verification,
+                    transactionHash,
+                    recheck,
+                    checkedAt,
+                    clearedRunKey,
+                  ]
+                properties:
+                  tradeId: { type: string }
+                  incidentReference: { type: string }
+                  actionId: { type: string }
+                  requestId: { type: string }
+                  method: { type: string }
+                  requestedBy: { type: string }
+                  ticketRef: { type: string }
+                  createdAt: { type: string, format: date-time }
+                  status: { type: string }
+                  verification: { type: string }
+                  transactionHash: { type: ['string', 'null'] }
+                  recheck: { type: string, enum: [verified, failed, unmatched, unavailable] }
+                  checkedAt: { type: ['string', 'null'], format: date-time }
+                  clearedRunKey: { type: ['string', 'null'] }
         freezeRequestId: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$' }
         freezeReview:
           anyOf:
