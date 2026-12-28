@@ -6,11 +6,15 @@ import type { DeploymentEvent } from './core/orderEscrowV2Coverage';
 export const WORD = /^0x[a-f0-9]{64}$/;
 export const ADDRESS = /^0x[a-f0-9]{40}$/;
 
-/** For the log. The full message of an ethers error contains the request, and so the key in an RPC address. */
+/**
+ * For the log, without any endpoint: the address of an RPC provider or an indexer can contain its key. The full
+ * message of an ethers error also contains the request, so only its short form is used.
+ */
 export function describeError(error: unknown): string {
   if (!(error instanceof Error)) return 'unknown error';
   const { shortMessage } = error as { shortMessage?: unknown };
-  return typeof shortMessage === 'string' ? shortMessage : error.message;
+  const reason = typeof shortMessage === 'string' ? shortMessage : error.message;
+  return reason.replace(/https?:\/\/[^\s"']+/gi, '[endpoint]');
 }
 
 export function requireValue(value: string | undefined, pattern: RegExp, name: string) {
