@@ -15,11 +15,14 @@ const execution = "execution_status IN ('rejected','failed','replaced','reverted
 const undelivered = (statuses: string) =>
   `(callback_status IN (${statuses}) OR handoff_id IN (SELECT handoff_id FROM settlement_callback_deliveries WHERE status IN (${statuses})))`;
 const delivery = undelivered("'dead_letter','failed'");
-/** The worst undelivered callback of each listed handoff; null when none is outstanding. */
-export const undeliveredCallbackColumn = `(SELECT CASE WHEN bool_or(d.status = 'dead_letter') THEN 'dead_letter' ELSE 'failed' END
-  FROM settlement_callback_deliveries d
-  WHERE d.handoff_id = settlement_handoffs.handoff_id AND d.status IN ('dead_letter','failed')
-  HAVING COUNT(*) > 0) AS "undeliveredCallback"`;
+/** Adds the worst undelivered callback of each handoff. Reads the lost deliveries only once. */
+export const undeliveredCallbackJoin = `LEFT JOIN (
+    SELECT handoff_id AS lost_handoff_id,
+           CASE WHEN bool_or(status = 'dead_letter') THEN 'dead_letter' ELSE 'failed' END AS "undeliveredCallback"
+    FROM settlement_callback_deliveries
+    WHERE status IN ('dead_letter','failed')
+    GROUP BY handoff_id
+  ) lost ON lost_handoff_id = handoff_id`;
 export const queueFilters = {
   attention: `(${urgent} OR ${execution} OR ${delivery} OR execution_status = 'confirmation_pending')`,
   execution,
@@ -27,7 +30,7 @@ export const queueFilters = {
 };
 export const queueOrder = `CASE WHEN ${urgent} THEN 0 WHEN ${execution} OR ${undelivered("'dead_letter'")} THEN 1 ELSE 2 END, created_at ASC, handoff_id ASC`;
 
-/** The in-memory equivalent of `undeliveredCallbackColumn`. */
+/** The in-memory equivalent of `undeliveredCallbackJoin`. */
 export function undeliveredCallback(
   handoffId: string,
   deliveries: Iterable<SettlementCallbackDeliveryRecord>,

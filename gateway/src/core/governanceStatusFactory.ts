@@ -33,6 +33,14 @@ export function createGovernanceStatusService(
     async clearanceCertificate() {
       return (await resolveRecoveryRegistry(contract)).clearanceCertificate();
     },
+    async proposalProtectionChanged(scope: bigint, tradeId: bigint) {
+      const registry = await resolveRecoveryRegistry(contract);
+      const [atProposal, current] = await Promise.all([
+        registry.proposalProtectionGeneration(),
+        registry.protection(scope, tradeId),
+      ]);
+      return atProposal !== current.generation;
+    },
     async hasActiveUnpauseProposal() {
       return (await resolveRecoveryRegistry(contract)).hasActiveUnpauseProposal();
     },

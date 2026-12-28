@@ -4,6 +4,7 @@ import { createSchemaValidator, hasOperation } from '../src/openapi/contract';
 import type { SignerAuthorization } from '../src/core/authSessionClient';
 import { freshStepUp } from './support/stepUp';
 import { workflowRecord } from '../src/routes/approvalHistory';
+import type { GovernanceProposalState } from '../src/core/governanceStatusService';
 import { startServer } from './support/governanceHistoryServer';
 const corporateSigner: SignerAuthorization = {
   bindingId: 'binding-admin-1',
@@ -130,10 +131,14 @@ describe('gateway governance read routes contract', () => {
       expect(degraded).toMatchObject({ available: false, sourceFreshAt: null });
       expect(degraded.items[0].review.approvalsRequired).toBeNull();
       expect(governanceStatusService.getGovernanceStatus).not.toHaveBeenCalled();
-      const looseCursor = Buffer.from(
-        JSON.stringify({ createdAt: '1', actionId: 'action-1' }),
-      ).toString('base64url');
-      expect((await get('?cursor=' + looseCursor)).status).toBe(400);
+      for (const [createdAt, status] of [
+        ['1', 400],
+        ['2026-02-30T00:00:00.000Z', 400],
+        [at, 200],
+      ] as const) {
+        const cursor = Buffer.from(JSON.stringify({ createdAt, actionId: 'action-1' }));
+        expect((await get('?cursor=' + cursor.toString('base64url'))).status).toBe(status);
+      }
       expect((await get('/missing')).status).toBe(404);
       expect((await get('?cursor=invalid')).status).toBe(400);
       expect((await get('?limit=201')).status).toBe(400);
@@ -343,6 +348,56 @@ describe('gateway governance read routes contract', () => {
           nonce: 0,
         },
       });
+    } finally {
+      server.close();
+    }
+  });
+
+  test('refuses to prepare a vote or execution on a superseded proposal', async () => {
+    const { server, baseUrl, governanceStatusService } = await startServer('admin', [
+      corporateSigner,
+    ]);
+    const proposal = {
+      proposalId: 7,
+      approvalCount: 2,
+      executed: false,
+      cancelled: false,
+      expired: false,
+      superseded: true,
+    };
+    jest
+      .mocked(governanceStatusService.getOracleProposalState)
+      .mockResolvedValue(proposal as unknown as GovernanceProposalState);
+    jest
+      .mocked(governanceStatusService.getTreasuryPayoutReceiverProposalState)
+      .mockResolvedValue(proposal as unknown as GovernanceProposalState);
+    try {
+      for (const path of ['oracle', 'treasury/payout-receiver'])
+        for (const action of ['approve', 'execute']) {
+          const response = await fetch(
+            `${baseUrl}/governance/${path}/proposals/7/${action}/prepare`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: 'Bearer sess-admin',
+                'Content-Type': 'application/json',
+                'Idempotency-Key': `superseded-${path}-${action}`,
+              },
+              body: JSON.stringify({
+                signerWallet: corporateSigner.walletAddress,
+                audit: {
+                  reason: 'Act on a proposal from an earlier governance epoch.',
+                  ticketRef: 'WP1-641',
+                  evidenceLinks: [{ kind: 'ticket', uri: 'https://example.test/WP1-641' }],
+                },
+              }),
+            },
+          );
+          expect(response.status).toBe(409);
+          expect((await response.json()).error.message).toMatch(
+            /no longer approvable|not executable/,
+          );
+        }
     } finally {
       server.close();
     }

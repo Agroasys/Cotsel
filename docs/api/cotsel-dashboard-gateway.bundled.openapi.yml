@@ -8123,6 +8123,15 @@ components:
             - high
             - review
             - null
+        undeliveredCallback:
+          type:
+            - string
+            - 'null'
+          enum:
+            - dead_letter
+            - failed
+            - null
+          description: The worst callback of any event that is still undelivered. The latest event's callback can be delivered while an earlier one is not.
         displayAmount:
           type: number
         assetSymbol:

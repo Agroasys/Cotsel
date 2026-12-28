@@ -415,11 +415,9 @@ export function decodeGovernanceActionCursor(cursor: string): GovernanceActionCu
     throw new Error('Cursor is missing required fields');
   }
 
-  // Date.parse accepts values such as "1" that PostgreSQL rejects.
-  if (
-    !/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(parsed.createdAt) ||
-    Number.isNaN(Date.parse(parsed.createdAt))
-  ) {
+  // Date.parse accepts values such as "1" and February 30 that PostgreSQL rejects.
+  const createdAt = new Date(parsed.createdAt);
+  if (Number.isNaN(createdAt.getTime()) || createdAt.toISOString() !== parsed.createdAt) {
     throw new Error('Cursor createdAt must be an ISO timestamp');
   }
 

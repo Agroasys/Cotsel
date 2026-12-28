@@ -3,7 +3,7 @@ import { enqueueCreateTradeCommand } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { queueFilters, queueOrder, undeliveredCallbackColumn } from './settlementQueue';
+import { queueFilters, queueOrder, undeliveredCallbackJoin } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'node:util';
@@ -414,8 +414,10 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
   const getHandoff = async (handoffId: string): Promise<SettlementHandoffRecord | null> => {
     const result = await pool.query<SettlementHandoffRow>(
       `SELECT
-         ${HANDOFF_COLUMNS}
+         ${HANDOFF_COLUMNS},
+         "undeliveredCallback"
        FROM settlement_handoffs
+       ${undeliveredCallbackJoin}
        WHERE handoff_id = $1`,
       [handoffId],
     );
@@ -570,8 +572,9 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
         pool.query<SettlementHandoffRow>(
           `SELECT
              ${HANDOFF_COLUMNS},
-             ${undeliveredCallbackColumn}
+             "undeliveredCallback"
            FROM settlement_handoffs
+           ${undeliveredCallbackJoin}
            ${clause}
            ORDER BY ${input.queue ? queueOrder : 'updated_at DESC, handoff_id DESC'}
            LIMIT $${params.length + 1}

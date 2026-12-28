@@ -39,6 +39,7 @@ export interface ReconciliationRecord {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementHandoffRecord['callbackStatus'];
+  undeliveredCallback: 'dead_letter' | 'failed' | null;
   providerStatus: string | null;
   txHash: string | null;
   latestEventType: SettlementHandoffRecord['latestEventType'];
@@ -127,6 +128,7 @@ function mapReconciliationRecord(
     executionStatus: handoff.executionStatus,
     reconciliationStatus: handoff.reconciliationStatus,
     callbackStatus: handoff.callbackStatus,
+    undeliveredCallback: handoff.undeliveredCallback ?? null,
     providerStatus: handoff.providerStatus,
     txHash: handoff.txHash,
     latestEventType: handoff.latestEventType,

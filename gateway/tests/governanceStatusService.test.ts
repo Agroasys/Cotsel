@@ -380,7 +380,11 @@ describe('proposals the escrow no longer accepts', () => {
     });
   });
 
-  const recovery = (epoch: bigint, certificate: { expiresAt: bigint; proposalNonce: bigint }) => {
+  const recovery = (
+    epoch: bigint,
+    certificate: { expiresAt: bigint; proposalNonce: bigint },
+    protectionChanged = false,
+  ) => {
     const proposal = {
       scope: 2n,
       tradeId: 42n,
@@ -403,6 +407,7 @@ describe('proposals the escrow no longer accepts', () => {
         certificateHash: `0x${'b'.repeat(64)}`,
       }),
       clearanceCertificate: jest.fn().mockResolvedValue(certificate),
+      proposalProtectionChanged: jest.fn().mockResolvedValue(protectionChanged),
     };
   };
 
@@ -413,6 +418,14 @@ describe('proposals the escrow no longer accepts', () => {
     expect(await read(4n, 400n)).toMatchObject({ expiresAt: at(400), superseded: false });
     expect(await read(3n, later)).toMatchObject({ expiresAt: at(100 + 86400), superseded: true });
     await expect(read(4n, 400n, 8n)).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  test('marks an unpause as superseded when protection changed after the proposal', async () => {
+    const changed = recovery(4n, { expiresAt: later, proposalNonce: 7n }, true);
+    expect(await service({}, changed).getUnpauseProposalState()).toMatchObject({
+      superseded: true,
+    });
+    expect(changed.proposalProtectionChanged).toHaveBeenCalledWith(2n, 42n);
   });
 
   test('reads the threshold alone and gives up before the general chain timeout', async () => {

@@ -56,6 +56,11 @@ export function createInMemorySettlementStore(
       .filter((record) => record.tradeId === tradeId)
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
 
+  const withUndeliveredCallback = (record: SettlementHandoffRecord): SettlementHandoffRecord => ({
+    ...record,
+    undeliveredCallback: undeliveredCallback(record.handoffId, deliveries.values()),
+  });
+
   return {
     async createHandoff(input) {
       const intent = {
@@ -154,7 +159,7 @@ export function createInMemorySettlementStore(
 
     async getHandoff(handoffId) {
       const record = handoffs.get(handoffId);
-      return record ? structuredClone(record) : null;
+      return record ? withUndeliveredCallback(structuredClone(record)) : null;
     },
 
     async getHandoffByPlatformRef(platformId, platformHandoffId) {
@@ -164,10 +169,7 @@ export function createInMemorySettlementStore(
 
     async listHandoffs(input) {
       const filtered = [...handoffs.values()]
-        .map((record) => ({
-          ...record,
-          undeliveredCallback: undeliveredCallback(record.handoffId, deliveries.values()),
-        }))
+        .map(withUndeliveredCallback)
         .filter((record) => (input.tradeId ? record.tradeId === input.tradeId : true))
         .filter((record) =>
           input.reconciliationStatus

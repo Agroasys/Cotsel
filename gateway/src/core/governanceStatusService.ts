@@ -136,6 +136,8 @@ export type GovernanceContractShape = {
   proposalHash?(): Promise<string>;
   certificateHash?(): Promise<string>;
   clearanceCertificate?(): Promise<{ expiresAt: bigint; proposalNonce: bigint }>;
+  /** Whether protection changed after the active proposal, which makes approval revert. */
+  proposalProtectionChanged?(scope: bigint, tradeId: bigint): Promise<boolean>;
   oracleUpdateCounter(): Promise<bigint>;
   oracleUpdateHasApproved(id: bigint, account: string): Promise<boolean>;
   oracleUpdateProposals(id: bigint): Promise<OracleUpdateProposal>;
@@ -178,6 +180,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
       | 'certificateHash'
       | 'recoverySnapshot'
       | 'clearanceCertificate'
+      | 'proposalProtectionChanged'
     > = contract,
   ) {}
 
@@ -338,18 +341,25 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
       const certified = Boolean(
         snapshot?.hasActive && !NO_CERTIFICATE.test(snapshot.certificateHash),
       );
-      const [hasActiveProposal, proposal, ttl, epoch, certificate] = await this.runChainRead(
-        'getUnpauseProposalState',
-        Promise.all([
-          snapshot
-            ? Promise.resolve(snapshot.hasActive)
-            : this.recoveryContract.hasActiveUnpauseProposal(),
-          snapshot ? Promise.resolve(snapshot.proposal) : this.recoveryContract.unpauseProposal(),
-          this.contract.GOVERNANCE_PROPOSAL_TTL(),
-          this.contract.governanceEpoch(),
-          certified ? this.recoveryContract.clearanceCertificate?.() : undefined,
-        ]),
-      );
+      const [hasActiveProposal, proposal, ttl, epoch, certificate, protectionChanged] =
+        await this.runChainRead(
+          'getUnpauseProposalState',
+          Promise.all([
+            snapshot
+              ? Promise.resolve(snapshot.hasActive)
+              : this.recoveryContract.hasActiveUnpauseProposal(),
+            snapshot ? Promise.resolve(snapshot.proposal) : this.recoveryContract.unpauseProposal(),
+            this.contract.GOVERNANCE_PROPOSAL_TTL(),
+            this.contract.governanceEpoch(),
+            certified ? this.recoveryContract.clearanceCertificate?.() : undefined,
+            snapshot?.hasActive
+              ? this.recoveryContract.proposalProtectionChanged?.(
+                  snapshot.proposal.scope,
+                  snapshot.proposal.tradeId,
+                )
+              : undefined,
+          ]),
+        );
       if (certified && certificate?.proposalNonce !== proposal.proposalNonce) {
         throw new Error('The clearance certificate does not belong to the active proposal');
       }
@@ -362,7 +372,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
 
       return {
         hasActiveProposal,
-        superseded: hasActiveProposal && proposal.epoch !== epoch,
+        superseded: hasActiveProposal && (proposal.epoch !== epoch || protectionChanged === true),
         ...(hasActiveProposal && snapshot
           ? {
               proposalHash: snapshot.proposalHash,

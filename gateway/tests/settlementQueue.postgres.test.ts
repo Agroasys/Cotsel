@@ -51,8 +51,9 @@ describePostgres('settlement exception queues', () => {
         });
         return { handoffId, deliveryId: event.callbackDelivery.deliveryId };
       };
-      const lost = await create('lost');
+      // Created first, so only the severity can rank it second.
       const failed = await create('failed');
+      const lost = await create('lost');
       const healthy = await create('healthy');
       const setDelivery = (deliveryId: string, status: string) =>
         db.owner.query(
@@ -72,6 +73,14 @@ describePostgres('settlement exception queues', () => {
           [failed.handoffId, 'review'],
         ]);
       }
+      // Opening a listed handoff must show the priority and cause that the list showed.
+      const opened = await store.getHandoff(lost.handoffId);
+      expect(opened).toMatchObject({
+        callbackStatus: 'delivered',
+        undeliveredCallback: 'dead_letter',
+      });
+      expect(opened && exceptionPriority(opened)).toBe('high');
+      expect((await store.getHandoff(healthy.handoffId))?.undeliveredCallback).toBeUndefined();
       const all = await store.listHandoffs({ limit: 10, offset: 0 });
       expect(all.items.map((item) => item.handoffId)).toContain(healthy.handoffId);
       expect(all.total).toBe(3);
