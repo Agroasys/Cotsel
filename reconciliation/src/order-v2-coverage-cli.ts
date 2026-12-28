@@ -18,11 +18,12 @@ import {
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 
 const PAGE = 1000;
-// The position after the last row, never an offset, so a page cannot skip or repeat an event.
+// Each page starts with the last row of the page before, never at an offset. Without that overlap a second row at
+// the same position as the last one would be skipped.
 const query = `query OrderEscrowEvents($chain: String!, $escrow: String!, $block: Int!, $logIndex: Int!, $height: Int!, $limit: Int!) {
   orderEscrowV2Events(
     where: {
-      chainId_eq: $chain, escrowAddress_eq: $escrow, blockNumber_eq: $block, logIndex_gt: $logIndex
+      chainId_eq: $chain, escrowAddress_eq: $escrow, blockNumber_eq: $block, logIndex_gte: $logIndex
       OR: { chainId_eq: $chain, escrowAddress_eq: $escrow, blockNumber_gt: $block, blockNumber_lte: $height }
     }
     orderBy: [blockNumber_ASC, logIndex_ASC], limit: $limit
@@ -50,7 +51,7 @@ async function readIndexedEvents(
             chain: String(chainId),
             escrow,
             block: last?.blockNumber ?? 0,
-            logIndex: last?.logIndex ?? -1,
+            logIndex: last?.logIndex ?? 0,
             height,
             limit: PAGE,
           },
@@ -66,6 +67,9 @@ async function readIndexedEvents(
     const rows = data?.orderEscrowV2Events;
     if (errors || !Array.isArray(rows) || rows.length > PAGE)
       throw new Error('The indexer returned an invalid page of events');
+    const isLastPage = rows.length < PAGE;
+    if (last && !isDeepStrictEqual(rows.shift(), last))
+      throw new Error('The indexer returned an invalid or misplaced event');
     for (const row of rows as unknown[]) {
       const previous = found[found.length - 1];
       if (
@@ -78,7 +82,7 @@ async function readIndexedEvents(
         throw new Error('The indexer returned an invalid or misplaced event');
       found.push(row);
     }
-    if (rows.length < PAGE) return found;
+    if (isLastPage) return found;
   }
 }
 
@@ -102,6 +106,7 @@ export async function main(args: string[]) {
       'governance-code-hash': { type: 'string' },
       'log-range': { type: 'string', default: '10000' },
       'deployment-block': { type: 'string' },
+      'max-lag': { type: 'string', default: '900' },
     },
   });
   const required = (name: keyof typeof values, pattern: RegExp) =>
@@ -118,6 +123,7 @@ export async function main(args: string[]) {
     logRange: Number(required('log-range', /^[1-9][0-9]{0,5}$/)),
     deploymentBlock: Number(required('deployment-block', /^[1-9][0-9]{0,9}$/)),
   };
+  const maxLag = Number(required('max-lag', /^[0-9]{1,6}$/));
   const endpoints = witnessEndpoints(values.rpc, values['witness-rpc']);
   const graphql = safeEndpoint(values.graphql, 'graphql');
   const checkpoint = await readIndexerCheckpoint(safeEndpoint(values.coverage, 'coverage'), {
@@ -128,18 +134,26 @@ export async function main(args: string[]) {
 
   const providers = connectWitnesses(endpoints, chainId);
   try {
-    const [first, second] = await Promise.all(
+    const evidence = await Promise.all(
       providers.map((provider) =>
         collectDeploymentEvidence(provider, { ...deployment, checkpoint }),
       ),
     );
+    // Two honest nodes can have a different final block, so it is not compared.
+    const finalizedBlock = Math.max(...evidence.map((one) => one.finalizedBlock));
+    const [first, second] = evidence.map(({ finalizedBlock: _own, ...rest }) => rest);
     if (!isDeepStrictEqual(first, second))
       throw new Error('The event history of the escrow differs between RPC witnesses');
     const { events, ...held } = first;
     const gaps = findCoverageGaps(events, indexed);
+    // The indexer chose the checkpoint. Newer final blocks were not looked at.
+    const unreviewedBlocks = finalizedBlock - checkpoint.number;
     return {
-      complete: gaps.length === 0 && BigInt(held.unexplainedBalance) >= 0n,
+      complete:
+        gaps.length === 0 && BigInt(held.unexplainedBalance) >= 0n && unreviewedBlocks <= maxLag,
       checkpoint,
+      finalizedBlock,
+      unreviewedBlocks,
       deploymentBlock: deployment.deploymentBlock,
       witnesses: 2,
       eventsOnChain: events.length,

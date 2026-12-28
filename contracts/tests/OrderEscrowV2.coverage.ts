@@ -33,6 +33,8 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
       deploymentBlock?: number;
       logRange?: number;
       page?: (rows: DeploymentEvent[], limit: number) => DeploymentEvent[];
+      flags?: Record<string, string>;
+      errors?: unknown;
     } = {},
   ): Promise<Report> => {
     const { orderKey: _key, fundingBlock: _block, ...scope } = await scopeOf(local, order);
@@ -49,9 +51,9 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
         const after = stored.filter(
           (row) =>
             row.blockNumber <= height &&
-            (row.blockNumber > block || (row.blockNumber === block && row.logIndex > logIndex)),
+            (row.blockNumber > block || (row.blockNumber === block && row.logIndex >= logIndex)),
         );
-        return { data: { orderEscrowV2Events: page(after, limit) } };
+        return { data: { orderEscrowV2Events: page(after, limit) }, errors: given.errors };
       }),
       coverage: await listen(async () => ({
         ready: true,
@@ -71,6 +73,7 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
       'governance-code-hash': scope.governanceCodehash,
       'deployment-block': String(given.deploymentBlock ?? deployed),
       'log-range': String(given.logRange ?? 10_000),
+      ...given.flags,
     };
     return main(Object.entries(flags).flatMap(([name, value]) => [`--${name}`, value]));
   };
@@ -196,6 +199,50 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
     expect(await failure(run(local, first, { witness: otherBlock }))).to.include('not finalized');
   });
 
+  it('refuses another escrow, asset or governance than the reviewed ones', async () => {
+    const { local, orders } = await loadFixture(everyPath);
+    const refused = (flags: Record<string, string>) =>
+      failure(run(local, orders[0], { flags })).then((message) => message !== 'no failure');
+    const other = ethers.id('other');
+    const source = await local.escrow.governanceSource();
+    for (const flags of [
+      { 'code-hash': other },
+      { 'governance-code-hash': other },
+      { 'governance-source': await local.token.getAddress() },
+      { asset: source },
+      { escrow: source },
+      { chain: '1' },
+    ])
+      expect(await refused(flags), JSON.stringify(flags)).to.equal(true);
+  });
+
+  it('is not complete when final blocks are left unreviewed, and says how many', async () => {
+    const { local, orders } = await loadFixture(everyPath);
+    const rows = await observeDeployment(local);
+    for (const row of rows)
+      if (row.eventName === 'OrderProtectionChanged') row.orderKey = orders[4].orderKey;
+    const later = await ethers.provider.getBlockNumber();
+    const ahead = (by: number) =>
+      rpc(({ method, params }, result) =>
+        method === 'eth_getBlockByNumber' && params[0] === 'finalized'
+          ? { ...(result as object), number: ethers.toQuantity(later + by) }
+          : result,
+      );
+    // One witness that is further is enough to know that the indexer is behind.
+    expect(await run(local, orders[0], { rows, witness: ahead(901) })).to.include({
+      complete: false,
+      finalizedBlock: later + 901,
+      unreviewedBlocks: 901,
+    });
+    expect(await run(local, orders[0], { rows, witness: ahead(900) })).to.include({
+      complete: true,
+      unreviewedBlocks: 900,
+    });
+    expect(await failure(run(local, orders[0], { rows, witness: ahead(-1) }))).to.include(
+      'not finalized',
+    );
+  });
+
   it('decides nothing on a bad page of the indexer', async () => {
     const { local, orders } = await loadFixture(everyPath);
     const page = (alter: (rows: DeploymentEvent[]) => DeploymentEvent[]) =>
@@ -204,6 +251,9 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
     expect(await page((rows) => [...rows].reverse())).to.include('misplaced');
     expect(await page((rows) => rows.map((row) => ({ ...row, txHash: 'x' })))).to.include(
       'invalid',
+    );
+    expect(await failure(run(local, orders[0], { errors: [{ message: 'partial' }] }))).to.include(
+      'invalid page',
     );
   });
 
@@ -247,6 +297,12 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
     const clean = await run(local, last, { rows, logRange: 500 });
     expect(clean).to.include({ complete: true, eventsIndexed: 2_010 });
     expect(clean.orders).to.deep.equal([...keys].sort());
+    // A second row at the position where a page ends. Row 1,000 is the last one of the first page.
+    for (const at of [999, 1_000]) {
+      const forged = { ...rows[at], txHash: ethers.id('forged') };
+      const doubled = [...rows.slice(0, at + 1), forged, ...rows.slice(at + 1)];
+      expect(await failure(run(local, last, { rows: doubled }))).to.include('misplaced');
+    }
     for (const at of [0, 999, 1_000, 1_004]) {
       const report = await run(local, last, {
         rows: rows.filter(({ orderKey }) => orderKey !== keys[at]),

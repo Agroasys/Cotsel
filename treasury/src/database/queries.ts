@@ -15,6 +15,8 @@ export {
 } from './queries/accountingProjections';
 export {
   listQuarantinedOrderV2Fees,
+  advanceOrderV2Cursor,
+  readOrderV2Cursor,
   recordOrderV2FeeEvent,
   sumOrderV2OutstandingFees,
 } from './queries/orderV2Fees';
@@ -40,7 +42,6 @@ export {
   markIngestionRunUnsuccessful,
   recordIngestionRun,
   setIngestionWatermark,
-  advanceIngestionWatermark,
 } from './queries/ingestion';
 export {
   appendPayoutState,

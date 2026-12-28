@@ -45,15 +45,38 @@ describe('Order Escrow V2 accounting config', () => {
       load({
         TREASURY_ORDER_ESCROW_V2_ADDRESS: V2,
         TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL: INDEXER,
+        TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK: '120',
       }),
-    ).toEqual({ escrowAddress: V2.toLowerCase(), indexerGraphqlUrl: INDEXER }));
+    ).toEqual({
+      escrowAddress: V2.toLowerCase(),
+      indexerGraphqlUrl: INDEXER,
+      deploymentBlock: 120,
+    }));
 
   it.each([
     ['only the escrow', { TREASURY_ORDER_ESCROW_V2_ADDRESS: V2 }, 'set together'],
     ['only the indexer', { TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL: INDEXER }, 'set together'],
     [
+      'a missing deployment block',
+      {
+        TREASURY_ORDER_ESCROW_V2_ADDRESS: V2,
+        TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL: INDEXER,
+      },
+      'set together',
+    ],
+    [
+      'a deployment block that is not a block number',
+      {
+        TREASURY_ORDER_ESCROW_V2_ADDRESS: V2,
+        TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL: INDEXER,
+        TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK: '0x10',
+      },
+      'DEPLOYMENT_BLOCK',
+    ],
+    [
       'the version 1 escrow',
       {
+        TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK: '120',
         TREASURY_ORDER_ESCROW_V2_ADDRESS: V1,
         TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL: INDEXER,
       },

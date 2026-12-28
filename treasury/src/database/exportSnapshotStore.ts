@@ -22,10 +22,12 @@ interface JobRow {
   ingestion_context: Record<string, unknown> | null;
 }
 
-/** Order escrow V2 entries that an export leaves out. */
+/** Order escrow V2 money that an export leaves out. A quarantined fee has no ledger entry. */
 export interface OmittedOrderV2 {
-  count: string;
-  amountRaw: string;
+  entryCount: string;
+  entryAmountRaw: string;
+  quarantinedFeeCount: string;
+  quarantinedFeeAmountRaw: string;
 }
 
 export class ExportJobConflict extends Error {}
@@ -112,7 +114,7 @@ export class ExportSnapshotStore {
 
   /**
    * Reconciliation does not cover Order Escrow V2 yet, and an export needs its evidence for every entry. The
-   * entries of version 2 are therefore left out, and the export states how many they are and what they amount to.
+   * entries of version 2 are therefore left out, and the export states what it left out.
    */
   async capture(jobId: string, owner: string, maxRows: number): Promise<OmittedOrderV2> {
     if (!Number.isSafeInteger(maxRows) || maxRows <= 5000 || maxRows > 1000000)
@@ -127,21 +129,23 @@ export class ExportSnapshotStore {
       );
       const job = locked.rows[0];
       if (!job) throw new ExportJobConflict('Export build lease is unavailable');
-      const totals = await client.query<{
-        count: string;
-        total: string;
-        omitted_count: string;
-        omitted_total: string;
-      }>(
-        `SELECT COUNT(*) FILTER (WHERE order_v2_fee_event_id IS NULL)::text AS count,
-                COALESCE(SUM(amount_raw::numeric) FILTER (WHERE order_v2_fee_event_id IS NULL), 0)::text AS total,
-                COUNT(order_v2_fee_event_id)::text AS omitted_count,
-                COALESCE(SUM(amount_raw::numeric) FILTER (WHERE order_v2_fee_event_id IS NOT NULL), 0)::text
-                  AS omitted_total
-         FROM treasury_ledger_entries WHERE created_at <= $1`,
+      const totals = await client.query<{ count: string; total: string }>(
+        `SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
+         FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NULL`,
         [job.cutoff],
       );
-      const { count, total, omitted_count, omitted_total } = totals.rows[0];
+      const { count, total } = totals.rows[0];
+      const omitted = await client.query<OmittedOrderV2>(
+        `SELECT e.count AS "entryCount", e.total AS "entryAmountRaw",
+                q.count AS "quarantinedFeeCount", q.total AS "quarantinedFeeAmountRaw"
+         FROM (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
+               FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NOT NULL
+                 AND canonicality_state <> 'ORPHANED') e,
+              (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
+               FROM treasury_order_v2_fee_events WHERE created_at <= $1 AND disposition = 'QUARANTINED'
+                 AND orphaned_at IS NULL) q`,
+        [job.cutoff],
+      );
       if (BigInt(count) > BigInt(maxRows)) throw new Error('Export job size limit exceeded');
       await client.query(
         `INSERT INTO treasury_export_rows (job_id, attempt, position, ledger_entry_id, captured_row, source_evidence)
@@ -159,7 +163,7 @@ export class ExportSnapshotStore {
         [jobId, count, total],
       );
       await client.query('COMMIT');
-      return { count: omitted_count, amountRaw: omitted_total };
+      return omitted.rows[0];
     } catch (error) {
       await client.query('ROLLBACK');
       await client.query(

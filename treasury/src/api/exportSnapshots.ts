@@ -191,6 +191,7 @@ export class ExportSnapshotsController {
           cutoff: job.cutoff,
           candidateCount: job.candidate_count,
           candidateAmountRaw: job.candidate_amount_raw,
+          omittedOrderV2: job.reconciliation_context?.omittedOrderV2 ?? null,
           scannedRowCount: rows.length,
           complete: !more,
           nextCursor,

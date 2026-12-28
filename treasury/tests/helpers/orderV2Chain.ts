@@ -15,6 +15,7 @@ export const DEPLOYMENT = {
   chainId: 84532,
   escrowAddress: address('e2'),
   usdcAddress: address('cc'),
+  deploymentBlock: 5,
 };
 const BUYER = address('b1');
 const SUPPLIER = address('51');
@@ -151,9 +152,11 @@ export class OrderV2Chain implements OrderV2ChainReader {
     };
   }
 
-  /** The escrow exists since block 5. */
+  /** A node without old state can call every early block empty. */
+  oldestState = DEPLOYMENT.deploymentBlock;
+
   async getCode(_address: string, blockTag: number) {
-    return blockTag < 5 ? '0x' : '0x60';
+    return blockTag < this.oldestState ? '0x' : '0x60';
   }
 
   async getLogs(filter: { fromBlock: number; toBlock: number; topics: string[][] }) {

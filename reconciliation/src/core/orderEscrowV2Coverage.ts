@@ -18,7 +18,7 @@ export type DeploymentScope = Omit<ReviewScope, 'orderKey' | 'fundingBlock' | 'o
   deploymentBlock: number;
 };
 export type DeploymentEvent = Omit<IndexedOrderObservation, 'orderKey'> & {
-  /** `null` for an event of the whole escrow, such as a sweep. */
+  /** `null` for an event that does not carry the order key, such as a sweep or the approval of a resolution. */
   orderKey: string | null;
 };
 export type CoverageGap = {
@@ -32,7 +32,8 @@ export type CoverageGap = {
 /**
  * Every event of the deployment up to the final checkpoint, from one witness. A provider that leaves out an
  * event with money looks the same as a quiet escrow, so the events must explain the balances that the contract
- * keeps itself. Every failure is a plain error: incomplete evidence says nothing about any order.
+ * keeps itself. That cannot show hidden events whose amounts cancel out: only the other witness and the indexer
+ * can. Every failure is a plain error: incomplete evidence says nothing about any order.
  */
 export async function collectDeploymentEvidence(provider: JsonRpcProvider, scope: DeploymentScope) {
   const { checkpoint, deploymentBlock } = scope;
@@ -76,10 +77,12 @@ export async function collectDeploymentEvidence(provider: JsonRpcProvider, scope
   if (explained.protected !== totalProtected || explained.accrued !== treasuryAccrued)
     throw new Error('The chain witness has an incomplete event history of this deployment');
   // The node may have moved to another chain while it answered.
-  await requireFinalizedCheckpoint(provider, checkpoint);
+  const finalizedBlock = await requireFinalizedCheckpoint(provider, checkpoint);
+  const funded = events.filter(({ eventName }) => eventName === 'OrderFunded');
   return {
+    finalizedBlock,
     events,
-    orders: [...new Set(events.flatMap(({ orderKey }) => orderKey ?? []))].sort(),
+    orders: funded.map(({ orderKey }) => String(orderKey)).sort(),
     totalProtected: String(totalProtected),
     treasuryAccrued: String(treasuryAccrued),
     /** Tokens that no order and no fee explains. A negative number means that money is missing. */

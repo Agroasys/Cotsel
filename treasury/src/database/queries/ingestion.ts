@@ -67,28 +67,6 @@ export async function setIngestionWatermark(
   );
 }
 
-/**
- * Moves a cursor only if it is still where the run began. A rewind that happens during the run asks for blocks to
- * be read again, and a run that began before it may not take that back.
- */
-export async function advanceIngestionWatermark(
-  cursorName: string,
-  startedAtBlockNumber: number,
-  nextBlockNumber: number,
-  lastIngestedThroughBlockNumber: number | null,
-): Promise<void> {
-  const advanced = await pool.query(
-    `UPDATE treasury_ingestion_state
-     SET next_block_number = $3,
-         last_ingested_through_block_number = COALESCE($4, last_ingested_through_block_number),
-         updated_at = NOW()
-     WHERE cursor_name = $1 AND next_block_number = $2`,
-    [cursorName, startedAtBlockNumber, nextBlockNumber, lastIngestedThroughBlockNumber],
-  );
-  if (advanced.rowCount !== 1)
-    throw new Error(`Treasury ingestion cursor ${cursorName} moved during the run`);
-}
-
 export async function consumeServiceAuthNonce(
   apiKey: string,
   nonce: string,

@@ -3,8 +3,9 @@ import { config } from '../config';
 import { IndexerClient } from '../indexer/client';
 import { OrderV2IndexerClient } from '../indexer/orderV2Client';
 import {
-  advanceIngestionWatermark,
+  advanceOrderV2Cursor,
   getIngestionWatermark,
+  readOrderV2Cursor,
   setIngestionWatermark,
   upsertLedgerEntryWithInitialState,
   upsertTreasuryClaimEvent,
@@ -108,7 +109,8 @@ function createOrderV2Accounting(
   if (!orderEscrowV2) return null;
   if (!chain || !chainId || !usdcAddress)
     throw new Error('Order escrow V2 accounting requires the settlement chain');
-  const deployment = { chainId, escrowAddress: orderEscrowV2.escrowAddress, usdcAddress };
+  const { escrowAddress, deploymentBlock } = orderEscrowV2;
+  const deployment = { chainId, escrowAddress, usdcAddress, deploymentBlock };
   const indexer = new OrderV2IndexerClient(orderEscrowV2.indexerGraphqlUrl, deployment);
   const reader = new OrderV2FeeReader(chain, deployment, (key) => indexer.fetchFunding(key));
   return { indexer, ingestion: new OrderV2FeeIngestion(deployment, indexer, reader) };
@@ -252,11 +254,11 @@ export class TreasuryIngestionService {
     if (processed === null)
       throw new Error('Order escrow V2 indexer did not report a processed block height');
     const toBlock = Math.min(finalizedBlock, processed);
-    const fromBlock = await getIngestionWatermark(ORDER_V2_FEE_CURSOR);
-    const window = await ingestion.ingest(fromBlock, toBlock);
-    await advanceIngestionWatermark(
+    const started = await readOrderV2Cursor(ORDER_V2_FEE_CURSOR);
+    const window = await ingestion.ingest(started.blockNumber, toBlock);
+    await advanceOrderV2Cursor(
       ORDER_V2_FEE_CURSOR,
-      fromBlock,
+      started,
       window.nextBlockNumber,
       provenCoverage(window.nextBlockNumber),
     );
