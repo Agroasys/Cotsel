@@ -22,7 +22,7 @@ import type { Notifier } from '@agroasys/notifications';
 import { approveTrigger, rejectTrigger } from '../database/queries';
 import { NOOP_ORACLE_ACTION_LOCK, type OracleActionLock } from './oracle-action-lock';
 import { createContainmentGuard, type ContainmentGuard } from './containment-guard';
-import { executeTriggerWithRetry } from './trigger-execution';
+import { executeTriggerWithRetry, resolveEarlierDispatch } from './trigger-execution';
 import { requireFundedBinding } from './funded-settlement-instruction';
 import {
   buildExistingTriggerResponse,
@@ -226,6 +226,20 @@ export class TriggerManager {
     await this.containmentGuard.assertMayProgress(tradeId);
   }
 
+  /** An operator decision made too early must not be spent on a send that cannot start. */
+  private async assertSignerFree(idempotencyKey: string): Promise<void> {
+    try {
+      await resolveEarlierDispatch(this.sdkClient, idempotencyKey);
+    } catch (error) {
+      if (!(error instanceof ValidationError)) throw error;
+      throw new HttpError(
+        409,
+        'SignerBusy',
+        'An earlier Oracle transaction is not final yet. This trigger did not change. Try again after that transaction is final.',
+      );
+    }
+  }
+
   private async handleRedrive(
     exhaustedTrigger: Trigger,
     request: TriggerRequest,
@@ -255,6 +269,7 @@ export class TriggerManager {
       throw new ValidationError(
         'Original execution requires independent reconciliation; re-drive cannot create another transaction',
       );
+    await this.assertSignerFree(exhaustedTrigger.idempotency_key);
 
     incrementOracleRedriveAttempts(exhaustedTrigger.action_key);
 
@@ -325,9 +340,10 @@ export class TriggerManager {
         return buildResponseFromTrigger(current, 'Trigger already processed');
       }
 
-      // Check before the approval is stored. An approval spent on a paused or
-      // contained trade would leave a trigger that nothing can resume.
+      // Check before the approval is stored. An approval spent on a send that
+      // cannot start would leave a trigger that nothing can resume.
       await this.assertTradeMayProgress(current.trade_id);
+      await this.assertSignerFree(idempotencyKey);
 
       const approved = await approveTrigger(idempotencyKey, actor);
       if (!approved) {

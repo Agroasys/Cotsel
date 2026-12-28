@@ -38,6 +38,29 @@ export type TriggerExecutionDependencies = {
     attempt: number,
   ) => Promise<void>;
 };
+/**
+ * The signer sends one transaction at a time. This records the earlier one as final, or throws.
+ * Returns the signer scope that a new dispatch must claim.
+ */
+export async function resolveEarlierDispatch(
+  sdkClient: SDKClient,
+  idempotencyKey: string,
+): Promise<string> {
+  const signerScope = await sdkClient.getDispatchSignerScope();
+  const unresolved = await getUnresolvedSignerDispatch(signerScope);
+  if (unresolved && unresolved.idempotency_key !== idempotencyKey) {
+    if (!unresolved.tx_hash || unresolved.dispatch_signer_scope !== signerScope)
+      throw new ValidationError(
+        'Oracle signer has an unresolved original dispatch; new sends are blocked',
+      );
+    await resolveSignerDispatch(
+      unresolved.idempotency_key,
+      await sdkClient.verifyDispatchFinality(signerScope, unresolved.tx_hash),
+    );
+  }
+  return signerScope;
+}
+
 /** Read-only retries end at the durable dispatch claim. A claimed send is never repeated. */
 export async function executeTriggerWithRetry(
   trigger: Trigger,
@@ -85,18 +108,7 @@ export async function executeTriggerWithRetry(
       );
       await sdkClient.assertFundedBinding(binding);
       await containmentGuard.assertMayProgress(trigger.trade_id);
-      const signerScope = await sdkClient.getDispatchSignerScope();
-      const unresolved = await getUnresolvedSignerDispatch(signerScope);
-      if (unresolved && unresolved.idempotency_key !== trigger.idempotency_key) {
-        if (!unresolved.tx_hash || unresolved.dispatch_signer_scope !== signerScope)
-          throw new ValidationError(
-            'Oracle signer has an unresolved original dispatch; new sends are blocked',
-          );
-        await resolveSignerDispatch(
-          unresolved.idempotency_key,
-          await sdkClient.verifyDispatchFinality(signerScope, unresolved.tx_hash),
-        );
-      }
+      const signerScope = await resolveEarlierDispatch(sdkClient, trigger.idempotency_key);
       if (!(await claimTriggerDispatch(trigger.idempotency_key, signerScope))) {
         const original = await getTriggerByIdempotencyKey(trigger.idempotency_key);
         if (!original?.dispatch_started_at)

@@ -451,6 +451,7 @@ describe('TriggerManager retry and idempotency states', () => {
         assertFundedBinding: async () => {},
         isTradePaused: async () => false,
         getTrade: async () => buildTrade(1),
+        getDispatchSignerScope: async () => '31337:0x3333333333333333333333333333333333333333',
         releaseFundsStage1: send,
       } as never,
       1,

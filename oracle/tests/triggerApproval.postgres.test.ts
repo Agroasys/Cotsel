@@ -6,7 +6,7 @@ import { createPostgresOracleActionLock } from '../src/core/oracle-action-lock';
 import { claimTriggerDispatch } from '../src/database/oracle-dispatch-reservation';
 import { TriggerManager } from '../src/core/trigger-manager';
 import { TriggerStatus, TriggerType } from '../src/types/trigger';
-import { TradeContainedError } from '../src/utils/errors';
+import { TradeContainedError, ValidationError } from '../src/utils/errors';
 import { fundedBindingFixture } from './helpers/fundedBinding';
 
 let mockRuntimePool: Pool;
@@ -29,6 +29,7 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
   const release = jest.fn();
   const isTradePaused = jest.fn();
   const assertMayProgress = jest.fn();
+  const verifyDispatchFinality = jest.fn();
 
   const key = (requestId: string) => `RELEASE_STAGE_1:${tradeId}:${requestId}`;
   const signerScope = () => `31337:0x${String(tradeId).padStart(40, '0')}`;
@@ -40,6 +41,7 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
         getTrade: async () => ({ tradeId: String(tradeId), status: 0 }),
         releaseFundsStage1: release,
         isTradePaused,
+        verifyDispatchFinality,
       } as unknown as ConstructorParameters<typeof TriggerManager>[0],
       1,
       0,
@@ -125,6 +127,7 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       });
     isTradePaused.mockReset().mockResolvedValue(false);
     assertMayProgress.mockReset().mockResolvedValue(undefined);
+    verifyDispatchFinality.mockReset();
   });
 
   it('keeps a trigger approvable after a paused trade refuses it', async () => {
@@ -201,5 +204,70 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
     await expect(redrive(key('r1'))).rejects.toMatchObject({ statusCode: 409 });
     expect(await rows()).toHaveLength(1);
     expect(release).not.toHaveBeenCalled();
+  });
+
+  describe('while an earlier transaction of the signer is not final', () => {
+    const earlierHash = `0x${'e'.repeat(64)}`;
+    const earlierKey = () => `RELEASE_STAGE_1:${tradeId + 100_000}:earlier`;
+
+    beforeEach(async () => {
+      const earlierTrade = String(tradeId + 100_000);
+      await mockRuntimePool.query(
+        `INSERT INTO oracle_triggers
+           (action_key, request_id, idempotency_key, trade_id, trigger_type, status, funded_binding)
+         VALUES ($1, 'earlier', $2, $3, 'RELEASE_STAGE_1', 'PENDING', $4::jsonb)`,
+        [
+          `RELEASE_STAGE_1:${earlierTrade}`,
+          earlierKey(),
+          earlierTrade,
+          JSON.stringify(fundedBindingFixture(TriggerType.RELEASE_STAGE_1, earlierTrade)),
+        ],
+      );
+      expect(await claimTriggerDispatch(earlierKey(), signerScope())).toBe(true);
+      await mockRuntimePool.query(
+        "UPDATE oracle_triggers SET status = 'SUBMITTED', tx_hash = $1 WHERE idempotency_key = $2",
+        [earlierHash, earlierKey()],
+      );
+      verifyDispatchFinality.mockRejectedValueOnce(
+        new ValidationError('Original Oracle dispatch remains unresolved'),
+      );
+    });
+
+    const becomesFinal = () =>
+      verifyDispatchFinality.mockImplementation(async () => ({
+        policy: 'oracle_dispatch_nonce_finality_v1',
+        signerScope: signerScope(),
+        transactionHash: earlierHash,
+        blockNumber: 1,
+        blockHash: `0x${'b'.repeat(64)}`,
+        receiptStatus: 1,
+        witnessIds: ['1'.repeat(64), '2'.repeat(64)],
+        verifiedAt: new Date().toISOString(),
+      }));
+
+    it('refuses an approval without using it up', async () => {
+      await insert('r1', TriggerStatus.PENDING_APPROVAL);
+
+      await expect(manager().resumeAfterApproval(key('r1'), 'operator')).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect((await rows())[0]).toMatchObject({ status: 'PENDING_APPROVAL', approved_by: null });
+      expect(release).not.toHaveBeenCalled();
+
+      becomesFinal();
+      const resumed = await manager().resumeAfterApproval(key('r1'), 'operator');
+      expect(resumed.status).toBe(TriggerStatus.SUBMITTED);
+    });
+
+    it('refuses a re-drive without using it up', async () => {
+      await insert('r1', TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+
+      await expect(redrive(key('r1'))).rejects.toMatchObject({ statusCode: 409 });
+      expect(await rows()).toHaveLength(1);
+      expect(release).not.toHaveBeenCalled();
+
+      becomesFinal();
+      expect((await redrive(key('r1'))).status).toBe(TriggerStatus.SUBMITTED);
+    });
   });
 });

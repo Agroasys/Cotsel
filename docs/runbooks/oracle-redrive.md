@@ -222,6 +222,11 @@ curl -X POST http://127.0.0.1:3001/api/oracle/redrive \
 trigger is no longer the latest one, or no longer waits for a redrive. Always send it. Without it,
 a repeated request can redrive the replacement trigger.
 
+The oracle signer sends one transaction at a time. If an earlier transaction is not final, an approval
+or a redrive returns `409` with `SignerBusy`. The trigger does not change. Wait until the earlier
+transaction is final, then send the request again. If the earlier transaction has no hash, escalate
+to the oracle service owner.
+
 ## Expected Results
 
 - Idempotency is preserved by `actionKey`/`idempotencyKey`.
