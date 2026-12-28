@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { orderEscrowV2Interface } from './abi';
 import { buildEvmEventId } from './eventIdentity';
 import { safeTransactionHash, type IndexerBlock, type IndexerContext } from './handlerContext';
-import { OrderEscrowV2Event } from './model';
+import { OrderEscrowV2Event, OverviewSnapshot } from './model';
+import { OVERVIEW_SNAPSHOT_ID } from './overviewAggregate';
 import { isNonRetryablePersistenceError } from './persistence';
 import {
   describeError,
@@ -116,4 +117,24 @@ export async function processOrderEscrowV2Batch(
     }
     throw error;
   }
+
+  // Stored with the events, so a reader can tell a quiet escrow from blocks that are not indexed yet. The
+  // version 1 trade counters stay zero.
+  const last = ctx.blocks[ctx.blocks.length - 1]?.header;
+  if (last)
+    await ctx.store.upsert(
+      new OverviewSnapshot({
+        id: OVERVIEW_SNAPSHOT_ID,
+        totalTrades: 0,
+        lockedTrades: 0,
+        stage1Trades: 0,
+        stage2Trades: 0,
+        completedTrades: 0,
+        disputedTrades: 0,
+        cancelledTrades: 0,
+        lastProcessedBlock: BigInt(last.height),
+        lastIndexedAt: new Date(last.timestamp || 0),
+        lastTradeEventAt: null,
+      }),
+    );
 }

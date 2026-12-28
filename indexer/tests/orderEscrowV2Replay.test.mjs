@@ -5,7 +5,7 @@ import { ADDRESS, PoisonLogHaltError, require } from './batchFixture.mjs';
 
 const { processOrderEscrowV2Batch } = require('../lib/orderEscrowV2Projection');
 const { orderEscrowV2Interface } = require('../lib/abi');
-const { IndexerEventIdentity, OrderEscrowV2Event } = require('../lib/model');
+const { IndexerEventIdentity, OrderEscrowV2Event, OverviewSnapshot } = require('../lib/model');
 
 const log = (name, args) => ({
   ...orderEscrowV2Interface.encodeEventLog(name, args),
@@ -27,8 +27,9 @@ function harness() {
   const store = {
     find: async (model) => [...table(model).values()],
     insert: save,
-    upsert: async (rows) => {
-      upserted.push(...rows);
+    upsert: async (saved) => {
+      const rows = [saved].flat();
+      upserted.push(...rows.filter((row) => !(row instanceof OverviewSnapshot)));
       await save(rows);
     },
   };
@@ -50,6 +51,18 @@ function harness() {
     );
   return { run, runLogs, table, quarantined, upserted };
 }
+
+test('version 2 stores how far it read, also for blocks without an event', async () => {
+  const { runLogs, table } = harness();
+  await runLogs([]);
+  const [snapshot] = table(OverviewSnapshot).values();
+  assert.equal(snapshot.lastProcessedBlock, 15n);
+  const stopped = harness();
+  await stopped.run(funding(5n));
+  stopped.table(OverviewSnapshot).clear();
+  await assert.rejects(stopped.run(funding(6n)), PoisonLogHaltError);
+  assert.equal(stopped.table(OverviewSnapshot).size, 0);
+});
 
 test('version 2 replay keeps one event and its identity', async () => {
   const { run, table, quarantined } = harness();
