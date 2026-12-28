@@ -13,6 +13,7 @@ jest.mock('../src/database/queries', () => ({
   getTreasuryClaimEventByBatchId: jest.fn(),
   listLedgerEntryAccountingProjections: jest.fn(),
   listQuarantinedOrderV2Fees: jest.fn().mockResolvedValue([]),
+  listUnmatchedOrderV2Sweeps: jest.fn().mockResolvedValue([]),
   listSweepBatches: jest.fn(),
 }));
 

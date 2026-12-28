@@ -1,0 +1,56 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ */
+import { OrderEscrowV2__factory } from '@agroasys/sdk';
+import type { OrderChain } from '../../../oracle/tests/helpers/orderChain';
+
+/** Reads the fees of the escrow on this local chain into the configured database, up to the final block. */
+export async function ingestionOf(chain: OrderChain) {
+  // Loaded late: these modules read the configuration of the test database.
+  const { OrderV2FeeIngestion } = await import('../../src/core/orderV2FeeIngestion');
+  const { ORDER_V2_FEE_EVENTS } = await import('../../src/indexer/orderV2Client');
+  const { OrderV2FeeReader } = await import('../../src/core/orderV2Fees');
+  const deployment = {
+    chainId: chain.deployment.chainId,
+    escrowAddress: chain.escrowAddress.toLowerCase(),
+    usdcAddress: chain.tokenAddress.toLowerCase(),
+    deploymentBlock: 0,
+  };
+  while ((await chain.provider.getCode(chain.escrowAddress, deployment.deploymentBlock)) === '0x')
+    deployment.deploymentBlock += 1;
+  const abi = OrderEscrowV2__factory.createInterface();
+  /** What the indexer would find: the position of each event and nothing about its amounts. */
+  const find = async (toBlock: number, names: string[]) =>
+    (await chain.provider.getLogs({ address: chain.escrowAddress, fromBlock: 0, toBlock })).flatMap(
+      (log) => {
+        const event = abi.parseLog(log);
+        if (!event || !names.includes(event.name)) return [];
+        return [
+          {
+            eventName: event.name,
+            orderKey: event.args[0] as string,
+            txHash: log.transactionHash,
+            blockNumber: log.blockNumber,
+            logIndex: log.index,
+          },
+        ];
+      },
+    );
+  const reader = new OrderV2FeeReader(chain.provider, deployment, async (orderKey) => {
+    const finalized = (await chain.provider.getBlock('finalized'))!.number;
+    return (await find(finalized, ['OrderFunded'])).find((event) => event.orderKey === orderKey)!;
+  });
+  const ingestion = new OrderV2FeeIngestion(
+    deployment,
+    {
+      fetchFeeEvents: async ({ after, toBlock }) =>
+        (await find(toBlock, ORDER_V2_FEE_EVENTS)).filter(
+          (event) =>
+            event.blockNumber > after.blockNumber ||
+            (event.blockNumber === after.blockNumber && event.logIndex > after.logIndex),
+        ),
+    },
+    reader,
+  );
+  return async () => ingestion.ingest(0, (await chain.provider.getBlock('finalized'))!.number);
+}

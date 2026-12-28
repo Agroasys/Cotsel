@@ -70,6 +70,39 @@ function sameAmount(left: string, right: string): boolean {
   }
 }
 
+/** Whether the only token movement of the escrow in this receipt is exactly the given one. */
+export function movesExactly(
+  logs: ReadonlyArray<SettlementLog>,
+  tokenAddress: string,
+  expected: { from: string; to: string; amountRaw: string },
+): boolean {
+  const token = new Interface([
+    'event Transfer(address indexed from,address indexed to,uint256 value)',
+  ]);
+  const transfers = logs
+    .filter((log) => normalizeLogAddress(log.address) === normalizeLogAddress(tokenAddress))
+    .flatMap((log) => {
+      try {
+        const parsed = token.parseLog({ topics: [...(log.topics ?? [])], data: log.data ?? '0x' });
+        return parsed?.name === 'Transfer' &&
+          (sameAddress(String(parsed.args.from), expected.from) ||
+            sameAddress(String(parsed.args.to), expected.from))
+          ? [parsed]
+          : [];
+      } catch {
+        return [];
+      }
+    });
+  const [transfer] = transfers;
+  return (
+    transfers.length === 1 &&
+    sameAddress(String(transfer.args.from), expected.from) &&
+    sameAddress(String(transfer.args.to), expected.to) &&
+    sameAmount(String(transfer.args.value), expected.amountRaw) &&
+    BigInt(expected.amountRaw) > 0n
+  );
+}
+
 /**
  * The receipt must carry exactly one `TreasuryClaimed` log from the expected
  * escrow, and its decoded arguments must equal the claim being matched. More
@@ -130,31 +163,12 @@ export function verifyTreasuryClaimLog(params: {
       matched: false,
       detail: 'TreasuryClaimed accounting identity differs from the original escrow treasury',
     };
-  const token = new Interface([
-    'event Transfer(address indexed from,address indexed to,uint256 value)',
-  ]);
-  const transfers = params.logs
-    .filter((log) => normalizeLogAddress(log.address) === normalizeLogAddress(params.tokenAddress))
-    .flatMap((log) => {
-      try {
-        const parsed = token.parseLog({ topics: [...(log.topics ?? [])], data: log.data ?? '0x' });
-        return parsed?.name === 'Transfer' &&
-          (sameAddress(String(parsed.args.from), emitter) ||
-            sameAddress(String(parsed.args.to), emitter))
-          ? [parsed]
-          : [];
-      } catch {
-        return [];
-      }
-    });
-  const transfer = transfers[0];
   if (
-    transfers.length !== 1 ||
-    !transfer ||
-    !sameAddress(String(transfer.args.from), emitter) ||
-    !sameAddress(String(transfer.args.to), observed.payoutReceiver) ||
-    !sameAmount(String(transfer.args.value), observed.amountRaw) ||
-    BigInt(observed.amountRaw) <= 0n
+    !movesExactly(params.logs, params.tokenAddress, {
+      from: params.emitter,
+      to: observed.payoutReceiver,
+      amountRaw: observed.amountRaw,
+    })
   )
     return {
       matched: false,

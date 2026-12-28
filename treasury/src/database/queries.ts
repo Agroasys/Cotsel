@@ -14,7 +14,9 @@ export {
   listLedgerEntryAccountingProjections,
 } from './queries/accountingProjections';
 export {
+  findOrderV2Sweep,
   listQuarantinedOrderV2Fees,
+  listUnmatchedOrderV2Sweeps,
   advanceOrderV2Cursor,
   readOrderV2Cursor,
   recordOrderV2FeeEvent,

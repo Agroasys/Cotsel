@@ -1,0 +1,254 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * A withdrawal of order escrow V2 fees, from the approved batch to the executed one, with the compiled contract on a
+ * local chain and the real Treasury schema. Needs a local PostgreSQL, a local `anvil` and compiled contracts.
+ */
+import { Pool } from 'pg';
+import { treasurySweepBatchReference } from '@agroasys/sdk';
+import { id, Wallet, type TransactionReceipt } from 'ethers';
+import { OrderChain } from '../../oracle/tests/helpers/orderChain';
+import type { SweepBatch } from '../src/types';
+import { ingestionOf } from './helpers/orderV2LocalChain';
+import {
+  applyTreasuryTestEnv,
+  provisionTreasuryDatabase,
+  runPostgresIntegrationTests,
+} from './helpers/treasuryPostgres';
+
+const suite =
+  runPostgresIntegrationTests && process.env.RUN_TREASURY_ORDER_CHAIN === 'true'
+    ? describe
+    : describe.skip;
+const TERMS = {
+  total: 1_009_000_000n,
+  firstTranche: 595_000_000n,
+  finalTranche: 400_000_000n,
+  logisticsFee: 0n,
+  platformFees: 14_000_000n,
+};
+const PERIOD_ENDS = new Date('2100-01-01');
+
+suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
+  jest.setTimeout(120_000);
+  let chain: OrderChain;
+  let database: Pool;
+  let cleanup: (() => Promise<void>) | undefined;
+  let connection: typeof import('../src/database/connection');
+  let queries: typeof import('../src/database/queries');
+  let matcher: import('../src/core/sweepExecutionMatcher').SweepExecutionMatcherService;
+  let ingest: () => Promise<unknown>;
+  let treasury: Wallet;
+  let periodId: number;
+  const fetchTreasuryClaimEventByTxHash = jest.fn(async () => null);
+
+  beforeAll(async () => {
+    const provisioned = await provisionTreasuryDatabase('treasury_order_v2_sweep');
+    cleanup = provisioned.cleanup;
+    applyTreasuryTestEnv(provisioned.dbName);
+    jest.resetModules();
+    connection = await import('../src/database/connection');
+    queries = await import('../src/database/queries');
+    database = new Pool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT),
+      database: provisioned.dbName,
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+    });
+    chain = await OrderChain.start();
+    treasury = new Wallet(id('treasury'), chain.provider);
+    await chain.provider.send('anvil_setBalance', [treasury.address, '0x56BC75E2D63100000']);
+    const escrowAddress = chain.escrowAddress.toLowerCase();
+    const { config } = await import('../src/config');
+    config.orderEscrowV2 = { escrowAddress, indexerGraphqlUrl: 'unused', deploymentBlock: 0 };
+    const { FinalizedTransactionVerifier } = await import('../src/core/finalizedTransaction');
+    const { SweepExecutionMatcherService } = await import('../src/core/sweepExecutionMatcher');
+    matcher = new SweepExecutionMatcherService({
+      indexerClient: { fetchTreasuryClaimEventByTxHash },
+      orderV2Verifier: new FinalizedTransactionVerifier({
+        witnesses: ['a', 'b'].map((name) => ({ id: name.repeat(64), provider: chain.provider })),
+        rail: {
+          chainId: chain.deployment.chainId,
+          escrowAddress,
+          usdcAddress: chain.tokenAddress,
+          protocol: 'order_v2',
+        },
+      }),
+    });
+    ingest = await ingestionOf(chain);
+
+    const { orderKey } = await chain.fund({}, TERMS);
+    await (
+      await chain.escrow
+        .connect(chain.oracle)
+        .releaseOrigin(
+          orderKey,
+          id('origin requirements'),
+          id('custody'),
+          2_000_000_000n,
+          await chain.now(),
+        )
+    ).wait();
+    await chain.finalize();
+    await ingest();
+    await database.query(
+      `UPDATE treasury_ledger_entries SET canonicality_state = 'CANONICAL', canonicality_verified_at = NOW()`,
+    );
+    const period = await queries.createAccountingPeriod({
+      periodKey: 'order-v2-sweep',
+      startsAt: new Date('2020-01-01'),
+      endsAt: PERIOD_ENDS,
+      createdBy: 'maker',
+      metadata: {},
+    });
+    periodId = period.id;
+  });
+  afterAll(async () => {
+    await chain?.stop();
+    await database?.end();
+    await connection?.closeConnection();
+    await cleanup?.();
+  });
+
+  const approvedBatch = async (component: string, amount: string): Promise<SweepBatch> => {
+    const batch = await queries.createSweepBatch({
+      batchKey: `batch ${component}`,
+      accountingPeriodId: periodId,
+      assetSymbol: 'USDC',
+      expectedTotalRaw: amount,
+      payoutReceiverAddress: treasury.address,
+      createdBy: 'maker',
+    });
+    const { rows } = await database.query(
+      'SELECT id FROM treasury_ledger_entries WHERE component_type = $1',
+      [component],
+    );
+    await queries.addSweepBatchEntry({
+      sweepBatchId: batch.id,
+      ledgerEntryId: rows[0].id,
+      allocatedBy: 'maker',
+      entryAmountRaw: amount,
+    });
+    await queries.updateSweepBatchStatus({
+      batchId: batch.id,
+      status: 'PENDING_APPROVAL',
+      actor: 'maker',
+    });
+    return queries.updateSweepBatchStatus({
+      batchId: batch.id,
+      status: 'APPROVED',
+      actor: 'checker',
+    });
+  };
+  const referenceOf = (batch: SweepBatch) => treasurySweepBatchReference(batch.id, batch.batch_key);
+  const sweep = async (reference: string, amount: bigint): Promise<TransactionReceipt> => {
+    const sent = await chain.escrow
+      .connect(treasury)
+      .claimTreasuryExact(reference, amount, treasury.address, (await chain.now()) + 600);
+    return (await sent.wait())!;
+  };
+  const prepared = (batch: SweepBatch, receipt: TransactionReceipt) => ({
+    batchReference: referenceOf(batch),
+    transactionHash: receipt.hash,
+    blockHash: receipt.blockHash,
+  });
+  const match = (
+    batch: SweepBatch,
+    receipt: TransactionReceipt,
+    exactPreparation: Record<string, unknown> | undefined = prepared(batch, receipt),
+  ) =>
+    matcher.matchApprovedBatch({
+      batchId: batch.id,
+      txHash: receipt.hash,
+      actor: 'executor',
+      exactPreparation,
+    });
+  const unmatched = async () =>
+    (await queries.listUnmatchedOrderV2Sweeps(PERIOD_ENDS)).map(({ tx_hash }) => tx_hash);
+
+  it('executes the batch only by its own finalized, recorded and prepared sweep', async () => {
+    const batch = await approvedBatch('SETTLEMENT_SUPPORT_FEE', '4000000');
+    // The chain clock starts at its own time. The sweep has to come after the approval.
+    await chain.advance(120);
+    const receipt = await sweep(referenceOf(batch), 4_000_000n);
+    await expect(match(batch, receipt)).rejects.toThrow(/has not read this sweep/);
+    await chain.finalize();
+    await ingest();
+    expect(await unmatched()).toEqual([receipt.hash]);
+
+    await expect(
+      matcher.matchApprovedBatch({ batchId: batch.id, txHash: receipt.hash, actor: 'executor' }),
+    ).rejects.toThrow(/no matching Gateway preparation/);
+    const good = prepared(batch, receipt);
+    for (const wrong of [
+      { batchReference: id('other') },
+      { transactionHash: id('other') },
+      { blockHash: id('other') },
+    ])
+      await expect(match(batch, receipt, { ...good, ...wrong })).rejects.toThrow(
+        /no matching Gateway preparation/,
+      );
+    await expect(
+      match(batch, receipt, {
+        ...good,
+        emergencyExecution: { registry: '0x1', administrator: '0x2' },
+      }),
+    ).rejects.toThrow(/Emergency sweeps/);
+    await database.query(
+      `UPDATE sweep_batches SET approved_at = NOW() + interval '1 day' WHERE id = $1`,
+      [batch.id],
+    );
+    await expect(match(batch, receipt)).rejects.toThrow(/after the independent batch approval/);
+    await database.query('UPDATE sweep_batches SET approved_at = $2 WHERE id = $1', [
+      batch.id,
+      batch.approved_at,
+    ]);
+    expect((await queries.getSweepBatchDetail(batch.id))?.batch.status).toBe('APPROVED');
+
+    const executed = await match(batch, receipt);
+    expect(executed).toMatchObject({
+      status: 'EXECUTED',
+      matched_sweep_tx_hash: receipt.hash,
+      executed_by: 'executor',
+    });
+    expect(await queries.getTreasuryClaimEventByBatchId(batch.id)).toMatchObject({
+      source_event_id: expect.stringMatching(/^order_v2:\d+$/),
+      amount_raw: '4000000',
+      payout_receiver: treasury.address.toLowerCase(),
+      triggered_by: treasury.address.toLowerCase(),
+    });
+    expect(await unmatched()).toEqual([]);
+    // Asking again changes nothing, and the later steps can prove the same sweep again.
+    expect((await match(batch, receipt)).status).toBe('EXECUTED');
+    expect(await matcher.revalidateMatchedBatch(batch.id)).toMatchObject({
+      transactionHash: receipt.hash,
+      blockHash: receipt.blockHash,
+    });
+    expect(fetchTreasuryClaimEventByTxHash).not.toHaveBeenCalled();
+  });
+
+  it('leaves a sweep without its batch visible, and blocks the close of the period', async () => {
+    const batch = await approvedBatch('PLATFORM_FEE', '10000000');
+    await chain.advance(120);
+    const stray = await sweep(id('no batch'), 1_000_000n);
+    const partial = await sweep(referenceOf(batch), 9_000_000n);
+    await chain.finalize();
+    await ingest();
+    await expect(match(batch, stray)).rejects.toThrow(/has not read this sweep/);
+    await expect(match(batch, partial)).rejects.toThrow(/amount does not match/);
+    expect(await unmatched()).toEqual([stray.hash, partial.hash]);
+    const { loadTreasuryAccountingPeriodClosePacket } = await import('../src/core/closeReporting');
+    const { ReconciliationGateService } = await import('../src/core/reconciliationGate');
+    const packet = await loadTreasuryAccountingPeriodClosePacket(
+      periodId,
+      new ReconciliationGateService({ pool: null }),
+    );
+    expect(packet.ready_for_close).toBe(false);
+    expect(
+      packet.blocking_issues
+        .filter(({ code }) => code === 'ORDER_V2_SWEEP_UNMATCHED')
+        .map(({ details }) => details.transactionHash),
+    ).toEqual([stray.hash, partial.hash]);
+  });
+});
