@@ -35,12 +35,14 @@ type TriggerRequestBody = {
 
 type RedriveRequestBody = TriggerRequestBody & {
   triggerType?: TriggerType;
+  expectedIdempotencyKey?: string;
 };
 type RouteParams = Record<string, string | string[]>;
 type TriggerListQuery = {
   status?: string;
   tradeId?: string;
   limit?: string;
+  offset?: string;
 };
 
 type TriggerExecutionResult = {
@@ -154,6 +156,7 @@ function parseRedriveBody(body: unknown): {
   tradeId: string;
   requestId: string;
   triggerType: TriggerType;
+  expectedIdempotencyKey?: string;
 } {
   const payload = requireObject(body, 'body') as unknown as RedriveRequestBody;
 
@@ -161,6 +164,12 @@ function parseRedriveBody(body: unknown): {
     tradeId: requireString(payload.tradeId, 'tradeId'),
     requestId: requireString(payload.requestId, 'requestId'),
     triggerType: requireEnum(payload.triggerType, ORACLE_TRIGGER_TYPES, 'triggerType'),
+    ...(payload.expectedIdempotencyKey !== undefined && {
+      expectedIdempotencyKey: requireString(
+        payload.expectedIdempotencyKey,
+        'expectedIdempotencyKey',
+      ),
+    }),
   };
 }
 
@@ -177,6 +186,7 @@ function parseTriggerListQuery(query: TriggerListQuery): {
   status?: TriggerStatus;
   tradeId?: string;
   limit: number;
+  offset: number;
 } {
   const limit =
     query.limit === undefined
@@ -189,6 +199,10 @@ function parseTriggerListQuery(query: TriggerListQuery): {
     throw new HttpError(400, 'BadRequest', 'limit must be between 1 and 200');
   }
 
+  if (query.offset !== undefined && !/^\d{1,6}$/.test(query.offset)) {
+    throw new HttpError(400, 'BadRequest', 'offset must be a non-negative integer');
+  }
+
   if (query.status !== undefined && !ORACLE_TRIGGER_STATUSES.includes(query.status)) {
     throw new HttpError(400, 'BadRequest', 'status is invalid');
   }
@@ -197,6 +211,7 @@ function parseTriggerListQuery(query: TriggerListQuery): {
     status: query.status as TriggerStatus | undefined,
     tradeId: query.tradeId?.trim() || undefined,
     limit,
+    offset: Number(query.offset ?? 0),
   };
 }
 
@@ -230,6 +245,9 @@ function serializeTrigger(trigger: Trigger) {
     approvedAt: trigger.approved_at?.toISOString() ?? null,
     rejectedBy: trigger.rejected_by,
     rejectedAt: trigger.rejected_at?.toISOString() ?? null,
+    rejectionReason: trigger.rejection_reason ?? null,
+    dispatchStartedAt: trigger.dispatch_started_at?.toISOString() ?? null,
+    fundedBinding: trigger.funded_binding ?? null,
   };
 }
 
@@ -405,13 +423,11 @@ export class OracleController {
     res: Response<OracleResponse | ErrorResponse>,
   ): Promise<void> {
     try {
-      const { tradeId, triggerType, requestId } = parseRedriveBody(req.body);
-      Logger.info('Re-drive request received', { tradeId, triggerType, requestId });
+      const reviewed = parseRedriveBody(req.body);
+      Logger.info('Re-drive request received', reviewed);
 
       const result = await this.triggerManager.executeTrigger({
-        tradeId,
-        requestId,
-        triggerType,
+        ...reviewed,
         requestHash: req.hmacSignature,
         isRedrive: true,
       });

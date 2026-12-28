@@ -1,3 +1,4 @@
+import { HttpError } from '@agroasys/shared-http';
 import { triggerFinality } from './trigger-finality';
 import { SDKClient } from '../blockchain/sdk-client';
 import { StateValidator } from './state-validator';
@@ -32,6 +33,24 @@ import {
 import type { TriggerRequest, TriggerResponse } from './trigger-manager-types';
 export type { TriggerRequest, TriggerResponse } from './trigger-manager-types';
 
+/**
+ * A re-drive targets the latest trigger of its action. Without this check, a repeated
+ * request would re-drive the replacement that the first request created.
+ */
+function assertAwaitingRedrive(latest: Trigger | null, expectedIdempotencyKey: string): void {
+  if (
+    latest?.idempotency_key !== expectedIdempotencyKey ||
+    latest.status !== TriggerStatus.EXHAUSTED_NEEDS_REDRIVE ||
+    latest.dispatch_started_at
+  ) {
+    throw new HttpError(
+      409,
+      'ReviewedTriggerChanged',
+      'The reviewed trigger is no longer waiting for a re-drive',
+    );
+  }
+}
+
 export class TriggerManager {
   constructor(
     private sdkClient: SDKClient,
@@ -64,6 +83,9 @@ export class TriggerManager {
     });
 
     const latestTrigger = await getLatestTriggerByActionKey(actionKey);
+    if (request.expectedIdempotencyKey) {
+      assertAwaitingRedrive(latestTrigger, request.expectedIdempotencyKey);
+    }
     if (
       request.fundedBinding &&
       latestTrigger &&
@@ -295,36 +317,37 @@ export class TriggerManager {
   }
 
   async resumeAfterApproval(idempotencyKey: string, actor: string): Promise<TriggerResponse> {
-    const updated = await approveTrigger(idempotencyKey, actor);
+    const { action_key: actionKey } = await this.requireTrigger(idempotencyKey);
 
-    if (!updated) {
-      const existing = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (!existing) {
-        throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
-      }
-      return buildResponseFromTrigger(existing, 'Trigger already processed');
-    }
-
-    return this.actionLock.withLock(updated.action_key, async () => {
-      const current = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (current && isTriggerAlreadyCompleted(current)) {
-        return this.handleExistingTrigger(current, current.action_key);
+    return this.actionLock.withLock(actionKey, async () => {
+      const current = await this.requireTrigger(idempotencyKey);
+      if (current.status !== TriggerStatus.PENDING_APPROVAL) {
+        return buildResponseFromTrigger(current, 'Trigger already processed');
       }
 
-      // Approval resumes straight into executeWithRetry, bypassing the
-      // executeTrigger checks, so re-assert them here.
-      await this.assertTradeMayProgress(updated.trade_id);
+      // Check before the approval is stored. An approval spent on a paused or
+      // contained trade would leave a trigger that nothing can resume.
+      await this.assertTradeMayProgress(current.trade_id);
 
-      incrementOracleApproved(updated.action_key);
+      const approved = await approveTrigger(idempotencyKey, actor);
+      if (!approved) {
+        // A rejection does not take the action lock, so it can land in between.
+        return buildResponseFromTrigger(
+          await this.requireTrigger(idempotencyKey),
+          'Trigger already processed',
+        );
+      }
 
-      Logger.audit('TRIGGER_APPROVED', updated.trade_id, {
-        actionKey: updated.action_key,
+      incrementOracleApproved(actionKey);
+
+      Logger.audit('TRIGGER_APPROVED', approved.trade_id, {
+        actionKey,
         idempotencyKey,
         actor,
-        approvedAt: updated.approved_at,
+        approvedAt: approved.approved_at,
       });
 
-      return this.executeWithRetry(updated, updated.action_key);
+      return this.executeWithRetry(approved, actionKey);
     });
   }
 
@@ -336,11 +359,10 @@ export class TriggerManager {
     const updated = await rejectTrigger(idempotencyKey, actor, reason);
 
     if (!updated) {
-      const existing = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (!existing) {
-        throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
-      }
-      return buildResponseFromTrigger(existing, 'Trigger already processed');
+      return buildResponseFromTrigger(
+        await this.requireTrigger(idempotencyKey),
+        'Trigger already processed',
+      );
     }
 
     incrementOracleRejected(updated.action_key);
@@ -354,6 +376,12 @@ export class TriggerManager {
     });
 
     return buildResponseFromTrigger(updated, `Trigger rejected by ${actor}`);
+  }
+
+  private async requireTrigger(idempotencyKey: string): Promise<Trigger> {
+    const trigger = await getTriggerByIdempotencyKey(idempotencyKey);
+    if (!trigger) throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
+    return trigger;
   }
 
   private async createNewTrigger(request: TriggerRequest, actionKey: string): Promise<Trigger> {

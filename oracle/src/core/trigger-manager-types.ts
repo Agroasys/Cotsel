@@ -9,6 +9,8 @@ export interface TriggerRequest {
   triggerType: TriggerType;
   requestHash?: string;
   isRedrive?: boolean;
+  /** The trigger the operator reviewed. A re-drive refuses if the action has moved on since. */
+  expectedIdempotencyKey?: string;
 }
 
 export interface TriggerResponse {

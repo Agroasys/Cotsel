@@ -200,8 +200,12 @@ curl -X POST http://127.0.0.1:3001/api/oracle/redrive \
   -H "Authorization: Bearer ${ORACLE_API_KEY}" \
   -H "x-timestamp: <unix-ms>" \
   -H "x-signature: <hmac-sha256>" \
-  -d '{"tradeId":"123","triggerType":"RELEASE_STAGE_1","requestId":"manual-redrive-001"}'
+  -d '{"tradeId":"123","triggerType":"RELEASE_STAGE_1","requestId":"manual-redrive-001","expectedIdempotencyKey":"<reviewed idempotency key>"}'
 ```
+
+`expectedIdempotencyKey` names the trigger that you reviewed. The oracle answers `409` if that
+trigger is no longer the latest one, or no longer waits for a redrive. Always send it. Without it,
+a repeated request can redrive the replacement trigger.
 
 ## Expected Results
 
@@ -274,6 +278,9 @@ Before calling `/approve`, verify all of the following:
    - `CONFIRM_ARRIVAL` -> trade must be `IN_TRANSIT`
    - `FINALIZE_TRADE` -> trade must be `ARRIVAL_CONFIRMED` and dispute window expired
 4. Confirm no recent `CONFIRMED` or `SUBMITTED` trigger exists for the same `action_key`.
+
+If the trade is paused or contained, `/approve` refuses and the trigger stays `PENDING_APPROVAL`.
+Approve it again after the pause or containment ends.
 
 All approve and reject actions are also emitted as `audit`-level log entries
 (`TRIGGER_APPROVED`, `TRIGGER_REJECTED`) searchable by `idempotencyKey` and `tradeId`.

@@ -72,6 +72,7 @@ export interface Trigger {
   approved_at: Date | null;
   rejected_by: string | null;
   rejected_at: Date | null;
+  rejection_reason?: string | null;
 }
 
 export interface CreateTriggerData {

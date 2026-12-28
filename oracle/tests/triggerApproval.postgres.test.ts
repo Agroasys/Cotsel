@@ -1,0 +1,205 @@
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { Pool } from 'pg';
+import { runVersionedMigrations } from '@agroasys/shared-db/migrate';
+import { createPostgresOracleActionLock } from '../src/core/oracle-action-lock';
+import { claimTriggerDispatch } from '../src/database/oracle-dispatch-reservation';
+import { TriggerManager } from '../src/core/trigger-manager';
+import { TriggerStatus, TriggerType } from '../src/types/trigger';
+import { TradeContainedError } from '../src/utils/errors';
+import { fundedBindingFixture } from './helpers/fundedBinding';
+
+let mockRuntimePool: Pool;
+jest.mock('../src/database/connection', () => ({
+  pool: {
+    query: (...args: unknown[]) =>
+      (mockRuntimePool.query as (...values: unknown[]) => unknown)(...args),
+    connect: () => mockRuntimePool.connect(),
+  },
+}));
+
+const suite = process.env.RUN_ORACLE_DISPATCH_POSTGRES === 'true' ? describe : describe.skip;
+
+suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
+  let admin: Pool;
+  let database: string;
+  let role: string;
+  // The database refuses to drop a dispatch claim, so each test has its own trade and signer.
+  let tradeId = 0;
+  const release = jest.fn();
+  const isTradePaused = jest.fn();
+  const assertMayProgress = jest.fn();
+
+  const key = (requestId: string) => `RELEASE_STAGE_1:${tradeId}:${requestId}`;
+  const signerScope = () => `31337:0x${String(tradeId).padStart(40, '0')}`;
+  const manager = () =>
+    new TriggerManager(
+      {
+        getDispatchSignerScope: async () => signerScope(),
+        assertFundedBinding: async () => undefined,
+        getTrade: async () => ({ tradeId: String(tradeId), status: 0 }),
+        releaseFundsStage1: release,
+        isTradePaused,
+      } as unknown as ConstructorParameters<typeof TriggerManager>[0],
+      1,
+      0,
+      undefined,
+      true,
+      createPostgresOracleActionLock(mockRuntimePool),
+      {
+        assertMayProgress,
+        checkReadiness: async () => undefined,
+        close: async () => undefined,
+      },
+    );
+
+  const insert = (requestId: string, status: TriggerStatus) =>
+    mockRuntimePool.query(
+      `INSERT INTO oracle_triggers
+         (action_key, request_id, idempotency_key, trade_id, trigger_type, status, funded_binding)
+       VALUES ($1, $2, $3, $4, 'RELEASE_STAGE_1', $5, $6::jsonb)`,
+      [
+        `RELEASE_STAGE_1:${tradeId}`,
+        requestId,
+        key(requestId),
+        String(tradeId),
+        status,
+        JSON.stringify(fundedBindingFixture(TriggerType.RELEASE_STAGE_1, String(tradeId))),
+      ],
+    );
+  const rows = async () =>
+    (
+      await mockRuntimePool.query(
+        'SELECT idempotency_key, status, approved_by FROM oracle_triggers WHERE trade_id = $1 ORDER BY id',
+        [String(tradeId)],
+      )
+    ).rows;
+  const redrive = (expectedIdempotencyKey: string) =>
+    manager().executeTrigger({
+      tradeId: String(tradeId),
+      requestId: 'operator-request',
+      triggerType: TriggerType.RELEASE_STAGE_1,
+      isRedrive: true,
+      expectedIdempotencyKey,
+    });
+
+  beforeAll(async () => {
+    const url = new URL(
+      process.env.ORACLE_DISPATCH_POSTGRES_ADMIN_URL ??
+        'postgresql://postgres:postgres@127.0.0.1:5432/postgres',
+    );
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+      throw new Error('Disposable Oracle proof requires local PostgreSQL');
+    admin = new Pool({ connectionString: url.toString() });
+    database = `oracle_approval_${randomBytes(6).toString('hex')}`;
+    role = `${database}_runtime`;
+    await admin.query(`CREATE ROLE ${role} NOLOGIN NOSUPERUSER NOBYPASSRLS`);
+    await admin.query(`CREATE DATABASE ${database}`);
+    url.pathname = `/${database}`;
+    mockRuntimePool = new Pool({ connectionString: url.toString(), max: 8 });
+    await runVersionedMigrations({
+      pool: mockRuntimePool,
+      serviceName: 'oracle',
+      runtimeDbUser: role,
+      manifestPath: path.resolve(__dirname, '../src/database/migrations.json'),
+    });
+  }, 30000);
+
+  afterAll(async () => {
+    await mockRuntimePool?.end();
+    if (admin) {
+      if (database) await admin.query(`DROP DATABASE IF EXISTS ${database}`);
+      if (role) await admin.query(`DROP ROLE IF EXISTS ${role}`);
+      await admin.end();
+    }
+  });
+
+  beforeEach(() => {
+    tradeId += 1;
+    release
+      .mockReset()
+      .mockImplementation(async (_tradeId: string, broadcast: (hash: string) => unknown) => {
+        const txHash = `0x${'a'.repeat(64)}`;
+        await broadcast(txHash);
+        return { txHash, blockNumber: 1 };
+      });
+    isTradePaused.mockReset().mockResolvedValue(false);
+    assertMayProgress.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('keeps a trigger approvable after a paused trade refuses it', async () => {
+    await insert('r1', TriggerStatus.PENDING_APPROVAL);
+    isTradePaused.mockResolvedValueOnce(true);
+
+    await expect(manager().resumeAfterApproval(key('r1'), 'operator')).rejects.toThrow(/paused/);
+    expect(await rows()).toEqual([
+      {
+        idempotency_key: key('r1'),
+        status: TriggerStatus.PENDING_APPROVAL,
+        approved_by: null,
+      },
+    ]);
+
+    const resumed = await manager().resumeAfterApproval(key('r1'), 'operator');
+    expect(resumed.status).toBe(TriggerStatus.SUBMITTED);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a trigger approvable after a containment refuses it', async () => {
+    await insert('r1', TriggerStatus.PENDING_APPROVAL);
+    assertMayProgress.mockRejectedValueOnce(new TradeContainedError('1', 'INC-1', 'contained'));
+
+    await expect(manager().resumeAfterApproval(key('r1'), 'operator')).rejects.toThrow(/contained/);
+    expect((await rows())[0].status).toBe(TriggerStatus.PENDING_APPROVAL);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('sends once when two operators approve at the same time', async () => {
+    await insert('r1', TriggerStatus.PENDING_APPROVAL);
+
+    const results = await Promise.all([
+      manager().resumeAfterApproval(key('r1'), 'first'),
+      manager().resumeAfterApproval(key('r1'), 'second'),
+    ]);
+
+    expect(results.map(({ status }) => status)).toEqual(['SUBMITTED', 'SUBMITTED']);
+    expect(results.filter(({ message }) => message === 'Trigger already processed')).toHaveLength(
+      1,
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-drives a reviewed trigger once, even when the new attempt also exhausts', async () => {
+    await insert('r1', TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+    assertMayProgress
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new TradeContainedError('1', 'INC-1', 'contained'));
+
+    const first = await redrive(key('r1'));
+    expect(first.status).toBe(TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+
+    await expect(redrive(key('r1'))).rejects.toMatchObject({ statusCode: 409 });
+    expect(await rows()).toHaveLength(2);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('refuses a reviewed trigger that is no longer waiting for a re-drive', async () => {
+    await insert('r1', TriggerStatus.REJECTED);
+
+    await expect(redrive(key('r1'))).rejects.toMatchObject({ statusCode: 409 });
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('never re-drives a trigger that has already started its dispatch', async () => {
+    await insert('r1', TriggerStatus.EXECUTING);
+    expect(await claimTriggerDispatch(key('r1'), signerScope())).toBe(true);
+    await mockRuntimePool.query(
+      'UPDATE oracle_triggers SET status = $1 WHERE idempotency_key = $2',
+      [TriggerStatus.EXHAUSTED_NEEDS_REDRIVE, key('r1')],
+    );
+
+    await expect(redrive(key('r1'))).rejects.toMatchObject({ statusCode: 409 });
+    expect(await rows()).toHaveLength(1);
+    expect(release).not.toHaveBeenCalled();
+  });
+});
