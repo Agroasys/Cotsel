@@ -22,6 +22,7 @@ async function getReady(options: Parameters<typeof createRouter>[1]) {
   const app = express();
   app.use('/api/treasury/v1', createRouter(stubController, options));
   const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
   try {
     const { port } = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${port}/api/treasury/v1/ready`);
