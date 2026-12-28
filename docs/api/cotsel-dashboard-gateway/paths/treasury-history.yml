@@ -1,0 +1,57 @@
+paths:
+  /treasury/entries/{recordId}/history:
+    get:
+      tags: [Treasury]
+      summary: Read the adjustment and correction history of one ledger entry
+      description: >
+        Requires treasury-read access. Combines the append-only records that Treasury owns. An
+        approved correction names the conflict that it resolves and its approval. This API has no
+        correction command.
+      operationId: getTreasuryEntryHistory
+      parameters:
+        - in: path
+          name: recordId
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Records, newest first. An empty list means that nothing was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreasuryRecordHistoryResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '502': { $ref: '#/components/responses/UpstreamUnavailableError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /treasury/sweep-batches/{recordId}/history:
+    get:
+      tags: [Treasury]
+      summary: Read the adjustment and correction history of one sweep batch
+      description: >
+        Requires treasury-read access. Combines the append-only records that Treasury owns. An
+        approved correction names the conflict that it resolves and its approval. This API has no
+        correction command.
+      operationId: getTreasurySweepBatchHistory
+      parameters:
+        - in: path
+          name: recordId
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Records, newest first. An empty list means that nothing was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreasuryRecordHistoryResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '502': { $ref: '#/components/responses/UpstreamUnavailableError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }

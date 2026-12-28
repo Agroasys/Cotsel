@@ -54,6 +54,7 @@ import { EvidenceReadService } from './core/evidenceReadService';
 import { OperationsSummaryService } from './core/operationsSummaryService';
 import { createOperationsDiagnosticReaders } from './core/operationsDiagnosticReaders';
 import { OverviewService } from './core/overviewService';
+import { TreasuryHistoryService } from './core/treasuryHistory';
 import { TreasuryReadService } from './core/treasuryReadService';
 import { TreasuryWorkflowService } from './core/treasuryWorkflowService';
 import { ReconciliationReadService } from './core/reconciliationReadService';
@@ -371,6 +372,7 @@ async function bootstrap(): Promise<void> {
       config,
       treasuryReadService,
       treasuryWorkflowService,
+      treasuryHistory: new TreasuryHistoryService(orchestrator),
       auditLogStore,
     }),
   );

@@ -4481,6 +4481,78 @@ paths:
           $ref: '#/components/responses/UpstreamUnavailableError'
         '503':
           $ref: '#/components/responses/UpstreamUnavailableError'
+  /treasury/entries/{recordId}/history:
+    get:
+      tags:
+        - Treasury
+      summary: Read the adjustment and correction history of one ledger entry
+      description: |
+        Requires treasury-read access. Combines the append-only records that Treasury owns. An approved correction names the conflict that it resolves and its approval. This API has no correction command.
+      operationId: getTreasuryEntryHistory
+      parameters:
+        - in: path
+          name: recordId
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Records, newest first. An empty list means that nothing was recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryRecordHistoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /treasury/sweep-batches/{recordId}/history:
+    get:
+      tags:
+        - Treasury
+      summary: Read the adjustment and correction history of one sweep batch
+      description: |
+        Requires treasury-read access. Combines the append-only records that Treasury owns. An approved correction names the conflict that it resolves and its approval. This API has no correction command.
+      operationId: getTreasurySweepBatchHistory
+      parameters:
+        - in: path
+          name: recordId
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Records, newest first. An empty list means that nothing was recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryRecordHistoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
 components:
   securitySchemes:
     sessionBearer:
@@ -13492,6 +13564,110 @@ components:
               maxItems: 50
               items:
                 $ref: '#/components/schemas/TradeDisputeProposal'
+            complete:
+              type: boolean
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryHistoryRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - kind
+        - at
+        - status
+        - otherStatus
+        - actor
+        - detail
+        - evidenceReference
+        - approvalReference
+        - resolvesConflictId
+        - resolved
+        - applied
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - payout_state
+            - allocation
+            - release
+            - provider_evidence
+            - batch_evidence
+            - conflict
+            - correction
+            - bank_confirmation
+            - realization
+        at:
+          type: string
+          format: date-time
+        status:
+          type: string
+        otherStatus:
+          type:
+            - string
+            - 'null'
+        actor:
+          type:
+            - string
+            - 'null'
+        detail:
+          type:
+            - string
+            - 'null'
+        evidenceReference:
+          type:
+            - string
+            - 'null'
+        approvalReference:
+          type:
+            - string
+            - 'null'
+        resolvesConflictId:
+          type:
+            - integer
+            - 'null'
+        resolved:
+          type:
+            - boolean
+            - 'null'
+        applied:
+          type:
+            - boolean
+            - 'null'
+    TreasuryRecordHistoryResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - scope
+            - recordId
+            - records
+            - complete
+          properties:
+            scope:
+              type: string
+              enum:
+                - entry
+                - batch
+            recordId:
+              type: integer
+              minimum: 1
+            records:
+              type: array
+              maxItems: 200
+              items:
+                $ref: '#/components/schemas/TreasuryHistoryRecord'
             complete:
               type: boolean
         timestamp:

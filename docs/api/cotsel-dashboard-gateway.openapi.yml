@@ -155,6 +155,8 @@ paths:
   /operations/notifications: {$ref: ./cotsel-dashboard-gateway/paths/notification-backlog.yml#/paths/~1operations~1notifications}
   /operations/notifications/{service}: {$ref: './cotsel-dashboard-gateway/paths/notification-backlog.yml#/paths/~1operations~1notifications~1{service}'}
   /trades/{tradeId}/disputes: {$ref: './cotsel-dashboard-gateway/paths/trade-disputes.yml#/paths/~1trades~1{tradeId}~1disputes'}
+  /treasury/entries/{recordId}/history: {$ref: './cotsel-dashboard-gateway/paths/treasury-history.yml#/paths/~1treasury~1entries~1{recordId}~1history'}
+  /treasury/sweep-batches/{recordId}/history: {$ref: './cotsel-dashboard-gateway/paths/treasury-history.yml#/paths/~1treasury~1sweep-batches~1{recordId}~1history'}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}
@@ -449,6 +451,8 @@ components:
     NotificationBacklogPageResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-notification-backlog.yml#/components/schemas/NotificationBacklogPageResponse}
     TradeDisputeProposal: {$ref: ./cotsel-dashboard-gateway/components/schemas-trade-disputes.yml#/components/schemas/TradeDisputeProposal}
     TradeDisputesResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-trade-disputes.yml#/components/schemas/TradeDisputesResponse}
+    TreasuryHistoryRecord: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-history.yml#/components/schemas/TreasuryHistoryRecord}
+    TreasuryRecordHistoryResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-history.yml#/components/schemas/TreasuryRecordHistoryResponse}
     GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
     GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
     GovernanceUnpauseApprovalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseApprovalSignerRequest}

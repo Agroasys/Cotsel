@@ -39,10 +39,12 @@ removal only after gateway access logs, contract tests, and dashboard live parit
 | `GET /treasury/accounting-periods/:periodId/close-packet` | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
 | `GET /treasury/accounting-periods/:periodId/rollforward`  | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
 | `GET /treasury/entries/accounting`                        | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
-| `GET /treasury/entries/:entryId/accounting`               | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/entries/:entryId/accounting`               | `gateway/src/routes/treasuryRecordReads.ts`   | `treasury.ts`              |
 | `GET /treasury/sweep-batches`                             | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
 | `GET /treasury/sweep-batches/:batchId`                    | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
-| `GET /treasury/sweep-batches/:batchId/trace`              | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/sweep-batches/:batchId/trace`              | `gateway/src/routes/treasuryRecordReads.ts`   | `treasury.ts`              |
+| `GET /treasury/entries/:recordId/history`                 | `gateway/src/routes/treasuryRecordReads.ts`   | `treasury-history.ts`      |
+| `GET /treasury/sweep-batches/:recordId/history`           | `gateway/src/routes/treasuryRecordReads.ts`   | `treasury-history.ts`      |
 | `GET /compliance/trades/:tradeId`                         | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |
 | `GET /compliance/trades/:tradeId/attestation-status`      | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |
 | `GET /compliance/trades/:tradeId/decisions`               | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |

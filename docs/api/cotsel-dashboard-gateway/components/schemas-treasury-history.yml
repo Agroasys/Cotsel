@@ -1,0 +1,66 @@
+components:
+  schemas:
+    TreasuryHistoryRecord:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          kind,
+          at,
+          status,
+          otherStatus,
+          actor,
+          detail,
+          evidenceReference,
+          approvalReference,
+          resolvesConflictId,
+          resolved,
+          applied,
+        ]
+      properties:
+        id: { type: string }
+        kind:
+          {
+            type: string,
+            enum:
+              [
+                payout_state,
+                allocation,
+                release,
+                provider_evidence,
+                batch_evidence,
+                conflict,
+                correction,
+                bank_confirmation,
+                realization,
+              ],
+          }
+        at: { type: string, format: date-time }
+        status: { type: string }
+        otherStatus: { type: [string, 'null'] }
+        actor: { type: [string, 'null'] }
+        detail: { type: [string, 'null'] }
+        evidenceReference: { type: [string, 'null'] }
+        approvalReference: { type: [string, 'null'] }
+        resolvesConflictId: { type: [integer, 'null'] }
+        resolved: { type: [boolean, 'null'] }
+        applied: { type: [boolean, 'null'] }
+    TreasuryRecordHistoryResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [scope, recordId, records, complete]
+          properties:
+            scope: { type: string, enum: [entry, batch] }
+            recordId: { type: integer, minimum: 1 }
+            records:
+              type: array
+              maxItems: 200
+              items: { $ref: '#/components/schemas/TreasuryHistoryRecord' }
+            complete: { type: boolean }
+        timestamp: { type: string, format: date-time }

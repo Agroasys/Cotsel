@@ -14,6 +14,7 @@ Each module owns one database concern:
 - `fiatDeposits.ts`: provider deposit references.
 - `bankPayouts.ts`: bank payout confirmations.
 - `sweepBatches.ts`: sweep batches, entries, and batch reads.
+- `recordHistory.ts`: one bounded, read-only chronology for a ledger entry or sweep batch.
 - `treasuryClaims.ts`: claims, partner handoffs, and revenue realization.
 - `treasuryPartnerHandoffs.ts`: evidence-backed Treasury handoff lifecycle.
 
