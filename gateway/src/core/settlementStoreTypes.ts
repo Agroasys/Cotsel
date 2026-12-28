@@ -200,6 +200,7 @@ export interface TradeSettlementProjection {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  undeliveredCallback: SettlementHandoffRecord['undeliveredCallback'];
   providerStatus: string | null;
   txHash: string | null;
   externalReference: string | null;

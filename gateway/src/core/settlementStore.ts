@@ -806,8 +806,10 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
 
       const result = await pool.query<SettlementHandoffRow>(
         `SELECT DISTINCT ON (trade_id)
-           ${HANDOFF_COLUMNS}
+           ${HANDOFF_COLUMNS},
+           "undeliveredCallback"
          FROM settlement_handoffs
+         ${undeliveredCallbackJoin}
          WHERE trade_id = ANY($1::text[])
          ORDER BY trade_id, updated_at DESC, handoff_id DESC`,
         [tradeIds],

@@ -492,7 +492,7 @@ export function createInMemorySettlementStore(
         if (!record) {
           continue;
         }
-        map.set(tradeId, projectSettlementTrade(record));
+        map.set(tradeId, projectSettlementTrade(withUndeliveredCallback(record)));
       }
       return map;
     },

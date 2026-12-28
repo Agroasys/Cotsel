@@ -98,6 +98,7 @@ export interface DashboardTradeSettlementRecord {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  undeliveredCallback: 'dead_letter' | 'failed' | null;
   providerStatus: string | null;
   txHash: string | null;
   explorerUrl?: string | null;
@@ -702,6 +703,7 @@ export class TradeReadService implements TradeReadReader {
             executionStatus: settlementProjection.executionStatus,
             reconciliationStatus: settlementProjection.reconciliationStatus,
             callbackStatus: settlementProjection.callbackStatus,
+            undeliveredCallback: settlementProjection.undeliveredCallback ?? null,
             providerStatus: settlementProjection.providerStatus,
             txHash: settlementReference.txHash,
             ...(settlementReference.explorerUrl

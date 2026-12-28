@@ -80,6 +80,15 @@ describePostgres('settlement exception queues', () => {
         undeliveredCallback: 'dead_letter',
       });
       expect(opened && exceptionPriority(opened)).toBe('high');
+      await db.owner.query(
+        "UPDATE settlement_handoffs SET updated_at = NOW() + interval '1 minute' WHERE handoff_id = $1",
+        [lost.handoffId],
+      );
+      expect((await store.getTradeSettlementProjectionMap(['1'])).get('1')).toMatchObject({
+        handoffId: lost.handoffId,
+        callbackStatus: 'delivered',
+        undeliveredCallback: 'dead_letter',
+      });
       expect((await store.getHandoff(healthy.handoffId))?.undeliveredCallback).toBeUndefined();
       const all = await store.listHandoffs({ limit: 10, offset: 0 });
       expect(all.items.map((item) => item.handoffId)).toContain(healthy.handoffId);

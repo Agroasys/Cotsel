@@ -38,6 +38,7 @@ export function projectSettlementTrade(
     executionStatus: handoff.executionStatus,
     reconciliationStatus: handoff.reconciliationStatus,
     callbackStatus: handoff.callbackStatus,
+    undeliveredCallback: handoff.undeliveredCallback ?? null,
     providerStatus: handoff.providerStatus,
     txHash: handoff.txHash,
     externalReference: handoff.externalReference,
