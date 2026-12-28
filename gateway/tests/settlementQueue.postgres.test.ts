@@ -14,7 +14,7 @@ const describePostgres =
 describePostgres('settlement exception queues', () => {
   jest.setTimeout(60_000);
 
-  test('keeps an earlier lost callback in the queue after a later one is delivered', async () => {
+  test('keeps an earlier lost callback and a stalled handoff in the queue', async () => {
     const db = await createUserActionEnginePostgres();
     try {
       const store = createPostgresSettlementStore(db.runtime);
