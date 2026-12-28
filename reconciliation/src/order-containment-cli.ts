@@ -3,7 +3,7 @@ import { JsonRpcProvider } from 'ethers';
 import { readOrderRecovery } from './blockchain/orderGovernance';
 import { evaluateGovernedUnpause, normalizeTxHash } from './core/governedApproval';
 import type { OrderContainmentRow, OrderContainments } from './database/orderContainments';
-import { witnessEndpoints } from './order-v2-review-cli';
+import { witnessEndpoints } from './order-v2-inputs';
 
 const USAGE =
   'Usage: order-containment-cli <list | release --chain --escrow --order-key --approval-tx --rpc --witness-rpc>';

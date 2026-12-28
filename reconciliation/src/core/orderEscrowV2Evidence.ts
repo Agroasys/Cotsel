@@ -78,19 +78,7 @@ export async function collectOrderEvidence(provider: JsonRpcProvider, scope: Rev
   const blockTag = scope.checkpoint.number;
   await requireFinalizedCheckpoint(provider, scope.checkpoint);
   await requireFundingTransaction(provider, scope);
-  if (keccak256(await provider.getCode(scope.escrow, blockTag)) !== scope.codehash)
-    throw new Error('Order escrow deployment code does not match its reviewed identity');
-
-  const escrow = OrderEscrowV2__factory.connect(scope.escrow, provider);
-  const [governanceSource, governanceCode] = await Promise.all([
-    escrow.governanceSource({ blockTag }),
-    provider.getCode(scope.governanceSource, blockTag),
-  ]);
-  if (
-    governanceSource.toLowerCase() !== scope.governanceSource ||
-    keccak256(governanceCode) !== scope.governanceCodehash
-  )
-    throw new Error('Order escrow roles come from a different contract than the reviewed one');
+  const escrow = await requireReviewedCode(provider, scope);
   const [asset, trade, fundedAgreement] = await Promise.all([
     escrow.asset({ blockTag }),
     escrow.getTrade(scope.orderKey, { blockTag }),
@@ -232,7 +220,32 @@ export async function isOrderPausedAt(
   });
 }
 
-async function requireFinalizedCheckpoint(
+/** The escrow and the contract of its roles run the code that was reviewed. */
+export async function requireReviewedCode(
+  provider: JsonRpcProvider,
+  scope: Pick<
+    ReviewScope,
+    'escrow' | 'codehash' | 'governanceSource' | 'governanceCodehash' | 'checkpoint'
+  >,
+) {
+  const blockTag = scope.checkpoint.number;
+  if (keccak256(await provider.getCode(scope.escrow, blockTag)) !== scope.codehash)
+    throw new Error('Order escrow deployment code does not match its reviewed identity');
+
+  const escrow = OrderEscrowV2__factory.connect(scope.escrow, provider);
+  const [governanceSource, governanceCode] = await Promise.all([
+    escrow.governanceSource({ blockTag }),
+    provider.getCode(scope.governanceSource, blockTag),
+  ]);
+  if (
+    governanceSource.toLowerCase() !== scope.governanceSource ||
+    keccak256(governanceCode) !== scope.governanceCodehash
+  )
+    throw new Error('Order escrow roles come from a different contract than the reviewed one');
+  return escrow;
+}
+
+export async function requireFinalizedCheckpoint(
   provider: JsonRpcProvider,
   checkpoint: ReviewScope['checkpoint'],
 ) {
