@@ -131,7 +131,7 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
     }
 
     const after = await this.readBack(reviewed.row, reply);
-    if (this.decidedByAnother(command, reply, after)) {
+    if (this.decidedByAnother(command, reviewed.row, reply, after)) {
       await this.auditOutcome(command, 'refused', { resultingTriggerId: after?.view.id ?? null });
       throw alreadyDecided(command.action, after?.view.status ?? reply?.status);
     }
@@ -179,14 +179,21 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
 
   /** The Oracle answers a late decision with the result of the first one. */
   private decidedByAnother(
-    { action, actor }: OracleTriggerCommand,
+    { action, actor, requestId }: OracleTriggerCommand,
+    before: OracleTriggerRow,
     reply: OracleReply | null,
     after: OracleTriggerRow | null,
   ): boolean {
-    if (action === 'redrive') return false;
     if (reply?.idempotent === true) return true;
-    const decider = action === 'approve' ? after?.view.approvedBy : after?.view.rejectedBy;
-    return Boolean(decider) && decider !== actor;
+    if (!after) return false;
+    if (action === 'redrive') {
+      // The Oracle stores the request ID of a re-drive on the trigger that it creates.
+      return !reply && after.view.id !== before.view.id && after.view.requestId !== requestId;
+    }
+    const { approvedBy, rejectedBy } = after.view;
+    const [own, opposite] =
+      action === 'approve' ? [approvedBy, rejectedBy] : [rejectedBy, approvedBy];
+    return opposite !== null || (own !== null && own !== actor);
   }
 
   private async review(tradeId: string, triggerId: number): Promise<ReviewedTrigger> {

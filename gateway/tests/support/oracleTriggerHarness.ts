@@ -106,7 +106,10 @@ class FakeOracle {
     if (action === 'redrive') {
       const latest = this.rows[this.rows.length - 1];
       if (latest.idempotencyKey !== body.expectedIdempotencyKey) return null;
-      const created = trigger(latest.id + 1, submitted);
+      const created = trigger(latest.id + 1, {
+        ...submitted,
+        requestId: body.requestId,
+      });
       this.rows.push(created);
       return created;
     }

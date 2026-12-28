@@ -25,6 +25,9 @@ export type OracleTriggerStatus = (typeof ORACLE_TRIGGER_STATUSES)[number];
 export const ORACLE_TRIGGER_ACTIONS = ['approve', 'reject', 'redrive', 'record'] as const;
 export type OracleTriggerAction = (typeof ORACLE_TRIGGER_ACTIONS)[number];
 
+/** The command that sent a transaction records it well within this time. */
+const NORMAL_RECORDING_MS = 2 * 60_000;
+
 /** Most triggers the Oracle returns at once. A full page may hide earlier decisions. */
 export const TRADE_HISTORY_LIMIT = 200;
 
@@ -271,6 +274,7 @@ export async function reviewOracleTrigger(
   else if (
     (view.status === 'SUBMITTED' || view.status === 'CONFIRMED') &&
     view.txHash &&
+    Date.now() - Date.parse(view.submittedAt ?? view.updatedAt) > NORMAL_RECORDING_MS &&
     instruction.execution &&
     !instruction.execution.handoff.txHash
   )

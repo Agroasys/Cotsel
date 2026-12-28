@@ -125,6 +125,55 @@ describe('Oracle trigger outcomes', () => {
     }
   });
 
+  it('credits a re-drive with a lost reply only to the command that caused it', async () => {
+    const own = harness([exhausted(1)]);
+    own.oracle.reply = () => {
+      throw new Error('timed out');
+    };
+    expect((await own.act('redrive')).body.data).toMatchObject({
+      outcome: 'submitted',
+      trigger: { id: 2 },
+    });
+
+    const other = harness([exhausted(1)]);
+    other.oracle.reply = () => {
+      other.oracle.rows[1].requestId = 'another-command';
+      throw new Error('timed out');
+    };
+    expect((await other.act('redrive')).status).toBe(409);
+    expect(other.recordExecutionEvent).not.toHaveBeenCalled();
+    expect(other.outcomes()).toContain('oracle.trigger.redrive:refused');
+  });
+
+  it.each([
+    ['approve', { status: 'REJECTED', approvedBy: null, rejectedBy: 'someone-else' }],
+    ['reject', { status: 'SUBMITTED', rejectedBy: null, approvedBy: 'someone-else' }],
+  ])('does not report the opposite decision as a lost %s', async (action, decision) => {
+    const h = harness([trigger(1)]);
+    h.oracle.reply = () => {
+      Object.assign(h.oracle.rows[0], decision);
+      throw new Error('timed out');
+    };
+    expect((await h.act(action)).status).toBe(409);
+    expect(h.recordExecutionEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses a late decision even when the trigger cannot be read back', async () => {
+    const h = harness([trigger(1)]);
+    h.oracle.reply = () => {
+      h.oracle.readable = false;
+      return Response.json({ status: 'REJECTED', idempotent: true }, { status: 409 });
+    };
+    expect((await h.act('reject')).status).toBe(409);
+  });
+
+  it('does not offer to record a send that its own command may still record', async () => {
+    const submittedAt = new Date().toISOString();
+    const h = harness([trigger(1, { status: 'SUBMITTED', txHash: TX, submittedAt })]);
+    expect((await h.act('record')).status).toBe(409);
+    expect(h.recordExecutionEvent).not.toHaveBeenCalled();
+  });
+
   it('says that nothing was sent when the Oracle could not start', async () => {
     const h = harness([trigger(1)]);
     h.oracle.reply = () => Response.json({ error: 'NotStarted' }, { status: 503 });
@@ -149,7 +198,7 @@ describe('Oracle trigger outcomes', () => {
   });
 
   it('records a sent transaction on a handoff that missed it, and sends nothing', async () => {
-    const h = harness([trigger(1, { status: 'SUBMITTED', txHash: TX, blockNumber: 5 })]);
+    const h = harness([trigger(1, { status: 'SUBMITTED', txHash: TX, submittedAt: AT })]);
     expect((await h.read('/9001/1')).body.data.allowedActions).toEqual(['record']);
 
     const result = await h.act('record');

@@ -323,7 +323,7 @@ export class GatewayFailedOperationReplayer {
     throw new GatewayError(
       502,
       'UPSTREAM_UNAVAILABLE',
-      'The receiver did not accept the callback',
+      'The receiver did not confirm the callback',
       details,
     );
   }

@@ -203,7 +203,7 @@ Use **Operations > Oracle triggers** for a trade of the current deployment. Your
 3. Submit the command one time.
 4. If the outcome is `unknown`, do not submit it again. Read the trigger until its status changes.
 5. If the trigger has a transaction but its settlement handoff does not, select **Record on handoff**.
-   This sends nothing to the oracle.
+   The action appears two minutes after the send. It sends nothing to the oracle.
 
 The gateway applies the approval checklist and the limit of one redrive for each incident. If it
 refuses a second redrive, escalate to the Service Owner. The gateway does not serve triggers of an
