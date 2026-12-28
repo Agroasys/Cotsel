@@ -1,5 +1,8 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import type { SettlementHandoffRecord } from './settlementStoreTypes';
+import type {
+  SettlementCallbackDeliveryRecord,
+  SettlementHandoffRecord,
+} from './settlementStoreTypes';
 
 export const queues = ['attention', 'execution', 'delivery'] as const;
 export type Queue = (typeof queues)[number];
@@ -8,13 +11,35 @@ export type Queue = (typeof queues)[number];
 const urgent =
   "(latest_event_type = 'chain_evidence_orphaned' OR execution_status = 'broadcast_unknown' OR reconciliation_status = 'drift')";
 const execution = "execution_status IN ('rejected','failed','replaced','reverted')";
-const delivery = "callback_status IN ('dead_letter','failed')";
+// The handoff only carries its latest event's callback, so an earlier loss is read from the outbox.
+const undelivered = (statuses: string) =>
+  `(callback_status IN (${statuses}) OR handoff_id IN (SELECT handoff_id FROM settlement_callback_deliveries WHERE status IN (${statuses})))`;
+const delivery = undelivered("'dead_letter','failed'");
+/** The worst undelivered callback of each listed handoff; null when none is outstanding. */
+export const undeliveredCallbackColumn = `(SELECT CASE WHEN bool_or(d.status = 'dead_letter') THEN 'dead_letter' ELSE 'failed' END
+  FROM settlement_callback_deliveries d
+  WHERE d.handoff_id = settlement_handoffs.handoff_id AND d.status IN ('dead_letter','failed')
+  HAVING COUNT(*) > 0) AS "undeliveredCallback"`;
 export const queueFilters = {
   attention: `(${urgent} OR ${execution} OR ${delivery} OR execution_status = 'confirmation_pending')`,
   execution,
   delivery,
 };
-export const queueOrder = `CASE WHEN ${urgent} THEN 0 WHEN ${execution} OR callback_status = 'dead_letter' THEN 1 ELSE 2 END, created_at ASC, handoff_id ASC`;
+export const queueOrder = `CASE WHEN ${urgent} THEN 0 WHEN ${execution} OR ${undelivered("'dead_letter'")} THEN 1 ELSE 2 END, created_at ASC, handoff_id ASC`;
+
+/** The in-memory equivalent of `undeliveredCallbackColumn`. */
+export function undeliveredCallback(
+  handoffId: string,
+  deliveries: Iterable<SettlementCallbackDeliveryRecord>,
+): SettlementHandoffRecord['undeliveredCallback'] {
+  let worst: SettlementHandoffRecord['undeliveredCallback'] = null;
+  for (const delivery of deliveries) {
+    if (delivery.handoffId !== handoffId) continue;
+    if (delivery.status === 'dead_letter') return 'dead_letter';
+    if (delivery.status === 'failed') worst = 'failed';
+  }
+  return worst;
+}
 
 export function exceptionPriority(h: SettlementHandoffRecord) {
   if (
@@ -23,16 +48,18 @@ export function exceptionPriority(h: SettlementHandoffRecord) {
     h.reconciliationStatus === 'drift'
   )
     return 'critical';
-  if (executionFailed(h) || h.callbackStatus === 'dead_letter') return 'high';
-  if (h.callbackStatus === 'failed' || h.executionStatus === 'confirmation_pending')
-    return 'review';
+  if (executionFailed(h) || hasCallback(h, 'dead_letter')) return 'high';
+  if (hasCallback(h, 'failed') || h.executionStatus === 'confirmation_pending') return 'review';
   return null;
+}
+function hasCallback(h: SettlementHandoffRecord, status: 'dead_letter' | 'failed') {
+  return h.callbackStatus === status || h.undeliveredCallback === status;
 }
 function executionFailed(h: SettlementHandoffRecord) {
   return ['rejected', 'failed', 'replaced', 'reverted'].includes(h.executionStatus);
 }
 export function inQueue(h: SettlementHandoffRecord, queue: Queue) {
-  if (queue === 'delivery') return ['dead_letter', 'failed'].includes(h.callbackStatus);
+  if (queue === 'delivery') return hasCallback(h, 'dead_letter') || hasCallback(h, 'failed');
   return queue === 'execution' ? executionFailed(h) : exceptionPriority(h) !== null;
 }
 export function byPriority(a: SettlementHandoffRecord, b: SettlementHandoffRecord) {

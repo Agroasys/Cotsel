@@ -761,7 +761,7 @@ paths:
         - $ref: '#/components/parameters/XCorrelationId'
         - name: queue
           in: query
-          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group.
+          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group. The delivery queue also lists a handoff whose latest callback arrived while an earlier one is failed or dead-lettered.
           schema:
             type: string
             enum:
@@ -1582,7 +1582,7 @@ paths:
         - Governance
       operationId: listGovernanceReviews
       summary: Read active proposals and signer-specific review conflicts
-      description: Eligibility is an observation. Preparation revalidates the proposal and requires current signer authority.
+      description: Eligibility is an observation. Preparation revalidates the proposal and requires current signer authority. A trade recovery is eligible only while its reconciliation evidence verifies. A recovery that binds a clearance certificate also needs that certificate's review at preparation. Proposals from an earlier governance epoch are not listed.
       parameters:
         - name: signer
           in: query

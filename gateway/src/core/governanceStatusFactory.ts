@@ -30,6 +30,9 @@ export function createGovernanceStatusService(
     async certificateHash() {
       return (await resolveRecoveryRegistry(contract)).certificateHash();
     },
+    async clearanceCertificate() {
+      return (await resolveRecoveryRegistry(contract)).clearanceCertificate();
+    },
     async hasActiveUnpauseProposal() {
       return (await resolveRecoveryRegistry(contract)).hasActiveUnpauseProposal();
     },

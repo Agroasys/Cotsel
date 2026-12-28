@@ -8,6 +8,7 @@ import { ensurePreparedSigningPayload } from '../src/core/governanceSigning';
 const incidentRef = `0x${'12'.repeat(32)}`;
 const proposal = (): UnpauseProposalState => ({
   hasActiveProposal: true,
+  superseded: false,
   executed: false,
   approvalCount: 0,
   scope: 'GLOBAL',

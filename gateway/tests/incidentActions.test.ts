@@ -84,3 +84,19 @@ test('links a signed clearance to its own incident and records the subsequent ch
     }),
   ).toMatchObject({ recheck: 'failed', clearedRunKey: null });
 });
+
+test('links an episode clearance through the incident its evidence names', () => {
+  const commitment = '0x' + 'e'.repeat(64);
+  const episode = (currentIncidentRef: string, decision = 'reconciliation_episode_verified') => ({
+    ...action,
+    audit: {
+      ...action.audit,
+      unpauseBinding: { scope: 'TRADE' as const, tradeId: '42', incidentRef: commitment },
+      reconciliationEvidence: { decision, currentIncidentRef },
+    },
+  });
+  const current = encodeBytes32String('RECON-42');
+  expect(incidentAction(row, episode(current))).toMatchObject({ actionId: 'a1' });
+  expect(incidentAction(row, episode(encodeBytes32String('RECON-43')))).toBeNull();
+  expect(incidentAction(row, episode(current, 'unverified'))).toBeNull();
+});

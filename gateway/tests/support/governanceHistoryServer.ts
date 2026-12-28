@@ -16,6 +16,7 @@ import { GovernanceMutationService } from '../../src/core/governanceMutationServ
 import type { GovernanceTransactionVerifier } from '../../src/core/governanceMutationTypes';
 import { createInMemoryIdempotencyStore } from '../../src/core/idempotencyStore';
 import { createInMemoryGovernanceTransitionStore } from '../../src/core/governanceTransitionStore';
+import { UNCONFIGURED_CONTAINMENT_EVIDENCE } from '../../src/core/containmentEvidence';
 import { freshStepUp } from './stepUp';
 import type { SessionAuthentication } from '../../src/core/authSessionClient';
 
@@ -123,6 +124,7 @@ export async function startServer(
       activeOracleProposalIds: [7],
       activeTreasuryPayoutReceiverProposalIds: [],
     }),
+    getApprovalThreshold: jest.fn().mockResolvedValue(2),
     getUnpauseProposalState: jest.fn(),
     getOracleProposalState: jest.fn(),
     getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -165,6 +167,7 @@ export async function startServer(
     }),
   };
 
+  const requireRecovery = jest.fn().mockResolvedValue({});
   const simulateApproval = jest.fn().mockResolvedValue(true);
   const router = Router();
   router.use(
@@ -172,6 +175,7 @@ export async function startServer(
       authSessionClient,
       config,
       simulateApproval,
+      containmentEvidence: { ...UNCONFIGURED_CONTAINMENT_EVIDENCE, requireRecovery },
       governanceStatusService,
       governanceActionStore,
       governanceMutationService: new GovernanceMutationService(
@@ -206,6 +210,7 @@ export async function startServer(
     governanceActionStore,
     governanceStatusService,
     simulateApproval,
+    requireRecovery,
     server,
     baseUrl: `http://127.0.0.1:${address.port}/api/dashboard-gateway/v1`,
   };

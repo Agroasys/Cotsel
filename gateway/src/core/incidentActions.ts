@@ -5,13 +5,19 @@ import type { GovernanceActionRecord, GovernanceActionStore } from './governance
 // A freeze decision or an unpause signature is never proof of an upstream correction.
 export function incidentAction(row: VerifiedContainment, a: GovernanceActionRecord) {
   const binding = a.audit.unpauseBinding;
+  // An episode clearance binds a commitment; its prepared evidence names the current incident.
+  const prepared = a.audit.reconciliationEvidence;
+  const incidentRefs = [
+    binding?.incidentRef,
+    prepared?.decision === 'reconciliation_episode_verified' ? prepared.currentIncidentRef : null,
+  ].filter((ref) => typeof ref === 'string');
   if (
     row.evidence.status !== 'verified' ||
     a.category !== 'unpause' ||
     row.tradeId !== a.tradeId ||
     binding?.scope !== 'TRADE' ||
     binding.tradeId !== row.tradeId ||
-    !incidentRefMatches(binding.incidentRef, row.incidentReference)
+    !incidentRefs.some((ref) => incidentRefMatches(ref, row.incidentReference))
   )
     return null;
   const check = a.audit.reconciliationEvidenceCheck;

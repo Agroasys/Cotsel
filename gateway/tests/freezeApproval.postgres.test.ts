@@ -80,6 +80,7 @@ describePostgres('recorded human approval of signed freeze requests', () => {
     const { server, baseUrl, governanceActionStore } = await startGovernanceEvidenceServer(
       {
         hasActiveProposal: false,
+        superseded: false,
         approvalCount: 0,
         executed: false,
         scope: 'GLOBAL',

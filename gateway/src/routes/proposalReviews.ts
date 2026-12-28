@@ -2,12 +2,31 @@
 import type { RequestHandler, Router } from 'express';
 import { buildOperatorCapabilitySnapshot } from '../core/operatorCapabilities';
 import { requireAuthorizedSignerBinding, requireGatewayRole } from '../middleware/auth';
+import { UNCONFIGURED_CONTAINMENT_EVIDENCE } from '../core/containmentEvidence';
+import type { UnpauseProposalState } from '../core/governanceStatusService';
 import { GatewayError } from '../errors';
 import { successResponse } from '../responses';
 import type { GovernanceRouterOptions } from './governance';
 
 type Category = 'oracle' | 'payout' | 'unpause';
 type Candidate = { category: Category; id: number };
+type Recovery = { tradeId: string; incidentRef: string };
+
+/** The recovery that preparing this approval must prove. A certificate is reviewed at prepare. */
+function recoveryToProve(proposal: UnpauseProposalState): Recovery | null {
+  const certified =
+    proposal.clearanceCertificateHash && !/^0x0{64}$/i.test(proposal.clearanceCertificateHash);
+  if (certified || proposal.scope !== 'TRADE' || !proposal.tradeId || !proposal.incidentRef)
+    return null;
+  return { tradeId: proposal.tradeId, incidentRef: proposal.incidentRef };
+}
+
+const recoveryHolds = (options: GovernanceRouterOptions, recovery: Recovery) =>
+  (options.containmentEvidence ?? UNCONFIGURED_CONTAINMENT_EVIDENCE).requireRecovery(recovery).then(
+    () => true,
+    () => false,
+  );
+
 export function registerProposalReviews(
   router: Router,
   authenticate: RequestHandler,
@@ -54,9 +73,11 @@ export function registerProposalReviews(
               expiresAt: string,
               target: string,
               proposer: string | undefined;
+            let recovery: Recovery | null = null;
             let proposal: Parameters<NonNullable<GovernanceRouterOptions['simulateApproval']>>[0];
             if (category === 'unpause') {
               const current = await api.getUnpauseProposalState();
+              if (current.superseded) return null;
               if (
                 !current.hasActiveProposal ||
                 current.executed ||
@@ -76,10 +97,12 @@ export function registerProposalReviews(
               expiresAt = current.expiresAt;
               proposer = current.proposer;
               target = [current.scope, current.tradeId, current.proposalHash].join(' · ');
+              recovery = recoveryToProve(current);
             } else {
               const current = await (category === 'oracle'
                 ? api.getOracleProposalState(id)
                 : api.getTreasuryPayoutReceiverProposalState(id));
+              if (current?.superseded) return null;
               if (
                 !current ||
                 current.proposalId !== id ||
@@ -111,7 +134,8 @@ export function registerProposalReviews(
                 else if (
                   voted === false &&
                   options.simulateApproval &&
-                  (await options.simulateApproval(proposal, signer).catch(() => false))
+                  (await options.simulateApproval(proposal, signer).catch(() => false)) &&
+                  (!recovery || (await recoveryHolds(options, recovery)))
                 )
                   state = 'eligible';
               }
@@ -119,7 +143,9 @@ export function registerProposalReviews(
             return { category, reference, target, count, required, expiresAt, state };
           }),
         );
-        const items = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+        const items = results.flatMap((r) =>
+          r.status === 'fulfilled' && r.value ? [r.value] : [],
+        );
         res.set('Cache-Control', 'private, no-store').json(
           successResponse({
             items,

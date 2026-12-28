@@ -1,7 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { byPriority, inQueue } from './settlementQueue';
+import { byPriority, inQueue, undeliveredCallback } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'util';
@@ -164,6 +164,10 @@ export function createInMemorySettlementStore(
 
     async listHandoffs(input) {
       const filtered = [...handoffs.values()]
+        .map((record) => ({
+          ...record,
+          undeliveredCallback: undeliveredCallback(record.handoffId, deliveries.values()),
+        }))
         .filter((record) => (input.tradeId ? record.tradeId === input.tradeId : true))
         .filter((record) =>
           input.reconciliationStatus

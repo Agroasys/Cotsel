@@ -411,11 +411,15 @@ export function decodeGovernanceActionCursor(cursor: string): GovernanceActionCu
   const parsed = JSON.parse(
     Buffer.from(cursor, 'base64url').toString('utf8'),
   ) as GovernanceActionCursor;
-  if (!parsed.createdAt || !parsed.actionId) {
+  if (typeof parsed.createdAt !== 'string' || !parsed.createdAt || !parsed.actionId) {
     throw new Error('Cursor is missing required fields');
   }
 
-  if (Number.isNaN(Date.parse(parsed.createdAt))) {
+  // Date.parse accepts values such as "1" that PostgreSQL rejects.
+  if (
+    !/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(parsed.createdAt) ||
+    Number.isNaN(Date.parse(parsed.createdAt))
+  ) {
     throw new Error('Cursor createdAt must be an ISO timestamp');
   }
 

@@ -70,7 +70,8 @@ export function workflowRecord(
           status,
           reviewedAt: executedAt,
           reviewedBy: requestedBy,
-          actorWallet,
+          // The wallet that signed on chain. The session wallet did not have to be the signer.
+          actorWallet: action.finalSignerWallet ?? null,
           actorRole,
           requestId,
           correlationId,
@@ -131,10 +132,8 @@ export function registerApprovalHistory(
   async function posture() {
     const queriedAt = new Date().toISOString();
     try {
-      const { governanceApprovalsRequired } =
-        await options.governanceStatusService.getGovernanceStatus();
       return {
-        required: governanceApprovalsRequired,
+        required: await options.governanceStatusService.getApprovalThreshold(),
         freshness: { queriedAt, sourceFreshAt: new Date().toISOString(), available: true },
       };
     } catch {

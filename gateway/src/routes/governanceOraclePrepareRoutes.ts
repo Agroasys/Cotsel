@@ -91,7 +91,7 @@ export function registerGovernanceOraclePrepareRoutes(
             proposalId,
           });
         }
-        if (proposal.executed || proposal.cancelled || proposal.expired) {
+        if (proposal.executed || proposal.cancelled || proposal.expired || proposal.superseded) {
           throw new GatewayError(
             409,
             'CONFLICT',
@@ -139,7 +139,7 @@ export function registerGovernanceOraclePrepareRoutes(
             proposalId,
           });
         }
-        if (proposal.executed || proposal.cancelled || proposal.expired) {
+        if (proposal.executed || proposal.cancelled || proposal.expired || proposal.superseded) {
           throw new GatewayError(409, 'CONFLICT', 'Oracle update proposal is not executable', {
             proposalId,
           });

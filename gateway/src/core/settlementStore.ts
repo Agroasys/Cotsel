@@ -3,7 +3,7 @@ import { enqueueCreateTradeCommand } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { queueFilters, queueOrder } from './settlementQueue';
+import { queueFilters, queueOrder, undeliveredCallbackColumn } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'node:util';
@@ -65,6 +65,7 @@ interface SettlementHandoffRow {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  undeliveredCallback?: SettlementHandoffRecord['undeliveredCallback'];
   providerStatus: string | null;
   txHash: string | null;
   latestEventId: string | null;
@@ -166,6 +167,7 @@ function mapHandoffRow(row: SettlementHandoffRow): SettlementHandoffRecord {
     latestEventDetail: row.latestEventDetail,
     latestEventAt: row.latestEventAt ? row.latestEventAt.toISOString() : null,
     callbackDeliveredAt: row.callbackDeliveredAt ? row.callbackDeliveredAt.toISOString() : null,
+    ...(row.undeliveredCallback ? { undeliveredCallback: row.undeliveredCallback } : {}),
     requestId: row.requestId,
     sourceApiKeyId: row.sourceApiKeyId,
     settlementTemplate:
@@ -567,7 +569,8 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
       const [rowsResult, summaryResult] = await Promise.all([
         pool.query<SettlementHandoffRow>(
           `SELECT
-             ${HANDOFF_COLUMNS}
+             ${HANDOFF_COLUMNS},
+             ${undeliveredCallbackColumn}
            FROM settlement_handoffs
            ${clause}
            ORDER BY ${input.queue ? queueOrder : 'updated_at DESC, handoff_id DESC'}

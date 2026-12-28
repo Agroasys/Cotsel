@@ -76,6 +76,8 @@ export interface SettlementHandoffRecord {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  /** The worst outstanding callback of any event. Only lists read it. */
+  undeliveredCallback?: 'dead_letter' | 'failed' | null;
   providerStatus: string | null;
   txHash: string | null;
   latestEventId: string | null;

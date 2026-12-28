@@ -23,6 +23,7 @@ describe('treasury read service', () => {
         activeOracleProposalIds: [],
         activeTreasuryPayoutReceiverProposalIds: [11],
       }),
+      getApprovalThreshold: jest.fn(),
       getUnpauseProposalState: jest.fn(),
       getOracleProposalState: jest.fn(),
       getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -91,6 +92,7 @@ describe('treasury read service', () => {
     const claimsPausedReader: GovernanceMutationPreflightReader = {
       checkReadiness: jest.fn(),
       getGovernanceStatus: jest.fn().mockResolvedValue(baseStatus),
+      getApprovalThreshold: jest.fn(),
       getUnpauseProposalState: jest.fn(),
       getOracleProposalState: jest.fn(),
       getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -137,6 +139,7 @@ describe('treasury read service', () => {
       getGovernanceStatus: jest
         .fn()
         .mockRejectedValue(new Error('RPC https://provider.example/key-secret failed')),
+      getApprovalThreshold: jest.fn(),
       getUnpauseProposalState: jest.fn(),
       getOracleProposalState: jest.fn(),
       getTreasuryPayoutReceiverProposalState: jest.fn(),

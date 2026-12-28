@@ -28,7 +28,8 @@ describe('gateway governance read routes contract', () => {
   );
 
   test('reads scoped approval history without granting a vote or exposing session data', async () => {
-    const { server, baseUrl, governanceActionStore } = await startServer('admin');
+    const { server, baseUrl, governanceActionStore, governanceStatusService } =
+      await startServer('admin');
     try {
       const at = '2026-12-01T00:00:00.000Z';
       await governanceActionStore.save({
@@ -106,6 +107,33 @@ describe('gateway governance read routes contract', () => {
         );
         expect(history.review.items?.[0]?.reviewType).toBe(reviewType);
       }
+      const signed = workflowRecord(
+        {
+          ...action,
+          status: 'executed',
+          verificationState: 'verified',
+          executedAt: at,
+          txHash: '0x' + '1'.repeat(64),
+          finalSignerWallet: '0x' + '5'.repeat(40),
+          audit: { ...action.audit, actorWallet: '0x' + '6'.repeat(40) },
+        },
+        2,
+        true,
+      );
+      expect(signed.review.items?.[0]?.actorWallet).toBe('0x' + '5'.repeat(40));
+      expect(signed.request.actorWallet).toBe('0x' + '6'.repeat(40));
+
+      jest
+        .mocked(governanceStatusService.getApprovalThreshold)
+        .mockRejectedValueOnce(new Error('chain is slow'));
+      const degraded = (await (await get('')).json()).data;
+      expect(degraded).toMatchObject({ available: false, sourceFreshAt: null });
+      expect(degraded.items[0].review.approvalsRequired).toBeNull();
+      expect(governanceStatusService.getGovernanceStatus).not.toHaveBeenCalled();
+      const looseCursor = Buffer.from(
+        JSON.stringify({ createdAt: '1', actionId: 'action-1' }),
+      ).toString('base64url');
+      expect((await get('?cursor=' + looseCursor)).status).toBe(400);
       expect((await get('/missing')).status).toBe(404);
       expect((await get('?cursor=invalid')).status).toBe(400);
       expect((await get('?limit=201')).status).toBe(400);
