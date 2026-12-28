@@ -36,7 +36,7 @@ async function withServer(
   app.use('/api/treasury/v1', createRouter(stubController, options));
 
   const server: Server = await new Promise((resolve) => {
-    const listener = app.listen(0, () => resolve(listener));
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
   });
 
   try {
