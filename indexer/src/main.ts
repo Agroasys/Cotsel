@@ -949,18 +949,13 @@ let startupComplete = false;
 export async function bootstrap(
   database = new TypeormDatabase({ initializeStateSchema: false, supportHotBlocks: false }),
 ): Promise<void> {
-  await startProbeServer(
-    createIndexerProbeOptions(
-      config,
-      {
-        startupComplete: () => startupComplete,
-        rpcUrl: () => selectedRpcUrl,
-        readCheckpoint: () => readProcessorCheckpoint(quarantinePool, 'readiness'),
-        countUnresolvedQuarantine: () => quarantine.countUnresolved(),
-      },
-      notificationDispatcher,
-    ),
-  );
+  const readiness = {
+    startupComplete: () => startupComplete,
+    rpcUrl: () => selectedRpcUrl,
+    readCheckpoint: () => readProcessorCheckpoint(quarantinePool, 'readiness'),
+    countUnresolvedQuarantine: () => quarantine.countUnresolved(),
+  };
+  await startProbeServer(createIndexerProbeOptions(config, readiness, notificationDispatcher));
 
   selectedRpcUrl = (
     await applyReachableRpcEndpoint(async (rpcUrl) => {
