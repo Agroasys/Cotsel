@@ -126,9 +126,13 @@ function buildBlockedReasons(input: {
  * the evidence being paid out on.
  */
 function resolveCoverageBlockedReason(
-  entryBlockNumber: number,
+  { block_number: entryBlockNumber, log_address: emitter }: LedgerEntryForExport,
   gate: TradeReconciliationGate,
 ): string | null {
+  if (gate.escrowAddress && emitter?.toLowerCase() !== gate.escrowAddress) {
+    return `Entry was not emitted by the reconciled escrow ${gate.escrowAddress}.`;
+  }
+
   if (gate.coverageToBlock === null) {
     return 'Reconciliation run has no chain coverage watermark, so it cannot be bound to this entry.';
   }
@@ -449,7 +453,7 @@ export class TreasuryEligibilityService {
         blockedReasons: ['Reconciliation status could not be determined'],
       };
       const reconciliationCoverageBlockedReason = resolveCoverageBlockedReason(
-        entry.block_number,
+        entry,
         reconciliationGate,
       );
       const blockedReasons = buildBlockedReasons({

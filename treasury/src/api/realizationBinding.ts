@@ -26,7 +26,12 @@ export async function resolveRealizationBinding(
   }
 
   const gate = (await reconciliationGate.assessTrades([entry.trade_id])).get(entry.trade_id);
-  if (!gate || gate.status !== 'CLEAR' || gate.coverageToBlock === null) {
+  if (
+    !gate ||
+    gate.status !== 'CLEAR' ||
+    gate.coverageToBlock === null ||
+    (gate.escrowAddress && gate.escrowAddress !== entry.log_address?.toLowerCase())
+  ) {
     return null;
   }
 
