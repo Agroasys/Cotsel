@@ -196,9 +196,6 @@ locals {
     REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cotsel_indexer_app, cotsel_indexer_reader;
     REVOKE ALL ON ALL TABLES IN SCHEMA squid_processor FROM cotsel_indexer_app, cotsel_indexer_reader;
     REVOKE ALL ON ALL SEQUENCES IN SCHEMA squid_processor FROM cotsel_indexer_app, cotsel_indexer_reader;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO cotsel_indexer_app;
-    GRANT SELECT ON ALL TABLES IN SCHEMA public TO cotsel_indexer_reader;
-    GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO cotsel_indexer_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA squid_processor TO cotsel_indexer_app;
     GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA squid_processor TO cotsel_indexer_app;
     REVOKE cotsel_indexer_app, cotsel_indexer_migrator FROM CURRENT_USER;
@@ -207,16 +204,16 @@ locals {
 
     export PGUSER="$${INDEXER_MIGRATION_USERNAME}"
     export PGPASSWORD="$${INDEXER_MIGRATION_PASSWORD}"
-    psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 <<SQL
+    psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 <<'SQL'
+    BEGIN;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM cotsel_indexer_app, cotsel_indexer_reader;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM cotsel_indexer_app, cotsel_indexer_reader;
     ALTER DEFAULT PRIVILEGES IN SCHEMA squid_processor REVOKE ALL ON TABLES FROM cotsel_indexer_app, cotsel_indexer_reader;
     ALTER DEFAULT PRIVILEGES IN SCHEMA squid_processor REVOKE ALL ON SEQUENCES FROM cotsel_indexer_app, cotsel_indexer_reader;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cotsel_indexer_app;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO cotsel_indexer_reader;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO cotsel_indexer_app;
     ALTER DEFAULT PRIVILEGES IN SCHEMA squid_processor GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cotsel_indexer_app;
     ALTER DEFAULT PRIVILEGES IN SCHEMA squid_processor GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO cotsel_indexer_app;
+    ${indent(4, file("${path.module}/../../../indexer/db/projection-grants.sql"))}
+    COMMIT;
     SQL
 
     export PGUSER="$${MASTER_USERNAME}"

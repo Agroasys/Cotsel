@@ -1,16 +1,20 @@
 import { serviceVersion } from '@agroasys/shared-edge';
-import { createIndexerReadinessCheck, type IndexerReadinessDependencies } from './chainReadiness';
+import {
+  createIndexerReadinessCheck,
+  type IndexerReadinessDependencies,
+  type IndexerReadinessResult,
+  type ProcessorCheckpoint,
+} from './chainReadiness';
 import type { IndexerConfig } from './config';
 import { readNotificationBacklog } from '@agroasys/notifications';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import type { ReadinessResult } from '@agroasys/shared-edge';
 
 export interface ProbeServerOptions {
   port: number;
   host?: string;
-  readiness: () => Promise<ReadinessResult>;
+  readiness: () => Promise<IndexerReadinessResult>;
   notifications?: Parameters<typeof readNotificationBacklog>[1];
-  coverage?: () => Promise<{
+  coverage?: (verified?: ProcessorCheckpoint) => Promise<{
     chainId: string;
     escrowAddress: string;
     blockNumber: string;
@@ -52,7 +56,9 @@ export function createProbeServer(
       void (async () => {
         try {
           const ready = await options.readiness();
-          const checkpoint = ready.ready ? await options.coverage?.() : null;
+          const checkpoint = ready.ready
+            ? await options.coverage?.(ready.verifiedCheckpoint)
+            : null;
           sendJson(response, checkpoint ? 200 : 503, {
             service: 'indexer',
             ready: Boolean(checkpoint),
@@ -80,7 +86,8 @@ export function createProbeServer(
 
     if (path === '/ready') {
       options.readiness().then(
-        (result) => sendJson(response, result.ready ? 200 : 503, { service: 'indexer', ...result }),
+        ({ ready, dependencies }) =>
+          sendJson(response, ready ? 200 : 503, { service: 'indexer', ready, dependencies }),
         () => sendJson(response, 503, { service: 'indexer', ready: false, dependencies: [] }),
       );
       return;
@@ -106,8 +113,8 @@ export function createIndexerCoverageRead(
   config: { chainId: number; contractAddress: string },
   read: () => Promise<{ height: number; hash: string } | null>,
 ): NonNullable<ProbeServerOptions['coverage']> {
-  return async () => {
-    const checkpoint = await read();
+  return async (verified) => {
+    const checkpoint = verified ?? (await read());
     return checkpoint && checkpoint.height >= 0 && /^0x[0-9a-f]{64}$/i.test(checkpoint.hash)
       ? {
           chainId: String(config.chainId),
@@ -121,11 +128,11 @@ export function createIndexerCoverageRead(
 
 export function createIndexerProbeOptions(
   config: IndexerConfig,
-  notifications: ProbeServerOptions['notifications'],
   dependencies: Pick<
     IndexerReadinessDependencies,
     'startupComplete' | 'rpcUrl' | 'readCheckpoint' | 'countUnresolvedQuarantine'
   >,
+  notifications?: ProbeServerOptions['notifications'],
 ): ProbeServerOptions {
   return {
     port: config.readinessPort,

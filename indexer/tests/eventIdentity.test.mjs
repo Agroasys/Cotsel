@@ -5,6 +5,7 @@ import { buildEvmEventId, compareOrderedEvmEvents } from '../lib/eventIdentity.j
 
 test('buildEvmEventId uses canonical txHash-logIndex identity', () => {
   assert.equal(buildEvmEventId('0xabc', 7), '0xabc-7');
+  assert.equal(buildEvmEventId('0xABC', 7), '0xabc-7');
 });
 
 test('compareOrderedEvmEvents sorts deterministically by block, tx, log, id', () => {

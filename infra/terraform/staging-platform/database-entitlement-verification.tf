@@ -139,6 +139,19 @@ locals {
         exit 1
       }
 
+      exposed_incidents="$(psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
+    SELECT count(*) FROM pg_database
+    WHERE starts_with(datname, 'cotsel_indexer_incident_')
+      AND (datallowconn
+        OR has_database_privilege('cotsel_indexer_app', oid, 'CONNECT')
+        OR has_database_privilege('cotsel_indexer_reader', oid, 'CONNECT'));
+    SQL
+    )"
+      [ "$${exposed_incidents}" = '0' ] || {
+        printf '%s\n' 'A retained indexer incident database is accessible.' >&2
+        exit 1
+      }
+
       unexpected_schema_owner_count="$(psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
     SELECT count(*)
     FROM pg_namespace namespace_row
@@ -180,7 +193,22 @@ locals {
       export PGPASSWORD="$${INDEXER_RUNTIME_PASSWORD}"
       psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'SELECT 1' >/dev/null
       verify_restricted_role 'cotsel_indexer' "$${INDEXER_RUNTIME_USERNAME}"
-      psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'UPDATE public.migrations SET name = name WHERE false' >/dev/null
+      psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'UPDATE public.trade SET paused = paused WHERE false' >/dev/null
+      permissions="$(psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
+    SELECT has_table_privilege(current_user, 'public.migrations', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.migrations', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      AND NOT has_table_privilege(current_user, 'public.indexer_quarantined_log', 'DELETE,TRUNCATE')
+      AND NOT has_column_privilege(current_user, 'public.indexer_quarantined_log', 'data', 'UPDATE')
+      AND row_security_active('public.indexer_quarantined_log')
+      AND NOT has_table_privilege(current_user, 'public.indexer_event_identity', 'UPDATE,DELETE,TRUNCATE')
+      AND NOT has_table_privilege(current_user, 'public.indexer_quarantine_observation', 'UPDATE,DELETE,TRUNCATE')
+      AND has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'INSERT')
+      AND has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'UPDATE,DELETE,TRUNCATE')
+      AND NOT has_table_privilege(current_user, 'public.notification_outbox', 'DELETE,TRUNCATE');
+    SQL
+    )"
+      [ "$${permissions}" = 't' ] || { printf '%s\n' 'Indexer runtime ledger or evidence grants are unsafe.' >&2; exit 1; }
       if psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet >/dev/null 2>&1 <<'SQL'
     BEGIN;
     CREATE TABLE public.cotsel_runtime_ddl_probe (id bigint);
@@ -195,9 +223,21 @@ locals {
 
       export PGUSER="$${INDEXER_READER_USERNAME}"
       export PGPASSWORD="$${INDEXER_READER_PASSWORD}"
-      psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'SELECT 1 FROM public.migrations LIMIT 1' >/dev/null
+      psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'SELECT id FROM public.trade LIMIT 1' >/dev/null
+      permissions="$(psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<'SQL'
+    SELECT NOT has_schema_privilege(current_user, 'squid_processor', 'USAGE')
+      AND NOT has_table_privilege(current_user, 'public.migrations', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_quarantined_log', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_event_identity', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_quarantine_observation', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.indexer_rebuild_hold', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      AND NOT has_table_privilege(current_user, 'public.notification_outbox', 'SELECT')
+      AND NOT has_table_privilege(current_user, 'public.escrow_indexer_deployment', 'SELECT');
+    SQL
+    )"
+      [ "$${permissions}" = 't' ] || { printf '%s\n' 'Indexer GraphQL reader can read internal state.' >&2; exit 1; }
       verify_restricted_role 'cotsel_indexer' "$${INDEXER_READER_USERNAME}"
-      if psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'UPDATE public.migrations SET name = name WHERE false' >/dev/null 2>&1; then
+      if psql --dbname cotsel_indexer --set ON_ERROR_STOP=1 --quiet -c 'UPDATE public.trade SET paused = paused WHERE false' >/dev/null 2>&1; then
         printf '%s\n' 'Indexer GraphQL reader unexpectedly updated a table.' >&2
         exit 1
       fi

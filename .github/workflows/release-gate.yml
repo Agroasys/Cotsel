@@ -89,6 +89,7 @@ jobs:
               - 'scripts/**'
             contracts:
               - 'contracts/**'
+              - 'indexer/**'
             sdk:
               - 'sdk/**'
             oracle:
@@ -99,6 +100,8 @@ jobs:
               - 'notifications/**'
             reconciliation:
               - 'reconciliation/**'
+              - 'indexer/**'
+              - 'scripts/tests/helpers/projectCohortIndexer.cjs'
             ricardian:
               - 'ricardian/**'
             treasury:
@@ -895,7 +898,6 @@ jobs:
           mkdir -p ci-reports
           report="ci-reports/${WORKSPACE}.txt"
           fail=0
-
           run_check() {
             local label="$1"
             local cmd="$2"
@@ -1006,10 +1008,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build shared runtime dependencies
-        run: |
-          pnpm --filter ./sdk run build
-          pnpm --filter ./notifications run build
+      - name: Build shared dependencies and rehearse indexer recovery
+        run: pnpm --filter ./reconciliation run test:indexer-replay
 
       - name: Run workspace checks
         shell: bash
