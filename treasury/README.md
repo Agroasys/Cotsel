@@ -165,6 +165,15 @@ export and close fail closed once its freshness watermark lapses:
 
 - [`../docs/runbooks/treasury-ingestion-freshness.md`](../docs/runbooks/treasury-ingestion-freshness.md)
 
+Order Escrow V2 fees are booked from the finalized chain when both `TREASURY_ORDER_ESCROW_V2_ADDRESS` and
+`TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL` are set. Before activation, know these limits:
+
+- The settlement RPC must serve state and logs of old blocks. A node that has pruned them stops the run.
+- Reconciliation does not cover version 2 yet. An export leaves its entries out and states their count and amount in
+  `reconciliationContext.omittedOrderV2`. No version 2 entry is eligible for payout.
+- A fee without a proven division into components is quarantined and blocks the period close. There is no approved
+  way to resolve it yet.
+
 External handoff state is append-only. A provider's `CREATED` or `FAILED` report
 never marks value handed off, and contradictory terminal evidence freezes the
 handoff instead of overwriting it:

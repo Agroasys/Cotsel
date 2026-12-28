@@ -19,7 +19,10 @@ export class OrderV2FeeIngestion {
   constructor(
     private readonly deployment: OrderV2Deployment,
     private readonly indexer: Pick<OrderV2IndexerClient, 'fetchFeeEvents'>,
-    private readonly reader: Pick<OrderV2FeeReader, 'read' | 'readOutstandingFees'>,
+    private readonly reader: Pick<
+      OrderV2FeeReader,
+      'read' | 'readOutstandingFees' | 'findFeeEvents'
+    >,
   ) {}
 
   /**
@@ -30,6 +33,7 @@ export class OrderV2FeeIngestion {
     let fetched = 0;
     let inserted = 0;
     let after = { blockNumber: fromBlock, logIndex: -1 };
+    const indexed: OrderV2EventLocation[] = [];
     while (fromBlock <= toBlock) {
       const page = await this.indexer.fetchFeeEvents({
         after,
@@ -40,23 +44,43 @@ export class OrderV2FeeIngestion {
         requireNext(after, location, toBlock);
         const event = await this.reader.read(location);
         if (event) inserted += await recordOrderV2FeeEvent(this.deployment, event);
+        indexed.push(location);
         after = { blockNumber: location.blockNumber, logIndex: location.logIndex };
         fetched += 1;
       }
       if (page.length < config.ingestBatchSize) {
+        await this.requireSameEvents(indexed, fromBlock, toBlock);
         await this.requireCompleteFees(toBlock);
         return { fetched, inserted, nextBlockNumber: toBlock + 1 };
       }
       // A block is read whole or read again, so the run never stops inside its first one.
-      if (fetched >= config.ingestMaxEvents && after.blockNumber !== fromBlock)
+      if (fetched >= config.ingestMaxEvents && after.blockNumber !== fromBlock) {
+        await this.requireSameEvents(indexed, fromBlock, after.blockNumber - 1);
         return { fetched, inserted, nextBlockNumber: after.blockNumber };
+      }
     }
     return { fetched, inserted, nextBlockNumber: fromBlock };
   }
 
+  /** The indexer only says where to look, so it must name every fee event that the chain has in these blocks. */
+  private async requireSameEvents(
+    indexed: OrderV2EventLocation[],
+    fromBlock: number,
+    toBlock: number,
+  ): Promise<void> {
+    const position = ({ blockNumber, logIndex, txHash }: Omit<OrderV2EventLocation, 'eventName'>) =>
+      `${blockNumber}:${logIndex}:${txHash.toLowerCase()}`;
+    const onChain = new Set((await this.reader.findFeeEvents(fromBlock, toBlock)).map(position));
+    const named = indexed.filter(({ blockNumber }) => blockNumber <= toBlock).map(position);
+    if (named.length !== onChain.size || named.some((event) => !onChain.has(event)))
+      throw new Error(
+        `Order escrow V2 indexer does not report the same fee events as the chain in blocks ${fromBlock} to ${toBlock}`,
+      );
+  }
+
   /**
-   * An indexer that misses an event, or that follows another contract, looks the same as a quiet escrow. The
-   * escrow itself says how many fees it still holds, so the recorded events must explain exactly that amount.
+   * An earlier window can also have lost an event. The escrow itself says how many fees it still holds, so all
+   * recorded events together must explain exactly that amount.
    */
   private async requireCompleteFees(blockNumber: number): Promise<void> {
     const [onChain, recorded] = await Promise.all([

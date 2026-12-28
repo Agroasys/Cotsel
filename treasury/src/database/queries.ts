@@ -40,6 +40,7 @@ export {
   markIngestionRunUnsuccessful,
   recordIngestionRun,
   setIngestionWatermark,
+  advanceIngestionWatermark,
 } from './queries/ingestion';
 export {
   appendPayoutState,

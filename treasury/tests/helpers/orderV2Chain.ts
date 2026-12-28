@@ -25,6 +25,7 @@ type Fees = { logisticsFee: bigint; platformFees: bigint };
 
 export class OrderV2Chain implements OrderV2ChainReader {
   readonly events: Event[] = [];
+  readonly logRanges: Array<[number, number]> = [];
   private readonly transactions = new Map<string, { to: string; data: string; logs: object[] }>();
   private readonly accruals: Array<{ blockNumber: number; amount: bigint }> = [];
   private readonly forks = new Map<number, string>();
@@ -33,7 +34,7 @@ export class OrderV2Chain implements OrderV2ChainReader {
     orderKey: string,
     blockNumber: number,
     fees: Fees,
-    change: { digest?: string; data?: string } = {},
+    change: { digest?: string; data?: string; to?: string } = {},
   ) {
     const principal = 995_000_000n;
     const agreement = {
@@ -82,6 +83,7 @@ export class OrderV2Chain implements OrderV2ChainReader {
       blockNumber,
       orderKey,
       change.data ?? data,
+      change.to,
     );
   }
 
@@ -126,12 +128,13 @@ export class OrderV2Chain implements OrderV2ChainReader {
     blockNumber: number,
     orderKey: string | null,
     data = '0x',
+    to = DEPLOYMENT.escrowAddress,
   ): Event {
     const logIndex = this.events.filter((event) => event.blockNumber === blockNumber).length;
     const txHash = id(`${blockNumber}:${logIndex}`);
     const log = abi.encodeEventLog(eventName as 'OrderFunded', values as never);
     this.transactions.set(txHash, {
-      to: DEPLOYMENT.escrowAddress,
+      to,
       data,
       logs: [{ ...log, address: DEPLOYMENT.escrowAddress, index: logIndex }],
     });
@@ -146,6 +149,26 @@ export class OrderV2Chain implements OrderV2ChainReader {
       hash: blockHash(number, this.forks.get(number) ?? 'main'),
       timestamp: 1_800_000_000 + number,
     };
+  }
+
+  /** The escrow exists since block 5. */
+  async getCode(_address: string, blockTag: number) {
+    return blockTag < 5 ? '0x' : '0x60';
+  }
+
+  async getLogs(filter: { fromBlock: number; toBlock: number; topics: string[][] }) {
+    const { fromBlock, toBlock, topics } = filter;
+    this.logRanges.push([fromBlock, toBlock]);
+    return this.events
+      .filter(({ blockNumber }) => blockNumber >= fromBlock && blockNumber <= toBlock)
+      .filter(({ eventName }) =>
+        topics[0].includes(abi.getEvent(eventName as 'OrderFunded').topicHash),
+      )
+      .map(({ txHash, blockNumber, logIndex }) => ({
+        transactionHash: txHash,
+        blockNumber,
+        index: logIndex,
+      }));
   }
 
   async getTransactionReceipt(txHash: string) {

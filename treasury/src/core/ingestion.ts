@@ -3,6 +3,7 @@ import { config } from '../config';
 import { IndexerClient } from '../indexer/client';
 import { OrderV2IndexerClient } from '../indexer/orderV2Client';
 import {
+  advanceIngestionWatermark,
   getIngestionWatermark,
   setIngestionWatermark,
   upsertLedgerEntryWithInitialState,
@@ -251,13 +252,12 @@ export class TreasuryIngestionService {
     if (processed === null)
       throw new Error('Order escrow V2 indexer did not report a processed block height');
     const toBlock = Math.min(finalizedBlock, processed);
-    const window = await ingestion.ingest(
-      await getIngestionWatermark(ORDER_V2_FEE_CURSOR),
-      toBlock,
-    );
-    await setIngestionWatermark(
-      window.nextBlockNumber,
+    const fromBlock = await getIngestionWatermark(ORDER_V2_FEE_CURSOR);
+    const window = await ingestion.ingest(fromBlock, toBlock);
+    await advanceIngestionWatermark(
       ORDER_V2_FEE_CURSOR,
+      fromBlock,
+      window.nextBlockNumber,
       provenCoverage(window.nextBlockNumber),
     );
     return { ...window, toBlock };

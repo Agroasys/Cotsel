@@ -190,9 +190,7 @@ describePostgres('order escrow V2 fees (postgres)', () => {
   it('does not call its coverage complete when the escrow holds fees that no event explains', async () => {
     chain.fund(order, 10, FEES);
     const missed = chain.releaseOrigin(order, 20, TOTAL);
-    await expect(ingest(500, { hide: [missed.txHash] })).rejects.toThrow(
-      'Order escrow V2 holds 17000000 in fees at block 500, but the recorded events explain 0',
-    );
+    await expect(ingest(500, { hide: [missed.txHash] })).rejects.toThrow(/same fee events/);
     await ingest();
     chain.sweep(id('batch'), 30, 5_000_000n);
     await ingest();
@@ -201,18 +199,93 @@ describePostgres('order escrow V2 fees (postgres)', () => {
     expect(await ledger()).toEqual(BOOKED);
   });
 
-  it.each([
-    [
-      'another agreement than the escrow recorded',
-      { digest: id('forged') },
-      /differs from the agreement/,
-    ],
-    ['a funding call of another escrow version', { data: '0x00000001' }, /not supported/],
-  ])('refuses %s', async (_name, change, message) => {
-    chain.fund(order, 10, FEES, change);
+  it('refuses another agreement than the escrow recorded', async () => {
+    chain.fund(order, 10, FEES, { digest: id('forged') });
     chain.releaseOrigin(order, 20, TOTAL);
-    await expect(ingest()).rejects.toThrow(message);
+    await expect(ingest()).rejects.toThrow(/differs from the agreement/);
     expect(await feeEvents()).toEqual([]);
+  });
+
+  it.each([
+    ['through another contract', { to: `0x${'44'.repeat(20)}` }],
+    ['with a call that this version cannot read', { data: '0x00000001' }],
+  ])('sets the fee of an order funded %s apart, and books the next order', async (_, change) => {
+    const next = id('order two');
+    chain.fund(order, 10, FEES, change);
+    chain.fund(next, 11, FEES);
+    chain.releaseOrigin(order, 20, TOTAL);
+    chain.releaseOrigin(next, 21, TOTAL);
+    expect(await ingest()).toMatchObject({ inserted: 3, nextBlockNumber: 501 });
+    expect(await ledger(order)).toEqual([]);
+    expect(await ledger(next)).toEqual(BOOKED);
+    expect((await feeEvents())[0]).toEqual({
+      disposition: 'QUARANTINED',
+      amount_raw: String(TOTAL),
+      order_key: order,
+      quarantine_reason: expect.stringContaining('cannot be read from its funding call'),
+    });
+  });
+
+  it('notices a missed earning and an equal missed sweep, which leave the held amount unchanged', async () => {
+    chain.fund(order, 10, FEES);
+    const earned = chain.releaseOrigin(order, 20, TOTAL);
+    const swept = chain.sweep(id('batch'), 30, TOTAL);
+    await expect(ingest(500, { hide: [earned.txHash, swept.txHash] })).rejects.toThrow(
+      /indexer does not report the same fee events as the chain/,
+    );
+    await ingest();
+    expect(await ledger()).toEqual(BOOKED);
+  });
+
+  it('notices fees that an earlier window should have recorded', async () => {
+    chain.fund(order, 10, FEES);
+    chain.releaseOrigin(order, 20, TOTAL);
+    await expect(ingest(500, {}, 21)).rejects.toThrow(
+      'Order escrow V2 holds 17000000 in fees at block 500, but the recorded events explain 0',
+    );
+  });
+
+  it('notices a missed event also in a window that stops at the event limit', async () => {
+    const [second, third] = [id('order two'), id('order three')];
+    for (const key of [order, second, third]) chain.fund(key, 10, FEES);
+    const missed = chain.releaseOrigin(order, 20, TOTAL);
+    chain.releaseOrigin(second, 21, TOTAL);
+    chain.releaseOrigin(third, 22, TOTAL);
+    config.ingestBatchSize = 1;
+    config.ingestMaxEvents = 2;
+    await expect(ingest(500, { hide: [missed.txHash] })).rejects.toThrow(/same fee events/);
+  });
+
+  it('asks the chain for logs in bounded ranges that start at the deployment and leave no gap', async () => {
+    await ingest(6000);
+    expect(chain.logRanges[0][0]).toBe(5);
+    expect(chain.logRanges[chain.logRanges.length - 1][1]).toBe(6000);
+    chain.logRanges.forEach(([from, to], index) => {
+      expect(to - from).toBeLessThan(2000);
+      if (index > 0) expect(from).toBe(chain.logRanges[index - 1][1] + 1);
+    });
+  });
+
+  it('lets a run advance its cursor only from where the run started', async () => {
+    const cursor = 'order_v2_fee_events';
+    const { rows } = await database.query('SELECT * FROM treasury_ingestion_state');
+    expect(rows.length).toBeGreaterThan(0);
+    await queries.getIngestionWatermark(cursor);
+    await database.query(
+      'UPDATE treasury_ingestion_state SET next_block_number = 400 WHERE cursor_name = $1',
+      [cursor],
+    );
+    const started = await queries.getIngestionWatermark(cursor);
+    await database.query(
+      'UPDATE treasury_ingestion_state SET next_block_number = 20 WHERE cursor_name = $1',
+      [cursor],
+    );
+    await expect(queries.advanceIngestionWatermark(cursor, started, 501, 500)).rejects.toThrow(
+      /moved during the run/,
+    );
+    expect(await queries.getIngestionWatermark(cursor)).toBe(20);
+    await queries.advanceIngestionWatermark(cursor, 20, 501, 500);
+    expect(await queries.getIngestionWatermark(cursor)).toBe(501);
   });
 
   it('refuses released fees that differ from the signed ones', async () => {
@@ -228,8 +301,13 @@ describePostgres('order escrow V2 fees (postgres)', () => {
     chain.replaceBlock(20);
     await expect(ingest()).rejects.toThrow(/has changed on the chain/);
     const { rows } = await database.query('SELECT * FROM treasury_ledger_entries ORDER BY id');
-    for (const entry of rows)
-      await queries.recordLedgerEntryOrphaned({
+    // One component is in review and another was cancelled before, so only the first can still be cancelled.
+    await database.query(
+      `INSERT INTO payout_lifecycle_events (ledger_entry_id, state, actor) VALUES ($1, 'CANCELLED', 'test')`,
+      [rows[2].id],
+    );
+    const orphan = (entry: (typeof rows)[number]) =>
+      queries.recordLedgerEntryOrphaned({
         ledgerEntryId: entry.id,
         entryKey: entry.entry_key,
         tradeId: entry.trade_id,
@@ -243,9 +321,25 @@ describePostgres('order escrow V2 fees (postgres)', () => {
         stableBlockNumber: 500,
         mismatchReason: 'BLOCK_HASH_MISMATCH',
         detail: 'test',
-        cancelFromState: null,
+        cancelFromState: 'PENDING_REVIEW',
         actor: 'test',
       });
+    // An assessment that read the entries before goes on to the next component of the same fee.
+    const first = await orphan(rows[0]);
+    const repeated = await orphan(rows[1]);
+    expect(first.payoutCancelled).toBe(true);
+    expect(repeated.payoutCancelled).toBe(false);
+    const state = await database.query(
+      `SELECT e.canonicality_state,
+         (SELECT count(*)::int FROM treasury_chain_reorg_events r
+          WHERE r.ledger_entry_id = e.id AND r.entry_key = e.entry_key) AS evidence,
+         (SELECT count(*)::int FROM payout_lifecycle_events p
+          WHERE p.ledger_entry_id = e.id AND p.state = 'CANCELLED') AS cancelled
+       FROM treasury_ledger_entries e ORDER BY e.id`,
+    );
+    expect(state.rows).toEqual(
+      rows.map(() => ({ canonicality_state: 'ORPHANED', evidence: 1, cancelled: 1 })),
+    );
     expect(await ingest()).toMatchObject({ inserted: 0 });
     expect((await feeEvents()).map(({ disposition }) => disposition)).toEqual([
       'BOOKED',

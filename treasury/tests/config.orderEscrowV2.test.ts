@@ -1,3 +1,6 @@
+// A module of its own, so its constants do not meet those of the other config tests.
+export {};
+
 const V1 = `0x${'e1'.repeat(20)}`;
 const V2 = `0x${'E2'.repeat(20)}`;
 const INDEXER = 'http://localhost:4351/graphql';

@@ -46,7 +46,7 @@ export class ExportSnapshotBuilder {
     const job = await this.store.claim(jobId, owner, LEASE_SECONDS);
     if (!job) return false;
     try {
-      await this.store.capture(jobId, owner, maxRows);
+      const omittedOrderV2 = await this.store.capture(jobId, owner, maxRows);
       const context = await this.eligibility.createSnapshotContext();
       let position = 0;
       for (;;) {
@@ -157,6 +157,7 @@ export class ExportSnapshotBuilder {
             JSON.stringify({
               runKey: context.reconciliationRunKey,
               reconciliationRunAnchor: context.reconciliationRunAnchor ?? null,
+              omittedOrderV2,
             }),
             JSON.stringify(context.ingestion),
           ],

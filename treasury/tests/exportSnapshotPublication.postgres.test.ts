@@ -224,6 +224,52 @@ describePostgres('snapshot evidence publication across databases', () => {
     }
   });
 
+  test('keeps order escrow V2 fees out of the export, says so, and exports version 1 unchanged', async () => {
+    const exported = async () => {
+      const job = await treasury.query(
+        "SELECT * FROM treasury_export_jobs WHERE status='COMPLETE' ORDER BY completed_at DESC LIMIT 1",
+      );
+      const rows = await treasury.query(
+        'SELECT ledger_entry_id, captured_row, position FROM treasury_export_rows WHERE job_id=$1 ORDER BY position',
+        [job.rows[0].id],
+      );
+      return { job: job.rows[0], rows: rows.rows };
+    };
+    expect(await build('before-v2')).toBe(true);
+    const before = await exported();
+    const event =
+      await treasury.query(`INSERT INTO treasury_order_v2_fee_events (chain_id,escrow_address,event_name,order_key,
+        amount_raw,disposition,tx_hash,log_index,log_identity_hash,block_number,block_hash,occurred_at)
+      VALUES (84532,'0x'||repeat('e2',20),'OriginReleased','0x'||repeat('1',64),'17','BOOKED','0x'||repeat('2',64),0,
+        repeat('3',64),100,'0x'||repeat('4',64),TIMESTAMP '2000-01-01') RETURNING id`);
+    const v2 = await treasury.query(
+      `INSERT INTO treasury_ledger_entries (entry_key,trade_id,tx_hash,block_number,event_name,component_type,
+        amount_raw,source_timestamp,created_at,order_v2_fee_event_id)
+      VALUES ('v2','0x'||repeat('1',64),'0x'||repeat('2',64),100,'OriginReleased','PLATFORM_FEE','17',
+        TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01',$1) RETURNING id`,
+      [event.rows[0].id],
+    );
+    try {
+      expect(await build('with-v2')).toBe(true);
+      const after = await exported();
+      expect(after.rows).toEqual(before.rows);
+      expect(after.job).toMatchObject({
+        candidate_count: before.job.candidate_count,
+        candidate_amount_raw: before.job.candidate_amount_raw,
+      });
+      expect(before.job.reconciliation_context.omittedOrderV2).toEqual({
+        count: '0',
+        amountRaw: '0',
+      });
+      expect(after.job.reconciliation_context.omittedOrderV2).toEqual({
+        count: '1',
+        amountRaw: '17',
+      });
+    } finally {
+      await treasury.query('DELETE FROM treasury_ledger_entries WHERE id=$1', [v2.rows[0].id]);
+    }
+  });
+
   test('never waits on a financial writer during publication', async () => {
     const writerPool = new Pool({ ...connection, database: treasuryName });
     const blocker = await writerPool.connect();
