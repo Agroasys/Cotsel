@@ -59,7 +59,10 @@ suite('order escrow V2 control totals on a local chain (postgres)', () => {
       chainId: chain.deployment.chainId,
       escrowAddress: chain.escrowAddress.toLowerCase(),
       usdcAddress: chain.tokenAddress.toLowerCase(),
+      deploymentBlock: 0,
     };
+    while ((await chain.provider.getCode(chain.escrowAddress, deployment.deploymentBlock)) === '0x')
+      deployment.deploymentBlock += 1;
     const abi = OrderEscrowV2__factory.createInterface();
     /** What the indexer would find: the position of each event and nothing about its amounts. */
     const find = async (toBlock: number, names: string[]) =>

@@ -58,7 +58,11 @@ export interface TreasuryConfig {
   chainId?: number;
   escrowAddress?: string;
   /** The Order Escrow V2 deployment and its own indexer. Null until version 2 is accounted for. */
-  orderEscrowV2: { escrowAddress: string; indexerGraphqlUrl: string } | null;
+  orderEscrowV2: {
+    escrowAddress: string;
+    indexerGraphqlUrl: string;
+    deploymentBlock: number;
+  } | null;
   usdcAddress?: string;
   explorerBaseUrl?: string | null;
   reconciliationDb: {
@@ -185,16 +189,21 @@ function resolveNonceStoreMode(nodeEnv: string): NonceStoreMode {
   throw new Error('NONCE_STORE must be one of: redis, postgres, inmemory');
 }
 
-/** Fees of version 2 are read only when its escrow, its indexer and the settlement chain are all named. */
+/** Fees of version 2 are read only when its escrow, its first block, its indexer and the chain are all named. */
 function resolveOrderEscrowV2(
   runtime: { chainId?: number; escrowAddress?: string | null; usdcAddress?: string | null } | null,
 ): TreasuryConfig['orderEscrowV2'] {
   const escrowAddress = optionalEnv('TREASURY_ORDER_ESCROW_V2_ADDRESS')?.toLowerCase();
   const indexer = optionalEnv('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL');
-  if (!escrowAddress && !indexer) return null;
+  const deploymentBlock = optionalEnv('TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK');
+  if (!escrowAddress && !indexer && !deploymentBlock) return null;
   assert(
-    escrowAddress && indexer,
-    'TREASURY_ORDER_ESCROW_V2_ADDRESS and TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL must be set together',
+    escrowAddress && indexer && deploymentBlock,
+    'TREASURY_ORDER_ESCROW_V2_ADDRESS, TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL and TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK must be set together',
+  );
+  assert(
+    /^\d{1,9}$/.test(deploymentBlock),
+    'TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK must be a block number',
   );
   assert(
     /^0x[0-9a-f]{40}$/.test(escrowAddress) &&
@@ -208,6 +217,7 @@ function resolveOrderEscrowV2(
   return {
     escrowAddress,
     indexerGraphqlUrl: envUrl('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL'),
+    deploymentBlock: Number(deploymentBlock),
   };
 }
 

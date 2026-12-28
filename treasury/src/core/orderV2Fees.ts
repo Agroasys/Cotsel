@@ -32,6 +32,7 @@ export interface OrderV2Deployment {
   chainId: number;
   escrowAddress: string;
   usdcAddress: string;
+  deploymentBlock: number;
 }
 
 export interface OrderV2ChainReader {
@@ -138,7 +139,8 @@ export class OrderV2FeeReader {
     toBlock: number,
   ): Promise<Array<Omit<OrderV2EventLocation, 'eventName'>>> {
     const found: Array<Omit<OrderV2EventLocation, 'eventName'>> = [];
-    let from = await this.skipBlocksBeforeDeployment(fromBlock, toBlock);
+    if (fromBlock <= this.deployment.deploymentBlock) await this.requireDeployment();
+    let from = Math.max(fromBlock, this.deployment.deploymentBlock);
     for (; from <= toBlock; from += LOG_RANGE_BLOCKS) {
       const logs = await this.chain.getLogs({
         address: this.deployment.escrowAddress,
@@ -157,21 +159,15 @@ export class OrderV2FeeReader {
     return found;
   }
 
-  /** The first run starts at block 0, far below the escrow, and an address without code has no events. */
-  private async skipBlocksBeforeDeployment(fromBlock: number, toBlock: number): Promise<number> {
-    if (toBlock - fromBlock < LOG_RANGE_BLOCKS) return fromBlock;
-    const exists = async (block: number) =>
-      (await this.chain.getCode(this.deployment.escrowAddress, block)) !== '0x';
-    if (!(await exists(toBlock)))
-      throw new Error('Order escrow V2 has no code at the end of the accounting window');
-    let first = fromBlock;
-    let last = toBlock;
-    while (first < last) {
-      const middle = Math.floor((first + last) / 2);
-      if (await exists(middle)) last = middle;
-      else first = middle + 1;
-    }
-    return first;
+  /** A start after the real deployment would hide the first events. */
+  private async requireDeployment(): Promise<void> {
+    const { escrowAddress, deploymentBlock } = this.deployment;
+    const [before, at] = await Promise.all([
+      deploymentBlock === 0 ? '0x' : this.chain.getCode(escrowAddress, deploymentBlock - 1),
+      this.chain.getCode(escrowAddress, deploymentBlock),
+    ]);
+    if (before !== '0x' || at === '0x')
+      throw new Error('Order escrow V2 was not deployed in the given block');
   }
 
   private async readLog(location: OrderV2EventLocation) {
@@ -214,7 +210,8 @@ export class OrderV2FeeReader {
     if (transaction.to?.toLowerCase() !== this.deployment.escrowAddress) return null;
     // Another version of the escrow has another selector. Its terms are not read with this ABI.
     const call = escrowAbi.parseTransaction({ data: transaction.data });
-    if (call?.name !== 'fundOrder') return null;
+    if (call?.name !== 'fundOrder')
+      throw new Error('Order escrow V2 funding call is not supported by this version');
     const agreement = call.args[0];
     const terms = {
       orderKey,

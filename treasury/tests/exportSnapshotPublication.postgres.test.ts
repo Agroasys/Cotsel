@@ -242,13 +242,22 @@ describePostgres('snapshot evidence publication across databases', () => {
         amount_raw,disposition,tx_hash,log_index,log_identity_hash,block_number,block_hash,occurred_at)
       VALUES (84532,'0x'||repeat('e2',20),'OriginReleased','0x'||repeat('1',64),'17','BOOKED','0x'||repeat('2',64),0,
         repeat('3',64),100,'0x'||repeat('4',64),TIMESTAMP '2000-01-01') RETURNING id`);
-    const v2 = await treasury.query(
+    await treasury.query(
       `INSERT INTO treasury_ledger_entries (entry_key,trade_id,tx_hash,block_number,event_name,component_type,
         amount_raw,source_timestamp,created_at,order_v2_fee_event_id)
       VALUES ('v2','0x'||repeat('1',64),'0x'||repeat('2',64),100,'OriginReleased','PLATFORM_FEE','17',
-        TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01',$1) RETURNING id`,
+        TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01',$1)`,
       [event.rows[0].id],
     );
+    await treasury.query(`INSERT INTO treasury_order_v2_fee_events (chain_id,escrow_address,event_name,order_key,
+        amount_raw,disposition,quarantine_reason,tx_hash,log_index,log_identity_hash,block_number,block_hash,occurred_at,created_at)
+      VALUES (84532,'0x'||repeat('e2',20),'DisputeSettled','0x'||repeat('5',64),'5','QUARANTINED','test','0x'||repeat('6',64),0,
+        repeat('3',64),100,'0x'||repeat('4',64),TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01')`);
+    // This one left the chain, so the escrow does not hold it.
+    await treasury.query(`INSERT INTO treasury_ledger_entries (entry_key,trade_id,tx_hash,block_number,event_name,
+        component_type,amount_raw,source_timestamp,created_at,order_v2_fee_event_id,canonicality_state)
+      SELECT 'v2-orphaned',trade_id,tx_hash,block_number,event_name,'LOGISTICS','9',source_timestamp,created_at,
+        order_v2_fee_event_id,'ORPHANED' FROM treasury_ledger_entries WHERE entry_key='v2'`);
     try {
       expect(await build('with-v2')).toBe(true);
       const after = await exported();
@@ -258,15 +267,21 @@ describePostgres('snapshot evidence publication across databases', () => {
         candidate_amount_raw: before.job.candidate_amount_raw,
       });
       expect(before.job.reconciliation_context.omittedOrderV2).toEqual({
-        count: '0',
-        amountRaw: '0',
+        entryCount: '0',
+        entryAmountRaw: '0',
+        quarantinedFeeCount: '0',
+        quarantinedFeeAmountRaw: '0',
       });
       expect(after.job.reconciliation_context.omittedOrderV2).toEqual({
-        count: '1',
-        amountRaw: '17',
+        entryCount: '1',
+        entryAmountRaw: '17',
+        quarantinedFeeCount: '1',
+        quarantinedFeeAmountRaw: '5',
       });
     } finally {
-      await treasury.query('DELETE FROM treasury_ledger_entries WHERE id=$1', [v2.rows[0].id]);
+      await treasury.query(
+        'DELETE FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NOT NULL',
+      );
     }
   });
 

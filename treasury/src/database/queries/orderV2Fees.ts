@@ -3,6 +3,7 @@
  */
 import type { OrderV2Deployment, OrderV2FeeEvent } from '../../core/orderV2Fees';
 import { pool } from '../connection';
+import { getIngestionWatermark } from './ingestion';
 import { writeLedgerEntry } from './ledger';
 
 type Escrow = Pick<OrderV2Deployment, 'chainId' | 'escrowAddress'>;
@@ -18,16 +19,13 @@ export async function recordOrderV2FeeEvent(
   try {
     await client.query('BEGIN');
     // An order that earned its fees in a block that is gone may have been paid out already. The same earning in
-    // a new block needs a decision, not a second entry.
-    const orphaned =
-      orderKey !== null &&
-      (
-        await client.query(
-          `SELECT 1 FROM treasury_order_v2_fee_events
-           WHERE chain_id = $1 AND escrow_address = $2 AND order_key = $3 AND orphaned_at IS NOT NULL LIMIT 1`,
-          [chainId, escrowAddress, orderKey],
-        )
-      ).rows.length > 0;
+    // a new block needs a decision, not a second entry. The lock waits for an orphaning that is not committed.
+    const earlier = await client.query<{ orphaned: boolean }>(
+      `SELECT orphaned_at IS NOT NULL AS orphaned FROM treasury_order_v2_fee_events
+       WHERE chain_id = $1 AND escrow_address = $2 AND order_key = $3 ORDER BY id FOR UPDATE`,
+      [chainId, escrowAddress, orderKey],
+    );
+    const orphaned = earlier.rows.some((row: { orphaned: boolean }) => row.orphaned);
     const disposition = orphaned ? 'QUARANTINED' : effect.disposition;
     const reason = orphaned
       ? 'The fees of this order were recorded before in a block that left the chain'
@@ -101,6 +99,66 @@ export async function recordOrderV2FeeEvent(
     }
     await client.query('COMMIT');
     return inserted;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Where a run starts, and how many fees had left the chain by then. */
+export interface OrderV2Cursor {
+  blockNumber: number;
+  orphanedFees: number;
+}
+
+const COUNT_ORPHANED =
+  'SELECT count(*)::int AS count FROM treasury_order_v2_fee_events WHERE orphaned_at IS NOT NULL';
+
+export async function readOrderV2Cursor(cursorName: string): Promise<OrderV2Cursor> {
+  // Counted first. An orphaning between the two reads then stops the run, which is safe.
+  const orphaned = await pool.query<{ count: number }>(COUNT_ORPHANED);
+  return {
+    orphanedFees: orphaned.rows[0].count,
+    blockNumber: await getIngestionWatermark(cursorName),
+  };
+}
+
+/**
+ * Saves how far a run came, unless a fee was orphaned since it started: that fee must be read again, and the run
+ * may have passed it. An orphaning writes the cursor as its last step, so it and this function wait for each other.
+ */
+export async function advanceOrderV2Cursor(
+  cursorName: string,
+  started: OrderV2Cursor,
+  nextBlockNumber: number,
+  lastIngestedThroughBlockNumber: number | null,
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const cursor = await client.query<{ next_block_number: number }>(
+      'SELECT next_block_number FROM treasury_ingestion_state WHERE cursor_name = $1 FOR UPDATE',
+      [cursorName],
+    );
+    const orphaned = await client.query<{ count: number }>(COUNT_ORPHANED);
+    if (
+      cursor.rows[0]?.next_block_number !== started.blockNumber ||
+      orphaned.rows[0].count !== started.orphanedFees
+    )
+      throw new Error(
+        'Order escrow V2 blocks must be read again, because the chain or the cursor changed',
+      );
+    await client.query(
+      `UPDATE treasury_ingestion_state
+       SET next_block_number = $2,
+           last_ingested_through_block_number = COALESCE($3, last_ingested_through_block_number),
+           updated_at = NOW()
+       WHERE cursor_name = $1`,
+      [cursorName, nextBlockNumber, lastIngestedThroughBlockNumber],
+    );
+    await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

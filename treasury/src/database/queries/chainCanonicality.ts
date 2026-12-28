@@ -145,12 +145,13 @@ export async function recordLedgerEntryOrphaned(
 
     // Replay from the affected height so the canonical events that now occupy
     // it are ingested. The watermark only ever moves backwards here; a run that
-    // has already passed this block must return to it.
+    // has already passed this block must return to it. Every cursor is written,
+    // also one below the block: that waits for a run which is saving its cursor
+    // right now, and then takes back what that run saved.
     await client.query(
       `UPDATE treasury_ingestion_state
        SET next_block_number = LEAST(next_block_number, $1),
-           updated_at = NOW()
-       WHERE next_block_number > $1`,
+           updated_at = NOW()`,
       [data.blockNumber],
     );
 

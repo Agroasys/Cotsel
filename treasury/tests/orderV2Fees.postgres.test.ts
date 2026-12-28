@@ -3,7 +3,7 @@
  *
  * Fees of Order Escrow V2 from the finalized event to the ledger, with the real schema.
  */
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { id } from 'ethers';
 import { DEPLOYMENT, OrderV2Chain, indexerOf } from './helpers/orderV2Chain';
 import {
@@ -86,6 +86,36 @@ describePostgres('order escrow V2 fees (postgres)', () => {
         'SELECT disposition, amount_raw, order_key, quarantine_reason FROM treasury_order_v2_fee_events ORDER BY id',
       )
     ).rows;
+
+  const orphan = (entry: Record<string, never>) =>
+    queries.recordLedgerEntryOrphaned({
+      ledgerEntryId: entry.id,
+      entryKey: entry.entry_key,
+      tradeId: entry.trade_id,
+      txHash: entry.tx_hash,
+      blockNumber: entry.block_number,
+      expectedBlockHash: entry.block_hash,
+      observedBlockHash: id('other'),
+      observedBlockNumber: 20,
+      observedLogIndex: 0,
+      reorgDepth: 1,
+      stableBlockNumber: 500,
+      mismatchReason: 'BLOCK_HASH_MISMATCH',
+      detail: 'test',
+      cancelFromState: 'PENDING_REVIEW',
+      actor: 'test',
+    });
+  const waitForLock = async (waiting = 1) => {
+    for (let round = 0; round < 200; round += 1) {
+      const { rows } = await database.query(
+        `SELECT count(*)::int AS count FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      );
+      if (rows[0].count >= waiting) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('Nothing waits for a lock');
+  };
 
   it('books each signed component of an origin release once, also when the blocks are read again', async () => {
     chain.fund(order, 10, FEES);
@@ -199,19 +229,24 @@ describePostgres('order escrow V2 fees (postgres)', () => {
     expect(await ledger()).toEqual(BOOKED);
   });
 
-  it('refuses another agreement than the escrow recorded', async () => {
-    chain.fund(order, 10, FEES, { digest: id('forged') });
+  it.each([
+    [
+      'another agreement than the escrow recorded',
+      { digest: id('forged') },
+      /differs from the agreement/,
+    ],
+    // Treasury then runs with the wrong ABI. A stop can be repaired, a recorded quarantine cannot.
+    ['a funding call that this version cannot read', { data: '0x00000001' }, /not supported/],
+  ])('refuses %s', async (_name, change, message) => {
+    chain.fund(order, 10, FEES, change);
     chain.releaseOrigin(order, 20, TOTAL);
-    await expect(ingest()).rejects.toThrow(/differs from the agreement/);
+    await expect(ingest()).rejects.toThrow(message);
     expect(await feeEvents()).toEqual([]);
   });
 
-  it.each([
-    ['through another contract', { to: `0x${'44'.repeat(20)}` }],
-    ['with a call that this version cannot read', { data: '0x00000001' }],
-  ])('sets the fee of an order funded %s apart, and books the next order', async (_, change) => {
+  it('sets the fee of an order funded through another contract apart, and books the next order', async () => {
     const next = id('order two');
-    chain.fund(order, 10, FEES, change);
+    chain.fund(order, 10, FEES, { to: `0x${'44'.repeat(20)}` });
     chain.fund(next, 11, FEES);
     chain.releaseOrigin(order, 20, TOTAL);
     chain.releaseOrigin(next, 21, TOTAL);
@@ -266,26 +301,105 @@ describePostgres('order escrow V2 fees (postgres)', () => {
     });
   });
 
-  it('lets a run advance its cursor only from where the run started', async () => {
-    const cursor = 'order_v2_fee_events';
-    const { rows } = await database.query('SELECT * FROM treasury_ingestion_state');
-    expect(rows.length).toBeGreaterThan(0);
-    await queries.getIngestionWatermark(cursor);
-    await database.query(
-      'UPDATE treasury_ingestion_state SET next_block_number = 400 WHERE cursor_name = $1',
-      [cursor],
+  it('refuses a node that has no state at the deployment, and a wrong deployment block', async () => {
+    chain.oldestState = 3000;
+    await expect(ingest()).rejects.toThrow(/was not deployed in the given block/);
+    chain.oldestState = 4;
+    await expect(ingest()).rejects.toThrow(/was not deployed in the given block/);
+  });
+
+  describe('when a fee is orphaned during a run', () => {
+    const CURSOR = 'order_v2_fee_events';
+    const setCursor = async (block: number) => {
+      await queries.readOrderV2Cursor(CURSOR);
+      await database.query(
+        'UPDATE treasury_ingestion_state SET next_block_number = $2 WHERE cursor_name = $1',
+        [CURSOR, block],
+      );
+    };
+    const orphanFirst = async () => {
+      const { rows } = await database.query(
+        'SELECT * FROM treasury_ledger_entries ORDER BY id LIMIT 1',
+      );
+      return orphan(rows[0]);
+    };
+
+    it.each([
+      ['above', 40],
+      ['at', 20],
+      ['below', 10],
+    ])(
+      'does not advance the cursor past it, with the cursor %s its block',
+      async (_, startedAt) => {
+        chain.fund(order, 5, FEES);
+        chain.releaseOrigin(order, 20, TOTAL);
+        await setCursor(startedAt);
+        const started = await queries.readOrderV2Cursor(CURSOR);
+        await ingest();
+        await orphanFirst();
+        await expect(queries.advanceOrderV2Cursor(CURSOR, started, 501, 500)).rejects.toThrow(
+          /must be read again/,
+        );
+        const next = await queries.readOrderV2Cursor(CURSOR);
+        expect(next.blockNumber).toBeLessThanOrEqual(20);
+        await queries.advanceOrderV2Cursor(CURSOR, next, 501, 500);
+        expect((await queries.readOrderV2Cursor(CURSOR)).blockNumber).toBe(501);
+      },
     );
-    const started = await queries.getIngestionWatermark(cursor);
-    await database.query(
-      'UPDATE treasury_ingestion_state SET next_block_number = 20 WHERE cursor_name = $1',
-      [cursor],
-    );
-    await expect(queries.advanceIngestionWatermark(cursor, started, 501, 500)).rejects.toThrow(
-      /moved during the run/,
-    );
-    expect(await queries.getIngestionWatermark(cursor)).toBe(20);
-    await queries.advanceIngestionWatermark(cursor, 20, 501, 500);
-    expect(await queries.getIngestionWatermark(cursor)).toBe(501);
+
+    /** Holds the cursors as a run does while it saves, and lets go also when the test fails. */
+    const whileCursorsAreHeld = async (work: (holder: PoolClient) => Promise<void>) => {
+      const holder = await database.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT 1 FROM treasury_ingestion_state FOR UPDATE');
+        await work(holder);
+        await holder.query('COMMIT');
+      } catch (error) {
+        await holder.query('ROLLBACK');
+        throw error;
+      } finally {
+        holder.release();
+      }
+    };
+
+    it('takes back a cursor that a run is saving at that moment', async () => {
+      chain.fund(order, 5, FEES);
+      chain.releaseOrigin(order, 20, TOTAL);
+      await setCursor(20);
+      await ingest();
+      let orphaned: Promise<unknown> = Promise.resolve();
+      await whileCursorsAreHeld(async (holder) => {
+        orphaned = orphanFirst();
+        await waitForLock();
+        await holder.query(
+          'UPDATE treasury_ingestion_state SET next_block_number = 501 WHERE cursor_name = $1',
+          [CURSOR],
+        );
+      });
+      await orphaned;
+      expect((await queries.readOrderV2Cursor(CURSOR)).blockNumber).toBe(20);
+    });
+
+    it('sets the same earning apart when it is read again before the orphaning is committed', async () => {
+      chain.fund(order, 5, FEES);
+      chain.releaseOrigin(order, 20, TOTAL);
+      await setCursor(20);
+      await ingest();
+      let pending: Array<Promise<unknown>> = [];
+      await whileCursorsAreHeld(async () => {
+        pending = [orphanFirst()];
+        await waitForLock();
+        pending.push(ingest());
+        await waitForLock(2);
+      });
+      await Promise.all(pending);
+      expect((await feeEvents()).map(({ disposition }) => disposition)).toEqual([
+        'BOOKED',
+        'QUARANTINED',
+      ]);
+      expect(await ledger()).toEqual(BOOKED);
+    });
   });
 
   it('refuses released fees that differ from the signed ones', async () => {
@@ -306,24 +420,6 @@ describePostgres('order escrow V2 fees (postgres)', () => {
       `INSERT INTO payout_lifecycle_events (ledger_entry_id, state, actor) VALUES ($1, 'CANCELLED', 'test')`,
       [rows[2].id],
     );
-    const orphan = (entry: (typeof rows)[number]) =>
-      queries.recordLedgerEntryOrphaned({
-        ledgerEntryId: entry.id,
-        entryKey: entry.entry_key,
-        tradeId: entry.trade_id,
-        txHash: entry.tx_hash,
-        blockNumber: entry.block_number,
-        expectedBlockHash: entry.block_hash,
-        observedBlockHash: id('other'),
-        observedBlockNumber: 20,
-        observedLogIndex: 0,
-        reorgDepth: 1,
-        stableBlockNumber: 500,
-        mismatchReason: 'BLOCK_HASH_MISMATCH',
-        detail: 'test',
-        cancelFromState: 'PENDING_REVIEW',
-        actor: 'test',
-      });
     // An assessment that read the entries before goes on to the next component of the same fee.
     const first = await orphan(rows[0]);
     const repeated = await orphan(rows[1]);

@@ -1,11 +1,13 @@
 const mockGetIngestionWatermark = jest.fn();
 const mockSetIngestionWatermark = jest.fn();
-const mockAdvanceIngestionWatermark = jest.fn();
+const mockReadOrderV2Cursor = jest.fn();
+const mockAdvanceOrderV2Cursor = jest.fn();
 
 jest.mock('../src/database/queries', () => ({
   getIngestionWatermark: mockGetIngestionWatermark,
   setIngestionWatermark: mockSetIngestionWatermark,
-  advanceIngestionWatermark: mockAdvanceIngestionWatermark,
+  readOrderV2Cursor: mockReadOrderV2Cursor,
+  advanceOrderV2Cursor: mockAdvanceOrderV2Cursor,
 }));
 
 process.env.PORT = process.env.PORT || '3001';
@@ -23,14 +25,14 @@ import { attachIndexer, chainReader, FINALIZED_BLOCK } from './helpers/ingestion
 
 /** Version 2 has its own indexer and cursor, and Treasury may not call its evidence complete without it. */
 describe('TreasuryIngestionService with Order Escrow V2', () => {
+  const STARTED = { blockNumber: 210, orphanedFees: 1 };
   const ingest = jest.fn();
   const fetchProcessedBlock = jest.fn();
 
   beforeEach(() => {
     jest.resetAllMocks();
-    mockGetIngestionWatermark.mockImplementation(async (cursor: string) =>
-      cursor === 'order_v2_fee_events' ? 210 : 0,
-    );
+    mockGetIngestionWatermark.mockResolvedValue(0);
+    mockReadOrderV2Cursor.mockResolvedValue(STARTED);
     ingest.mockImplementation(async (_from: number, to: number) => ({
       fetched: 3,
       inserted: 2,
@@ -58,8 +60,8 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
       [FINALIZED_BLOCK + 1, 'trade_events', FINALIZED_BLOCK],
       [FINALIZED_BLOCK + 1, 'claim_events', FINALIZED_BLOCK],
     ]);
-    expect(mockAdvanceIngestionWatermark.mock.calls).toEqual([
-      ['order_v2_fee_events', 210, 301, 300],
+    expect(mockAdvanceOrderV2Cursor.mock.calls).toEqual([
+      ['order_v2_fee_events', STARTED, 301, 300],
     ]);
     expect(result).toMatchObject({
       fetched: 3,
@@ -103,7 +105,7 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
         'trade_events',
         'claim_events',
       ]);
-      expect(mockAdvanceIngestionWatermark).not.toHaveBeenCalled();
+      expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
     },
   );
 
@@ -115,6 +117,6 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
       windowExhausted: true,
     });
     expect(mockSetIngestionWatermark).toHaveBeenCalledTimes(2);
-    expect(mockAdvanceIngestionWatermark).not.toHaveBeenCalled();
+    expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
   });
 });
