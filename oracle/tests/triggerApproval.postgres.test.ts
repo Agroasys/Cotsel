@@ -33,15 +33,16 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
 
   const key = (requestId: string) => `RELEASE_STAGE_1:${tradeId}:${requestId}`;
   const signerScope = () => `31337:0x${String(tradeId).padStart(40, '0')}`;
-  const manager = () =>
+  const manager = (sdk: Record<string, unknown> = {}) =>
     new TriggerManager(
       {
         getDispatchSignerScope: async () => signerScope(),
         assertFundedBinding: async () => undefined,
-        getTrade: async () => ({ tradeId: String(tradeId), status: 0 }),
+        getTrade: async (id: string) => ({ tradeId: id, status: 0 }),
         releaseFundsStage1: release,
         isTradePaused,
         verifyDispatchFinality,
+        ...sdk,
       } as unknown as ConstructorParameters<typeof TriggerManager>[0],
       1,
       0,
@@ -204,6 +205,99 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
     await expect(redrive(key('r1'))).rejects.toMatchObject({ statusCode: 409 });
     expect(await rows()).toHaveLength(1);
     expect(release).not.toHaveBeenCalled();
+  });
+
+  describe('two trades that share the signer', () => {
+    let first: string;
+    let second: string;
+    const triggerKey = (id: string) => `RELEASE_STAGE_1:${id}:r1`;
+    const put = (id: string, status: TriggerStatus) =>
+      mockRuntimePool.query(
+        `INSERT INTO oracle_triggers
+           (action_key, request_id, idempotency_key, trade_id, trigger_type, status, funded_binding)
+         VALUES ($1, 'r1', $2, $3, 'RELEASE_STAGE_1', $4, $5::jsonb)`,
+        [
+          `RELEASE_STAGE_1:${id}`,
+          triggerKey(id),
+          id,
+          status,
+          JSON.stringify(fundedBindingFixture(TriggerType.RELEASE_STAGE_1, id)),
+        ],
+      );
+    const stored = async (id: string) =>
+      (
+        await mockRuntimePool.query(
+          'SELECT status, approved_by FROM oracle_triggers WHERE trade_id = $1 ORDER BY id',
+          [id],
+        )
+      ).rows;
+    // The whole preflight is slow, so the second command starts while the first one checks.
+    const slow = {
+      assertFundedBinding: () => new Promise<void>((resolve) => setTimeout(resolve, 150)),
+    };
+
+    beforeEach(() => {
+      first = String(tradeId + 200_000);
+      second = String(tradeId + 300_000);
+      verifyDispatchFinality.mockRejectedValue(new ValidationError('unresolved'));
+    });
+
+    async function race(send: (id: string) => Promise<{ status: TriggerStatus }>) {
+      const winner = send(first);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await expect(send(second)).rejects.toMatchObject({ statusCode: 409, code: 'SignerBusy' });
+      expect((await winner).status).toBe(TriggerStatus.SUBMITTED);
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+
+    it('does not use up the approval that has to wait', async () => {
+      await put(first, TriggerStatus.PENDING_APPROVAL);
+      await put(second, TriggerStatus.PENDING_APPROVAL);
+      await race((id) => manager(slow).resumeAfterApproval(triggerKey(id), 'operator'));
+      expect(await stored(second)).toEqual([{ status: 'PENDING_APPROVAL', approved_by: null }]);
+    });
+
+    it('does not use up the re-drive that has to wait', async () => {
+      await put(first, TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+      await put(second, TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
+      await race((id) =>
+        manager(slow).executeTrigger({
+          tradeId: id,
+          requestId: 'operator-request',
+          triggerType: TriggerType.RELEASE_STAGE_1,
+          isRedrive: true,
+          expectedIdempotencyKey: triggerKey(id),
+        }),
+      );
+      expect(await stored(second)).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    ['a containment', 'TradeContained', 409],
+    ['an unavailable chain', 'NotStarted', 503],
+  ])('says that nothing started after %s', async (_name, code, statusCode) => {
+    const fail = () =>
+      code === 'NotStarted'
+        ? isTradePaused.mockRejectedValueOnce(new Error('rpc timeout'))
+        : assertMayProgress.mockRejectedValueOnce(
+            new TradeContainedError('1', 'INC-1', 'contained'),
+          );
+    await insert('r1', TriggerStatus.PENDING_APPROVAL);
+    fail();
+    await expect(manager().resumeAfterApproval(key('r1'), 'operator')).rejects.toMatchObject({
+      code,
+      statusCode,
+    });
+    expect((await rows())[0]).toMatchObject({ status: 'PENDING_APPROVAL', approved_by: null });
+
+    await mockRuntimePool.query(
+      "UPDATE oracle_triggers SET status = 'EXHAUSTED_NEEDS_REDRIVE' WHERE idempotency_key = $1",
+      [key('r1')],
+    );
+    fail();
+    await expect(redrive(key('r1'))).rejects.toMatchObject({ code, statusCode });
+    expect(await rows()).toHaveLength(1);
   });
 
   describe('while an earlier transaction of the signer is not final', () => {

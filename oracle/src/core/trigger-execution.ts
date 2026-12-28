@@ -29,6 +29,8 @@ export type TriggerExecutionDependencies = {
   maxAttempts: number;
   baseDelayMs: number;
   containmentGuard: ContainmentGuard;
+  /** Keeps other senders out while the signer is checked and claimed. */
+  reserveSigner: (work: () => Promise<boolean>) => Promise<boolean>;
   handleExistingTrigger: (trigger: Trigger, actionKey: string) => TriggerResponse;
   notifyTerminalStatus: (
     trigger: Trigger,
@@ -72,6 +74,7 @@ export async function executeTriggerWithRetry(
     maxAttempts,
     baseDelayMs,
     containmentGuard,
+    reserveSigner,
     handleExistingTrigger,
     notifyTerminalStatus,
   } = dependencies;
@@ -108,8 +111,13 @@ export async function executeTriggerWithRetry(
       );
       await sdkClient.assertFundedBinding(binding);
       await containmentGuard.assertMayProgress(trigger.trade_id);
-      const signerScope = await resolveEarlierDispatch(sdkClient, trigger.idempotency_key);
-      if (!(await claimTriggerDispatch(trigger.idempotency_key, signerScope))) {
+      const claimed = await reserveSigner(async () =>
+        claimTriggerDispatch(
+          trigger.idempotency_key,
+          await resolveEarlierDispatch(sdkClient, trigger.idempotency_key),
+        ),
+      );
+      if (!claimed) {
         const original = await getTriggerByIdempotencyKey(trigger.idempotency_key);
         if (!original?.dispatch_started_at)
           throw new ValidationError('Oracle signer dispatch is reserved; new sends are blocked');

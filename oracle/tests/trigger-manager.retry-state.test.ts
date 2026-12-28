@@ -118,6 +118,7 @@ describe('TriggerManager retry and idempotency states', () => {
     mockedGetLatestTriggerByActionKey.mockResolvedValue(latest);
     const lockedActionKeys: string[] = [];
     const actionLock = {
+      withFreeLock: async <T>(_key: string, work: () => Promise<T>) => work(),
       async withLock<T>(actionKey: string, work: () => Promise<T>): Promise<T> {
         lockedActionKeys.push(actionKey);
         return work();
