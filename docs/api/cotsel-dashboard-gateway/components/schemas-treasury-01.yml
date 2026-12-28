@@ -23,6 +23,10 @@ components:
           format: date-time
         available:
           type: boolean
+        state:
+          type: string
+          enum: [current, unavailable]
+          description: Present on the treasury snapshot, which reads the chain directly.
         degradedReason:
           type: string
     TreasuryBalanceSnapshot:

@@ -69,6 +69,7 @@ describe('treasury read service', () => {
         sourceFreshAt: '2026-03-14T11:00:00.000Z',
         queriedAt: '2026-03-14T11:00:00.000Z',
         available: true,
+        state: 'current',
       },
     });
   });
@@ -162,6 +163,7 @@ describe('treasury read service', () => {
       sourceFreshAt: null,
       queriedAt: '2026-03-14T11:00:00.000Z',
       available: false,
+      state: 'unavailable',
       degradedReason: 'Treasury source is unavailable',
     });
     expect(JSON.stringify(snapshot)).not.toMatch(/provider\.example|key-secret/u);

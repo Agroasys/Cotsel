@@ -51,6 +51,7 @@ import { TradeReadService } from './core/tradeReadService';
 import { IndexerGraphqlClient } from './core/indexerGraphqlClient';
 import { createGovernanceRuntime } from './governanceRuntime';
 import { EvidenceReadService } from './core/evidenceReadService';
+import { createOperationsHealthChecks } from './core/operationsHealthChecks';
 import { OperationsSummaryService } from './core/operationsSummaryService';
 import { createOperationsDiagnosticReaders } from './core/operationsDiagnosticReaders';
 import { OverviewService } from './core/overviewService';
@@ -202,60 +203,9 @@ const evidenceBundleService = new GatewayEvidenceBundleService(
   config.ricardianBaseUrl,
 );
 
-const operationsSummaryService = new OperationsSummaryService([
-  {
-    key: 'oracle',
-    name: 'Oracle',
-    source: 'oracle_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.oracleBaseUrl ? async () => orchestrator.probeHealth('oracle') : undefined,
-  },
-  {
-    key: 'indexer',
-    name: 'Indexer',
-    source: 'indexer_graphql',
-    staleAfterMs: 120_000,
-    timeoutMs: config.indexerRequestTimeoutMs,
-    check: async () => indexerClient.checkHealth(120_000),
-  },
-  {
-    key: 'reconciliation',
-    name: 'Reconciliation',
-    source: 'reconciliation_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.reconciliationBaseUrl
-      ? async () => orchestrator.probeHealth('reconciliation')
-      : undefined,
-  },
-  {
-    key: 'treasury',
-    name: 'Treasury',
-    source: 'treasury_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.treasuryBaseUrl ? async () => orchestrator.probeHealth('treasury') : undefined,
-  },
-  {
-    key: 'ricardian',
-    name: 'Ricardian Engine',
-    source: 'ricardian_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.ricardianBaseUrl ? async () => orchestrator.probeHealth('ricardian') : undefined,
-  },
-  {
-    key: 'notifications',
-    name: 'Notifications',
-    source: 'notifications_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.notificationsBaseUrl
-      ? async () => orchestrator.probeHealth('notifications')
-      : undefined,
-  },
-]);
+const operationsSummaryService = new OperationsSummaryService(
+  createOperationsHealthChecks(config, orchestrator, indexerClient),
+);
 
 const readinessCheck = createGatewayReadinessCheck({
   auth: (requestId) => authSessionClient.checkReadiness(requestId),

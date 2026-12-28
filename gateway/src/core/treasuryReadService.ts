@@ -9,6 +9,7 @@ export interface TreasuryFreshness {
   sourceFreshAt: string | null;
   queriedAt: string;
   available: boolean;
+  state: 'current' | 'unavailable';
   degradedReason?: string;
 }
 
@@ -101,6 +102,7 @@ export class TreasuryReadService implements TreasuryReadReader {
           sourceFreshAt: queriedAt,
           queriedAt,
           available: true,
+          state: 'current',
         },
       };
     } catch {
@@ -111,6 +113,7 @@ export class TreasuryReadService implements TreasuryReadReader {
           sourceFreshAt: null,
           queriedAt,
           available: false,
+          state: 'unavailable',
           degradedReason: 'Treasury source is unavailable',
         },
       };
