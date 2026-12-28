@@ -4,6 +4,7 @@
 
 export {
   closeAccountingPeriodScope,
+  getStoredClosePacket,
   createAccountingPeriod,
   getAccountingPeriodById,
   listAccountingPeriods,

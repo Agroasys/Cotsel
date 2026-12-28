@@ -32,6 +32,7 @@ describePostgres('snapshot evidence publication across databases', () => {
   let build: (
     key: string,
     mode?:
+      | 'incident'
       | 'drift'
       | 'disabled'
       | 'ingestion'
@@ -131,6 +132,11 @@ describePostgres('snapshot evidence publication across databases', () => {
     });
     build = async (key, mode, scope = 'V1') => {
       let reads = 0;
+      const freshness = new TreasuryIngestionFreshnessService({
+        reader: { listStates: (names) => listIngestionCursorStates(names, treasury) },
+        now: () => new Date(Date.now() + nowOffset),
+        maxAgeSeconds: ingestionMaxAge,
+      });
       const eligibility = new TreasuryEligibilityService({
         ...(scope === 'V2'
           ? {
@@ -177,19 +183,27 @@ describePostgres('snapshot evidence publication across databases', () => {
             return result;
           },
         },
-        ingestionFreshness: new TreasuryIngestionFreshnessService({
-          reader: { listStates: (names) => listIngestionCursorStates(names, treasury) },
-          now: () => new Date(Date.now() + nowOffset),
-          maxAgeSeconds: ingestionMaxAge,
-        }),
+        ingestionFreshness: {
+          assess: async (scope, options) => {
+            // Only the last check before publication reads through the publishing connection.
+            if (mode === 'incident' && options?.executor)
+              await reconciliation.query(
+                `INSERT INTO reconcile_order_containments (incident_reference,chain_id,escrow_address,order_key,
+                   episode,state,codes,findings,last_reviewed_block)
+                 VALUES ('RECON-20261228-0A0B0C0D',84532,$1,$2,1,'CONTAINED','{TEST}','[]',110)`,
+                [ESCROW, word('7')],
+              );
+            return freshness.assess(scope, options);
+          },
+        },
       });
       const verifyPublication = eligibility.verifyPublicationContext.bind(eligibility);
-      eligibility.verifyPublicationContext = async (context, client) => {
+      eligibility.verifyPublicationContext = async (context, client, clearedOrders) => {
         if (mode === 'ingestion-expiry') nowOffset = 901000;
         if (mode === 'reconciliation-expiry') reconciliationOffset = 901000;
         if (mode === 'source-race')
           await treasury.query('UPDATE treasury_ledger_entries SET trade_id=trade_id');
-        await verifyPublication(context, client);
+        await verifyPublication(context, client, clearedOrders);
       };
       const caller = `publication-review-${scope}`;
       const store = new ExportSnapshotStore(treasury);
@@ -393,6 +407,12 @@ describePostgres('snapshot evidence publication across databases', () => {
           reconciliation_context: expect.objectContaining({
             runKey,
             omittedOrderV2: expect.objectContaining({ entryCount: '0' }),
+            setAside: {
+              orphanedCount: '0',
+              orphanedAmountRaw: '0',
+              blockedCount: '1',
+              blockedAmountRaw: '23',
+            },
           }),
         }),
       ]);
@@ -411,6 +431,23 @@ describePostgres('snapshot evidence publication across databases', () => {
           "UPDATE treasury_export_jobs SET scope='V1' WHERE status='FAILED' AND scope='V2'",
         ),
       ).rejects.toThrow('identity_is_immutable');
+
+      await treasury.query(
+        "UPDATE treasury_ledger_entries SET canonicality_state='ORPHANED' WHERE trade_id=$1",
+        [refused],
+      );
+      expect(await build('v2-orphaned', undefined, 'V2')).toBe(true);
+      const orphaned = await treasury.query(
+        "SELECT reconciliation_context->'setAside' AS amounts FROM treasury_export_jobs WHERE status='COMPLETE' AND scope='V2' ORDER BY completed_at DESC LIMIT 1",
+      );
+      expect(orphaned.rows[0].amounts).toMatchObject({
+        orphanedAmountRaw: '23',
+        blockedAmountRaw: '0',
+      });
+
+      await expect(build('v2-incident', 'incident', 'V2')).rejects.toThrow(
+        'Reconciliation evidence changed',
+      );
     } finally {
       await treasury.query(
         'DELETE FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NOT NULL',

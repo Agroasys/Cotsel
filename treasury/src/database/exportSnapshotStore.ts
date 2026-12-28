@@ -25,6 +25,14 @@ export interface ExportJob {
 }
 
 /** Order escrow V2 money that an export leaves out. A quarantined fee has no ledger entry. */
+/** Captured entries that are not confirmed money: they left the chain, or the evidence does not clear them. */
+export interface SetAsideAmounts {
+  orphanedCount: string;
+  orphanedAmountRaw: string;
+  blockedCount: string;
+  blockedAmountRaw: string;
+}
+
 export interface OmittedOrderV2 {
   entryCount: string;
   entryAmountRaw: string;
@@ -117,6 +125,31 @@ export class ExportSnapshotStore {
       );
     }
     return result.rows[0] ?? null;
+  }
+
+  async listClearedTradeIds(jobId: string, attempt: number): Promise<string[]> {
+    const result = await this.db.query<{ trade_id: string }>(
+      `SELECT DISTINCT captured_row->>'trade_id' AS trade_id FROM treasury_export_rows
+       WHERE job_id = $1 AND attempt = $2 AND eligibility->'reconciliationEvidence'->>'status' = 'CLEAR'`,
+      [jobId, attempt],
+    );
+    return result.rows.map(({ trade_id }) => trade_id);
+  }
+
+  /** Adds up the judged rows of one attempt. */
+  async sumSetAside(jobId: string, attempt: number): Promise<SetAsideAmounts> {
+    const result = await this.db.query<SetAsideAmounts>(
+      `SELECT COUNT(*) FILTER (WHERE orphaned)::text AS "orphanedCount",
+              COALESCE(SUM(amount) FILTER (WHERE orphaned), 0)::text AS "orphanedAmountRaw",
+              COUNT(*) FILTER (WHERE NOT orphaned AND NOT payable)::text AS "blockedCount",
+              COALESCE(SUM(amount) FILTER (WHERE NOT orphaned AND NOT payable), 0)::text AS "blockedAmountRaw"
+       FROM (SELECT (captured_row->>'amount_raw')::numeric AS amount,
+                    eligibility->>'canonicalityState' = 'ORPHANED' AS orphaned,
+                    (eligibility->>'eligibleForPayout')::boolean AS payable
+             FROM treasury_export_rows WHERE job_id = $1 AND attempt = $2) judged`,
+      [jobId, attempt],
+    );
+    return result.rows[0];
   }
 
   /**

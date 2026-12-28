@@ -191,23 +191,38 @@ export async function hasOrderV2FeeEvents(): Promise<boolean> {
 /**
  * What Treasury is owed by the order escrow V2 over a period: opening + accruals - reversals - withdrawals =
  * closing. An event that left the chain stays in the period that recorded it and is reversed in the period that
- * found out, so a closed period never changes.
+ * found out. When the chain brings it back in another block, it counts from the moment it was recorded again. So a
+ * closed period never changes. A moment that ends one period and starts the next belongs to the first.
  */
 export async function readOrderV2Liability(
   startsAt: Date,
   endsAt: Date,
 ): Promise<OrderV2Liability> {
   const result = await pool.query<OrderV2Liability>(
-    `WITH events AS (
-       SELECT disposition, amount_raw::numeric AS amount, occurred_at, orphaned_at,
-              CASE WHEN disposition = 'SWEPT' THEN -amount_raw::numeric ELSE amount_raw::numeric END AS owed
-       FROM treasury_order_v2_fee_events
-       WHERE occurred_at <= $2 AND (orphaned_at IS NULL OR orphaned_at >= $1)
+    `WITH recorded AS (
+       SELECT event.disposition, event.amount_raw::numeric AS amount, event.orphaned_at,
+              CASE WHEN EXISTS (
+                SELECT 1 FROM treasury_order_v2_fee_events earlier
+                WHERE earlier.chain_id = event.chain_id AND earlier.escrow_address = event.escrow_address
+                  AND earlier.id < event.id AND earlier.orphaned_at IS NOT NULL
+                  AND (earlier.order_key = event.order_key
+                    OR earlier.sweep_batch_reference = event.sweep_batch_reference)
+              ) THEN GREATEST(event.occurred_at, event.created_at) ELSE event.occurred_at END AS counted_at
+       FROM treasury_order_v2_fee_events event
+     ), start AS (
+       SELECT EXISTS (SELECT 1 FROM accounting_periods WHERE ends_at = $1) AS belongs_to_previous
+     ), events AS (
+       SELECT disposition, amount, orphaned_at,
+              CASE WHEN disposition = 'SWEPT' THEN -amount ELSE amount END AS owed,
+              counted_at < $1 OR (counted_at = $1 AND belongs_to_previous) AS counted_before
+       FROM recorded, start
+       WHERE counted_at <= $2
+         AND (orphaned_at IS NULL OR orphaned_at > $1 OR (orphaned_at = $1 AND NOT belongs_to_previous))
      ), totals AS (
-       SELECT COALESCE(SUM(owed) FILTER (WHERE occurred_at < $1), 0) AS opening,
-              COALESCE(SUM(amount) FILTER (WHERE occurred_at >= $1 AND disposition <> 'SWEPT'), 0) AS accruals,
+       SELECT COALESCE(SUM(owed) FILTER (WHERE counted_before), 0) AS opening,
+              COALESCE(SUM(amount) FILTER (WHERE NOT counted_before AND disposition <> 'SWEPT'), 0) AS accruals,
               COALESCE(SUM(owed) FILTER (WHERE orphaned_at <= $2), 0) AS reversals,
-              COALESCE(SUM(amount) FILTER (WHERE occurred_at >= $1 AND disposition = 'SWEPT'), 0) AS withdrawals
+              COALESCE(SUM(amount) FILTER (WHERE NOT counted_before AND disposition = 'SWEPT'), 0) AS withdrawals
        FROM events
      )
      SELECT opening::text AS opening_raw, accruals::text AS accruals_raw, reversals::text AS reversals_raw,

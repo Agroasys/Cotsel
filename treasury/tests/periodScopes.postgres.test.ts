@@ -287,6 +287,77 @@ describePostgres('closing a period of two settlement versions', () => {
     ).toBe(2n);
   });
 
+  it('counts a fee that came back in another block when it was recorded again', async () => {
+    await feeEvent(ORDER, '1004', 500, at(1500));
+    // The new block has a time inside the closed period.
+    const again = await feeEvent(ORDER, '1004', 501);
+    await database.query('UPDATE treasury_order_v2_fee_events SET created_at = $2 WHERE id = $1', [
+      again,
+      at(1600),
+    ]);
+    expect(await queries.readOrderV2Liability(at(0), at(1000))).toMatchObject({
+      accruals_raw: '1004',
+      closing_raw: '1004',
+    });
+    expect(await queries.readOrderV2Liability(at(1001), at(2000))).toEqual({
+      opening_raw: '1004',
+      accruals_raw: '1004',
+      reversals_raw: '1004',
+      withdrawals_raw: '0',
+      closing_raw: '1004',
+    });
+  });
+
+  it('counts a fee at the moment between two periods once', async () => {
+    await feeEvent(ORDER, '1004', 1000);
+    expect(await queries.readOrderV2Liability(at(0), at(1000))).toMatchObject({
+      accruals_raw: '1004',
+      closing_raw: '1004',
+    });
+    expect(await queries.readOrderV2Liability(at(1000), at(2000))).toMatchObject({
+      opening_raw: '1004',
+      accruals_raw: '0',
+      closing_raw: '1004',
+    });
+  });
+
+  it('says when unswept fees of version 1 were never assessed', async () => {
+    await entry('7', '50', 400);
+    expect((await loadPacket(periodId, gate(), 'V1')).warning_issues).toContainEqual(
+      expect.objectContaining({
+        code: 'VERSION_1_FEES_NOT_ASSESSED',
+        details: { entryCount: 1, amountRaw: '50' },
+      }),
+    );
+  });
+
+  it('keeps the evidence of a full close, whatever is recorded later', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    const closePacket = await loadPacket(periodId, gate());
+    expect(await queries.getStoredClosePacket(periodId, 'ALL')).toBeNull();
+    await queries.updateAccountingPeriodStatus({
+      periodId,
+      status: 'PENDING_CLOSE',
+      actor: 'user:maker',
+    });
+    const close = (packet: typeof closePacket) =>
+      queries.updateAccountingPeriodStatus({
+        periodId,
+        status: 'CLOSED',
+        actor: 'user:approver',
+        closePacket: packet,
+      });
+    // Without its evidence the period does not close either.
+    const { ready_for_close: _, ...incomplete } = closePacket;
+    await expect(close(incomplete as never)).rejects.toThrow('check constraint');
+    expect((await queries.getAccountingPeriodById(periodId))?.status).toBe('PENDING_CLOSE');
+    await close(closePacket);
+    await bookOrder(HIDDEN, '6', 600);
+    expect((await queries.getStoredClosePacket(periodId, 'ALL'))?.order_v2_liability).toMatchObject(
+      { closing_raw: '1004' },
+    );
+  });
+
   it('keeps the close of one version with its evidence, once, by somebody who did not prepare it', async () => {
     const packet = await loadPacket(periodId, gate(), 'V1');
     const close = (actor: string, changes = {}) =>

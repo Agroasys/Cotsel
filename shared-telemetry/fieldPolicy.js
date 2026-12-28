@@ -40,6 +40,8 @@ const PUBLIC_FIELDS = [
   'ns',
   'metric',
   'value',
+  // A settlement version: V1 or V2.
+  'scope',
   // Correlation.
   'tradeId',
   'actionKey',

@@ -38,7 +38,11 @@ import type { IngestionFreshnessReader } from './exportEligibilityContext';
 import { configuredScopes, SCOPE_CURSORS, type SettlementScope } from './settlementScope';
 
 const INGESTION_LOCK_NAMESPACE = 91401;
-const INGESTION_LOCK_KEY = 'treasury:ingestion';
+/** One owner for each scope, so that a long run of one never holds the other. */
+const INGESTION_LOCK_KEYS: Record<SettlementScope, string> = {
+  V1: 'treasury:ingestion',
+  V2: 'treasury:ingestion:V2',
+};
 
 export interface IngestionWorkerRun {
   scope: SettlementScope;
@@ -74,8 +78,8 @@ export class TreasuryIngestionWorker {
   private readonly workerIdentity: string;
   private readonly freshness: IngestionFreshnessReader;
   private readonly scopes: SettlementScope[];
-  private timer: NodeJS.Timeout | null = null;
-  private inFlight: Promise<IngestionWorkerRun> | null = null;
+  private readonly timers = new Map<SettlementScope, NodeJS.Timeout>();
+  private readonly inFlight = new Set<Promise<IngestionWorkerRun>>();
   private stopped = false;
 
   constructor(deps?: {
@@ -95,7 +99,7 @@ export class TreasuryIngestionWorker {
   }
 
   /**
-   * Runs immediately and then on a fixed delay *after* each run settles. A
+   * Runs every scope immediately and then on a fixed delay *after* its own run settles. A
    * fixed-rate interval would stack ticks behind a slow run, and the advisory
    * lock would then turn every stacked tick into a declined one -- a worker
    * that looks busy while ingesting nothing.
@@ -106,51 +110,48 @@ export class TreasuryIngestionWorker {
       workerIdentity: this.workerIdentity,
       intervalMs: this.intervalMs,
     });
-    void this.tick();
+    for (const scope of this.scopes) void this.tick(scope);
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-
-    if (this.inFlight) {
-      await this.inFlight.catch(() => undefined);
-    }
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    await Promise.allSettled(this.inFlight);
 
     Logger.info('Treasury ingestion worker stopped', { workerIdentity: this.workerIdentity });
   }
 
-  private async tick(): Promise<void> {
+  private async tick(scope: SettlementScope): Promise<void> {
     if (this.stopped) {
       return;
     }
 
     let stableBlockNumber: number | null = null;
     try {
-      const run = await this.runOnce('WORKER');
+      const run = await this.trackRun(scope, 'WORKER');
       stableBlockNumber = run.result?.stableBlockNumber ?? null;
     } catch (error: unknown) {
-      // runOnce already records and logs; this only keeps the loop alive.
+      // The run already records and logs; this only keeps the loop alive.
       Logger.error('Treasury ingestion tick failed', {
+        scope,
         error: error instanceof Error ? error.message : error,
       });
     }
 
-    await this.recordFreshness(stableBlockNumber);
+    await this.recordFreshness(scope, stableBlockNumber);
 
     if (this.stopped) {
       return;
     }
 
-    this.timer = setTimeout(() => {
-      void this.tick();
+    const timer = setTimeout(() => {
+      void this.tick(scope);
     }, this.intervalMs);
+    this.timers.set(scope, timer);
     // The HTTP server owns the process lifetime. An ingestion timer that also
     // held it open would keep a shutting-down pod alive for a whole interval.
-    this.timer.unref?.();
+    timer.unref?.();
   }
 
   /**
@@ -159,11 +160,7 @@ export class TreasuryIngestionWorker {
    * has entries; sampling it here makes staleness visible as it develops,
    * rather than when someone first tries to export against stale evidence.
    */
-  private async recordFreshness(stableBlockNumber: number | null): Promise<void> {
-    for (const scope of this.scopes) await this.recordScopeFreshness(scope, stableBlockNumber);
-  }
-
-  private async recordScopeFreshness(
+  private async recordFreshness(
     scope: SettlementScope,
     stableBlockNumber: number | null,
   ): Promise<void> {
@@ -188,42 +185,44 @@ export class TreasuryIngestionWorker {
 
   /** Reads every scope and returns the run that did worst, so that a caller never misses a failure. */
   async runOnce(triggerSource: IngestionRunTriggerSource): Promise<IngestionWorkerRun> {
-    const run = this.executeRun(triggerSource);
-    this.inFlight = run;
+    const runs = await Promise.all(this.scopes.map((scope) => this.trackRun(scope, triggerSource)));
+    return runs.reduce((worst, run) =>
+      OUTCOME_ORDER.indexOf(run.outcome) > OUTCOME_ORDER.indexOf(worst.outcome) ? run : worst,
+    );
+  }
 
+  private async trackRun(
+    scope: SettlementScope,
+    triggerSource: IngestionRunTriggerSource,
+  ): Promise<IngestionWorkerRun> {
+    const run = this.executeRun(scope, triggerSource);
+    this.inFlight.add(run);
     try {
       return await run;
     } finally {
-      if (this.inFlight === run) {
-        this.inFlight = null;
-      }
+      this.inFlight.delete(run);
     }
   }
 
-  private async executeRun(triggerSource: IngestionRunTriggerSource): Promise<IngestionWorkerRun> {
+  private async executeRun(
+    scope: SettlementScope,
+    triggerSource: IngestionRunTriggerSource,
+  ): Promise<IngestionWorkerRun> {
     const client = await this.pool.connect();
+    const lock = [INGESTION_LOCK_NAMESPACE, INGESTION_LOCK_KEYS[scope]];
     let acquired = false;
 
     try {
-      const lock = await client.query<{ acquired: boolean }>(
+      const result = await client.query<{ acquired: boolean }>(
         'SELECT pg_try_advisory_lock($1, hashtext($2)) AS acquired',
-        [INGESTION_LOCK_NAMESPACE, INGESTION_LOCK_KEY],
+        lock,
       );
-      acquired = lock.rows[0]?.acquired === true;
-
-      const runs: IngestionWorkerRun[] = [];
-      for (const scope of this.scopes)
-        runs.push(await this.runScope(scope, triggerSource, acquired));
-      return runs.reduce((worst, run) =>
-        OUTCOME_ORDER.indexOf(run.outcome) > OUTCOME_ORDER.indexOf(worst.outcome) ? run : worst,
-      );
+      acquired = result.rows[0]?.acquired === true;
+      return await this.runScope(scope, triggerSource, acquired);
     } finally {
       try {
         if (acquired) {
-          await client.query('SELECT pg_advisory_unlock($1, hashtext($2))', [
-            INGESTION_LOCK_NAMESPACE,
-            INGESTION_LOCK_KEY,
-          ]);
+          await client.query('SELECT pg_advisory_unlock($1, hashtext($2))', lock);
         }
       } finally {
         client.release();

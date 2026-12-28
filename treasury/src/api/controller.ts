@@ -56,6 +56,7 @@ import { assertValidTransition } from '../core/payout';
 import type { ChainCanonicalityState, LedgerChainReorgEvent } from '../core/chainCanonicality';
 import {
   closeAccountingPeriodScope,
+  getStoredClosePacket,
   appendPayoutState,
   addSweepBatchEntry,
   appendTreasuryPartnerHandoffEvidence,
@@ -503,11 +504,11 @@ export class TreasuryController {
     try {
       const periodId = parsePeriodId(req.params.periodId);
       const format = optionalEnum(req.query.format, CLOSE_PACKET_FORMATS, 'format') ?? 'json';
-      const packet = await loadTreasuryAccountingPeriodClosePacket(
-        periodId,
-        this.reconciliationGate,
-        optionalEnum(req.query.scope, SETTLEMENT_SCOPES, 'scope'),
-      );
+      const scope = optionalEnum(req.query.scope, SETTLEMENT_SCOPES, 'scope');
+      // Later events must not change what a close was based on.
+      const packet =
+        (await getStoredClosePacket(periodId, scope ?? 'ALL')) ??
+        (await loadTreasuryAccountingPeriodClosePacket(periodId, this.reconciliationGate, scope));
 
       if (format === 'markdown') {
         res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
@@ -616,6 +617,7 @@ export class TreasuryController {
         actor: actorFor(req, body.actor),
         closeReason: optionalNullableString(body.closeReason, 'closeReason'),
         metadata: optionalRecord(body.metadata, 'metadata'),
+        closePacket,
       });
 
       res.status(200).json(success(period));
@@ -1385,6 +1387,12 @@ export class TreasuryController {
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', 'attachment; filename="treasury-ledger.csv"');
+        res.setHeader('X-Treasury-Export-Scope', page.scope);
+        res.setHeader('X-Treasury-Export-Omitted-V2-Count', page.omittedOrderV2.entryCount);
+        res.setHeader(
+          'X-Treasury-Export-Omitted-V2-Amount-Raw',
+          page.omittedOrderV2.entryAmountRaw,
+        );
         res.setHeader('X-Treasury-Export-Cutoff', page.cutoff);
         res.setHeader('X-Treasury-Export-Row-Count', String(page.exportedRowCount));
         res.setHeader('X-Treasury-Export-Amount-Raw', page.exportedAmountRaw);

@@ -125,6 +125,9 @@ export class ExportSnapshotBuilder {
       }
       await this.eligibility.verifySnapshotContext(context);
       await this.renew(jobId, owner);
+      const setAside = await this.store.sumSetAside(jobId, job.attempt);
+      const clearedOrders =
+        job.scope === 'V2' ? await this.store.listClearedTradeIds(jobId, job.attempt) : [];
       const generation = await captureQuiescentSourceGeneration(this.db);
       if (
         !(await compareCapturedSourcesWithTimeout(
@@ -139,7 +142,7 @@ export class ExportSnapshotBuilder {
       // Cross-database evidence verification never holds financial table locks.
       const client = await this.db.connect();
       try {
-        await this.eligibility.verifyPublicationContext(context, client);
+        await this.eligibility.verifyPublicationContext(context, client, clearedOrders);
         await client.query('BEGIN');
         await client.query("SET LOCAL lock_timeout = '250ms'");
         await client.query("SET LOCAL statement_timeout = '30s'");
@@ -166,6 +169,7 @@ export class ExportSnapshotBuilder {
               runKey: context.reconciliationRunKey,
               reconciliationRunAnchor: context.reconciliationRunAnchor ?? null,
               omittedOrderV2,
+              setAside,
             }),
             JSON.stringify(context.ingestion),
           ],

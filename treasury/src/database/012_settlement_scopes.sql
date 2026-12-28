@@ -16,15 +16,15 @@ $$;
 CREATE TRIGGER treasury_export_job_scope BEFORE UPDATE ON treasury_export_jobs
     FOR EACH ROW EXECUTE FUNCTION protect_treasury_export_scope();
 
--- The close of one scope of a period, with the evidence that allowed it. It does not close the period: that needs
--- every scope, and reads all evidence again. A row is never changed.
+-- The evidence that allowed a close, for one scope or for the whole period (ALL). Closing one scope does not close
+-- the period: that needs every scope, and reads all evidence again. A row is never changed.
 CREATE TABLE accounting_period_scope_closes (
     id SERIAL PRIMARY KEY,
     accounting_period_id INT NOT NULL REFERENCES accounting_periods(id) ON DELETE RESTRICT,
-    scope VARCHAR(2) NOT NULL CHECK (scope IN ('V1', 'V2')),
+    scope VARCHAR(3) NOT NULL CHECK (scope IN ('V1', 'V2', 'ALL')),
     closed_by TEXT NOT NULL CHECK (length(closed_by) > 0),
     close_reason TEXT,
-    close_packet JSONB NOT NULL CHECK (close_packet->'ready_for_close' = 'true'::jsonb),
+    close_packet JSONB NOT NULL CHECK (COALESCE(close_packet->'ready_for_close' = 'true'::jsonb, false)),
     closed_at TIMESTAMP NOT NULL DEFAULT NOW(),
     UNIQUE (accounting_period_id, scope)
 );

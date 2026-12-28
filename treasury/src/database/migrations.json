@@ -83,8 +83,8 @@
       "version": "202612280012",
       "name": "settlement_scopes",
       "file": "012_settlement_scopes.sql",
-      "sha256": "80aa8a9e71790c8727ae74e083f136ddb0867cd7745aef227aff1beb90fc1b76",
-      "schema_sha256": "bcd5aa4f3a38347e06f766e9d595c1ec9f90a0846c0645c841dc98a273cd4259"
+      "sha256": "d26560e3b21814c95903a48a04dbfb2f2103437c78b17250258e463ee8225cc4",
+      "schema_sha256": "6047cf9ff261028c03b8cde89e2bc3d5f45a56d2af6bd7a427319afe9f5e5547"
     }
   ]
 }

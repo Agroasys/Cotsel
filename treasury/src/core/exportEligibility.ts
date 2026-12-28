@@ -220,6 +220,7 @@ export class TreasuryEligibilityService {
   async verifyPublicationContext(
     context: SnapshotEligibilityContext,
     client: PoolClient,
+    clearedOrders: string[],
   ): Promise<void> {
     await verifyPublicationEvidence(
       context,
@@ -227,6 +228,15 @@ export class TreasuryEligibilityService {
       this.ingestionFreshness,
       this.reconciliationGate,
     );
+    if (clearedOrders.length === 0) return;
+    // The run cannot change, but an incident can be opened for an order after its rows were judged.
+    const gates = await this.reconciliationGate.assessTrades(clearedOrders, {
+      scope: context.scope,
+      runKey: context.reconciliationRunKey ?? undefined,
+      requireImmutable: true,
+    });
+    if (clearedOrders.some((orderKey) => gates.get(orderKey)?.status !== 'CLEAR'))
+      throw new Error('Reconciliation evidence changed during export construction');
   }
 
   /**

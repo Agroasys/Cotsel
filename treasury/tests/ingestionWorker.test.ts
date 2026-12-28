@@ -370,6 +370,35 @@ describe('TreasuryIngestionWorker', () => {
     },
   );
 
+  it('keeps version 1 on its schedule while a run of version 2 does not end', async () => {
+    let finishV2 = () => {};
+    let v1Runs = 0;
+    const assess = jest.fn(async () => staleAssessment());
+    const worker = new TreasuryIngestionWorker({
+      ingestion: {
+        ingestOnce: async (scope) => {
+          if (scope === 'V2') await new Promise<void>((resolve) => (finishV2 = resolve));
+          else v1Runs += 1;
+          return completedResult({ stableBlockNumber: scope === 'V2' ? 900 : 1000 });
+        },
+      },
+      pool: createPool().pool,
+      intervalMs: 5,
+      freshness: { assess },
+      scopes: ['V1', 'V2'],
+    });
+    worker.start();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(v1Runs).toBeGreaterThan(3);
+    const stopped = worker.stop();
+    finishV2();
+    await stopped;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(assess).toHaveBeenCalledWith('V1', { stableBlockNumber: 1000 });
+    expect(assess).toHaveBeenCalledWith('V2', { stableBlockNumber: 900 });
+    expect(assess).not.toHaveBeenCalledWith('V2', { stableBlockNumber: 1000 });
+  });
+
   it('keeps the loop alive when freshness cannot be sampled', async () => {
     const assess = jest.fn(async () => {
       throw new Error('cursor store unreachable');

@@ -111,6 +111,27 @@ describePostgres('treasury ledger export coverage', () => {
     expect(orphan?.latest_state).toBeNull();
   });
 
+  it('states the version 2 money that it leaves out', async () => {
+    const before = await queries.getLedgerExportSnapshot(cutoff);
+    expect(before.omittedOrderV2).toEqual({ entryCount: '0', entryAmountRaw: '0' });
+    const event = await pool.query<{ id: number }>(
+      `INSERT INTO treasury_order_v2_fee_events (chain_id, escrow_address, event_name, order_key, amount_raw,
+         disposition, tx_hash, log_index, log_identity_hash, block_number, block_hash, occurred_at)
+       VALUES (31337, '0x' || repeat('e', 40), 'OriginReleased', '0x' || repeat('1', 64), '1004', 'BOOKED',
+         '0x' || repeat('2', 64), 0, repeat('3', 64), 100, '0x' || repeat('4', 64), $1) RETURNING id`,
+      [cutoff],
+    );
+    const entryId = await insertEntry('version-2', true);
+    await pool.query(
+      'UPDATE treasury_ledger_entries SET order_v2_fee_event_id = $2 WHERE id = $1',
+      [entryId, event.rows[0].id],
+    );
+    expect(await queries.getLedgerExportSnapshot(cutoff)).toEqual({
+      ...before,
+      omittedOrderV2: { entryCount: '1', entryAmountRaw: '1000' },
+    });
+  });
+
   it('scans every candidate exactly once across keyset pages', async () => {
     const snapshot = await queries.getLedgerExportSnapshot(cutoff);
 

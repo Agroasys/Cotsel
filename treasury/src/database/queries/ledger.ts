@@ -317,7 +317,8 @@ export async function getLedgerEntries(params: {
 }
 
 /**
- * The one-page export covers version 1, as it always did. Order escrow V2 has its snapshot export.
+ * The one-page export covers version 1 and states the version 2 entries that it leaves out. Those have their own
+ * snapshot export.
  *
  * Counts and totals the candidate set at the export cutoff. Matching totals
  * do not prove row identity: a replacement row can have the same amount.
@@ -325,13 +326,23 @@ export async function getLedgerEntries(params: {
 export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
   rowCount: number;
   totalAmountRaw: string;
+  omittedOrderV2: { entryCount: string; entryAmountRaw: string };
 }> {
-  const result = await pool.query<{ row_count: string; total_amount_raw: string | null }>(
+  const result = await pool.query<{
+    row_count: string;
+    total_amount_raw: string;
+    v2_count: string;
+    v2_amount_raw: string;
+  }>(
     `SELECT
-        COUNT(*)::text AS row_count,
-        COALESCE(SUM(e.amount_raw::numeric), 0)::text AS total_amount_raw
+        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NULL)::text AS row_count,
+        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NULL), 0)::text
+          AS total_amount_raw,
+        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL)::text AS v2_count,
+        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL), 0)::text
+          AS v2_amount_raw
       FROM treasury_ledger_entries e
-      WHERE e.created_at <= $1 AND e.order_v2_fee_event_id IS NULL`,
+      WHERE e.created_at <= $1`,
     [cutoff],
   );
 
@@ -339,6 +350,10 @@ export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
   return {
     rowCount: Number(row?.row_count ?? '0'),
     totalAmountRaw: row?.total_amount_raw ?? '0',
+    omittedOrderV2: {
+      entryCount: row?.v2_count ?? '0',
+      entryAmountRaw: row?.v2_amount_raw ?? '0',
+    },
   };
 }
 

@@ -275,9 +275,11 @@ describe('TreasuryController eligibility gates', () => {
       entries: [makeEntry(11), makeEntry(12)],
       hasMore: false,
     });
-    jest
-      .mocked(queriesModule.getLedgerExportSnapshot)
-      .mockResolvedValue({ rowCount: 2, totalAmountRaw: '84' });
+    jest.mocked(queriesModule.getLedgerExportSnapshot).mockResolvedValue({
+      rowCount: 2,
+      totalAmountRaw: '84',
+      omittedOrderV2: { entryCount: '1', entryAmountRaw: '1004' },
+    });
 
     const controller = new LoadedTreasuryController();
     const res = mockResponse();
@@ -303,11 +305,26 @@ describe('TreasuryController eligibility gates', () => {
           scannedRowCount: 2,
           exportedRowCount: 1,
           exportedAmountRaw: '42',
+          scope: 'V1',
+          omittedOrderV2: { entryCount: '1', entryAmountRaw: '1004' },
           snapshot: { rowCount: 2, totalAmountRaw: '84' },
           nextCursor: null,
           complete: true,
         }),
       }),
+    );
+
+    const csv = mockResponse();
+    await controller.exportEntries(
+      { query: { format: 'csv' } } as unknown as ExportEntriesRequest,
+      csv,
+    );
+    expect(csv.setHeader.mock.calls).toEqual(
+      expect.arrayContaining([
+        ['X-Treasury-Export-Scope', 'V1'],
+        ['X-Treasury-Export-Omitted-V2-Count', '1'],
+        ['X-Treasury-Export-Omitted-V2-Amount-Raw', '1004'],
+      ]),
     );
   });
 
@@ -322,6 +339,7 @@ describe('TreasuryController eligibility gates', () => {
     jest.mocked(queriesModule.getLedgerExportSnapshot).mockResolvedValue({
       rowCount: 0,
       totalAmountRaw: '0',
+      omittedOrderV2: { entryCount: '1', entryAmountRaw: '1004' },
     });
 
     const controller = new LoadedTreasuryController();
@@ -368,6 +386,7 @@ describe('TreasuryController eligibility gates', () => {
       jest.mocked(queriesModule.getLedgerExportSnapshot).mockResolvedValue({
         rowCount: 2,
         totalAmountRaw: '84',
+        omittedOrderV2: { entryCount: '1', entryAmountRaw: '1004' },
       });
       const controller = new LoadedTreasuryController();
       const res = mockResponse();

@@ -548,7 +548,26 @@ export async function loadTreasuryAccountingPeriodClosePacket(
   ]);
   // Not merged by the key above: several of these can have no trade, batch or entry that tells them apart.
   blockingIssues.push(...orderV2Issues);
+  const unassessed = entries.filter(
+    (entry) => !entry.matched_swept_at && !tradeIds.includes(entry.trade_id),
+  );
   const warningIssues = dedupeIssues([
+    ...(unassessed.length > 0
+      ? [
+          {
+            ...periodIssue(
+              'VERSION_1_FEES_NOT_ASSESSED',
+              'RECONCILIATION',
+              'Version 1 fees are in no batch, and this packet does not show whether they are reconciled',
+              {
+                entryCount: unassessed.length,
+                amountRaw: sumRaw(unassessed.map((entry) => entrySourceAmount(entry))),
+              },
+            ),
+            severity: 'WARNING' as const,
+          },
+        ]
+      : []),
     ...rollforward.warning_issues,
     ...batchReports.flatMap((batch) => batch.warning_issues),
   ]);
