@@ -121,6 +121,7 @@ describePostgres('the payout gate of order escrow V2', () => {
       coverageComplete: true,
       deploymentBlock: 5,
       checkpoint: { number: 100, hash: word('c') },
+      checkpointAt: ago(1_800).toISOString(),
       orders: [
         { orderKey: paid, result: 'reconciled' },
         { orderKey: wrong, result: 'not_reconciled' },
@@ -176,6 +177,8 @@ describePostgres('the payout gate of order escrow V2', () => {
     ['gaps', { coverageComplete: false }, {}, 'gaps'],
     ['an old run', {}, { finishedAt: ago(901) }, 'not from the last'],
     ['a run from the future', {}, { finishedAt: ago(-60) }, 'not from the last'],
+    ['an old block', { checkpointAt: ago(4_501).toISOString() }, {}, 'too old'],
+    ['no block time', { checkpointAt: undefined }, {}, 'too old'],
     ['a changed result', {}, { alter: { coverageComplete: true, gaps: [1] } }, 'bad_signature'],
     ['an incident at the time of signing', { containedOrders: [paid] }, {}, 'open reconciliation'],
   ] as const)('refuses %s', async (_name, changes, options, reason) => {

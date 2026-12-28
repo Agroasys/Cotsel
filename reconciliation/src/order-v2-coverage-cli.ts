@@ -15,6 +15,7 @@ import {
   safeEndpoint,
   witnessEndpoints,
   WORD,
+  describeError,
 } from './order-v2-inputs';
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 
@@ -190,9 +191,7 @@ if (require.main === module)
       if (!report.complete) process.exitCode = 1;
     },
     (error: unknown) => {
-      process.stderr.write(
-        (error instanceof Error ? error.message : 'Order coverage failed') + '\n',
-      );
+      process.stderr.write(describeError(error) + '\n');
       process.exitCode = 1;
     },
   );

@@ -104,7 +104,8 @@ evidence. After a crash the next start marks the dead run `ABANDONED` when its l
 coverage is incomplete or an order is not `reconciled`, but the signed run is stored.
 
 The Treasury payout gate accepts the latest finished run of its configured escrow. It needs a genuine signature, an age
-within `RECONCILIATION_MAX_AGE_SECONDS`, complete coverage, the result `reconciled`, no open incident, and a checkpoint
+within `RECONCILIATION_MAX_AGE_SECONDS`, a reviewed block (`checkpointAt`) that is at most one hour older than that age,
+complete coverage, the result `reconciled`, no open incident, and a checkpoint
 that is not below the block of the fee. Version 1 runs and their manifests do not change.
 
 ## Review one V2 commercial order

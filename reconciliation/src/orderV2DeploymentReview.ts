@@ -4,6 +4,7 @@ import { orderFinancialEvents } from './core/orderEscrowV2Evidence';
 import type { IndexedOrderObservation } from './core/orderEscrowV2Reconciliation';
 import type { OrderRunResult } from './database/orderRuns';
 import { reviewDeployment, type readDeployment } from './order-v2-coverage-cli';
+import { describeError } from './order-v2-inputs';
 import { requireOriginalFunding, reviewOrder, type Containments } from './order-v2-review-cli';
 
 type Orders = OrderRunManifest['orders'];
@@ -45,7 +46,7 @@ export async function reviewAllOrders(
       await reviewOrder(providers, scope, rows, containments);
       orders.push({ orderKey, result: 'reconciled' });
     } catch (error) {
-      process.stderr.write(`${orderKey}: ${error instanceof Error ? error.message : 'unknown'}\n`);
+      process.stderr.write(`${orderKey}: ${describeError(error)}\n`);
       orders.push({ orderKey, result: 'not_reconciled' });
     }
   }
@@ -56,6 +57,7 @@ export async function reviewAllOrders(
     coverageComplete: report.complete,
     deploymentBlock: report.deploymentBlock,
     checkpoint: report.checkpoint,
+    checkpointAt: report.checkpointAt,
     orders,
     gaps: report.gaps,
   };

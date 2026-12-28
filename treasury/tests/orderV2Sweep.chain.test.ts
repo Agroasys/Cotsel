@@ -8,7 +8,7 @@ import { Pool } from 'pg';
 import { treasurySweepBatchReference } from '@agroasys/sdk';
 import { id, Wallet, type TransactionReceipt } from 'ethers';
 import { OrderChain } from '../../oracle/tests/helpers/orderChain';
-import type { SweepBatch } from '../src/types';
+import type { SweepBatch, TreasuryCloseIssue } from '../src/types';
 import { ingestionOf } from './helpers/orderV2LocalChain';
 import {
   applyTreasuryTestEnv,
@@ -37,6 +37,8 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
   let connection: typeof import('../src/database/connection');
   let queries: typeof import('../src/database/queries');
   let matcher: import('../src/core/sweepExecutionMatcher').SweepExecutionMatcherService;
+  let matcherWithOtherCaller: typeof matcher;
+  let closeIssues: (periodId: number) => Promise<TreasuryCloseIssue[]>;
   let ingest: () => Promise<unknown>;
   let treasury: Wallet;
   let periodId: number;
@@ -61,20 +63,40 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     await chain.provider.send('anvil_setBalance', [treasury.address, '0x56BC75E2D63100000']);
     const escrowAddress = chain.escrowAddress.toLowerCase();
     const { config } = await import('../src/config');
+    config.rpcUrl = chain.provider._getConnection().url;
+    config.chainId = chain.deployment.chainId;
     config.orderEscrowV2 = { escrowAddress, indexerGraphqlUrl: 'unused', deploymentBlock: 0 };
     const { FinalizedTransactionVerifier } = await import('../src/core/finalizedTransaction');
     const { SweepExecutionMatcherService } = await import('../src/core/sweepExecutionMatcher');
-    matcher = new SweepExecutionMatcherService({
-      indexerClient: { fetchTreasuryClaimEventByTxHash },
-      orderV2Verifier: new FinalizedTransactionVerifier({
-        witnesses: ['a', 'b'].map((name) => ({ id: name.repeat(64), provider: chain.provider })),
-        rail: {
-          chainId: chain.deployment.chainId,
-          escrowAddress,
-          usdcAddress: chain.tokenAddress,
-          protocol: 'order_v2',
+    const { loadTreasuryAccountingPeriodClosePacket } = await import('../src/core/closeReporting');
+    const { ReconciliationGateService } = await import('../src/core/reconciliationGate');
+    closeIssues = async (id) =>
+      (
+        await loadTreasuryAccountingPeriodClosePacket(
+          id,
+          new ReconciliationGateService({ pool: null }),
+        )
+      ).blocking_issues;
+    const verifier = new FinalizedTransactionVerifier({
+      witnesses: ['a', 'b'].map((name) => ({ id: name.repeat(64), provider: chain.provider })),
+      rail: {
+        chainId: chain.deployment.chainId,
+        escrowAddress,
+        usdcAddress: chain.tokenAddress,
+        protocol: 'order_v2',
+      },
+    });
+    const indexerClient = { fetchTreasuryClaimEventByTxHash };
+    matcher = new SweepExecutionMatcherService({ indexerClient, orderV2Verifier: verifier });
+    matcherWithOtherCaller = new SweepExecutionMatcherService({
+      indexerClient,
+      orderV2Verifier: {
+        verify: async (txHash, blockNumber) => {
+          const verdict = await verifier.verify(txHash, blockNumber);
+          if (!verdict.finalized || !verdict.call) return verdict;
+          return { ...verdict, call: { ...verdict.call, sender: escrowAddress } };
         },
-      }),
+      },
     });
     ingest = await ingestionOf(chain);
 
@@ -204,6 +226,29 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
       batch.id,
       batch.approved_at,
     ]);
+    await expect(
+      matcherWithOtherCaller.matchApprovedBatch({
+        batchId: batch.id,
+        txHash: receipt.hash,
+        actor: 'executor',
+        exactPreparation: good,
+      }),
+    ).rejects.toThrow(/caller is not the treasury role/);
+    const legacy = await database.query(
+      `INSERT INTO treasury_ledger_entries (entry_key, trade_id, tx_hash, block_number, event_name, component_type,
+         amount_raw, source_timestamp, log_address)
+       VALUES ('v1', '7', '0x01', 1, 'PlatformFeesPaidStage1', 'PLATFORM_FEE', '1', NOW(), $1) RETURNING id`,
+      [`0x${'9'.repeat(40)}`],
+    );
+    await database.query(
+      `INSERT INTO sweep_batch_entries (sweep_batch_id, ledger_entry_id, entry_amount_raw, allocated_by,
+         allocation_status) VALUES ($1, $2, '1', 'maker', 'ALLOCATED')`,
+      [batch.id, legacy.rows[0].id],
+    );
+    await expect(match(batch, receipt)).rejects.toThrow(/more than one escrow/);
+    await database.query('DELETE FROM sweep_batch_entries WHERE ledger_entry_id = $1', [
+      legacy.rows[0].id,
+    ]);
     expect((await queries.getSweepBatchDetail(batch.id))?.batch.status).toBe('APPROVED');
 
     const executed = await match(batch, receipt);
@@ -238,17 +283,42 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     await expect(match(batch, stray)).rejects.toThrow(/has not read this sweep/);
     await expect(match(batch, partial)).rejects.toThrow(/amount does not match/);
     expect(await unmatched()).toEqual([stray.hash, partial.hash]);
-    const { loadTreasuryAccountingPeriodClosePacket } = await import('../src/core/closeReporting');
-    const { ReconciliationGateService } = await import('../src/core/reconciliationGate');
-    const packet = await loadTreasuryAccountingPeriodClosePacket(
-      periodId,
-      new ReconciliationGateService({ pool: null }),
-    );
-    expect(packet.ready_for_close).toBe(false);
     expect(
-      packet.blocking_issues
+      (await closeIssues(periodId))
         .filter(({ code }) => code === 'ORDER_V2_SWEEP_UNMATCHED')
         .map(({ details }) => details.transactionHash),
     ).toEqual([stray.hash, partial.hash]);
+  });
+
+  it('closes no period before Treasury read the final chain past the end of it', async () => {
+    const cursor = 'order_v2_fee_events';
+    const unread = async (id: number) =>
+      (await closeIssues(id)).filter(({ code }) => code === 'ORDER_V2_PERIOD_UNREAD').length;
+    const readThrough = (blockNumber: number) =>
+      database.query(
+        'UPDATE treasury_ingestion_state SET next_block_number = $1 WHERE cursor_name = $2',
+        [blockNumber + 1, cursor],
+      );
+    const last = (await chain.provider.getBlock('finalized'))!;
+    const { id: endsWithLast } = await queries.createAccountingPeriod({
+      periodKey: 'ends-with-last-block',
+      startsAt: new Date('2020-01-01'),
+      endsAt: new Date(last.timestamp * 1000),
+      createdBy: 'maker',
+      metadata: {},
+    });
+    expect(await unread(endsWithLast)).toBe(1);
+    await queries.readOrderV2Cursor(cursor);
+    // Another event can still come in the same second.
+    await readThrough(last.number);
+    expect(await unread(endsWithLast)).toBe(1);
+    await chain.advance(1);
+    await chain.finalize();
+    await readThrough((await chain.provider.getBlock('finalized'))!.number);
+    expect(await unread(endsWithLast)).toBe(0);
+    expect(await unread(periodId)).toBe(1);
+    // A block that the chain does not have proves nothing.
+    await readThrough(1_000_000);
+    expect(await unread(endsWithLast)).toBe(1);
   });
 });

@@ -27,6 +27,7 @@ const result: OrderRunResult = {
   coverageComplete: true,
   deploymentBlock: 1,
   checkpoint,
+  checkpointAt: '2026-12-28T12:00:00.000Z',
   orders: [{ orderKey, result: 'reconciled' }],
   gaps: [],
 };

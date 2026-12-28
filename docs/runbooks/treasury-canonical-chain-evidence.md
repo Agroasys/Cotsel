@@ -339,7 +339,7 @@ Order escrow V2 emits `TreasurySwept` with the batch reference, receiver and amo
 
 The Gateway does not prepare sweeps of order escrow V2 yet, so no such batch can be matched in a deployment. Emergency sweeps of order escrow V2 are refused.
 
-A finalized sweep without an executed batch appears in the close packet as `ORDER_V2_SWEEP_UNMATCHED` and blocks the close of the period.
+A finalized sweep without an executed batch appears in the close packet as `ORDER_V2_SWEEP_UNMATCHED` and blocks the close of the period. `ORDER_V2_PERIOD_UNREAD` blocks it until ingestion has read the finalized chain past the end of the period. While order escrow V2 is configured, a period can therefore not be closed before it ends.
 
 ### Revalidation before downstream accounting
 
