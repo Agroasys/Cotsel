@@ -109,8 +109,8 @@ function createOrderV2Accounting(
   if (!orderEscrowV2) return null;
   if (!chain || !chainId || !usdcAddress)
     throw new Error('Order escrow V2 accounting requires the settlement chain');
-  const { escrowAddress, deploymentBlock } = orderEscrowV2;
-  const deployment = { chainId, escrowAddress, usdcAddress, deploymentBlock };
+  const { escrowAddress, codehash, deploymentBlock } = orderEscrowV2;
+  const deployment = { chainId, escrowAddress, usdcAddress, codehash, deploymentBlock };
   const indexer = new OrderV2IndexerClient(orderEscrowV2.indexerGraphqlUrl, deployment);
   const reader = new OrderV2FeeReader(chain, deployment, (key) => indexer.fetchFunding(key));
   return { indexer, ingestion: new OrderV2FeeIngestion(deployment, indexer, reader) };

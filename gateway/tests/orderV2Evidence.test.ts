@@ -33,7 +33,12 @@ const node = (change: Record<string, unknown> = {}, user = OTHER, minedAt = 40) 
 });
 const observe = (first: object, second: object = first, sender = SENDER) =>
   new OrderRelayer(
-    { chainId: config.chainId, escrowAddress: ESCROW, tokenAddress: address('8') },
+    {
+      chainId: config.chainId,
+      escrowAddress: ESCROW,
+      tokenAddress: address('8'),
+      codehash: id('code'),
+    },
     {} as never,
     {} as never,
     [first, second] as never,

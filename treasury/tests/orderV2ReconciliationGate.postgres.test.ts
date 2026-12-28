@@ -100,6 +100,7 @@ describePostgres('the payout gate of order escrow V2', () => {
       orderV2: {
         chainId: CHAIN,
         escrowAddress: ESCROW,
+        codehash: word('e'),
         publicKeys: new Map([['key', publicKey]]),
       },
       ...changes,
@@ -119,6 +120,7 @@ describePostgres('the payout gate of order escrow V2', () => {
       escrowAddress: escrow,
       completedAt: finishedAt.toISOString(),
       coverageComplete: true,
+      codehash: word('e'),
       deploymentBlock: 5,
       checkpoint: { number: 100, hash: word('c') },
       checkpointAt: ago(1_800).toISOString(),
@@ -179,6 +181,7 @@ describePostgres('the payout gate of order escrow V2', () => {
     ['a run from the future', {}, { finishedAt: ago(-60) }, 'not from the last'],
     ['an old block', { checkpointAt: ago(4_501).toISOString() }, {}, 'too old'],
     ['no block time', { checkpointAt: undefined }, {}, 'too old'],
+    ['a review of other code', { codehash: word('f') }, {}, 'other_deployment'],
     ['a changed result', {}, { alter: { coverageComplete: true, gaps: [1] } }, 'bad_signature'],
     ['an incident at the time of signing', { containedOrders: [paid] }, {}, 'open reconciliation'],
   ] as const)('refuses %s', async (_name, changes, options, reason) => {

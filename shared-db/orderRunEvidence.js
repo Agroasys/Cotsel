@@ -12,7 +12,7 @@ const ORDER_RUN_SCHEMA = 'cotsel.order-escrow-v2-run.v1';
  * Pure. `row` is one row of reconcile_order_runs. The deployment is part of the check, because a genuine run of
  * another escrow says nothing about this one.
  */
-function verifyOrderRun(row, publicKeys, { chainId, escrowAddress }) {
+function verifyOrderRun(row, publicKeys, { chainId, escrowAddress, codehash }) {
   const { manifest } = row;
   if (!manifest || typeof row.signature !== 'string') return { ok: false, reason: 'unsigned' };
   const key = publicKeys.get(row.key_id);
@@ -37,7 +37,8 @@ function verifyOrderRun(row, publicKeys, { chainId, escrowAddress }) {
     return { ok: false, reason: 'manifest_invalid' };
   if (
     manifest.chainId !== String(chainId) ||
-    manifest.escrowAddress !== escrowAddress.toLowerCase()
+    manifest.escrowAddress !== escrowAddress.toLowerCase() ||
+    manifest.codehash !== codehash
   )
     return { ok: false, reason: 'other_deployment' };
   return { ok: true, manifest };

@@ -8,13 +8,15 @@ const { ORDER_RUN_SCHEMA, verifyOrderRun } = require('./orderRunEvidence');
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const keys = new Map([['run-key', publicKey]]);
-const deployment = { chainId: 84532, escrowAddress: `0x${'A'.repeat(40)}` };
+const codehash = `0x${'c'.repeat(64)}`;
+const deployment = { chainId: 84532, escrowAddress: `0x${'A'.repeat(40)}`, codehash };
 const manifest = {
   schemaVersion: ORDER_RUN_SCHEMA,
   runKey: 'order-v2-1',
   keyId: 'run-key',
   chainId: '84532',
   escrowAddress: `0x${'a'.repeat(40)}`,
+  codehash,
   orders: [{ orderKey: `0x${'2'.repeat(64)}`, result: 'not_reconciled' }],
 };
 const row = (signed = manifest, changes = {}) => ({
@@ -41,6 +43,8 @@ test('every other run is refused with its reason', () => {
     ['manifest_invalid', row(manifest, { run_key: 'order-v2-2' })],
     ['other_deployment', row({ ...manifest, chainId: '1' })],
     ['other_deployment', row({ ...manifest, escrowAddress: `0x${'b'.repeat(40)}` })],
+    ['other_deployment', row({ ...manifest, codehash: `0x${'d'.repeat(64)}` })],
+    ['other_deployment', row({ ...manifest, codehash: undefined })],
   ];
   for (const [reason, given] of cases)
     assert.deepEqual(verifyOrderRun(given, keys, deployment), { ok: false, reason });

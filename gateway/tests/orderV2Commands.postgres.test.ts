@@ -2,6 +2,7 @@
 import { id } from 'ethers';
 import { HELD_ORDER_EXECUTION } from '@agroasys/sdk';
 import { OrderCommandService } from '../src/core/orderV2/orderCommandService';
+import type { OrderRelayer } from '../src/core/orderV2/orderRelayer';
 import { createOrderV2Fixture, OWNER, type OrderV2Fixture } from './helpers/orderV2Fixture';
 
 const enabled =
@@ -46,6 +47,21 @@ jest.setTimeout(90_000);
       expect(await service.fund(OWNER, operationId, request)).toEqual(funded);
       expect(await service.fund(OWNER, operation(), request)).toEqual(funded);
       expect(await relayedTransactions()).toBe(sent + 2);
+    });
+
+    test('sends nothing to an escrow with other code than the reviewed one', async () => {
+      const { chain, dependencies, operation, relayedTransactions, settle } = fixture;
+      const { relayer } = dependencies;
+      const other = Object.assign(Object.create(relayer) as OrderRelayer, {
+        deployment: { ...relayer.deployment, codehash: id('another contract') },
+      });
+      const request = await chain.signedRequest();
+      const sent = await relayedTransactions();
+      const waiting = await withService({ relayer: other }).fund(OWNER, operation(), request);
+      expect(waiting).toMatchObject({ state: 'waiting', transactionHash: null });
+      expect(await relayedTransactions()).toBe(sent);
+      // The request is kept, so the reviewed escrow can still take it.
+      await settle(await fixture.service.fund(OWNER, operation(), request));
     });
 
     test('an unreachable terms service stops funding without losing the request', async () => {

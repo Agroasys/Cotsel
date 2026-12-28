@@ -28,7 +28,7 @@ test('Compose and its example pass every Order Escrow V2 setting that Treasury r
     ...new Set(read('treasury/src/config.ts').match(/TREASURY_ORDER_ESCROW_V2_[A-Z_]+/g)),
   ];
   const { environment } = yaml.load(read('docker-compose.services.yml')).services.treasury;
-  assert.equal(names.length, 3);
+  assert.equal(names.length, 4);
   for (const name of names) {
     assert.equal(environment[name], `\${${name}:-}`);
     assert.match(read('env/treasury.env.example'), new RegExp(`^${name}=$`, 'm'));

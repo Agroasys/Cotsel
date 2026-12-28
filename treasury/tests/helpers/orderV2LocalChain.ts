@@ -14,6 +14,7 @@ export async function ingestionOf(chain: OrderChain) {
     chainId: chain.deployment.chainId,
     escrowAddress: chain.escrowAddress.toLowerCase(),
     usdcAddress: chain.tokenAddress.toLowerCase(),
+    codehash: chain.codehash,
     deploymentBlock: 0,
   };
   while ((await chain.provider.getCode(chain.escrowAddress, deployment.deploymentBlock)) === '0x')

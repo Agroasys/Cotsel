@@ -4,7 +4,7 @@ import { ethers } from 'ethers';
 import { deploymentProfile, parseAllowedOrigins } from '@agroasys/shared-edge';
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import { parsePostgresSslMode } from '@agroasys/shared-db';
-import { resolveSettlementRuntime } from '@agroasys/sdk';
+import { isCodehash, resolveSettlementRuntime } from '@agroasys/sdk';
 import { OracleConfig } from './types';
 import { parseOracleSigningPolicy } from './blockchain/oracle-signing-policy';
 
@@ -91,6 +91,17 @@ function readPaymentPermitConfig(): OracleConfig['orderPaymentPermits'] {
   if (!url && !apiKey && !apiSecret) return undefined;
   assert(url && apiKey && apiSecret, `${names.join(', ')} must be set together`);
   return { gatewayUrl: validateEnvUrl(names[0]), apiKey, apiSecret };
+}
+
+function readOrderEscrowV2() {
+  const codehash = optionalEnv('ORDER_ESCROW_V2_CODEHASH')?.toLowerCase();
+  if (!optionalEnv('ORDER_ESCROW_V2_ADDRESS') && !codehash) return {};
+  const orderEscrowV2Address = validateEnvAddress('ORDER_ESCROW_V2_ADDRESS');
+  assert(
+    codehash && isCodehash(codehash),
+    'ORDER_ESCROW_V2_CODEHASH must be the 32-byte hash of the reviewed code at ORDER_ESCROW_V2_ADDRESS',
+  );
+  return { orderEscrowV2Address, orderEscrowV2Codehash: codehash };
 }
 
 export function loadConfig(): OracleConfig {
@@ -222,9 +233,7 @@ export function loadConfig(): OracleConfig {
       usdcAddress: runtime.usdcAddress
         ? ethers.getAddress(runtime.usdcAddress)
         : validateEnvAddress('USDC_ADDRESS'),
-      orderEscrowV2Address: optionalEnv('ORDER_ESCROW_V2_ADDRESS')
-        ? validateEnvAddress('ORDER_ESCROW_V2_ADDRESS')
-        : undefined,
+      ...readOrderEscrowV2(),
       orderPaymentPermits: readPaymentPermitConfig(),
       settlementRuntimeKey: runtime.runtimeKey,
       networkName: runtime.networkName,

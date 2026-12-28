@@ -2,6 +2,7 @@
 import { type Provider, type TransactionReceipt, type TransactionResponse } from 'ethers';
 import {
   OrderEscrowV2__factory,
+  requireReviewedOrderEscrowCode,
   orderEventNameV2,
   verifyOrderEscrowV2Receipt,
   type OrderFundingBindingV2,
@@ -25,6 +26,7 @@ export interface OrderEscrowDeployment {
   chainId: number;
   escrowAddress: string;
   tokenAddress: string;
+  codehash: string;
 }
 export interface OrderRelayLimits {
   maxGasLimit: bigint;
@@ -99,6 +101,7 @@ export class OrderRelayer {
   /** Asks the contract whether it accepts the call now, and prices it. Nothing is signed here. */
   async prepare(instruction: StoredOrderInstruction): Promise<Omit<SignableTransaction, 'nonce'>> {
     const { escrowAddress, chainId } = this.deployment;
+    await requireReviewedOrderEscrowCode(this.provider, this.deployment);
     if (!('request' in instruction)) {
       const { orderKey, agreementDigest } = instruction.binding;
       const escrow = OrderEscrowV2__factory.connect(escrowAddress, this.provider);

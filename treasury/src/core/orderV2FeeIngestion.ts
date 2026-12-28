@@ -21,7 +21,7 @@ export class OrderV2FeeIngestion {
     private readonly indexer: Pick<OrderV2IndexerClient, 'fetchFeeEvents'>,
     private readonly reader: Pick<
       OrderV2FeeReader,
-      'read' | 'readOutstandingFees' | 'findFeeEvents'
+      'requireReviewedCode' | 'read' | 'readOutstandingFees' | 'findFeeEvents'
     >,
   ) {}
 
@@ -30,6 +30,7 @@ export class OrderV2FeeIngestion {
    * were already stored are recognised when the same blocks are read again.
    */
   async ingest(fromBlock: number, toBlock: number): Promise<OrderV2IngestionWindow> {
+    await this.reader.requireReviewedCode(toBlock);
     let fetched = 0;
     let inserted = 0;
     let after = { blockNumber: fromBlock, logIndex: -1 };

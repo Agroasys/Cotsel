@@ -11,7 +11,7 @@ export function createOrderEscrowClient(
     OracleConfig,
     'rpcUrl' | 'rpcFallbackUrls' | 'rpcQuorum' | 'rpcStallTimeoutMs' | 'chainId' | 'usdcAddress'
   >,
-  escrowAddress: string,
+  { escrowAddress, codehash }: { escrowAddress: string; codehash: string },
   signerConfig: OracleSignerConfig,
 ): OrderEscrowClient {
   const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
@@ -20,7 +20,7 @@ export function createOrderEscrowClient(
     stallTimeoutMs: config.rpcStallTimeoutMs,
   });
   return new OrderEscrowClient(
-    { chainId: config.chainId, escrowAddress, tokenAddress: config.usdcAddress },
+    { chainId: config.chainId, escrowAddress, tokenAddress: config.usdcAddress, codehash },
     provider,
     createOracleSigner(signerConfig, provider, config.chainId, escrowAddress).signer,
     createOracleDispatchWitnesses([config.rpcUrl, ...config.rpcFallbackUrls]),

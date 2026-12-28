@@ -4,7 +4,7 @@ import { parsePublicKeys } from '@agroasys/shared-db/reconciliationEvidence';
 import { strict as assert } from 'assert';
 import { deploymentProfile, parseAllowedOrigins } from '@agroasys/shared-edge';
 import { parsePostgresSslMode, type PostgresSslMode } from '@agroasys/shared-db';
-import { resolveSettlementRuntime, type SettlementRuntimeKey } from '@agroasys/sdk';
+import { isCodehash, resolveSettlementRuntime, type SettlementRuntimeKey } from '@agroasys/sdk';
 import { parseServiceApiKeys, ServiceApiKey } from './auth/serviceAuth';
 import {
   parseProviderWebhookSecrets,
@@ -62,6 +62,7 @@ export interface TreasuryConfig {
     escrowAddress: string;
     indexerGraphqlUrl: string;
     deploymentBlock: number;
+    codehash: string;
   } | null;
   usdcAddress?: string;
   explorerBaseUrl?: string | null;
@@ -196,11 +197,13 @@ function resolveOrderEscrowV2(
   const escrowAddress = optionalEnv('TREASURY_ORDER_ESCROW_V2_ADDRESS')?.toLowerCase();
   const indexer = optionalEnv('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL');
   const deploymentBlock = optionalEnv('TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK');
-  if (!escrowAddress && !indexer && !deploymentBlock) return null;
+  const codehash = optionalEnv('TREASURY_ORDER_ESCROW_V2_CODEHASH')?.toLowerCase();
+  if (!escrowAddress && !indexer && !deploymentBlock && !codehash) return null;
   assert(
-    escrowAddress && indexer && deploymentBlock,
-    'TREASURY_ORDER_ESCROW_V2_ADDRESS, TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL and TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK must be set together',
+    escrowAddress && indexer && deploymentBlock && codehash,
+    'TREASURY_ORDER_ESCROW_V2_ADDRESS, TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL, TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK and TREASURY_ORDER_ESCROW_V2_CODEHASH must be set together',
   );
+  assert(isCodehash(codehash), 'TREASURY_ORDER_ESCROW_V2_CODEHASH must be a 32-byte hash');
   assert(
     /^\d{1,9}$/.test(deploymentBlock),
     'TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK must be a block number',
@@ -218,6 +221,7 @@ function resolveOrderEscrowV2(
     escrowAddress,
     indexerGraphqlUrl: envUrl('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL'),
     deploymentBlock: Number(deploymentBlock),
+    codehash,
   };
 }
 

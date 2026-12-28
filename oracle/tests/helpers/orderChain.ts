@@ -6,6 +6,7 @@ import {
   ContractFactory,
   id,
   JsonRpcProvider,
+  keccak256,
   NonceManager,
   Wallet,
   type BaseContract,
@@ -58,6 +59,7 @@ export class OrderChain {
   escrow!: OrderEscrowV2;
   escrowAddress!: string;
   tokenAddress!: string;
+  codehash!: string;
   token!: BaseContract;
 
   private constructor(
@@ -115,6 +117,7 @@ export class OrderChain {
       chainId: CHAIN_ID,
       escrowAddress: this.escrowAddress,
       tokenAddress: this.tokenAddress,
+      codehash: this.codehash,
     };
   }
 
@@ -164,6 +167,7 @@ export class OrderChain {
     );
     await this.escrow.waitForDeployment();
     this.escrowAddress = await this.escrow.getAddress();
+    this.codehash = keccak256(await this.provider.getCode(this.escrowAddress));
   }
 
   async now(): Promise<number> {

@@ -302,10 +302,23 @@ describePostgres('order escrow V2 fees (postgres)', () => {
   });
 
   it('refuses a node that has no state at the deployment, and a wrong deployment block', async () => {
-    chain.oldestState = 3000;
+    chain.oldestState = 100;
     await expect(ingest()).rejects.toThrow(/was not deployed in the given block/);
     chain.oldestState = 4;
     await expect(ingest()).rejects.toThrow(/was not deployed in the given block/);
+  });
+
+  it('books nothing from an address with other code, and books it once the code is the reviewed one', async () => {
+    chain.fund(order, 10, FEES);
+    chain.releaseOrigin(order, 20, TOTAL);
+    const reviewed = chain.code;
+    chain.code = '0x61';
+    await expect(ingest()).rejects.toThrow(/does not match its reviewed identity/);
+    expect(await feeEvents()).toEqual([]);
+    expect(await ledger()).toEqual([]);
+    chain.code = reviewed;
+    await ingest();
+    expect(await ledger()).toEqual(BOOKED);
   });
 
   describe('when a fee is orphaned during a run', () => {

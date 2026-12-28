@@ -11,7 +11,13 @@ export interface OrderDeployment {
 }
 export type OrderRunResult = Pick<
   OrderRunManifest,
-  'coverageComplete' | 'deploymentBlock' | 'checkpoint' | 'checkpointAt' | 'orders' | 'gaps'
+  | 'coverageComplete'
+  | 'codehash'
+  | 'deploymentBlock'
+  | 'checkpoint'
+  | 'checkpointAt'
+  | 'orders'
+  | 'gaps'
 >;
 
 const HELD = `run_key = $1 AND lease_owner = $2 AND status = 'RUNNING' AND lease_expires_at > NOW()`;

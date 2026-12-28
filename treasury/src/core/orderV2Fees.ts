@@ -10,6 +10,7 @@
 import {
   OrderEscrowV2__factory,
   hashOrderFundingV2,
+  requireReviewedOrderEscrowCode,
   splitPlatformFeeComponents,
 } from '@agroasys/sdk';
 import type { TreasuryComponent } from '../types';
@@ -32,6 +33,8 @@ export interface OrderV2Deployment {
   chainId: number;
   escrowAddress: string;
   usdcAddress: string;
+  /** Reviewed runtime code. Another contract at this address can emit the same events. */
+  codehash: string;
   deploymentBlock: number;
 }
 
@@ -76,6 +79,10 @@ export class OrderV2FeeReader {
     private readonly deployment: OrderV2Deployment,
     private readonly findFunding: (orderKey: string) => Promise<OrderV2EventLocation>,
   ) {}
+
+  requireReviewedCode(blockNumber: number): Promise<void> {
+    return requireReviewedOrderEscrowCode(this.chain, this.deployment, blockNumber);
+  }
 
   /** Null when the event is genuine and moved no fees. Everything that cannot be proven is an error. */
   async read(location: OrderV2EventLocation): Promise<OrderV2FeeEvent | null> {

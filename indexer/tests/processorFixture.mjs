@@ -7,14 +7,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { ADDRESS, encodedLog, require } from './batchFixture.mjs';
+import { ADDRESS, encodedLog, localPostgres, require } from './batchFixture.mjs';
 
-const { withPostgresContainer } = require('../../shared-db/postgres-test-support');
+const { createAdminPool, withPostgresContainer } = require('../../shared-db/postgres-test-support');
 const { loadIndexerMigrationManifest, runLockedIndexerMigration } = require('../migrate');
 const START_BLOCK = 5;
 const database = 'cotsel_indexer';
 const runtime = 'cotsel_indexer_app';
 const migrator = 'cotsel_indexer_migrator';
+const roles = [runtime, migrator, 'cotsel_indexer_reader'];
 const quantity = (value) => '0x' + value.toString(16);
 const hash = (value) => '0x' + createHash('sha256').update(value).digest('hex');
 
@@ -35,7 +36,7 @@ async function startChain() {
         blockNumber: quantity(height),
         blockHash: blockHash(height),
         transactionHash: txHash,
-        transactionIndex: '0x0',
+        transactionIndex: quantity(logIndex),
         logIndex: quantity(logIndex),
       };
     });
@@ -48,10 +49,10 @@ async function startChain() {
           parentHash: height ? blockHash(height - 1) : '0x' + '00'.repeat(32),
           timestamp: quantity(1_800_000_000 + height),
           logsBloom: '0x' + (events.has(height) ? '01' : '00').repeat(256),
-          transactions: (events.get(height) ?? []).map((txHash) => ({
+          transactions: (events.get(height) ?? []).map((txHash, index) => ({
             blockNumber: quantity(height),
             blockHash: blockHash(height),
-            transactionIndex: '0x0',
+            transactionIndex: quantity(index),
             hash: txHash,
             from: ADDRESS,
             to: ADDRESS,
@@ -113,7 +114,7 @@ async function provision(port) {
   const connect = (user, name, password = 'fixture') =>
     new pg.Pool({ host: '127.0.0.1', port, user, database: name, password });
   const admin = connect('postgres', 'postgres', 'postgres');
-  for (const role of [runtime, migrator, 'cotsel_indexer_reader'])
+  for (const role of roles)
     await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT PASSWORD 'fixture'`);
   await admin.query(`CREATE DATABASE ${database} OWNER ${migrator}`);
   await admin.end();
@@ -227,8 +228,29 @@ async function startIndexer(
 
 export { hash };
 
+/** A local server outlives the test. It must not have these names yet, so only this test's own are removed. */
+async function withLocalServer(run) {
+  const port = Number(process.env.INDEXER_TEST_POSTGRES_PORT || 5432);
+  const admin = await createAdminPool(port);
+  try {
+    const { rowCount } = await admin.query(
+      'SELECT FROM pg_roles WHERE rolname = ANY($1) UNION ALL SELECT FROM pg_database WHERE datname = $2',
+      [roles, database],
+    );
+    assert.equal(rowCount, 0, 'Use a PostgreSQL server that holds no indexer');
+    try {
+      await run({ port });
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      for (const role of roles) await admin.query(`DROP ROLE IF EXISTS ${role}`);
+    }
+  } finally {
+    await admin.end();
+  }
+}
+
 export async function withIndexerChain(exercise) {
-  await withPostgresContainer(async ({ port }) => {
+  await (localPostgres ? withLocalServer : withPostgresContainer)(async ({ port }) => {
     const owner = await provision(port);
     const chain = await startChain();
     let service;

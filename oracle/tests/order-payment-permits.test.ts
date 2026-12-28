@@ -69,22 +69,38 @@ describe('the permit for an order payment', () => {
       ORACLE_GATEWAY_API_KEY: 'oracle',
       ORACLE_GATEWAY_API_SECRET: 'secret',
     };
-    const load = async (given: Partial<typeof all>) => {
+    const load = async (given: Record<string, string | undefined>) => {
       const before = process.env;
       process.env = { NODE_ENV: 'test', PATH: before.PATH, ...required, ...given };
       try {
         jest.resetModules();
-        return (await import('../src/config')).config.orderPaymentPermits;
+        return (await import('../src/config')).config;
       } finally {
         process.env = before;
       }
     };
 
     test('are all set or all absent', async () => {
-      expect(await load({})).toBeUndefined();
-      expect(await load(all)).toEqual(config);
+      expect((await load({})).orderPaymentPermits).toBeUndefined();
+      expect((await load(all)).orderPaymentPermits).toEqual(config);
       for (const name of Object.keys(all))
         await expect(load({ ...all, [name]: '' })).rejects.toThrow('must be set together');
+    });
+
+    test('name the order escrow only together with its reviewed code', async () => {
+      const ORDER_ESCROW_V2_ADDRESS = '0x2222222222222222222222222222222222222222';
+      const ORDER_ESCROW_V2_CODEHASH = `0x${'ab'.repeat(32)}`;
+      expect((await load({})).orderEscrowV2Address).toBeUndefined();
+      expect(await load({ ORDER_ESCROW_V2_ADDRESS, ORDER_ESCROW_V2_CODEHASH })).toMatchObject({
+        orderEscrowV2Address: ORDER_ESCROW_V2_ADDRESS,
+        orderEscrowV2Codehash: ORDER_ESCROW_V2_CODEHASH,
+      });
+      for (const given of [
+        { ORDER_ESCROW_V2_ADDRESS },
+        { ORDER_ESCROW_V2_CODEHASH },
+        { ORDER_ESCROW_V2_ADDRESS, ORDER_ESCROW_V2_CODEHASH: '0x12' },
+      ])
+        await expect(load(given)).rejects.toThrow('ORDER_ESCROW_V2_');
     });
   });
 });

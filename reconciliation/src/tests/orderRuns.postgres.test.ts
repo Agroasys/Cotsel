@@ -21,10 +21,12 @@ import {
 /** A local PostgreSQL can stand in for the container. */
 const localPort = Number(process.env.RECONCILIATION_TEST_POSTGRES_PORT ?? 0);
 const deployment = { chainId: 31337, escrowAddress: `0x${'1'.repeat(40)}` };
+const codehash = `0x${'4'.repeat(64)}`;
 const orderKey = `0x${'2'.repeat(64)}`;
 const checkpoint = { number: 10, hash: `0x${'3'.repeat(64)}` };
 const result: OrderRunResult = {
   coverageComplete: true,
+  codehash,
   deploymentBlock: 1,
   checkpoint,
   checkpointAt: '2026-12-28T12:00:00.000Z',
@@ -71,7 +73,10 @@ test(
           );
           assert.deepEqual(manifest.containedOrders, [orderKey]);
           const [stored] = await rowsOf(pool);
-          assert.deepEqual(verifyOrderRun(stored, keys, deployment), { ok: true, manifest });
+          assert.deepEqual(verifyOrderRun(stored, keys, { ...deployment, codehash }), {
+            ok: true,
+            manifest,
+          });
           assert.equal((await pool.query('SELECT 1 FROM reconcile_runs')).rowCount, 0);
         });
 

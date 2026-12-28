@@ -141,14 +141,16 @@ describe('order escrow V2 boundary of the Gateway', () => {
         gate: { assertEnabled: () => undefined },
       } as never);
     const orderEscrowV2Address = '0x0000000000000000000000000000000000000777';
+    const escrow = { orderEscrowV2Address, orderEscrowV2Codehash: `0x${'c'.repeat(64)}` };
     expect(build({})).toBeNull();
-    expect(build({ orderEscrowV2Address, gaslessExecutionEnabled: false })).toBeNull();
-    expect(build({ orderEscrowV2Address, gaslessSignerCustodyMode: 'kms' })).toBeNull();
-    expect(build({ orderEscrowV2Address })).not.toBeNull();
+    expect(build({ orderEscrowV2Address })).toBeNull();
+    expect(build({ ...escrow, gaslessExecutionEnabled: false })).toBeNull();
+    expect(build({ ...escrow, gaslessSignerCustodyMode: 'kms' })).toBeNull();
+    expect(build(escrow)).not.toBeNull();
     // Production never signs with a local key. The approved relayer service needs its pinned address.
-    expect(build({ orderEscrowV2Address, nodeEnv: 'production' })).toBeNull();
+    expect(build({ ...escrow, nodeEnv: 'production' })).toBeNull();
     const managed = {
-      orderEscrowV2Address,
+      ...escrow,
       nodeEnv: 'production',
       gaslessSignerCustodyMode: 'kms',
       gaslessManagedSignerUrl: 'https://relayer.internal:3300',
@@ -160,7 +162,11 @@ describe('order escrow V2 boundary of the Gateway', () => {
 
   test('a fully configured deployment is still held', () => {
     const { gate, service } = createHeldOrderRuntime(
-      { ...config, orderEscrowV2Address: '0x0000000000000000000000000000000000000777' },
+      {
+        ...config,
+        orderEscrowV2Address: '0x0000000000000000000000000000000000000777',
+        orderEscrowV2Codehash: `0x${'c'.repeat(64)}`,
+      },
       { pool: {}, orchestrator: {}, ricardian: {}, reconciliation: null } as never,
     );
     expect(() => gate.assertEnabled('fund_order')).toThrow('not approved for activation');
