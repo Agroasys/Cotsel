@@ -131,6 +131,8 @@ packet with:
 - Indexer GraphQL readiness output and latest indexed block/freshness evidence.
 - Reconciliation diagnostics for the affected `tradeId`.
 - On-chain trade state proving the action has not already completed.
+- Compliance status of the trade, without a block, a denial, or an expired override. The signed
+  request below does not check it.
 - Incident/change ticket reference approving the manual redrive attempt.
 - Named operator and on-call engineer decision: `redrive`, `monitor`, or
   `pause automation`.

@@ -379,12 +379,12 @@ describe('OracleSettlementProgressionService', () => {
         },
       ],
     };
-    const create = (value: typeof config) =>
+    const create = (value: typeof config, compliance = noComplianceRecord as never) =>
       new OracleSettlementProgressionService(
         { getHandoff: async () => stored } as never,
         { fetch } as never,
         executionRecorder(),
-        noComplianceRecord,
+        compliance,
         () => new Date(),
         value,
       );
@@ -396,6 +396,11 @@ describe('OracleSettlementProgressionService', () => {
       }),
     );
     fetch.mockClear();
+    const blocked = { getTradeStatus: async () => ({ oracleProgressionBlocked: true }) } as never;
+    await expect(create(config, blocked).executeHandoff('sth-42', 'req-42')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'compliance_hold' },
+    });
     await expect(
       create({ ...config, retainedSettlementRails: [] }).executeHandoff('sth-42', 'req-42'),
     ).rejects.toMatchObject({ statusCode: 503 });
