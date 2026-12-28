@@ -207,7 +207,7 @@ describePostgres('order escrow V2 fees (postgres)', () => {
       { digest: id('forged') },
       /differs from the agreement/,
     ],
-    ['a funding call of another escrow version', { data: '0x7998fdf1' }, /not supported/],
+    ['a funding call of another escrow version', { data: '0x00000001' }, /not supported/],
   ])('refuses %s', async (_name, change, message) => {
     chain.fund(order, 10, FEES, change);
     chain.releaseOrigin(order, 20, TOTAL);
