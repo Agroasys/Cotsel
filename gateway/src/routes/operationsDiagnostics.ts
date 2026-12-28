@@ -1,6 +1,8 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { Router } from 'express';
+import type { ChainPostureReader } from '../core/chainPosture';
 import type { OperationsDiagnosticsReader } from '../core/operationsDiagnosticsService';
+import type { RelayerNonceReader } from '../core/relayerNoncePosture';
 import { GatewayError } from '../errors';
 import { successResponse } from '../responses';
 import { parsePageQuery } from './queryIntegers';
@@ -8,9 +10,13 @@ import { parsePageQuery } from './queryIntegers';
 /** Mounted behind the existing /operations authentication and operator-read boundary. */
 export function registerOperationsDiagnosticRoutes(
   router: Router,
-  reader?: OperationsDiagnosticsReader,
+  readers: {
+    diagnostics?: OperationsDiagnosticsReader;
+    chainPosture?: ChainPostureReader;
+    relayerNonces?: RelayerNonceReader;
+  },
 ): void {
-  const requireReader = () => {
+  const configured = <T>(reader: T | undefined): T => {
     if (!reader)
       throw new GatewayError(
         503,
@@ -19,6 +25,25 @@ export function registerOperationsDiagnosticRoutes(
       );
     return reader;
   };
+  const requireReader = () => configured(readers.diagnostics);
+  router.get('/operations/chain-posture', async (_req, res, next) => {
+    try {
+      res
+        .status(200)
+        .json(successResponse(await configured(readers.chainPosture).getChainPosture()));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operations/gasless-relayer/nonces', async (_req, res, next) => {
+    try {
+      res
+        .status(200)
+        .json(successResponse(await configured(readers.relayerNonces).getNoncePosture()));
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/operations/diagnostics', async (_req, res, next) => {
     try {
       res.status(200).json(successResponse(await requireReader().getDiagnostics()));

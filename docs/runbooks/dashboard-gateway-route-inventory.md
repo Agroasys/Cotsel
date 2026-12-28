@@ -16,39 +16,41 @@ removal only after gateway access logs, contract tests, and dashboard live parit
 
 ## Observed Dashboard Gateway Reads
 
-| Route                                                     | Cotsel module                               | Dashboard adapter          |
-| --------------------------------------------------------- | ------------------------------------------- | -------------------------- |
-| `GET /auth/capabilities`                                  | `gateway/src/routes/capabilities.ts`        | `operator-capabilities.ts` |
-| `GET /overview`                                           | `gateway/src/routes/overview.ts`            | `overview.ts`              |
-| `GET /operations/summary`                                 | `gateway/src/routes/operations.ts`          | `operations.ts`            |
-| `GET /operations/failed-operations`                       | `gateway/src/routes/failedOperations.ts`    | `failed-operations.ts`     |
-| `GET /operations/failed-operations/:failedOperationId`    | `gateway/src/routes/failedOperations.ts`    | `failed-operations.ts`     |
-| `GET /operations/create-trade-commands`                   | `gateway/src/routes/createTradeRecovery.ts` | `command-recovery.ts`      |
-| `GET /operations/create-trade-commands/:commandId`        | `gateway/src/routes/createTradeRecovery.ts` | `command-recovery.ts`      |
-| `GET /trades`                                             | `gateway/src/routes/trades.ts`              | `trades.ts`                |
-| `GET /trades/:tradeId`                                    | `gateway/src/routes/trades.ts`              | `trades.ts`                |
-| `GET /reconciliation`                                     | `gateway/src/routes/reconciliation.ts`      | `reconciliation.ts`        |
-| `GET /reconciliation/handoffs/:handoffId`                 | `gateway/src/routes/reconciliation.ts`      | `reconciliation.ts`        |
-| `GET /treasury`                                           | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/accounting-periods`                        | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/accounting-periods/:periodId/close-packet` | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/accounting-periods/:periodId/rollforward`  | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/entries/accounting`                        | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/entries/:entryId/accounting`               | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/sweep-batches`                             | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/sweep-batches/:batchId`                    | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /treasury/sweep-batches/:batchId/trace`              | `gateway/src/routes/treasury.ts`            | `treasury.ts`              |
-| `GET /compliance/trades/:tradeId`                         | `gateway/src/routes/compliance.ts`          | `compliance.ts`            |
-| `GET /compliance/trades/:tradeId/attestation-status`      | `gateway/src/routes/compliance.ts`          | `compliance.ts`            |
-| `GET /compliance/trades/:tradeId/decisions`               | `gateway/src/routes/compliance.ts`          | `compliance.ts`            |
-| `GET /compliance/decisions/:decisionId`                   | `gateway/src/routes/compliance.ts`          | `compliance.ts`            |
-| `GET /governance/status`                                  | `gateway/src/routes/governance.ts`          | `governance.ts`            |
-| `GET /settings/role-assignments`                          | `gateway/src/routes/settings.ts`            | `settings.ts`              |
-| `GET /settings/audit-feed`                                | `gateway/src/routes/settings.ts`            | `settings.ts`              |
-| `GET /access-logs`                                        | `gateway/src/routes/accessLogs.ts`          | `accessLogs.ts`            |
-| `GET /access-logs/:entryId`                               | `gateway/src/routes/accessLogs.ts`          | `accessLogs.ts`            |
-| `GET /ricardian/:tradeId`                                 | `gateway/src/routes/ricardian.ts`           | `ricardian.ts`             |
-| `GET /evidence/:tradeId`                                  | `gateway/src/routes/ricardian.ts`           | `evidence.ts`              |
+| Route                                                     | Cotsel module                                 | Dashboard adapter          |
+| --------------------------------------------------------- | --------------------------------------------- | -------------------------- |
+| `GET /auth/capabilities`                                  | `gateway/src/routes/capabilities.ts`          | `operator-capabilities.ts` |
+| `GET /overview`                                           | `gateway/src/routes/overview.ts`              | `overview.ts`              |
+| `GET /operations/summary`                                 | `gateway/src/routes/operations.ts`            | `operations.ts`            |
+| `GET /operations/failed-operations`                       | `gateway/src/routes/failedOperations.ts`      | `failed-operations.ts`     |
+| `GET /operations/failed-operations/:failedOperationId`    | `gateway/src/routes/failedOperations.ts`      | `failed-operations.ts`     |
+| `GET /operations/create-trade-commands`                   | `gateway/src/routes/createTradeRecovery.ts`   | `command-recovery.ts`      |
+| `GET /operations/create-trade-commands/:commandId`        | `gateway/src/routes/createTradeRecovery.ts`   | `command-recovery.ts`      |
+| `GET /operations/chain-posture`                           | `gateway/src/routes/operationsDiagnostics.ts` | `chain-posture.ts`         |
+| `GET /operations/gasless-relayer/nonces`                  | `gateway/src/routes/operationsDiagnostics.ts` | `chain-posture.ts`         |
+| `GET /trades`                                             | `gateway/src/routes/trades.ts`                | `trades.ts`                |
+| `GET /trades/:tradeId`                                    | `gateway/src/routes/trades.ts`                | `trades.ts`                |
+| `GET /reconciliation`                                     | `gateway/src/routes/reconciliation.ts`        | `reconciliation.ts`        |
+| `GET /reconciliation/handoffs/:handoffId`                 | `gateway/src/routes/reconciliation.ts`        | `reconciliation.ts`        |
+| `GET /treasury`                                           | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/accounting-periods`                        | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/accounting-periods/:periodId/close-packet` | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/accounting-periods/:periodId/rollforward`  | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/entries/accounting`                        | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/entries/:entryId/accounting`               | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/sweep-batches`                             | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/sweep-batches/:batchId`                    | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /treasury/sweep-batches/:batchId/trace`              | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |
+| `GET /compliance/trades/:tradeId`                         | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |
+| `GET /compliance/trades/:tradeId/attestation-status`      | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |
+| `GET /compliance/trades/:tradeId/decisions`               | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |
+| `GET /compliance/decisions/:decisionId`                   | `gateway/src/routes/compliance.ts`            | `compliance.ts`            |
+| `GET /governance/status`                                  | `gateway/src/routes/governance.ts`            | `governance.ts`            |
+| `GET /settings/role-assignments`                          | `gateway/src/routes/settings.ts`              | `settings.ts`              |
+| `GET /settings/audit-feed`                                | `gateway/src/routes/settings.ts`              | `settings.ts`              |
+| `GET /access-logs`                                        | `gateway/src/routes/accessLogs.ts`            | `accessLogs.ts`            |
+| `GET /access-logs/:entryId`                               | `gateway/src/routes/accessLogs.ts`            | `accessLogs.ts`            |
+| `GET /ricardian/:tradeId`                                 | `gateway/src/routes/ricardian.ts`             | `ricardian.ts`             |
+| `GET /evidence/:tradeId`                                  | `gateway/src/routes/ricardian.ts`             | `evidence.ts`              |
 
 ## Owned Settlement Observation Reads
 

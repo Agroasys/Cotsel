@@ -1,4 +1,3 @@
-import { registerCreateTradeRecoveryRoutes } from './createTradeRecovery';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -15,7 +14,10 @@ import { createAuthenticationMiddleware, requireGatewayRole } from '../middlewar
 import { createIdempotencyMiddleware } from '../middleware/idempotency';
 import { successResponse } from '../responses';
 import { GatewayError } from '../errors';
+import type { ChainPostureReader } from '../core/chainPosture';
+import type { RelayerNonceReader } from '../core/relayerNoncePosture';
 import type { OperationsDiagnosticsReader } from '../core/operationsDiagnosticsService';
+import { registerCreateTradeRecoveryRoutes } from './createTradeRecovery';
 import { registerFailedOperationRoutes } from './failedOperations';
 import { registerOperationsDiagnosticRoutes } from './operationsDiagnostics';
 
@@ -24,6 +26,8 @@ export interface OperationsRouterOptions {
   config: GatewayConfig;
   operationsSummaryService: OperationsSummaryReader;
   operationsDiagnosticsService?: OperationsDiagnosticsReader;
+  chainPostureService?: ChainPostureReader;
+  relayerNonceService?: RelayerNonceReader;
   gaslessSettlementService?: GaslessSettlementExecutionService | null;
   failedOperationStore?: FailedOperationStore | null;
   failedOperationReplayer?: GatewayFailedOperationReplayer | null;
@@ -57,7 +61,11 @@ export function createOperationsRouter(options: OperationsRouterOptions): Router
     }
   };
 
-  registerOperationsDiagnosticRoutes(router, options.operationsDiagnosticsService);
+  registerOperationsDiagnosticRoutes(router, {
+    diagnostics: options.operationsDiagnosticsService,
+    chainPosture: options.chainPostureService,
+    relayerNonces: options.relayerNonceService,
+  });
 
   router.get('/operations', respondWithOperationsSummary);
   router.get('/operations/summary', respondWithOperationsSummary);

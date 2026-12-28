@@ -1,0 +1,103 @@
+components:
+  schemas:
+    ChainPostureResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [source, queriedAt, agreement, comparedBlock, providers, indexer]
+          properties:
+            source: { const: gateway_rpc }
+            queriedAt: { type: string, format: date-time }
+            agreement: { type: string, enum: [agreed, diverged, not_compared] }
+            comparedBlock: { type: [string, 'null'], pattern: '^[0-9]+$' }
+            providers:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [label, state, latestBlock, finalizedBlock, comparedHash]
+                properties:
+                  label: { type: string }
+                  state:
+                    type: string
+                    enum: [responding, unavailable, wrong_chain, contract_missing]
+                  latestBlock: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                  finalizedBlock: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                  comparedHash: { type: [string, 'null'], pattern: '^0x[0-9a-fA-F]{64}$' }
+            indexer:
+              type: object
+              additionalProperties: false
+              required: [checkpointBlock, finalizedBlock, lagBlocks, canonical]
+              properties:
+                checkpointBlock: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                finalizedBlock: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                lagBlocks: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                canonical: { type: [boolean, 'null'] }
+        timestamp: { type: string, format: date-time }
+    RelayerNoncePostureResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [source, queriedAt, signers]
+          properties:
+            source: { const: gasless_nonce_reservations }
+            queriedAt: { type: string, format: date-time }
+            signers:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - signerAddress
+                  - chainNonce
+                  - pendingNonce
+                  - highestReservedNonce
+                  - missingNonce
+                  - unresolved
+                  - blockers
+                properties:
+                  signerAddress: { type: string, pattern: '^0x[0-9a-f]{40}$' }
+                  chainNonce: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                  pendingNonce: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                  highestReservedNonce: { type: string, pattern: '^[0-9]+$' }
+                  missingNonce: { type: [string, 'null'], pattern: '^[0-9]+$' }
+                  unresolved: { type: integer, minimum: 0 }
+                  blockers:
+                    type: array
+                    maxItems: 20
+                    items: { $ref: '#/components/schemas/RelayerNonceBlocker' }
+        timestamp: { type: string, format: date-time }
+    RelayerNonceBlocker:
+      type: object
+      additionalProperties: false
+      required:
+        - nonce
+        - reservationStatus
+        - outcomeStatus
+        - failureCode
+        - resourceType
+        - resourceId
+        - operation
+        - requestId
+        - transactionHash
+        - reservedAt
+      properties:
+        nonce: { type: string, pattern: '^[0-9]+$' }
+        reservationStatus: { type: string, enum: [reserved, signing, signed] }
+        outcomeStatus: { type: [string, 'null'] }
+        failureCode: { type: [string, 'null'] }
+        resourceType: { type: string }
+        resourceId: { type: string }
+        operation: { type: string }
+        requestId: { type: string }
+        transactionHash: { type: [string, 'null'], pattern: '^0x[0-9a-fA-F]{64}$' }
+        reservedAt: { type: string, format: date-time }

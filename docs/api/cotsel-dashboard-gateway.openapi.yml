@@ -150,6 +150,8 @@ paths:
   /operations/failed-operations: {$ref: ./cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations}
   /operations/failed-operations/{failedOperationId}: {$ref: './cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations~1{failedOperationId}'}
   /operations/failed-operations/{failedOperationId}/replay: {$ref: './cotsel-dashboard-gateway/paths/failed-operations.yml#/paths/~1operations~1failed-operations~1{failedOperationId}~1replay'}
+  /operations/chain-posture: {$ref: ./cotsel-dashboard-gateway/paths/chain-posture.yml#/paths/~1operations~1chain-posture}
+  /operations/gasless-relayer/nonces: {$ref: ./cotsel-dashboard-gateway/paths/chain-posture.yml#/paths/~1operations~1gasless-relayer~1nonces}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}
@@ -435,6 +437,9 @@ components:
     FailedOperation: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperation}
     FailedOperationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationResponse}
     FailedOperationListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationListResponse}
+    ChainPostureResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-chain-posture.yml#/components/schemas/ChainPostureResponse}
+    RelayerNoncePostureResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-chain-posture.yml#/components/schemas/RelayerNoncePostureResponse}
+    RelayerNonceBlocker: {$ref: ./cotsel-dashboard-gateway/components/schemas-chain-posture.yml#/components/schemas/RelayerNonceBlocker}
     GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
     GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
     GovernanceUnpauseApprovalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseApprovalSignerRequest}
