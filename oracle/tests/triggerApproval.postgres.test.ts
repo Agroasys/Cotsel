@@ -324,6 +324,27 @@ suite('Oracle approval and re-drive (disposable PostgreSQL)', () => {
       expect(release).toHaveBeenCalledTimes(1);
     });
 
+    it('sends once when Postgres closes the connection while the signer is being claimed', async () => {
+      const blocker = await mockRuntimePool.connect();
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT pg_advisory_xact_lock(91309, hashtext($1))', [signerScope()]);
+      const sent = platformRelease(first, { attempts: 2 });
+      let closed = 0;
+      while (closed === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const { rowCount } = await admin.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+             AND database = (SELECT oid FROM pg_database WHERE datname = $1)`,
+          [database],
+        );
+        closed = rowCount ?? 0;
+      }
+      await blocker.query('COMMIT');
+      blocker.release();
+      expect((await sent).status).toBe(TriggerStatus.SUBMITTED);
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
     it('does not use up the re-drive that has to wait', async () => {
       await put(first, TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
       await put(second, TriggerStatus.EXHAUSTED_NEEDS_REDRIVE);
