@@ -325,6 +325,22 @@ Run controlled local checks with `TREASURY_POSTGRES_TESTS=true pnpm --filter tre
 Use only the disposable local PostgreSQL configuration documented by the test harness.
 Retain live provider, RPC independence, receiver approval, and deployed sweep evidence separately.
 
+### Sweeps of order escrow V2
+
+Treasury selects the escrow version from the allocated entries of the batch, never from the request. A batch whose entries come from more than one escrow cannot be matched.
+
+Order escrow V2 emits `TreasurySwept` with the batch reference, receiver and amount, and leaves the caller out. The matcher therefore requires all of the following:
+
+- Treasury has already recorded this sweep from the finalized chain. If it has not, run the match again after the next ingestion.
+- Both RPC witnesses agree on the receipt, the caller and the call data.
+- The treasury role of the escrow called `claimTreasuryExact` directly, with the batch reference, receiver and amount of the approved batch.
+- The receipt has one `TreasurySwept` event, and the only token movement of the escrow is the same amount to the same receiver.
+- The request carries the preparation of the Gateway for this transaction and block, and the block is later than the approval.
+
+The Gateway does not prepare sweeps of order escrow V2 yet, so no such batch can be matched in a deployment. Emergency sweeps of order escrow V2 are refused.
+
+A finalized sweep without an executed batch appears in the close packet as `ORDER_V2_SWEEP_UNMATCHED` and blocks the close of the period.
+
 ### Revalidation before downstream accounting
 
 Revalidate the original matched sweep before handoff progression, batch close, and revenue realization.

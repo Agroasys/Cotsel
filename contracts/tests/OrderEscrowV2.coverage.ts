@@ -2,7 +2,10 @@ import { expect } from 'chai';
 import { ethers } from 'hardhat';
 import { loadFixture, time } from '@nomicfoundation/hardhat-network-helpers';
 import type { DeploymentEvent } from '../../reconciliation/src/core/orderEscrowV2Coverage';
-import { main } from '../../reconciliation/src/order-v2-coverage-cli';
+import { main, readDeployment } from '../../reconciliation/src/order-v2-coverage-cli';
+import { connectWitnesses } from '../../reconciliation/src/order-v2-inputs';
+import { reviewAllOrders } from '../../reconciliation/src/orderV2DeploymentReview';
+import type { OrderContainmentRow } from '../../reconciliation/src/database/orderContainments';
 import { fundOrder } from './helpers/orderEscrowV2';
 import {
   accept,
@@ -23,7 +26,7 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
   const { listen, rpc } = useLocalServers();
   type Report = Awaited<ReturnType<typeof main>>;
 
-  const run = async (
+  const argumentsFor = async (
     local: Local,
     order: Funded,
     given: {
@@ -36,7 +39,7 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
       flags?: Record<string, string>;
       errors?: unknown;
     } = {},
-  ): Promise<Report> => {
+  ): Promise<string[]> => {
     const { orderKey: _key, fundingBlock: _block, ...scope } = await scopeOf(local, order);
     const stored = given.rows ?? (await observeDeployment(local));
     const page = given.page ?? ((rows, limit) => rows.slice(0, limit));
@@ -75,8 +78,10 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
       'log-range': String(given.logRange ?? 10_000),
       ...given.flags,
     };
-    return main(Object.entries(flags).flatMap(([name, value]) => [`--${name}`, value]));
+    return Object.entries(flags).flatMap(([name, value]) => [`--${name}`, value]);
   };
+  const run = async (...given: Parameters<typeof argumentsFor>): Promise<Report> =>
+    main(await argumentsFor(...given));
   const failure = (work: Promise<Report>) =>
     work.then(
       () => 'no failure',
@@ -282,6 +287,122 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
     expect(
       await failure(run(local, orders[0], { rows, witness: Promise.resolve(one) })),
     ).to.include('differs between');
+  });
+
+  describe('with the financial review of every order', () => {
+    const contained: string[] = [];
+    beforeEach(() => contained.splice(0));
+    const containments = {
+      contain: async ({ orderKey }: { orderKey: string }) => {
+        contained.push(orderKey);
+        return { incident_reference: 'RECON-20261228-0A1B2C3D' } as OrderContainmentRow;
+      },
+      recordClean: async () => null,
+      recordPause: async () => null,
+    };
+    const signedFunding = async (local: Local, order: Funded, changes: object = {}) =>
+      JSON.parse(
+        JSON.stringify(
+          { ...(await scopeOf(local, order)).originalFunding, ...changes },
+          (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value),
+        ),
+      ) as unknown;
+    const review = async (
+      local: Local,
+      orders: Funded[],
+      bindings: Record<string, unknown>,
+      given: Parameters<typeof argumentsFor>[2] = {},
+      assertHeld = () => {},
+    ) => {
+      const input = readDeployment(await argumentsFor(local, orders[0], given));
+      const providers = connectWitnesses(input.endpoints, input.deployment.chainId);
+      try {
+        const { orders: found, ...rest } = await reviewAllOrders(
+          providers,
+          input,
+          bindings,
+          containments,
+          assertHeld,
+        );
+        return {
+          ...rest,
+          result: Object.fromEntries(found.map((one) => [one.orderKey, one.result])),
+        };
+      } finally {
+        for (const provider of providers) provider.destroy();
+      }
+    };
+
+    it('reconciles each order, and names every order that one side does not know', async () => {
+      const { local, orders } = await loadFixture(everyPath);
+      const [refunded, paid, settled, waiting, paused] = orders;
+      const rows = await observeDeployment(local);
+      for (const row of rows)
+        if (row.eventName === 'OrderProtectionChanged') row.orderKey = paused.orderKey;
+      const neverFunded = ethers.id('never funded');
+      const found = await review(
+        local,
+        orders,
+        {
+          [refunded.orderKey]: await signedFunding(local, refunded),
+          [ethers.hexlify(paid.orderKey).toUpperCase().replace('0X', '0x')]: await signedFunding(
+            local,
+            paid,
+          ),
+          // The same total, but other fee classes than the companies signed.
+          [settled.orderKey]: await signedFunding(local, settled, {
+            logisticsFee: '1',
+          }),
+          [paused.orderKey]: await signedFunding(local, paused),
+          [neverFunded]: await signedFunding(local, paid),
+        },
+        { rows },
+      );
+      expect(found.coverageComplete).to.equal(true);
+      expect(found.result).to.deep.equal({
+        [refunded.orderKey]: 'reconciled',
+        [paid.orderKey]: 'reconciled',
+        [settled.orderKey]: 'not_reconciled',
+        [waiting.orderKey]: 'missing_binding',
+        [paused.orderKey]: 'reconciled',
+        [neverFunded]: 'not_on_chain',
+      });
+    });
+
+    it('stops the payments of an order whose event the indexer lost', async () => {
+      const { local, orders } = await loadFixture(everyPath);
+      const [refunded, paid] = orders;
+      const rows = (await observeDeployment(local)).filter(
+        ({ eventName, orderKey }) => eventName !== 'FinalRelease' || orderKey !== paid.orderKey,
+      );
+      const found = await review(
+        local,
+        orders,
+        {
+          [refunded.orderKey]: await signedFunding(local, refunded),
+          [paid.orderKey]: await signedFunding(local, paid),
+        },
+        { rows },
+      );
+      expect(found.coverageComplete).to.equal(false);
+      expect(found.result[paid.orderKey]).to.equal('not_reconciled');
+      expect(found.result[refunded.orderKey]).to.equal('reconciled');
+      expect(contained).to.deep.equal([paid.orderKey]);
+    });
+
+    it('stops between two orders when the worker lost its lease', async () => {
+      const { local, orders } = await loadFixture(everyPath);
+      const lost = await review(
+        local,
+        orders,
+        { [orders[0].orderKey]: await signedFunding(local, orders[0]) },
+        {},
+        () => {
+          throw new Error('lease lost');
+        },
+      ).catch((error: Error) => error.message);
+      expect(lost).to.equal('lease lost');
+    });
   });
 
   it('covers 1,005 orders over several pages and names each one that is left out', async function () {

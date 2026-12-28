@@ -200,3 +200,42 @@ export async function listQuarantinedOrderV2Fees(endsAt: Date): Promise<Quaranti
   );
   return result.rows;
 }
+
+export interface OrderV2Sweep {
+  id: number;
+  sweep_batch_reference: string;
+  sweep_receiver: string;
+  amount_raw: string;
+  tx_hash: string;
+  block_number: number;
+  occurred_at: Date;
+}
+
+const SWEEP_COLUMNS = `id, sweep_batch_reference, sweep_receiver, amount_raw, tx_hash, block_number, occurred_at`;
+
+/** The sweep as Treasury read it from the finalized chain. */
+export async function findOrderV2Sweep(
+  batchReference: string,
+  txHash: string,
+): Promise<OrderV2Sweep | null> {
+  const result = await pool.query<OrderV2Sweep>(
+    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events
+     WHERE disposition = 'SWEPT' AND orphaned_at IS NULL AND sweep_batch_reference = $1 AND tx_hash = $2`,
+    [batchReference, txHash],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Fees that left the escrow without a batch of Treasury that says why. */
+export async function listUnmatchedOrderV2Sweeps(endsAt: Date): Promise<OrderV2Sweep[]> {
+  const result = await pool.query<OrderV2Sweep>(
+    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events sweep
+     WHERE disposition = 'SWEPT' AND orphaned_at IS NULL AND occurred_at <= $1
+       AND NOT EXISTS (
+         SELECT 1 FROM treasury_claim_events claim
+         WHERE claim.source_event_id = 'order_v2:' || sweep.id AND claim.matched_sweep_batch_id IS NOT NULL)
+     ORDER BY id`,
+    [endsAt],
+  );
+  return result.rows;
+}

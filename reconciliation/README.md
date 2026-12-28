@@ -83,6 +83,30 @@ Review each order that `gaps` names with the command below. A positive `unexplai
 sent to the escrow. They belong to no order and are no fee. The command does not compare the records of the Gateway,
 Treasury or the marketplace, and its report is not signed evidence.
 
+## Review a whole V2 escrow and sign the result
+
+`pnpm run reconcile:order-v2-run` takes the arguments of the coverage command and `--funding-bindings`. That is a JSON
+file with one object: each key is an order key, and each value is the original funding binding that the application
+recorded for the order, in the format of `--funding-binding` below. It uses the database and the finding signer of
+this service. It checks coverage first, then reviews every order that the chain names at the same checkpoint. A
+difference that both witnesses prove stops the payments of that order, as in the review of one order.
+
+| `result` of an order | Meaning                                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| `reconciled`         | The money of the order matches its signed funding, both witnesses and the indexer                    |
+| `not_reconciled`     | It does not match, or a source could not decide. `containedOrders` names the orders with an incident |
+| `missing_binding`    | The order is funded on chain, but the application gave no binding for it                             |
+| `not_on_chain`       | The application names the order, but it was not funded up to the checkpoint                          |
+
+The run is one row of `reconcile_order_runs` with a signature over the complete result. Only the worker that holds the
+lease can finish a run, and a finished run cannot change. A run that fails stores the kind of error and is no
+evidence. After a crash the next start marks the dead run `ABANDONED` when its lease ends. The command exits 1 when
+coverage is incomplete or an order is not `reconciled`, but the signed run is stored.
+
+The Treasury payout gate accepts the latest finished run of its configured escrow. It needs a genuine signature, an age
+within `RECONCILIATION_MAX_AGE_SECONDS`, complete coverage, the result `reconciled`, no open incident, and a checkpoint
+that is not below the block of the fee. Version 1 runs and their manifests do not change.
+
 ## Review one V2 commercial order
 
 Run `pnpm run reconcile:order-v2` against a V2 indexer and two independently operated RPC

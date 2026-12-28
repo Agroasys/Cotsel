@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import type { JsonRpcProvider } from 'ethers';
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import {
   isOrderPausedAt,
   orderFinancialEvents,
   type OriginalOrderFunding,
+  type ReviewScope,
 } from './core/orderEscrowV2Evidence';
 import {
   OrderDiscrepancyError,
@@ -36,7 +38,7 @@ const query = `query OrderFinancialEvents($key: String!, $height: Int!, $names: 
 const isObservation = (row: unknown): row is IndexedOrderObservation =>
   isIndexedEvent(row, orderFinancialEvents) && row.orderKey !== null;
 
-function requireOriginalFunding(value: unknown): OriginalOrderFunding {
+export function requireOriginalFunding(value: unknown): OriginalOrderFunding {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('The original order funding binding must be an object');
   const record = value as Record<string, unknown>;
@@ -63,11 +65,10 @@ function requireOriginalFunding(value: unknown): OriginalOrderFunding {
   };
 }
 
+export type Containments = Pick<OrderContainments, 'contain' | 'recordClean' | 'recordPause'>;
+
 /** Reviews one order. A difference that both witnesses prove stops the payments of this order. */
-export async function main(
-  args: string[],
-  containments: Pick<OrderContainments, 'contain' | 'recordClean' | 'recordPause'>,
-) {
+export async function main(args: string[], containments: Containments) {
   const { values } = parseArgs({
     args,
     options: {
@@ -156,47 +157,61 @@ export async function main(
   };
   const providers = connectWitnesses(endpoints, chainId);
   try {
-    const [primary, secondary] = await Promise.allSettled(
-      providers.map((provider) => reconcileOrderEscrowV2(provider, scope, rows)),
-    );
-    const order = { chainId: Number(chainId), escrowAddress: escrow, orderKey };
-    const recordPause = async () => {
-      const paused = await Promise.all(
-        providers.map((provider) => isOrderPausedAt(provider, scope)),
-      ).catch(() => []);
-      const orderPaused = paused.length === 2 && paused.every(Boolean);
-      if (orderPaused) await containments.recordPause(order, scope.checkpoint);
-      return orderPaused;
-    };
-    if (primary.status === 'rejected' || secondary.status === 'rejected') {
-      const [first, second] = [primary, secondary].map((result) =>
-        result.status === 'rejected' && result.reason instanceof OrderDiscrepancyError
-          ? result.reason.discrepancy
-          : null,
-      );
-      // One witness alone, or two different answers, prove nothing about the order.
-      if (!first || !isDeepStrictEqual(first, second))
-        throw primary.status === 'rejected'
-          ? primary.reason
-          : (secondary as PromiseRejectedResult).reason;
-      const incident = await containments.contain(order, first, scope.checkpoint);
-      await recordPause();
-      throw new Error(
-        `${first.message}. Payments of this order are stopped by ${incident.incident_reference}`,
-      );
-    }
-    if (!isDeepStrictEqual(primary.value, secondary.value))
-      throw new Error('Finalized order reconciliation differs between RPC witnesses');
-    const cleared = await containments.recordClean(order, scope.checkpoint);
-    return {
-      ...primary.value,
-      witnesses: 2,
-      orderPaused: await recordPause(),
-      ...(cleared ? { incidentWaitingForApproval: cleared.incident_reference } : {}),
-    };
+    return await reviewOrder(providers, scope, rows, containments);
   } finally {
     for (const provider of providers) provider.destroy();
   }
+}
+
+/** Compares one order on both witnesses with its signed funding and with the indexer. */
+export async function reviewOrder(
+  providers: JsonRpcProvider[],
+  scope: ReviewScope,
+  rows: IndexedOrderObservation[],
+  containments: Containments,
+) {
+  const [primary, secondary] = await Promise.allSettled(
+    providers.map((provider) => reconcileOrderEscrowV2(provider, scope, rows)),
+  );
+  const order = {
+    chainId: Number(scope.chainId),
+    escrowAddress: scope.escrow,
+    orderKey: scope.orderKey,
+  };
+  const recordPause = async () => {
+    const paused = await Promise.all(
+      providers.map((provider) => isOrderPausedAt(provider, scope)),
+    ).catch(() => []);
+    const orderPaused = paused.length === 2 && paused.every(Boolean);
+    if (orderPaused) await containments.recordPause(order, scope.checkpoint);
+    return orderPaused;
+  };
+  if (primary.status === 'rejected' || secondary.status === 'rejected') {
+    const [first, second] = [primary, secondary].map((result) =>
+      result.status === 'rejected' && result.reason instanceof OrderDiscrepancyError
+        ? result.reason.discrepancy
+        : null,
+    );
+    // One witness alone, or two different answers, prove nothing about the order.
+    if (!first || !isDeepStrictEqual(first, second))
+      throw primary.status === 'rejected'
+        ? primary.reason
+        : (secondary as PromiseRejectedResult).reason;
+    const incident = await containments.contain(order, first, scope.checkpoint);
+    await recordPause();
+    throw new Error(
+      `${first.message}. Payments of this order are stopped by ${incident.incident_reference}`,
+    );
+  }
+  if (!isDeepStrictEqual(primary.value, secondary.value))
+    throw new Error('Finalized order reconciliation differs between RPC witnesses');
+  const cleared = await containments.recordClean(order, scope.checkpoint);
+  return {
+    ...primary.value,
+    witnesses: 2,
+    orderPaused: await recordPause(),
+    ...(cleared ? { incidentWaitingForApproval: cleared.incident_reference } : {}),
+  };
 }
 
 if (require.main === module) {

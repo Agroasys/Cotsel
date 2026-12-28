@@ -22,6 +22,8 @@ A finding digest covers its schema, run key, trade, severity, mismatch code, com
 
 Reconciliation uses the Elliptic Curve Digital Signature Algorithm (ECDSA) with the P-256 curve and SHA-256. Staging and production configuration requires the foundation AWS Key Management Service (KMS) key `reconciliation_finding_key_arn`. Among runtime task roles, only reconciliation has permission to sign digests with that key. The same key signs challenge-bound action replies under a separate schema domain.
 
+Version 2 orders have their own signed runs in `reconcile_order_runs`. The reconciliation README describes them. The same key signs them under the schema domain `cotsel.order-escrow-v2-run.v1`.
+
 Reconciliation completes the run row before it seals the manifest, all in one transaction before `COMMIT`. It builds the manifest from the stored rows. This includes evidence that a finishing enumeration cycle copies from earlier runs.
 
 The published-evidence triggers in migration 006 freeze completed runs. The database permits a manifest insert only in the transaction that completes the run. It rejects every update or deletion of a manifest.

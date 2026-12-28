@@ -5,9 +5,9 @@
  * Treasury schema. Needs a local PostgreSQL, a local `anvil` and compiled contracts.
  */
 import { Pool } from 'pg';
-import { OrderEscrowV2__factory } from '@agroasys/sdk';
 import { id, Wallet, type TransactionResponse } from 'ethers';
 import { OrderChain } from '../../oracle/tests/helpers/orderChain';
+import { ingestionOf } from './helpers/orderV2LocalChain';
 import {
   applyTreasuryTestEnv,
   provisionTreasuryDatabase,
@@ -44,9 +44,6 @@ suite('order escrow V2 control totals on a local chain (postgres)', () => {
     applyTreasuryTestEnv(provisioned.dbName);
     jest.resetModules();
     connection = await import('../src/database/connection');
-    const { OrderV2FeeIngestion } = await import('../src/core/orderV2FeeIngestion');
-    const { ORDER_V2_FEE_EVENTS } = await import('../src/indexer/orderV2Client');
-    const { OrderV2FeeReader } = await import('../src/core/orderV2Fees');
     database = new Pool({
       host: process.env.DB_HOST,
       port: Number(process.env.DB_PORT),
@@ -55,49 +52,7 @@ suite('order escrow V2 control totals on a local chain (postgres)', () => {
       password: process.env.DB_PASSWORD,
     });
     chain = await OrderChain.start();
-    const deployment = {
-      chainId: chain.deployment.chainId,
-      escrowAddress: chain.escrowAddress.toLowerCase(),
-      usdcAddress: chain.tokenAddress.toLowerCase(),
-      deploymentBlock: 0,
-    };
-    while ((await chain.provider.getCode(chain.escrowAddress, deployment.deploymentBlock)) === '0x')
-      deployment.deploymentBlock += 1;
-    const abi = OrderEscrowV2__factory.createInterface();
-    /** What the indexer would find: the position of each event and nothing about its amounts. */
-    const find = async (toBlock: number, names: string[]) =>
-      (
-        await chain.provider.getLogs({ address: chain.escrowAddress, fromBlock: 0, toBlock })
-      ).flatMap((log) => {
-        const event = abi.parseLog(log);
-        if (!event || !names.includes(event.name)) return [];
-        return [
-          {
-            eventName: event.name,
-            orderKey: event.args[0] as string,
-            txHash: log.transactionHash,
-            blockNumber: log.blockNumber,
-            logIndex: log.index,
-          },
-        ];
-      });
-    const reader = new OrderV2FeeReader(chain.provider, deployment, async (orderKey) => {
-      const finalized = (await chain.provider.getBlock('finalized'))!.number;
-      return (await find(finalized, ['OrderFunded'])).find((event) => event.orderKey === orderKey)!;
-    });
-    const ingestion = new OrderV2FeeIngestion(
-      deployment,
-      {
-        fetchFeeEvents: async ({ after, toBlock }) =>
-          (await find(toBlock, ORDER_V2_FEE_EVENTS)).filter(
-            (event) =>
-              event.blockNumber > after.blockNumber ||
-              (event.blockNumber === after.blockNumber && event.logIndex > after.logIndex),
-          ),
-      },
-      reader,
-    );
-    ingest = async () => ingestion.ingest(0, (await chain.provider.getBlock('finalized'))!.number);
+    ingest = await ingestionOf(chain);
   });
   afterAll(async () => {
     await chain?.stop();

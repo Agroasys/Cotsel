@@ -11,6 +11,12 @@ import {
   evidenceFailure,
   type RunEvidenceVerifier,
 } from './reconciliationEvidenceGate';
+import {
+  assessOrders,
+  configuredOrderV2Evidence,
+  isOrderKey,
+  type OrderV2Evidence,
+} from './orderV2ReconciliationGate';
 
 export interface TradeReconciliationGate {
   tradeId: string;
@@ -31,6 +37,8 @@ export interface TradeReconciliationGate {
   /** False or null means the run published a truncated or unproven range. */
   coverageComplete: boolean | null;
   blockedReasons: string[];
+  /** Order escrow V2 only: the escrow this verdict is about. An order key alone does not name it. */
+  escrowAddress?: string;
 }
 
 export interface ReconciliationRunAnchor {
@@ -102,6 +110,7 @@ export class ReconciliationGateService {
   private readonly maxAgeSeconds: number;
   private readonly maxRunningRunAgeSeconds: number;
   private readonly verifyRun: RunEvidenceVerifier;
+  private readonly orderV2: OrderV2Evidence | null;
 
   constructor(deps?: {
     pool?: PoolLike | null;
@@ -110,7 +119,10 @@ export class ReconciliationGateService {
     maxRunningRunAgeSeconds?: number;
     /** Defaults to verifying against config.reconciliationFindingPublicKeys. */
     verifyRun?: RunEvidenceVerifier;
+    /** Defaults to the configured order escrow V2 deployment. */
+    orderV2?: OrderV2Evidence | null;
   }) {
+    this.orderV2 = deps?.orderV2 !== undefined ? deps.orderV2 : configuredOrderV2Evidence();
     this.verifyRun = deps?.verifyRun ?? configuredRunVerifier();
     this.ownsPool = deps?.pool === undefined && config.reconciliationDb !== null;
     this.pool =
@@ -225,9 +237,20 @@ export class ReconciliationGateService {
     selection?: SnapshotRunSelection,
   ): Promise<Map<string, TradeReconciliationGate>> {
     if (!this.pool) return this.assessTradesFromReader(tradeIds, null);
-    return this.consistentRead((reader) =>
-      this.assessTradesFromReader(tradeIds, reader, selection),
+    // A pinned run is a version 1 run. It can never stand for a version 2 order.
+    const orderKeys = selection ? [] : tradeIds.filter(isOrderKey);
+    const version1 = selection ? tradeIds : tradeIds.filter((id) => !isOrderKey(id));
+    const gates = await this.consistentRead((reader) =>
+      this.assessTradesFromReader(version1, reader, selection),
     );
+    if (orderKeys.length === 0) return gates;
+    const orders = await assessOrders(orderKeys, (read) => this.consistentRead(read), {
+      evidence: this.orderV2,
+      now: this.now(),
+      maxAgeSeconds: this.maxAgeSeconds,
+      maxRunningRunAgeSeconds: this.maxRunningRunAgeSeconds,
+    });
+    return new Map([...gates, ...orders]);
   }
 
   private async assessTradesFromReader(
@@ -451,7 +474,11 @@ export class ReconciliationGateService {
   async summarizeTrades(tradeIds: string[]): Promise<ReconciliationControlSummary> {
     const gates = await this.assessTrades(tradeIds);
     const values = [...gates.values()];
-    const freshness = values[0]?.freshness ?? 'MISSING';
+    // Version 1 and version 2 have their own runs. The worse one decides.
+    const freshness =
+      (['MISSING', 'STALE', 'FRESH'] as const).find((worst) =>
+        values.some((gate) => gate.freshness === worst),
+      ) ?? 'MISSING';
     const latestCompletedRunKey = values[0]?.runKey ?? null;
     const latestCompletedRunAt = values[0]?.completedAt ?? null;
     const staleRunningRunCount = values[0]?.staleRunningRunCount ?? 0;

@@ -4,6 +4,7 @@ import {
   getSweepBatchDetail,
   getTreasuryClaimEventByBatchId,
   listQuarantinedOrderV2Fees,
+  listUnmatchedOrderV2Sweeps,
   listLedgerEntryAccountingProjections,
   listSweepBatches,
 } from '../database/queries';
@@ -393,10 +394,11 @@ export async function loadTreasuryAccountingPeriodClosePacket(
     throw new CallerSafeError('Accounting period not found');
   }
 
-  const [entries, batches, quarantinedFees] = await Promise.all([
+  const [entries, batches, quarantinedFees, unmatchedSweeps] = await Promise.all([
     loadAllAccountingEntriesUpTo(period.ends_at),
     loadAllSweepBatchesForPeriod(periodId),
     listQuarantinedOrderV2Fees(period.ends_at),
+    listUnmatchedOrderV2Sweeps(period.ends_at),
   ]);
 
   const batchReports = await Promise.all(
@@ -471,6 +473,24 @@ export async function loadTreasuryAccountingPeriodClosePacket(
         ]
       : []),
   ]);
+  // Not merged by the key above: these issues have no trade, batch or entry that tells them apart.
+  blockingIssues.push(
+    ...unmatchedSweeps.map<TreasuryCloseIssue>((sweep) => ({
+      code: 'ORDER_V2_SWEEP_UNMATCHED',
+      severity: 'BLOCKING',
+      owner: 'TREASURY',
+      message: 'Fees left the order escrow V2, and no executed batch of Treasury accounts for them',
+      trade_id: null,
+      sweep_batch_id: null,
+      ledger_entry_id: null,
+      details: {
+        feeEventId: sweep.id,
+        amountRaw: sweep.amount_raw,
+        batchReference: sweep.sweep_batch_reference,
+        transactionHash: sweep.tx_hash,
+      },
+    })),
+  );
   const warningIssues = dedupeIssues([
     ...rollforward.warning_issues,
     ...batchReports.flatMap((batch) => batch.warning_issues),
