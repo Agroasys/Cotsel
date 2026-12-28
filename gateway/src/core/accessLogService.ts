@@ -112,7 +112,7 @@ function validateAuditReferences(value: unknown): AccessAuditReference[] {
 
     return {
       type,
-      reference: validatePattern(record.reference, `auditReferences[${index}].reference`, 2, 256),
+      reference: validatePattern(record.reference, `auditReferences[${index}].reference`, 1, 256),
     };
   });
 }

@@ -63,6 +63,18 @@ function buildRequest(): Request {
 }
 
 describe('AccessLogService', () => {
+  test('accepts a one-digit trade ID as a reference, but not an empty one', () => {
+    const view = (reference: string) =>
+      validateAccessLogCreateRequest({
+        eventType: 'dashboard.record_view',
+        surface: `trade:${reference}`,
+        outcome: 'RECORD_VIEW',
+        auditReferences: [{ type: 'external', reference }],
+      });
+    expect(view('0').auditReferences).toEqual([{ type: 'external', reference: '0' }]);
+    expect(() => view('')).toThrow('auditReferences[0].reference');
+  });
+
   test('records access log entries with masked network and session fields', async () => {
     const service = new AccessLogService(
       createInMemoryAccessLogStore(),
