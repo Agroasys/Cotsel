@@ -10,6 +10,13 @@ const HEALTH_RATE_LIMIT: RouteRateLimitPolicy = {
   sustained: { limit: 600, windowSeconds: 60 },
 };
 
+// The Gateway reads a session for every request, so all operators share one caller here.
+const SESSION_READ_RATE_LIMIT: RouteRateLimitPolicy = {
+  name: 'session_read',
+  burst: { limit: 1200, windowSeconds: 60 },
+  sustained: { limit: 6000, windowSeconds: 300 },
+};
+
 const SESSION_RATE_LIMIT: RouteRateLimitPolicy = {
   name: 'session',
   burst: { limit: 30, windowSeconds: 60 },
@@ -28,11 +35,17 @@ const ADMIN_CONTROL_RATE_LIMIT: RouteRateLimitPolicy = {
   sustained: { limit: 60, windowSeconds: 300 },
 };
 
-export function authRateLimitPolicy(req: Pick<Request, 'path'>): RouteRateLimitPolicy | null {
+export function authRateLimitPolicy(
+  req: Pick<Request, 'path' | 'method'>,
+): RouteRateLimitPolicy | null {
   const path = normalizeRoutePath(req.path);
 
   if (path === '/health' || path === '/ready') {
     return HEALTH_RATE_LIMIT;
+  }
+
+  if (path === '/session' && req.method === 'GET') {
+    return SESSION_READ_RATE_LIMIT;
   }
 
   if (path === '/session' || path === '/session/refresh' || path === '/session/revoke') {
