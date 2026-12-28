@@ -75,7 +75,6 @@ function finality(
     if (
       projection.version !== 'cotsel.financial-projection-coverage.v1' ||
       !decimal(projection.tradeId) ||
-      projection.tradeId === '0' ||
       projection.tradeId !== request.binding.tradeId
     )
       deny('Retained projection inventory is malformed');
