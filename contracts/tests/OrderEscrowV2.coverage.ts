@@ -205,15 +205,15 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
       failure(run(local, orders[0], { flags })).then((message) => message !== 'no failure');
     const other = ethers.id('other');
     const source = await local.escrow.governanceSource();
-    for (const flags of [
+    const changes: Array<Record<string, string>> = [
       { 'code-hash': other },
       { 'governance-code-hash': other },
       { 'governance-source': await local.token.getAddress() },
       { asset: source },
       { escrow: source },
       { chain: '1' },
-    ])
-      expect(await refused(flags), JSON.stringify(flags)).to.equal(true);
+    ];
+    for (const flags of changes) expect(await refused(flags), JSON.stringify(flags)).to.equal(true);
   });
 
   it('is not complete when final blocks are left unreviewed, and says how many', async () => {
