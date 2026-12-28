@@ -1,0 +1,54 @@
+components:
+  schemas:
+    TradeDisputeProposal:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          proposalId,
+          resolution,
+          state,
+          approvalCount,
+          requiredApprovals,
+          proposer,
+          createdAt,
+          expiresAt,
+          events,
+        ]
+      properties:
+        proposalId: { type: string }
+        resolution: { type: string, enum: [refund_buyer, release_supplier] }
+        state: { type: string, enum: [awaiting_approvals, executed, expired, cancelled] }
+        approvalCount: { type: integer, minimum: 0 }
+        requiredApprovals: { type: [integer, 'null'], minimum: 1 }
+        proposer: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        events:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [action, actor, at, txHash]
+            properties:
+              action: { type: string, enum: [proposed, approved, finalized, cancelled] }
+              actor: { type: [string, 'null'] }
+              at: { type: string, format: date-time }
+              txHash: { type: string }
+    TradeDisputesResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [tradeId, proposals, complete]
+          properties:
+            tradeId: { type: string }
+            proposals:
+              type: array
+              maxItems: 50
+              items: { $ref: '#/components/schemas/TradeDisputeProposal' }
+            complete: { type: boolean }
+        timestamp: { type: string, format: date-time }

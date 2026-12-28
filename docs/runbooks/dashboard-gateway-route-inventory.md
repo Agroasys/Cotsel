@@ -31,6 +31,7 @@ removal only after gateway access logs, contract tests, and dashboard live parit
 | `GET /operations/notifications/:service`                  | `gateway/src/routes/operationsDiagnostics.ts` | `notification-backlog.ts`  |
 | `GET /trades`                                             | `gateway/src/routes/trades.ts`                | `trades.ts`                |
 | `GET /trades/:tradeId`                                    | `gateway/src/routes/trades.ts`                | `trades.ts`                |
+| `GET /trades/:tradeId/disputes`                           | `gateway/src/routes/trades.ts`                | `trades.ts`                |
 | `GET /reconciliation`                                     | `gateway/src/routes/reconciliation.ts`        | `reconciliation.ts`        |
 | `GET /reconciliation/handoffs/:handoffId`                 | `gateway/src/routes/reconciliation.ts`        | `reconciliation.ts`        |
 | `GET /treasury`                                           | `gateway/src/routes/treasury.ts`              | `treasury.ts`              |

@@ -46,6 +46,7 @@ import { createConfiguredGaslessSettlementService } from './core/gaslessSettleme
 import { createPostgresManagedSignerValidationRecorder } from './core/managedSignerAuditStore';
 import { createGaslessTransactionOutcomeRuntime } from './core/gaslessTransactionOutcomeRuntime';
 import { SettlementService } from './core/settlementService';
+import { TradeDisputeService } from './core/tradeDisputes';
 import { TradeReadService } from './core/tradeReadService';
 import { IndexerGraphqlClient } from './core/indexerGraphqlClient';
 import { createGovernanceRuntime } from './governanceRuntime';
@@ -378,6 +379,7 @@ async function bootstrap(): Promise<void> {
       authSessionClient,
       config,
       tradeReadService,
+      tradeDisputeService: new TradeDisputeService(indexerClient),
     }),
   );
   extraRouter.use(

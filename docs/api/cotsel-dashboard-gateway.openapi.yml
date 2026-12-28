@@ -154,6 +154,7 @@ paths:
   /operations/gasless-relayer/nonces: {$ref: ./cotsel-dashboard-gateway/paths/chain-posture.yml#/paths/~1operations~1gasless-relayer~1nonces}
   /operations/notifications: {$ref: ./cotsel-dashboard-gateway/paths/notification-backlog.yml#/paths/~1operations~1notifications}
   /operations/notifications/{service}: {$ref: './cotsel-dashboard-gateway/paths/notification-backlog.yml#/paths/~1operations~1notifications~1{service}'}
+  /trades/{tradeId}/disputes: {$ref: './cotsel-dashboard-gateway/paths/trade-disputes.yml#/paths/~1trades~1{tradeId}~1disputes'}
 components:
   securitySchemes:
     sessionBearer: {$ref: ./cotsel-dashboard-gateway/components/shared.yml#/components/securitySchemes/sessionBearer}
@@ -446,6 +447,8 @@ components:
     UndeliveredNotification: {$ref: ./cotsel-dashboard-gateway/components/schemas-notification-backlog.yml#/components/schemas/UndeliveredNotification}
     NotificationBacklogSummaryResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-notification-backlog.yml#/components/schemas/NotificationBacklogSummaryResponse}
     NotificationBacklogPageResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-notification-backlog.yml#/components/schemas/NotificationBacklogPageResponse}
+    TradeDisputeProposal: {$ref: ./cotsel-dashboard-gateway/components/schemas-trade-disputes.yml#/components/schemas/TradeDisputeProposal}
+    TradeDisputesResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-trade-disputes.yml#/components/schemas/TradeDisputesResponse}
     GovernanceUnpauseBinding: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseBinding}
     GovernanceUnpauseProposalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseProposalSignerRequest}
     GovernanceUnpauseApprovalSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-governance-unpause.yml#/components/schemas/GovernanceUnpauseApprovalSignerRequest}
