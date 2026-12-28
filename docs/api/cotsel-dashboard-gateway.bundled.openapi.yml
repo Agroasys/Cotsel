@@ -4182,6 +4182,13 @@ paths:
           schema:
             type: boolean
         - in: query
+          name: handoffId
+          description: Only the callback failures of this settlement handoff.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - in: query
           name: limit
           schema:
             type: integer

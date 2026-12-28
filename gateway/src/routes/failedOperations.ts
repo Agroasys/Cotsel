@@ -43,6 +43,14 @@ function parseReplayEligible(raw: unknown): boolean | undefined {
   return raw === 'true';
 }
 
+function parseHandoffId(raw: unknown): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 200) {
+    throw new GatewayError(400, 'VALIDATION_ERROR', "Query parameter 'handoffId' is invalid");
+  }
+  return raw.trim();
+}
+
 function requireStore(options: OperationsRouterOptions): FailedOperationStore {
   if (!options.failedOperationStore) {
     throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Failed-operation queue is not configured');
@@ -127,6 +135,7 @@ export function registerFailedOperationRoutes(
       const records = await requireStore(options).list({
         failureState: parseFailureState(req.query.failureState),
         replayEligible: parseReplayEligible(req.query.replayEligible),
+        handoffId: parseHandoffId(req.query.handoffId),
         page: { limit: limit + 1, offset },
       });
       res.status(200).json(

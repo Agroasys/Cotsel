@@ -69,6 +69,9 @@ describePostgres('failed-operation replay against stored state', () => {
       const secondPage = await failedOperations.list({ page: { limit: 1, offset: 1 } });
       expect([firstPage.length, secondPage.length]).toEqual([1, 1]);
       const id = firstPage[0].failedOperationId;
+      const { handoffId } = firstPage[0].metadata.replaySpec as { handoffId: string };
+      const ownFailures = await failedOperations.list({ handoffId });
+      expect(ownFailures.map((record) => record.failedOperationId)).toEqual([id]);
       expect(secondPage[0].failedOperationId).not.toBe(id);
 
       const replayer = new GatewayFailedOperationReplayer(

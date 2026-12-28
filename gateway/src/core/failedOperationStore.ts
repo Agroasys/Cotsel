@@ -86,6 +86,7 @@ export interface RecordFailedOperationInput {
 export interface ListFailedOperationsInput {
   failureState?: FailedOperationState;
   replayEligible?: boolean;
+  handoffId?: string;
   page?: { limit: number; offset: number };
 }
 
@@ -324,6 +325,11 @@ export function createPostgresFailedOperationStore(pool: Pool): FailedOperationS
         conditions.push(`replay_eligible = $${params.length}`);
       }
 
+      if (input.handoffId) {
+        params.push(input.handoffId);
+        conditions.push(`metadata #>> '{replaySpec,handoffId}' = $${params.length}`);
+      }
+
       let pageClause = '';
       if (input.page) {
         params.push(input.page.limit, input.page.offset);
@@ -478,6 +484,10 @@ export function createInMemoryFailedOperationStore(
             ? record.replayEligible === input.replayEligible
             : true,
         )
+        .filter((record) => {
+          const replaySpec = record.metadata.replaySpec as { handoffId?: string } | undefined;
+          return input.handoffId === undefined || replaySpec?.handoffId === input.handoffId;
+        })
         .sort((left, right) => right.lastFailedAt.localeCompare(left.lastFailedAt))
         .slice(input.page?.offset ?? 0, input.page && input.page.offset + input.page.limit)
         .map((record) => ({ ...record, metadata: { ...record.metadata } }));

@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
 import { runGatewayDeadLetterWorkflow } from './lib/gateway-dead-letter-workflow-lib.mjs';
 const require = createRequire(import.meta.url);
-require('ts-node/register/transpile-only');
+// ts-node and its compiler settings belong to the gateway, not to this folder.
+process.env.TS_NODE_PROJECT ??= fileURLToPath(new URL('../gateway/tsconfig.json', import.meta.url));
+createRequire(new URL('../gateway/package.json', import.meta.url))(
+  'ts-node/register/transpile-only',
+);
 
 const { loadConfig } = require('../gateway/src/config/env');
 const { createPool, closeConnection } = require('../gateway/src/database/index');
