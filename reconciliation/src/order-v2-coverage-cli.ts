@@ -1,4 +1,5 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import type { JsonRpcProvider } from 'ethers';
 import {
   collectDeploymentEvidence,
   findCoverageGaps,
@@ -86,11 +87,8 @@ async function readIndexedEvents(
   }
 }
 
-/**
- * Finds every order of one deployment from the chain, and what the indexer misses, invents or changed. It needs
- * no list of orders. It writes nothing: `reconcile:order-v2` reviews and contains a named order.
- */
-export async function main(args: string[]) {
+/** Which deployment to look at and where. The witnesses and the indexer are not contacted here. */
+export function readDeployment(args: string[]) {
   const { values } = parseArgs({
     args,
     options: {
@@ -125,42 +123,61 @@ export async function main(args: string[]) {
   };
   const maxLag = Number(required('max-lag', /^[0-9]{1,6}$/));
   const endpoints = witnessEndpoints(values.rpc, values['witness-rpc']);
-  const graphql = safeEndpoint(values.graphql, 'graphql');
-  const checkpoint = await readIndexerCheckpoint(safeEndpoint(values.coverage, 'coverage'), {
-    chainId,
-    escrow,
-  });
+  return {
+    deployment,
+    maxLag,
+    endpoints,
+    graphql: safeEndpoint(values.graphql, 'graphql'),
+    coverage: safeEndpoint(values.coverage, 'coverage'),
+  };
+}
+
+/** Compares every event of the deployment on both witnesses with the indexer. */
+export async function reviewDeployment(
+  providers: JsonRpcProvider[],
+  { deployment, maxLag, graphql, coverage }: ReturnType<typeof readDeployment>,
+) {
+  const { chainId, escrow } = deployment;
+  const checkpoint = await readIndexerCheckpoint(coverage, { chainId, escrow });
   const indexed = await readIndexedEvents(graphql, { chainId, escrow, height: checkpoint.number });
 
-  const providers = connectWitnesses(endpoints, chainId);
+  const evidence = await Promise.all(
+    providers.map((provider) => collectDeploymentEvidence(provider, { ...deployment, checkpoint })),
+  );
+  // Two honest nodes can have a different final block, so it is not compared.
+  const finalizedBlock = Math.max(...evidence.map((one) => one.finalizedBlock));
+  const [first, second] = evidence.map(({ finalizedBlock: _own, ...rest }) => rest);
+  if (!isDeepStrictEqual(first, second))
+    throw new Error('The event history of the escrow differs between RPC witnesses');
+  const { events, ...held } = first;
+  const gaps = findCoverageGaps(events, indexed);
+  // The indexer chose the checkpoint. Newer final blocks were not looked at.
+  const unreviewedBlocks = finalizedBlock - checkpoint.number;
+  const report = {
+    complete:
+      gaps.length === 0 && BigInt(held.unexplainedBalance) >= 0n && unreviewedBlocks <= maxLag,
+    checkpoint,
+    finalizedBlock,
+    unreviewedBlocks,
+    deploymentBlock: deployment.deploymentBlock,
+    witnesses: 2,
+    eventsOnChain: events.length,
+    eventsIndexed: indexed.length,
+    ...held,
+    gaps,
+  };
+  return { report, events, indexed };
+}
+
+/**
+ * Finds every order of one deployment from the chain, and what the indexer misses, invents or changed. It needs
+ * no list of orders. It writes nothing: `reconcile:order-v2` reviews and contains a named order.
+ */
+export async function main(args: string[]) {
+  const input = readDeployment(args);
+  const providers = connectWitnesses(input.endpoints, input.deployment.chainId);
   try {
-    const evidence = await Promise.all(
-      providers.map((provider) =>
-        collectDeploymentEvidence(provider, { ...deployment, checkpoint }),
-      ),
-    );
-    // Two honest nodes can have a different final block, so it is not compared.
-    const finalizedBlock = Math.max(...evidence.map((one) => one.finalizedBlock));
-    const [first, second] = evidence.map(({ finalizedBlock: _own, ...rest }) => rest);
-    if (!isDeepStrictEqual(first, second))
-      throw new Error('The event history of the escrow differs between RPC witnesses');
-    const { events, ...held } = first;
-    const gaps = findCoverageGaps(events, indexed);
-    // The indexer chose the checkpoint. Newer final blocks were not looked at.
-    const unreviewedBlocks = finalizedBlock - checkpoint.number;
-    return {
-      complete:
-        gaps.length === 0 && BigInt(held.unexplainedBalance) >= 0n && unreviewedBlocks <= maxLag,
-      checkpoint,
-      finalizedBlock,
-      unreviewedBlocks,
-      deploymentBlock: deployment.deploymentBlock,
-      witnesses: 2,
-      eventsOnChain: events.length,
-      eventsIndexed: indexed.length,
-      ...held,
-      gaps,
-    };
+    return (await reviewDeployment(providers, input)).report;
   } finally {
     for (const provider of providers) provider.destroy();
   }

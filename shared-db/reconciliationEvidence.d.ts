@@ -110,7 +110,7 @@ export function buildRunManifest(
     };
   },
 ): RunManifest;
-export function manifestBytes(manifest: RunManifest): Buffer;
+export function manifestBytes(manifest: object): Buffer;
 export function parsePublicKeys(json: string): Map<string, KeyObject>;
 export function verifyRunEvidence(
   db: QueryExecutor,
