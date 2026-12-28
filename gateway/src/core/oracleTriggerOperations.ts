@@ -150,7 +150,12 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
   private requireAllowed(action: OracleTriggerAction, review: OracleTriggerReview): void {
     if (review.allowedActions.includes(action)) return;
     const failed = review.checks.filter(({ state }) => state !== 'passed');
-    const details = { action, triggerStatus: review.trigger.status, checks: failed };
+    const details = {
+      sent: false,
+      action,
+      triggerStatus: review.trigger.status,
+      checks: failed,
+    };
     if (failed.length > 0 && failed.every(({ state }) => state === 'unavailable')) {
       throw new GatewayError(
         503,
@@ -217,7 +222,7 @@ export class OracleTriggerOperations implements OracleTriggerOperator {
         503,
         'UPSTREAM_UNAVAILABLE',
         'The Oracle did not accept the request, so nothing was sent',
-        { action, upstreamStatus: status },
+        { sent: false, action, upstreamStatus: status },
       );
     }
     return null;
