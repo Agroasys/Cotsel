@@ -72,6 +72,22 @@ export {
   hashOrderSettlementPolicyV2,
   orderKeyV2,
 } from './modules/orderEscrowV2';
+export { findNonceUser } from './nonceUser';
+export type { NonceOwner, NonceUser } from './nonceUser';
+export { investigateSignerAttempt } from './signerIncident';
+export type {
+  SignerAttempt,
+  SignerIncidentEvidence,
+  SignerIncidentFinding,
+  SignerIncidentWitness,
+} from './signerIncident';
+export { reportSignerIncidents, SIGNER_UNRESOLVED_AFTER_SECONDS } from './signerIncidentReport';
+export type {
+  SignerIncident,
+  SignerIncidentRecord,
+  SignerIncidentReport,
+  UnresolvedVersion1Dispatch,
+} from './signerIncidentReport';
 export { orderEventNameV2, verifyOrderEscrowV2Receipt } from './modules/orderEscrowV2Receipt';
 export {
   encodeOrderInstructionV2,

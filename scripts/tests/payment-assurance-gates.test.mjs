@@ -16,8 +16,8 @@ const job = (name) => {
 };
 
 test('the payment suites are on in the job of each service, and a skipped one fails it', () => {
-  assert.equal(chainSuites('gateway').length, 9);
-  assert.equal(chainSuites('oracle').length, 3);
+  assert.equal(chainSuites('gateway').length, 10);
+  assert.equal(chainSuites('oracle').length, 4);
   assert.equal(chainSuites('treasury').length, 6);
   for (const [name, variable] of [
     ['gateway', 'RUN_GATEWAY_ORDER_CHAIN'],

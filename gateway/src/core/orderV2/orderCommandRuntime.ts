@@ -45,14 +45,7 @@ export function createOrderCommandService(
   });
   const signer = createSigner(config, pool, provider);
   if (!signer) return null;
-  const hosts = new Map<string, string>();
-  for (const url of [config.rpcUrl, ...config.rpcFallbackUrls]) {
-    const { hostname } = new URL(url);
-    if (!hosts.has(hostname)) hosts.set(hostname, url);
-  }
-  const witnesses = [...hosts.values()]
-    .slice(0, 2)
-    .map((url) => new JsonRpcProvider(url, undefined, { cacheTimeout: -1 }));
+  const witnesses = createOrderWitnesses(config);
 
   return new OrderCommandService({
     gate,
@@ -81,6 +74,21 @@ export function createOrderCommandService(
       Boolean(config.gaslessBroadcastPaused) ||
       (effect === 'fund' && Boolean(config.newTradeIntakePaused)),
   });
+}
+
+/** Up to two nodes of different hosts. Each one is asked by itself. */
+export function createOrderWitnesses({
+  rpcUrl,
+  rpcFallbackUrls,
+}: Pick<GatewayConfig, 'rpcUrl' | 'rpcFallbackUrls'>): JsonRpcProvider[] {
+  const hosts = new Map<string, string>();
+  for (const url of [rpcUrl, ...rpcFallbackUrls]) {
+    const { hostname } = new URL(url);
+    if (!hosts.has(hostname)) hosts.set(hostname, url);
+  }
+  return [...hosts.values()]
+    .slice(0, 2)
+    .map((url) => new JsonRpcProvider(url, undefined, { cacheTimeout: -1 }));
 }
 
 function createSigner(config: GatewayConfig, pool: Pool, provider: Provider): OrderSigner | null {
