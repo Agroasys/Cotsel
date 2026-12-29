@@ -91,6 +91,9 @@ CREATE TRIGGER treasury_ledger_entry_reversal
     WHEN (NEW.reversed_by_resolution_id IS DISTINCT FROM OLD.reversed_by_resolution_id)
     EXECUTE FUNCTION treasury_protect_entry_reversal();
 
+-- Views and triggers compare these columns as text: PostgreSQL rewrites a list of VARCHAR values when it restores a
+-- dump, and the restored schema would then no longer match its fingerprint.
+
 -- What custody and security look at: every event of the order, or of the withdrawal, that a finding names. It starts
 -- with the proposal, so that nothing moves while people decide, and only an independent rejection of it ends it.
 CREATE VIEW treasury_order_v2_held_events WITH (security_invoker = true) AS
@@ -101,7 +104,7 @@ LEFT JOIN treasury_order_v2_resolution_decisions d ON d.resolution_id = r.id
 JOIN treasury_order_v2_fee_events event
   ON event.chain_id = subject.chain_id AND event.escrow_address = subject.escrow_address
  AND (event.order_key = subject.order_key OR event.sweep_batch_reference = subject.sweep_batch_reference)
-WHERE r.finding IN ('UNAUTHORIZED_WITHDRAWAL', 'COMPROMISED_AUTHORITY', 'UNCERTAIN_SIGNING')
+WHERE r.finding::text IN ('UNAUTHORIZED_WITHDRAWAL', 'COMPROMISED_AUTHORITY', 'UNCERTAIN_SIGNING')
   AND d.decision IS DISTINCT FROM 'REJECTED';
 
 -- Where each fee event stands now. Every reader uses this one answer.
@@ -158,7 +161,7 @@ ALTER TABLE sweep_batches ADD COLUMN order_v2_reference TEXT UNIQUE CHECK (order
 -- this entry, also when its block leaves the chain: the entry that replaces it is proof, and is never paid itself.
 CREATE VIEW treasury_order_v2_handed_entries WITH (security_invoker = true) AS
 SELECT p.ledger_entry_id FROM payout_lifecycle_events p
-WHERE p.state IN ('AWAITING_EXTERNAL_CONFIRMATION', 'EXTERNAL_EXECUTION_CONFIRMED')
+WHERE p.state::text IN ('AWAITING_EXTERNAL_CONFIRMATION', 'EXTERNAL_EXECUTION_CONFIRMED')
 UNION SELECT h.ledger_entry_id FROM treasury_partner_handoffs h;
 
 CREATE VIEW treasury_order_v2_used_entries WITH (security_invoker = true) AS
@@ -351,7 +354,7 @@ CREATE TRIGGER sweep_batch_entries_order_v2_once
     EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
 CREATE TRIGGER payout_lifecycle_order_v2_once
     BEFORE INSERT ON payout_lifecycle_events FOR EACH ROW
-    WHEN (NEW.state IN ('READY_FOR_EXTERNAL_HANDOFF', 'AWAITING_EXTERNAL_CONFIRMATION'))
+    WHEN (NEW.state::text IN ('READY_FOR_EXTERNAL_HANDOFF', 'AWAITING_EXTERNAL_CONFIRMATION'))
     EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
 CREATE TRIGGER treasury_partner_handoffs_order_v2_once
     BEFORE INSERT ON treasury_partner_handoffs FOR EACH ROW
