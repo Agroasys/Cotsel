@@ -165,6 +165,7 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
     context: TreasuryWorkflowMutationContext,
   ): Promise<unknown>;
   approveSweepBatch(batchId: number, context: TreasuryWorkflowMutationContext): Promise<unknown>;
+  voidSweepBatch(batchId: number, context: TreasuryWorkflowMutationContext): Promise<unknown>;
   exactSweepAvailable?(
     batchId: number,
     config: GatewayConfig,
@@ -562,6 +563,22 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       {
         actor: describeActor(context.session),
         metadata: buildTreasuryMetadata(context),
+      },
+      context,
+    );
+  }
+
+  async voidSweepBatch(
+    batchId: number,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    return this.mutate(
+      `/api/treasury/v1/internal/sweep-batches/${batchId}/void`,
+      'treasury.sweep_batch.voided',
+      {
+        actor: describeActor(context.session),
+        reason: context.audit.reason,
+        evidenceReference: (context.audit.evidenceReferences ?? []).join(', '),
       },
       context,
     );

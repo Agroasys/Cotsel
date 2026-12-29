@@ -70,6 +70,7 @@ This service-authenticated route supports retained operation recovery. It is not
 | `POST /treasury/accounting-periods/:periodId/scopes/:scope/close` | `gateway/src/routes/treasury.ts`            | Not used yet              |
 | `POST /treasury/order-v2/fee-events/:feeEventId/resolutions`      | `gateway/src/routes/treasuryOrderV2.ts`     | Not used yet              |
 | `POST /treasury/order-v2/resolutions/:resolutionId/decision`      | `gateway/src/routes/treasuryOrderV2.ts`     | Not used yet              |
+| `POST /treasury/sweep-batches/:batchId/void`                      | `gateway/src/routes/treasuryOrderV2.ts`     | Not used yet              |
 | `POST /treasury/sweep-batches/:batchId/close`                     | `gateway/src/routes/treasury.ts`            | `treasury.ts`             |
 | `POST /treasury/entries/:entryId/realizations`                    | `gateway/src/routes/treasury.ts`            | `treasury.ts`             |
 | `POST /treasury/sweep-batches/:batchId/match-execution`           | `gateway/src/routes/treasury.ts`            | `treasury.ts`             |

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Exceptions of order escrow V2 fees: a Treasury operator proposes a resolution, and another person with the
- * approval capability and a registered signer decides it.
+ * approval capability and a registered signer decides it. The same person can take back a batch that never paid out.
  */
 import type { Request, Router } from 'express';
 import type {
@@ -106,6 +106,33 @@ export function registerTreasuryOrderV2Routes(
               ),
             },
             audit: parseAudit(body.audit),
+          },
+        );
+
+        res.status(200).json(successResponse(result));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/treasury/sweep-batches/:batchId/void',
+    ...guards.requireTreasuryApprove,
+    async (req, res, next) => {
+      try {
+        const body = parseObject(req.body, 'body');
+        const result = await treasuryWorkflowService.voidSweepBatch(
+          parsePositiveInt(req.params.batchId, 'batchId'),
+          {
+            ...requestOf(req),
+            signerPolicy: {
+              required: true,
+              result: 'authorized',
+              actionClass: 'treasury_approve',
+              binding: authorizeSigner(req, 'treasury_approve', 'Voiding a treasury sweep batch'),
+            },
+            audit: parseAudit(body.audit, true),
           },
         );
 

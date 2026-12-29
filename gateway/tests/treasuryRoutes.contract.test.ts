@@ -333,6 +333,7 @@ async function startServer(
       ...sweepBatchFixture.batch,
       status: 'PENDING_APPROVAL',
     }),
+    voidSweepBatch: jest.fn(),
     approveSweepBatch: jest.fn().mockResolvedValue({
       ...sweepBatchFixture.batch,
       status: 'APPROVED',

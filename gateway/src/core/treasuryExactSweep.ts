@@ -13,6 +13,7 @@ import { resolveStepUpPolicy, type GatewayConfig } from '../config/gatewayConfig
 import { GatewayError } from '../errors';
 import { evaluateStepUp } from '../middleware/stepUp';
 import {
+  chainReadFailure,
   findSweepRail,
   isMissingGetter,
   readSweepRail,
@@ -128,7 +129,13 @@ export async function buildExactTreasurySweep(
     stallTimeoutMs: config.rpcReadTimeoutMs,
     quorum: config.rpcQuorum,
   });
-  const [network, block] = await Promise.all([provider.getNetwork(), provider.getBlock('latest')]);
+  const unread = (error: unknown): never => {
+    throw chainReadFailure(error, 'Treasury execution chain cannot be verified');
+  };
+  const [network, block] = await Promise.all([
+    provider.getNetwork(),
+    provider.getBlock('latest'),
+  ]).catch(unread);
   if (network.chainId !== BigInt(config.chainId) || !block?.hash) {
     throw new GatewayError(
       503,
@@ -158,11 +165,7 @@ export async function buildExactTreasurySweep(
         'The state of the order escrow could not be verified',
       );
     }
-    throw new GatewayError(
-      409,
-      'CONFLICT',
-      'Exact Treasury sweep is unavailable on this escrow cohort',
-    );
+    throw chainReadFailure(error, 'Exact Treasury sweep is unavailable on this escrow cohort');
   }
   if (
     (!emergencyAction && treasury !== from) ||
@@ -280,21 +283,19 @@ export async function buildExactTreasurySweep(
         [sweep],
       );
     } catch (error) {
-      if (error instanceof GatewayError) throw error;
-      throw new GatewayError(
-        409,
-        'CONFLICT',
+      throw chainReadFailure(
+        error,
         'Emergency Treasury approval is unavailable on this escrow cohort',
       );
     }
   }
   const [, nonce] = await Promise.all([
-    provider.call({ from, to: target, data, blockTag: block.number }).catch(() => {
-      throw new GatewayError(409, 'CONFLICT', 'Exact Treasury sweep did not simulate successfully');
+    provider.call({ from, to: target, data, blockTag: block.number }).catch((error) => {
+      throw chainReadFailure(error, 'Exact Treasury sweep did not simulate successfully');
     }),
-    provider.getTransactionCount(from, 'pending'),
+    provider.getTransactionCount(from, 'pending').catch(unread),
   ]);
-  const canonicalBlock = await provider.getBlock(block.number);
+  const canonicalBlock = await provider.getBlock(block.number).catch(unread);
   if (canonicalBlock?.hash !== block.hash || Math.floor(Date.now() / 1000) >= deadline) {
     throw new GatewayError(
       409,

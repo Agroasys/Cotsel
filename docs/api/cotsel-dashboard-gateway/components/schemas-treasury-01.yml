@@ -407,6 +407,11 @@ components:
           type: string
           format: date-time
           nullable: true
+        exact_execution_authorized_at:
+          description: When Treasury last cleared this batch for the preparation of its withdrawal.
+          type: string
+          format: date-time
+          nullable: true
         executed_by:
           type: string
           nullable: true

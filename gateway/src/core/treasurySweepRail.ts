@@ -28,6 +28,18 @@ export const isMissingGetter = (error: unknown): boolean =>
   isError(error, 'CALL_EXCEPTION') &&
   (error.data === null || error.data === undefined || error.data === '0x');
 
+/** A contract that answers with a revert or with nothing refuses. A node that does not answer says nothing about it. */
+export function chainReadFailure(error: unknown, refusal: string): GatewayError {
+  if (error instanceof GatewayError) return error;
+  return isError(error, 'CALL_EXCEPTION') || isError(error, 'BAD_DATA')
+    ? new GatewayError(409, 'CONFLICT', refusal)
+    : new GatewayError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The settlement chain could not be read. Nothing was prepared; try again',
+      );
+}
+
 export function configuredSweepRails(config: GatewayConfig): TreasurySweepRail[] {
   const { escrowAddress, orderEscrowV2Address, orderEscrowV2Codehash } = config;
   return [

@@ -126,6 +126,7 @@ function start(data: unknown, session: Partial<AuthSession> = {}, status = 200) 
 
 const PROPOSE = '/order-v2/fee-events/9/resolutions';
 const DECIDE = '/order-v2/resolutions/5/decision';
+const VOID = '/sweep-batches/11/void';
 const CLOSE_V1 = '/accounting-periods/7/scopes/V1/close';
 const proposal = { action: 'ADJUST', components: resolution.components, audit };
 const decision = { decision: 'APPROVED', signerWallet: SIGNER, audit };
@@ -191,6 +192,28 @@ describe('order escrow V2 exceptions through the Gateway', () => {
     ]);
   });
 
+  test('voids a batch with the audited reason and evidence, and its registered signer', async () => {
+    const { send, fetch, auditLogStore } = start({ id: 11, status: 'VOID' });
+    expect((await send(VOID, { signerWallet: SIGNER, audit })).status).toBe(200);
+    expect(fetch).toHaveBeenCalledWith(
+      'treasury',
+      expect.objectContaining({
+        path: '/api/treasury/v1/internal/sweep-batches/11/void',
+        body: {
+          reason: audit.reason,
+          evidenceReference: 'case-1, case-2',
+          actor: 'uid-admin',
+        },
+      }),
+    );
+    expect(auditLogStore.entries).toMatchObject([
+      {
+        eventType: 'treasury.sweep_batch.voided',
+        metadata: { signerPolicyResult: 'authorized' },
+      },
+    ]);
+  });
+
   test('closes one settlement version, and passes the refusal of Treasury on', async () => {
     const { send, fetch, auditLogStore } = start(scopeClose);
     const response = await send(CLOSE_V1, { signerWallet: SIGNER, audit });
@@ -224,6 +247,7 @@ describe('order escrow V2 exceptions through the Gateway', () => {
     ['an unknown decision', DECIDE, { ...decision, decision: 'FORCED' }],
     ['no action', PROPOSE, { audit }],
     ['no evidence', PROPOSE, { ...proposal, audit: { ...audit, evidenceReferences: [] } }],
+    ['a void without evidence', VOID, { ...decision, audit: { ...audit, evidenceReferences: [] } }],
     ['components that are no list', PROPOSE, { ...proposal, components: 'all' }],
     ['a component without an amount', PROPOSE, { ...proposal, components: [{}] }],
     ['an event that is no number', '/order-v2/fee-events/x/resolutions', proposal],
@@ -255,6 +279,8 @@ describe('order escrow V2 exceptions through the Gateway', () => {
       {},
     ],
     ['a decision after an old sign-in', DECIDE, decision, { authentication: freshStepUp(3600) }],
+    ['a void without the capability', VOID, decision, without('treasury:approve')],
+    ['a void without a registered signer', VOID, decision, { signerAuthorizations: [] }],
     ['a close without the capability', CLOSE_V1, decision, without('treasury:close')],
     ['a close without a registered signer', CLOSE_V1, decision, { signerAuthorizations: [] }],
   ])('forbids %s', async (_name, path, body, session) => {

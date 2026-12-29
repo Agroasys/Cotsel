@@ -293,6 +293,19 @@ that needs the custody recovery procedure, which is not accepted yet.
 
 There is no action that marks an exception as reconciled.
 
+A hold stops the whole batch of a held order: its preparation, match, handoff, close and void, and the payout,
+handoff and realization of its fees. What a bank or a partner reports is still recorded. Treasury answers `409` to
+every step that a hold stops.
+
+### Voiding a batch of version 2 fees
+
+A batch that will not pay out keeps its fees until it is voided. `POST /treasury/sweep-batches/{batchId}/void` needs a
+registered `treasury_approve` signer who did not prepare the batch, a reason and an evidence reference.
+
+After a withdrawal was prepared, wait until Treasury has read the final chain at least 10 minutes past that moment. A
+signed withdrawal can still arrive before that, and Treasury refuses the void. A batch that the escrow paid out can
+never be voided, also when the block of the withdrawal left the chain: resolve the exception instead.
+
 ## Required Evidence Packet
 
 For every batch/period close, attach:

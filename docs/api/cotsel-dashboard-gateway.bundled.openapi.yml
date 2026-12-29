@@ -3743,6 +3743,43 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '409':
           $ref: '#/components/responses/ConflictError'
+  /treasury/sweep-batches/{batchId}/void:
+    post:
+      tags:
+        - Treasury
+      summary: Void a batch of order escrow V2 fees that never paid out
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
+        binding, a different person than the one who prepared the batch, and at least one evidence reference.
+        After a withdrawal was prepared, Treasury must have read the final chain past the last moment at which it
+        can arrive. A batch that paid out, that is held, or that has version 1 fees is refused with 409. The fees
+        of the batch are released and can go into another batch.
+      operationId: voidTreasurySweepBatch
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: The batch is void and its fees are released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasurySweepBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
   /compliance/decisions:
     post:
       tags:
@@ -10190,6 +10227,11 @@ components:
           type: string
           nullable: true
         matched_swept_at:
+          type: string
+          format: date-time
+          nullable: true
+        exact_execution_authorized_at:
+          description: When Treasury last cleared this batch for the preparation of its withdrawal.
           type: string
           format: date-time
           nullable: true

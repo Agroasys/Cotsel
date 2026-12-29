@@ -130,6 +130,7 @@ paths:
   /treasury/order-v2/exceptions: {$ref: ./cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1order-v2~1exceptions}
   /treasury/order-v2/fee-events/{feeEventId}/resolutions: {$ref: './cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1order-v2~1fee-events~1{feeEventId}~1resolutions'}
   /treasury/order-v2/resolutions/{resolutionId}/decision: {$ref: './cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1order-v2~1resolutions~1{resolutionId}~1decision'}
+  /treasury/sweep-batches/{batchId}/void: {$ref: './cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1sweep-batches~1{batchId}~1void'}
   /compliance/decisions: {$ref: ./cotsel-dashboard-gateway/paths/compliance-01.yml#/paths/~1compliance~1decisions}
   /compliance/decisions/{decisionId}: {$ref: './cotsel-dashboard-gateway/paths/compliance-01.yml#/paths/~1compliance~1decisions~1{decisionId}'}
   /compliance/trades/{tradeId}: {$ref: './cotsel-dashboard-gateway/paths/compliance-01.yml#/paths/~1compliance~1trades~1{tradeId}'}
