@@ -68,6 +68,7 @@ export interface LedgerEntry {
   canonicality_stable_block_number: number | null;
   /** The approved resolution that took this order escrow V2 entry out of the books. */
   reversed_by_resolution_id?: number | null;
+  order_v2_fee_event_id?: number | null;
 }
 
 export interface LedgerEntryWithState extends LedgerEntry {
@@ -107,6 +108,7 @@ export interface SweepBatch {
   matched_sweep_block_number: string | null;
   matched_swept_at: Date | null;
   exact_execution_authorized_at: Date | null;
+  order_v2_reference: string | null;
   executed_by: string | null;
   closed_at: Date | null;
   closed_by: string | null;

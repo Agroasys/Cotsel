@@ -259,11 +259,25 @@ test.each(['0x', null, undefined])(
       Object.assign(new Error('missing getter'), {
         code: 'CALL_EXCEPTION',
         ...(data === undefined ? {} : { data }),
+        info: { error: { code: -32000, message: 'execution reverted' } },
       }),
     );
     await expect(exactTreasurySweepAvailable(config)).resolves.toBe(false);
   },
 );
+
+test('does not treat an error of the node as a legacy cohort', async () => {
+  providerFor().call.mockRejectedValueOnce(
+    Object.assign(new Error('missing revert data'), {
+      code: 'CALL_EXCEPTION',
+      data: null,
+      info: { error: { code: -32005, message: 'limit exceeded' } },
+    }),
+  );
+  await expect(exactTreasurySweepAvailable(config)).rejects.toMatchObject({
+    code: 'UPSTREAM_UNAVAILABLE',
+  });
+});
 
 test('does not treat a wrong chain or a nonempty revert as a legacy cohort', async () => {
   const wrongChain = providerFor({ chainId: 1n });

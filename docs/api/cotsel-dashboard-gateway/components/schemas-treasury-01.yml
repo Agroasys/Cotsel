@@ -407,6 +407,10 @@ components:
           type: string
           format: date-time
           nullable: true
+        order_v2_reference:
+          description: The name of this batch in its withdrawal from the order escrow V2. Null for other batches.
+          type: string
+          nullable: true
         exact_execution_authorized_at:
           description: When Treasury last cleared this batch for the preparation of its withdrawal.
           type: string

@@ -90,8 +90,8 @@
       "version": "202612290013",
       "name": "order_v2_fee_recovery",
       "file": "013_order_v2_fee_recovery.sql",
-      "sha256": "c1b67ca090087ca87a3aa0d9c7cbfb26ebada0165b310ad73d02fd5166d51662",
-      "schema_sha256": "2f2a6c036d32a5a9e8ece2f2b4f0f0d1ccd2640d6744ff3a261941a41f5c1f4e"
+      "sha256": "1dbb5fe43c91806c99e5c263c6ffcda08f91233cbe9fec9ba004131a3f3254c6",
+      "schema_sha256": "52fcb2dc4bfbb1ac4caa5eb948999644c8d6aab2500881cef1619115157a01aa"
     }
   ]
 }

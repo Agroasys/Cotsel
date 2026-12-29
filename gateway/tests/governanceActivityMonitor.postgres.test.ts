@@ -354,6 +354,7 @@ test('scans both escrow versions, also when the first scan fails', async () => {
                     transaction: { to, data },
                     invocation: null,
                     revert: null,
+                    info: { error: { code: -32000, message: 'execution reverted' } },
                   },
                 );
               }

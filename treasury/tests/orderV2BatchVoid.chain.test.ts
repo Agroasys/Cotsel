@@ -3,6 +3,7 @@
  *
  * A batch of order escrow V2 fees is taken back only when its money certainly did not move.
  */
+import { isCallerSafeError } from '@agroasys/shared-http';
 import { startOrderV2Books, type OrderV2Books } from './helpers/orderV2Books';
 import { runPostgresIntegrationTests } from './helpers/treasuryPostgres';
 
@@ -83,6 +84,23 @@ suite('voiding a batch of order escrow V2 fees (postgres)', () => {
     await read();
     await match(second, swept);
     await books.expectBalanced();
+  });
+
+  it('takes a chain that does not answer for an outage, and leaves the batch as it was', async () => {
+    const { chain, queries, read } = books;
+    const { config } = await import('../src/config');
+    const { fee } = await books.newFee();
+    const batch = await authorizedBatch('void-outage', fee.id);
+    await chain.advance(700);
+    await read();
+    const { rpcUrl } = config;
+    config.rpcUrl = 'http://127.0.0.1:1';
+    const error = await voidBatch(batch.id).catch((cause: unknown) => cause);
+    config.rpcUrl = rpcUrl;
+    expect(error).toBeInstanceOf(Error);
+    expect(isCallerSafeError(error)).toBe(false);
+    expect((await queries.getSweepBatchDetail(batch.id))?.batch.status).toBe('APPROVED');
+    expect(await voidBatch(batch.id)).toMatchObject({ status: 'VOID' });
   });
 
   it('never voids a batch that the escrow paid out, also after the block left the chain', async () => {

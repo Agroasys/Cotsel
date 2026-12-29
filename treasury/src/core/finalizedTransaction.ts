@@ -1,10 +1,10 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { createHash } from 'node:crypto';
+import { isContractRefusal } from '@agroasys/sdk';
 import {
   Interface,
   JsonRpcProvider,
   getAddress,
-  isError,
   keccak256,
   toUtf8Bytes,
   type Provider,
@@ -260,9 +260,7 @@ export class FinalizedTransactionVerifier {
         finalized: false,
         detail: 'Independent treasury receipt verification is unavailable',
         // An answer that is a revert, or that cannot be decoded, says something about the contract. No answer does not.
-        ...(isError(error, 'CALL_EXCEPTION') || isError(error, 'BAD_DATA')
-          ? {}
-          : { unavailable: true as const }),
+        ...(isContractRefusal(error) ? {} : { unavailable: true as const }),
       };
     } finally {
       if (timer) clearTimeout(timer);

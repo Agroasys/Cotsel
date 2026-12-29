@@ -4,7 +4,6 @@
  * Takes back a batch of order escrow V2 fees that never paid out, so that its fees can go into another one.
  */
 import { CallerSafeError } from '@agroasys/shared-http';
-import { treasurySweepBatchReference } from '@agroasys/sdk';
 import { assertSweepBatchVoidSeparation } from '../../core/accountingPolicy';
 import type { SweepBatch } from '../../types';
 import { pool } from '../connection';
@@ -48,7 +47,7 @@ export async function voidOrderV2SweepBatch(data: VoidSweepBatch): Promise<Sweep
     // Also a withdrawal that left the chain, or that Treasury could not read completely.
     const withdrawn = await client.query(
       'SELECT 1 FROM treasury_order_v2_fee_events WHERE sweep_batch_reference = $1 LIMIT 1',
-      [treasurySweepBatchReference(batchId, batch.batch_key)],
+      [batch.order_v2_reference],
     );
     if (withdrawn.rows[0])
       throw new CallerSafeError('The escrow paid this batch out, so it cannot be voided');

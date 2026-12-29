@@ -17,6 +17,7 @@ describePostgres('snapshot evidence publication across databases', () => {
   const treasuryName = `publication_t_${suffix}`;
   const reconciliationName = `publication_r_${suffix}`;
   const readerRole = `publication_reader_${suffix}`;
+  const runtimeRole = `publication_runtime_${suffix}`;
   const connection = {
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 5432),
@@ -25,6 +26,8 @@ describePostgres('snapshot evidence publication across databases', () => {
   };
   const admin = new Pool({ ...connection, database: 'postgres' });
   let treasury: Pool;
+  /** The exports are built with exactly the rights of the running service. */
+  let runtime: Pool;
   let reconciliation: Pool;
   let reader: Pool;
   let closeService: () => Promise<void>;
@@ -39,6 +42,8 @@ describePostgres('snapshot evidence publication across databases', () => {
       | 'ingestion'
       | 'ingestion-expiry'
       | 'reconciliation-expiry'
+      | 'marker-once'
+      | 'marker-always'
       | 'source-race',
     scope?: SettlementScope,
   ) => Promise<boolean>;
@@ -46,6 +51,7 @@ describePostgres('snapshot evidence publication across databases', () => {
   let reconciliationOffset = 0;
   const ingestionMaxAge = 900;
   let mutationRejected = false;
+  let publications = 0;
 
   beforeAll(async () => {
     await admin.query(`CREATE DATABASE "${treasuryName}"`);
@@ -53,9 +59,19 @@ describePostgres('snapshot evidence publication across databases', () => {
     await admin.query(
       `CREATE ROLE "${readerRole}" LOGIN PASSWORD 'fixture-password' NOSUPERUSER NOBYPASSRLS`,
     );
+    await admin.query(
+      `CREATE ROLE "${runtimeRole}" LOGIN PASSWORD 'fixture-password' NOSUPERUSER NOBYPASSRLS`,
+    );
     treasury = new Pool({
       ...connection,
       database: treasuryName,
+      options: '-c app.service_name=treasury',
+    });
+    runtime = new Pool({
+      ...connection,
+      database: treasuryName,
+      user: runtimeRole,
+      password: 'fixture-password',
       application_name: 'snapshot-publication-test',
       options: '-c app.service_name=treasury',
     });
@@ -72,7 +88,7 @@ describePostgres('snapshot evidence publication across databases', () => {
         pool,
         serviceName: name,
         manifestPath: path.resolve(__dirname, `../../${name}/src/database/migrations.json`),
-        runtimeDbUser: 'postgres',
+        runtimeDbUser: name === 'treasury' ? runtimeRole : 'postgres',
       });
     }
     await reconciliation.query(`GRANT USAGE ON SCHEMA public TO "${readerRole}"`);
@@ -134,7 +150,7 @@ describePostgres('snapshot evidence publication across databases', () => {
     build = async (key, mode, scope = 'V1') => {
       let reads = 0;
       const freshness = new TreasuryIngestionFreshnessService({
-        reader: { listStates: (names) => listIngestionCursorStates(names, treasury) },
+        reader: { listStates: (names) => listIngestionCursorStates(names, runtime) },
         now: () => new Date(Date.now() + nowOffset),
         maxAgeSeconds: ingestionMaxAge,
       });
@@ -211,14 +227,22 @@ describePostgres('snapshot evidence publication across databases', () => {
         if (mode === 'ingestion-expiry') nowOffset = 901000;
         if (mode === 'reconciliation-expiry') reconciliationOffset = 901000;
         if (mode === 'source-race')
-          await treasury.query('UPDATE treasury_ledger_entries SET trade_id=trade_id');
+          await treasury.query('UPDATE treasury_ledger_entries SET trade_id=trade_id||$1', [
+            '-moved',
+          ]);
+        if (mode === 'marker-once' || mode === 'marker-always') {
+          publications += 1;
+          if (publications === 1 || mode === 'marker-always')
+            await treasury.query('UPDATE payout_lifecycle_events SET note=note WHERE FALSE');
+        }
         await verifyPublication(context, client, clearedOrders);
       };
-      const caller = `publication-review-${scope}`;
-      const store = new ExportSnapshotStore(treasury);
+      // One caller may keep ten exports.
+      const caller = `publication-review-${scope}-${mode ?? 'plain'}`;
+      const store = new ExportSnapshotStore(runtime);
       const job = await store.create(caller, key, new Date('2001-01-01'), scope);
       try {
-        return await new ExportSnapshotBuilder(treasury, eligibility).build(job.id, 6000);
+        return await new ExportSnapshotBuilder(runtime, eligibility).build(job.id, 6000);
       } catch (error) {
         expect((await store.get(caller, job.id))?.status).toBe('FAILED');
         throw error;
@@ -229,11 +253,13 @@ describePostgres('snapshot evidence publication across databases', () => {
   afterAll(async () => {
     await closeService?.();
     await reader?.end();
+    await runtime?.end();
     await treasury?.end();
     await reconciliation?.end();
     await admin.query(`DROP DATABASE IF EXISTS "${treasuryName}"`);
     await admin.query(`DROP DATABASE IF EXISTS "${reconciliationName}"`);
     await admin.query(`DROP ROLE IF EXISTS "${readerRole}"`);
+    await admin.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
     await admin.end();
   });
 
@@ -518,6 +544,16 @@ describePostgres('snapshot evidence publication across databases', () => {
     } finally {
       reconciliationOffset = 0;
     }
+  });
+  test('publishes beside one write that does not change its rows, and gives up when they never stop', async () => {
+    publications = 0;
+    expect(await build('marker-once', 'marker-once')).toBe(true);
+    expect(publications).toBe(2);
+    publications = 0;
+    await expect(build('marker-always', 'marker-always')).rejects.toThrow(
+      'Captured ledger sources changed',
+    );
+    expect(publications).toBe(3);
   });
   test('rejects a source write between the comparison and publication locks', async () => {
     await expect(build('source-race', 'source-race')).rejects.toThrow(

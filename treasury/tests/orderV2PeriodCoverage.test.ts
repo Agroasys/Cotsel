@@ -46,22 +46,34 @@ describe('whether Treasury read order escrow V2 past the end of a period', () =>
 
   it('does not know without a cursor, a provider or a block', async () => {
     given(null);
-    expect(await findUnreadOrderV2(END)).toMatch(/not read any block/);
+    expect(await findUnreadOrderV2(END)).toEqual({
+      reason: expect.stringMatching(/not read any block/),
+      isOutage: false,
+    });
     given(0);
-    expect(await findUnreadOrderV2(END)).toMatch(/not read any block/);
+    expect(await findUnreadOrderV2(END)).toEqual({
+      reason: expect.stringMatching(/not read any block/),
+      isOutage: false,
+    });
     given(100, null);
-    expect(await findUnreadOrderV2(END)).toMatch(/cannot say/);
+    expect(await findUnreadOrderV2(END)).toEqual({
+      reason: expect.stringMatching(/cannot say/),
+      isOutage: true,
+    });
     given(100);
     getBlock.mockResolvedValue(null);
-    expect(await findUnreadOrderV2(END)).toMatch(/cannot say/);
+    expect(await findUnreadOrderV2(END)).toEqual({
+      reason: expect.stringMatching(/cannot say/),
+      isOutage: true,
+    });
   });
 
   it('does not know when the provider fails, and does not repeat its message', async () => {
     given(100);
     getBlock.mockRejectedValue(new Error('https://rpc.example.test/v2/key'));
-    const reason = await findUnreadOrderV2(END);
-    expect(reason).toMatch(/cannot say/);
-    expect(reason).not.toContain('key');
+    const unread = await findUnreadOrderV2(END);
+    expect(unread).toEqual({ reason: expect.stringMatching(/cannot say/), isOutage: true });
+    expect(unread?.reason).not.toContain('key');
   });
 
   it('still counts version 2 when its settings are gone but its money was recorded', async () => {
@@ -69,7 +81,10 @@ describe('whether Treasury read order escrow V2 past the end of a period', () =>
     config.orderEscrowV2 = null;
     jest.mocked(hasOrderV2FeeEvents).mockResolvedValue(true);
     expect(await requiredScopes()).toEqual(['V1', 'V2']);
-    expect(await findUnreadOrderV2(END)).toMatch(/not configured/);
+    expect(await findUnreadOrderV2(END)).toEqual({
+      reason: expect.stringMatching(/not configured/),
+      isOutage: false,
+    });
     jest.mocked(hasOrderV2FeeEvents).mockResolvedValue(false);
     expect(await requiredScopes()).toEqual(['V1']);
     config.orderEscrowV2 = orderEscrowV2;

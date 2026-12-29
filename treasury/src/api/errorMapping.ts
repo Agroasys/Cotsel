@@ -34,9 +34,13 @@ export function mapValidationError(error: unknown, fallbackMessage: string): Map
     };
   }
 
-  // The database refuses every step of money that custody holds, or whose fee the chain does not have.
+  // The database refuses every step of money that custody holds, or that the chain does not show yet.
   const { constraint, message } = error as { constraint?: string; message?: string };
-  if (constraint === 'treasury_order_v2_held' || constraint === 'treasury_order_v2_left_chain') {
+  if (
+    constraint === 'treasury_order_v2_held' ||
+    constraint === 'treasury_order_v2_left_chain' ||
+    constraint === 'treasury_order_v2_not_withdrawn'
+  ) {
     return { statusCode: 409, body: failure('OrderV2Blocked', message ?? fallbackMessage) };
   }
 

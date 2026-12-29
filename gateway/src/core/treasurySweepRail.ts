@@ -1,11 +1,13 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import {
   AgroasysEscrow__factory,
+  isContractRefusal,
+  isContractRevert,
   OrderEscrowCodeMismatchError,
   OrderEscrowV2__factory,
   requireReviewedOrderEscrowCode,
 } from '@agroasys/sdk';
-import { getAddress, isAddress, isError, type Interface, type Provider } from 'ethers';
+import { getAddress, isAddress, type Interface, type Provider } from 'ethers';
 import type { GatewayConfig } from '../config/gatewayConfig';
 import { GatewayError } from '../errors';
 
@@ -25,13 +27,13 @@ export type TreasurySweepRail = { escrowAddress: string } & (
 
 /** Older escrows lack some getters. Providers report that empty revert in several forms. */
 export const isMissingGetter = (error: unknown): boolean =>
-  isError(error, 'CALL_EXCEPTION') &&
+  isContractRevert(error) &&
   (error.data === null || error.data === undefined || error.data === '0x');
 
 /** A contract that answers with a revert or with nothing refuses. A node that does not answer says nothing about it. */
 export function chainReadFailure(error: unknown, refusal: string): GatewayError {
   if (error instanceof GatewayError) return error;
-  return isError(error, 'CALL_EXCEPTION') || isError(error, 'BAD_DATA')
+  return isContractRefusal(error)
     ? new GatewayError(409, 'CONFLICT', refusal)
     : new GatewayError(
         503,

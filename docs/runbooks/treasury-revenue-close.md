@@ -293,9 +293,13 @@ that needs the custody recovery procedure, which is not accepted yet.
 
 There is no action that marks an exception as reconciled.
 
-A hold stops the whole batch of a held order: its preparation, match, handoff, close and void, and the payout,
-handoff and realization of its fees. What a bank or a partner reports is still recorded. Treasury answers `409` to
-every step that a hold stops.
+One withdrawal pays every order of a batch. So a hold on one order, or on the withdrawal, stops the whole batch: its
+preparation, match, handoff, close and void, and the payout, handoff and realization of every fee in it. This is also
+true for a withdrawal that is not matched yet, because it names its batch. What a bank or a partner reports is still
+recorded. Treasury answers `409` to every step that a hold stops.
+
+A fee goes to a payout partner only after the withdrawal of its batch is proven. Before that it is still in the
+escrow, and Treasury answers `409`. After a handoff the fee counts as used, and it cannot be reversed.
 
 ### Voiding a batch of version 2 fees
 
@@ -305,6 +309,8 @@ registered `treasury_approve` signer who did not prepare the batch, a reason and
 After a withdrawal was prepared, wait until Treasury has read the final chain at least 10 minutes past that moment. A
 signed withdrawal can still arrive before that, and Treasury refuses the void. A batch that the escrow paid out can
 never be voided, also when the block of the withdrawal left the chain: resolve the exception instead.
+
+When the settlement RPC does not answer, Treasury answers `500` and changes nothing. Try again later.
 
 ## Required Evidence Packet
 

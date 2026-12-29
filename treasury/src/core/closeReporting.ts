@@ -500,7 +500,9 @@ export async function loadTreasuryAccountingPeriodClosePacket(
   const scopes = onlyScope ? [onlyScope] : await requiredScopes();
   const withOrderV2 = scopes.includes('V2');
   // Before the events are read: a later run only adds later events.
-  const unreadOrderV2 = withOrderV2 ? await findUnreadOrderV2(period.ends_at) : null;
+  const unreadOrderV2 = withOrderV2
+    ? ((await findUnreadOrderV2(period.ends_at))?.reason ?? null)
+    : null;
   const [allEntries, batches, orderV2Issues, orderV2Liability, notCounted] = await Promise.all([
     loadAllAccountingEntriesUpTo(period.ends_at),
     loadAllSweepBatchesForPeriod(periodId),

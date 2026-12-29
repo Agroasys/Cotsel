@@ -2,6 +2,7 @@
 import { Transaction, type Provider, type Signer, type TransactionLike } from 'ethers';
 import {
   encodeOrderInstructionV2,
+  isContractRevert,
   OrderEscrowV2__factory,
   requireReviewedOrderEscrowCode,
   verifyOrderInstructionReceiptV2,
@@ -38,9 +39,8 @@ export interface OrderEscrowDeployment {
 }
 
 function refusalOf(error: unknown): string | null {
-  const { code, data } = (error ?? {}) as { code?: unknown; data?: unknown };
-  if (code !== 'CALL_EXCEPTION') return null;
-  const parsed = typeof data === 'string' ? escrowAbi.parseError(data) : null;
+  if (!isContractRevert(error)) return null;
+  const parsed = error.data ? escrowAbi.parseError(error.data) : null;
   return parsed?.name ?? 'UnknownRefusal';
 }
 

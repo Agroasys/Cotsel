@@ -80,8 +80,8 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'A ledger entry is reversed only by an approved resolution of its own fee event';
     END IF;
-    IF EXISTS (SELECT 1 FROM sweep_batch_entries WHERE ledger_entry_id = OLD.id AND allocation_status = 'ALLOCATED') THEN
-        RAISE EXCEPTION 'A ledger entry that a sweep batch holds cannot be reversed';
+    IF EXISTS (SELECT 1 FROM treasury_order_v2_used_entries WHERE ledger_entry_id = OLD.id) THEN
+        RAISE EXCEPTION 'A ledger entry that a sweep batch or a payout partner has cannot be reversed';
     END IF;
     RETURN NEW;
 END;
@@ -91,9 +91,20 @@ CREATE TRIGGER treasury_ledger_entry_reversal
     WHEN (NEW.reversed_by_resolution_id IS DISTINCT FROM OLD.reversed_by_resolution_id)
     EXECUTE FUNCTION treasury_protect_entry_reversal();
 
+-- What custody and security look at: every event of the order, or of the withdrawal, that a finding names. It starts
+-- with the proposal, so that nothing moves while people decide, and only an independent rejection of it ends it.
+CREATE VIEW treasury_order_v2_held_events WITH (security_invoker = true) AS
+SELECT event.id AS fee_event_id
+FROM treasury_order_v2_resolutions r
+JOIN treasury_order_v2_fee_events subject ON subject.id = r.order_v2_fee_event_id
+LEFT JOIN treasury_order_v2_resolution_decisions d ON d.resolution_id = r.id
+JOIN treasury_order_v2_fee_events event
+  ON event.chain_id = subject.chain_id AND event.escrow_address = subject.escrow_address
+ AND (event.order_key = subject.order_key OR event.sweep_batch_reference = subject.sweep_batch_reference)
+WHERE r.finding IN ('UNAUTHORIZED_WITHDRAWAL', 'COMPROMISED_AUTHORITY', 'UNCERTAIN_SIGNING')
+  AND d.decision IS DISTINCT FROM 'REJECTED';
+
 -- Where each fee event stands now. Every reader uses this one answer.
---   held: custody and security look at this order or withdrawal. It starts with the proposal, so that nothing moves
---   while people decide, and only an independent rejection of the finding ends it.
 CREATE VIEW treasury_order_v2_fee_standing WITH (security_invoker = true) AS
 SELECT event.id AS fee_event_id,
        CASE
@@ -113,15 +124,7 @@ SELECT event.id AS fee_event_id,
          ) THEN 'BOOKED'
          ELSE 'QUARANTINED'
        END AS standing,
-       EXISTS (
-         SELECT 1 FROM treasury_order_v2_resolutions r
-         JOIN treasury_order_v2_fee_events subject ON subject.id = r.order_v2_fee_event_id
-         LEFT JOIN treasury_order_v2_resolution_decisions d ON d.resolution_id = r.id
-         WHERE r.finding IN ('UNAUTHORIZED_WITHDRAWAL', 'COMPROMISED_AUTHORITY', 'UNCERTAIN_SIGNING')
-           AND d.decision IS DISTINCT FROM 'REJECTED'
-           AND subject.chain_id = event.chain_id AND subject.escrow_address = event.escrow_address
-           AND (subject.order_key = event.order_key OR subject.sweep_batch_reference = event.sweep_batch_reference)
-       ) AS held
+       EXISTS (SELECT 1 FROM treasury_order_v2_held_events h WHERE h.fee_event_id = event.id) AS held
 FROM treasury_order_v2_fee_events event;
 
 -- An entry that left the chain, and the entry that an approved resolution booked for the same money afterwards.
@@ -140,29 +143,52 @@ WHERE earlier.reversed_by_resolution_id IS NULL;
 -- The Gateway prepares a withdrawal for signing right after this moment. NULL: nobody was ever given one to sign.
 ALTER TABLE sweep_batches ADD COLUMN exact_execution_authorized_at TIMESTAMPTZ;
 
+-- The name that a withdrawal of this batch has on chain. It ties the two together before anybody matches them.
+-- Only the service can compute it, so this step does not guess it for a batch that is older.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM sweep_batch_entries a JOIN treasury_ledger_entries e ON e.id = a.ledger_entry_id
+               WHERE e.order_v2_fee_event_id IS NOT NULL) THEN
+        RAISE EXCEPTION 'A sweep batch already holds order escrow V2 fees, but has no name on chain';
+    END IF;
+END $$;
+ALTER TABLE sweep_batches ADD COLUMN order_v2_reference TEXT UNIQUE CHECK (order_v2_reference ~ '^0x[0-9a-f]{64}$');
+
 -- An entry that a batch holds, or that was handed to a payout partner at least once. Its money is accounted for by
 -- this entry, also when its block leaves the chain: the entry that replaces it is proof, and is never paid itself.
+CREATE VIEW treasury_order_v2_handed_entries WITH (security_invoker = true) AS
+SELECT p.ledger_entry_id FROM payout_lifecycle_events p
+WHERE p.state IN ('AWAITING_EXTERNAL_CONFIRMATION', 'EXTERNAL_EXECUTION_CONFIRMED')
+UNION SELECT h.ledger_entry_id FROM treasury_partner_handoffs h;
+
 CREATE VIEW treasury_order_v2_used_entries WITH (security_invoker = true) AS
 SELECT entry.id AS ledger_entry_id
 FROM treasury_ledger_entries entry
 WHERE entry.order_v2_fee_event_id IS NOT NULL
   AND (EXISTS (SELECT 1 FROM sweep_batch_entries a
                WHERE a.ledger_entry_id = entry.id AND a.allocation_status = 'ALLOCATED')
-    OR EXISTS (SELECT 1 FROM payout_lifecycle_events p
-               WHERE p.ledger_entry_id = entry.id
-                 AND p.state IN ('AWAITING_EXTERNAL_CONFIRMATION', 'EXTERNAL_EXECUTION_CONFIRMED')));
+    OR EXISTS (SELECT 1 FROM treasury_order_v2_handed_entries handed WHERE handed.ledger_entry_id = entry.id));
 
--- An entry is held with its own order, and with the withdrawal of the batch that it is in.
+-- Every event that decides about a batch: the fees in it, and the withdrawals that name it, matched or not.
+CREATE VIEW treasury_order_v2_batch_events WITH (security_invoker = true) AS
+SELECT a.sweep_batch_id, entry.order_v2_fee_event_id AS fee_event_id
+FROM sweep_batch_entries a
+JOIN treasury_ledger_entries entry ON entry.id = a.ledger_entry_id
+WHERE a.allocation_status = 'ALLOCATED' AND entry.order_v2_fee_event_id IS NOT NULL
+UNION SELECT batch.id, withdrawal.id
+FROM sweep_batches batch
+JOIN treasury_order_v2_fee_events withdrawal ON withdrawal.sweep_batch_reference = batch.order_v2_reference;
+
+-- An entry is held with its own order, and with everything else in its batch: one withdrawal pays them all.
 CREATE VIEW treasury_order_v2_held_entries WITH (security_invoker = true) AS
 SELECT entry.id AS ledger_entry_id
 FROM treasury_ledger_entries entry
-JOIN treasury_order_v2_fee_standing own ON own.fee_event_id = entry.order_v2_fee_event_id
-WHERE own.held OR EXISTS (
-    SELECT 1 FROM sweep_batch_entries a
-    JOIN treasury_claim_events claim ON claim.matched_sweep_batch_id = a.sweep_batch_id
-    JOIN treasury_order_v2_fee_standing withdrawal
-      ON claim.source_event_id = 'order_v2:' || withdrawal.fee_event_id AND withdrawal.held
-    WHERE a.ledger_entry_id = entry.id AND a.allocation_status = 'ALLOCATED');
+WHERE entry.order_v2_fee_event_id IN (SELECT fee_event_id FROM treasury_order_v2_held_events)
+UNION SELECT a.ledger_entry_id
+FROM sweep_batch_entries a
+WHERE a.allocation_status = 'ALLOCATED' AND a.sweep_batch_id IN (
+    SELECT decides.sweep_batch_id FROM treasury_order_v2_batch_events decides
+    JOIN treasury_order_v2_held_events held ON held.fee_event_id = decides.fee_event_id);
 
 -- Whether custody holds one of these entries. It first waits for every decision that is being written about them, so
 -- the answer stays true until the transaction of the caller ends. Entries come before events, as in every other write.
@@ -182,9 +208,9 @@ BEGIN
           ON same.chain_id = subject.chain_id AND same.escrow_address = subject.escrow_address
          AND (same.order_key = subject.order_key OR same.sweep_batch_reference = subject.sweep_batch_reference)
         WHERE subject.id IN (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = ANY(entry_ids))
-           OR 'order_v2:' || subject.id IN (
-                SELECT claim.source_event_id FROM treasury_claim_events claim
-                JOIN sweep_batch_entries a ON a.sweep_batch_id = claim.matched_sweep_batch_id
+           OR subject.id IN (
+                SELECT decides.fee_event_id FROM sweep_batch_entries a
+                JOIN treasury_order_v2_batch_events decides ON decides.sweep_batch_id = a.sweep_batch_id
                 WHERE a.ledger_entry_id = ANY(entry_ids) AND a.allocation_status = 'ALLOCATED'))
      ORDER BY event.id FOR UPDATE;
     RETURN EXISTS (SELECT 1 FROM treasury_order_v2_held_entries WHERE ledger_entry_id = ANY(entry_ids));
@@ -245,9 +271,6 @@ CREATE TRIGGER payout_lifecycle_order_v2_free
     BEFORE INSERT ON payout_lifecycle_events FOR EACH ROW
     WHEN (NEW.state = 'EXTERNAL_EXECUTION_CONFIRMED')
     EXECUTE FUNCTION treasury_require_order_v2_entry_free();
-CREATE TRIGGER treasury_partner_handoffs_order_v2_free
-    BEFORE INSERT ON treasury_partner_handoffs FOR EACH ROW
-    EXECUTE FUNCTION treasury_require_order_v2_entry_free();
 CREATE TRIGGER revenue_realizations_order_v2_free
     BEFORE INSERT ON revenue_realizations FOR EACH ROW
     EXECUTE FUNCTION treasury_require_order_v2_entry_free();
@@ -278,6 +301,22 @@ BEGIN
             USING ERRCODE = 'check_violation', CONSTRAINT = 'treasury_order_v2_fee_used_once';
     END IF;
 
+    -- The escrow keeps the fee until its withdrawal is proven. Before that there is nothing to hand to a partner.
+    IF TG_TABLE_NAME = 'sweep_batch_entries' THEN
+        IF NOT EXISTS (SELECT 1 FROM sweep_batches b WHERE b.id = NEW.sweep_batch_id AND b.order_v2_reference IS NOT NULL)
+        THEN
+            RAISE EXCEPTION 'Sweep batch % has no name on chain', NEW.sweep_batch_id USING ERRCODE = 'check_violation';
+        END IF;
+    ELSIF (TG_TABLE_NAME = 'treasury_partner_handoffs' OR to_jsonb(NEW)->>'state' = 'AWAITING_EXTERNAL_CONFIRMATION')
+        AND NOT EXISTS (
+            SELECT 1 FROM sweep_batch_entries a JOIN sweep_batches b ON b.id = a.sweep_batch_id
+            WHERE a.ledger_entry_id = entry.id AND a.allocation_status = 'ALLOCATED'
+              AND b.status IN ('EXECUTED', 'HANDED_OFF', 'CLOSED'))
+    THEN
+        RAISE EXCEPTION 'The withdrawal of ledger entry % is not proven, so its fee is still in the escrow', entry.id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'treasury_order_v2_not_withdrawn';
+    END IF;
+
     new_amount := entry.amount;
     IF TG_TABLE_NAME = 'sweep_batch_entries' THEN
         new_amount := NEW.entry_amount_raw::numeric;
@@ -288,10 +327,8 @@ BEGIN
       INTO used_amount, used_component
       FROM (
         SELECT e.component_type,
-               CASE WHEN EXISTS (
-                      SELECT 1 FROM payout_lifecycle_events p WHERE p.ledger_entry_id = e.id
-                        AND p.state IN ('AWAITING_EXTERNAL_CONFIRMATION', 'EXTERNAL_EXECUTION_CONFIRMED')
-                    ) THEN e.amount_raw::numeric
+               CASE WHEN EXISTS (SELECT 1 FROM treasury_order_v2_handed_entries handed WHERE handed.ledger_entry_id = e.id)
+                    THEN e.amount_raw::numeric
                     ELSE (SELECT SUM(a.entry_amount_raw::numeric) FROM sweep_batch_entries a
                           WHERE a.ledger_entry_id = e.id AND a.allocation_status = 'ALLOCATED')
                END AS used
@@ -316,6 +353,24 @@ CREATE TRIGGER payout_lifecycle_order_v2_once
     BEFORE INSERT ON payout_lifecycle_events FOR EACH ROW
     WHEN (NEW.state IN ('READY_FOR_EXTERNAL_HANDOFF', 'AWAITING_EXTERNAL_CONFIRMATION'))
     EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
+CREATE TRIGGER treasury_partner_handoffs_order_v2_once
+    BEFORE INSERT ON treasury_partner_handoffs FOR EACH ROW
+    EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
+
+-- What was handed out decides whether a fee can be used again, so the history of a fee is only added to.
+CREATE FUNCTION treasury_protect_order_v2_payout_history() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM treasury_ledger_entries
+               WHERE id = OLD.ledger_entry_id AND order_v2_fee_event_id IS NOT NULL) THEN
+        RAISE EXCEPTION 'The payout history of an order escrow V2 fee is append-only';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER payout_lifecycle_order_v2_append_only
+    BEFORE UPDATE ON payout_lifecycle_events FOR EACH ROW
+    EXECUTE FUNCTION treasury_protect_order_v2_payout_history();
 
 -- A decision changes what an export of version 2 may contain. Exports of version 1 do not look at this fence.
 CREATE SEQUENCE treasury_export_resolution_generation CACHE 1;
@@ -337,9 +392,12 @@ DECLARE
     runtime_user TEXT := NULLIF(current_setting('app.runtime_db_user', true), '');
 BEGIN
     IF runtime_user IS NOT NULL THEN
-        EXECUTE format('GRANT SELECT, INSERT ON TABLE treasury_order_v2_resolutions, treasury_order_v2_resolution_decisions TO %I', runtime_user);
+        -- UPDATE is only for the lock that an export takes. The triggers above refuse every update.
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE treasury_order_v2_resolutions, treasury_order_v2_resolution_decisions TO %I', runtime_user);
         EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE treasury_order_v2_resolutions_id_seq TO %I', runtime_user);
-        EXECUTE format('GRANT SELECT ON treasury_order_v2_fee_standing, treasury_order_v2_entry_successors, treasury_order_v2_used_entries, treasury_order_v2_held_entries TO %I', runtime_user);
+        EXECUTE format('GRANT SELECT ON treasury_order_v2_held_events, treasury_order_v2_fee_standing, treasury_order_v2_entry_successors, treasury_order_v2_handed_entries, treasury_order_v2_used_entries, treasury_order_v2_batch_events, treasury_order_v2_held_entries TO %I', runtime_user);
+        -- The service never deletes money records.
+        EXECUTE format('REVOKE DELETE ON TABLE treasury_ledger_entries, payout_lifecycle_events, sweep_batch_entries, treasury_partner_handoffs FROM %I', runtime_user);
         EXECUTE format('GRANT SELECT ON SEQUENCE treasury_export_resolution_generation TO %I', runtime_user);
     END IF;
 END $$;

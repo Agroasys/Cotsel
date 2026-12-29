@@ -31,21 +31,26 @@ async function readThroughBlock(): Promise<number> {
 export async function findUnreadOrderV2(
   until: Date,
   moment = 'the end of the period',
-): Promise<string | null> {
+): Promise<{ reason: string; isOutage: boolean } | null> {
+  const unread = (reason: string, isOutage = false) => ({ reason, isOutage });
   if (!config.orderEscrowV2)
-    return 'Treasury recorded order escrow V2 fees, but the order escrow V2 is not configured';
+    return unread(
+      'Treasury recorded order escrow V2 fees, but the order escrow V2 is not configured',
+    );
   const readThrough = await readThroughBlock();
-  if (readThrough < 0) return 'Treasury has not read any block of the order escrow V2';
+  if (readThrough < 0) return unread('Treasury has not read any block of the order escrow V2');
   const provider = createSettlementProvider();
   try {
-    const block = await provider?.getBlock(readThrough);
-    if (!block) return 'The settlement RPC cannot say when the last read order escrow V2 block was';
+    // The error of the provider can contain its address with a key, so only this sentence goes on.
+    const block = await provider?.getBlock(readThrough).catch(() => null);
+    if (!block)
+      return unread(
+        'The settlement RPC cannot say when the last read order escrow V2 block was',
+        true,
+      );
     return block.timestamp * 1000 > until.getTime()
       ? null
-      : `Treasury has not read the order escrow V2 past ${moment}`;
-  } catch {
-    // The error can contain the address of the RPC provider with its key.
-    return 'The settlement RPC cannot say when the last read order escrow V2 block was';
+      : unread(`Treasury has not read the order escrow V2 past ${moment}`);
   } finally {
     provider?.destroy();
   }

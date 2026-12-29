@@ -280,7 +280,7 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
       }),
     ).rejects.toThrow(/already allocated/);
     await expect(propose(fee.id, 'REVERSE').then(({ id: one }) => decide(one))).rejects.toThrow(
-      /holds cannot be reversed/,
+      /has cannot be reversed/,
     );
     await expectBalanced();
     await decide((await propose(gone.id, 'ESCALATE', { finding: 'UNKNOWN_WITHDRAWAL' })).id);

@@ -368,26 +368,24 @@ async function reverseEntries(
   { id, entry_ids: proposed }: OrderV2Resolution,
   actor: string,
 ): Promise<void> {
-  const entries = await client.query<{ id: number; state: PayoutState | null; allocated: boolean }>(
+  const entries = await client.query<{ id: number; state: PayoutState | null; used: boolean }>(
     `SELECT entry.id,
             (SELECT p.state FROM payout_lifecycle_events p WHERE p.ledger_entry_id = entry.id
              ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS state,
-            EXISTS (SELECT 1 FROM sweep_batch_entries a WHERE a.ledger_entry_id = entry.id
-                      AND a.allocation_status = 'ALLOCATED') AS allocated
+            EXISTS (SELECT 1 FROM treasury_order_v2_used_entries u WHERE u.ledger_entry_id = entry.id) AS used
      FROM treasury_ledger_entries entry
      WHERE entry.order_v2_fee_event_id = $1 AND entry.reversed_by_resolution_id IS NULL ORDER BY entry.id`,
     [event.id],
   );
   if (String(entries.rows.map((entry: { id: number }) => entry.id)) !== String(proposed))
     throw new CallerSafeError('These are no longer the entries that the reversal was proposed for');
-  if (entries.rows.some((entry: { allocated: boolean }) => entry.allocated))
-    throw new CallerSafeError('A fee that a sweep batch holds cannot be reversed');
+  if (entries.rows.some((entry: { used: boolean }) => entry.used))
+    throw new CallerSafeError(
+      'A fee that a sweep batch or a payout partner has cannot be reversed',
+    );
   for (const entry of entries.rows) {
-    if (
-      entry.state === 'AWAITING_EXTERNAL_CONFIRMATION' ||
-      !canTransition(entry.state, 'CANCELLED')
-    )
-      throw new CallerSafeError('A fee that was handed to a payout partner cannot be reversed');
+    if (!canTransition(entry.state, 'CANCELLED'))
+      throw new CallerSafeError('The payout of this fee can no longer be cancelled');
     await client.query(
       'UPDATE treasury_ledger_entries SET reversed_by_resolution_id = $2 WHERE id = $1',
       [entry.id, id],

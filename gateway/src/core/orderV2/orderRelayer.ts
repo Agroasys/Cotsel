@@ -2,6 +2,7 @@
 import { type Provider, type TransactionReceipt, type TransactionResponse } from 'ethers';
 import {
   findNonceUser,
+  isContractRevert,
   OrderEscrowV2__factory,
   requireReviewedOrderEscrowCode,
   orderEventNameV2,
@@ -119,9 +120,8 @@ export class OrderRelayer {
     try {
       estimate = await this.provider.estimateGas(call);
     } catch (error: unknown) {
-      const { code, data } = (error ?? {}) as { code?: unknown; data?: unknown };
-      if (code !== 'CALL_EXCEPTION') throw error;
-      const refusal = typeof data === 'string' ? escrowAbi.parseError(data)?.name : undefined;
+      if (!isContractRevert(error)) throw error;
+      const refusal = error.data ? escrowAbi.parseError(error.data)?.name : undefined;
       throw new OrderCallRefusedError(refusal ?? 'UnknownRefusal');
     }
     const gasLimit = (estimate * 12n) / 10n;

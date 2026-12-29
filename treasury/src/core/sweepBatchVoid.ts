@@ -26,6 +26,7 @@ export async function voidOrderV2Batch(
       new Date(authorizedAt.getTime() + WITHDRAWAL_CAN_ARRIVE_MS),
       'the last moment at which the withdrawal of this batch can arrive',
     ));
-  if (unread) throw new CallerSafeError(unread);
+  if (unread?.isOutage) throw new Error(unread.reason);
+  if (unread) throw new CallerSafeError(unread.reason);
   return voidOrderV2SweepBatch({ ...request, authorizedAt });
 }

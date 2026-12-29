@@ -147,32 +147,40 @@ export async function startOrderV2Books(name: string) {
       `UPDATE treasury_ledger_entries SET canonicality_state = 'CANONICAL', canonicality_verified_at = NOW()
        WHERE canonicality_state = 'UNVERIFIED'`,
     );
-  /** An approved batch for the whole fee of one event. */
-  const approvedBatch = async (key: string, feeEventId: number): Promise<SweepBatch> => {
+  /** An approved batch of these entries. */
+  const approvedBatchOf = async (
+    key: string,
+    entries: Array<{ id: number; amount_raw: string }>,
+  ): Promise<SweepBatch> => {
     await proveEntries();
     const { id: batchId } = await queries.createSweepBatch({
       batchKey: key,
       accountingPeriodId: periodId,
       assetSymbol: 'USDC',
-      expectedTotalRaw: '14000000',
+      expectedTotalRaw: String(
+        entries.reduce((sum, { amount_raw }) => sum + BigInt(amount_raw), 0n),
+      ),
       payoutReceiverAddress: treasury.address,
       createdBy: 'maker',
     });
-    for (const entry of await entriesOf(feeEventId))
+    for (const { id: ledgerEntryId } of entries)
       await queries.addSweepBatchEntry({
         sweepBatchId: batchId,
-        ledgerEntryId: entry.id,
+        ledgerEntryId,
         allocatedBy: 'maker',
       });
     await queries.updateSweepBatchStatus({ batchId, status: 'PENDING_APPROVAL', actor: 'maker' });
     return queries.updateSweepBatchStatus({ batchId, status: 'APPROVED', actor: 'checker' });
   };
+  /** An approved batch for the whole fees of these events. */
+  const approvedBatch = async (key: string, ...feeEventIds: number[]) =>
+    approvedBatchOf(key, (await Promise.all(feeEventIds.map(entriesOf))).flat());
   const sweep = async (batch: SweepBatch) => {
     const sent = await chain.escrow
       .connect(treasury)
       .claimTreasuryExact(
         treasurySweepBatchReference(batch.id, batch.batch_key),
-        14_000_000n,
+        BigInt(batch.expected_total_raw),
         treasury.address,
         (await chain.now()) + 3600,
       );
@@ -189,6 +197,15 @@ export async function startOrderV2Books(name: string) {
         blockHash: receipt.blockHash,
       },
     });
+  /** A batch whose withdrawal is final on the chain and matched. */
+  const executedBatch = async (key: string, ...feeEventIds: number[]) => {
+    const batch = await approvedBatch(key, ...feeEventIds);
+    await chain.advance(120);
+    const swept = await sweep(batch);
+    await read();
+    await match(batch, swept);
+    return { batch, swept, withdrawal: await eventOf(swept.receipt.hash) };
+  };
   const closeBatch = async (batchId: number) =>
     queries.updateSweepBatchStatus({
       batchId,
@@ -248,6 +265,8 @@ export async function startOrderV2Books(name: string) {
     entriesOf,
     proveEntries,
     approvedBatch,
+    approvedBatchOf,
+    executedBatch,
     sweep,
     match,
     closeBatch,

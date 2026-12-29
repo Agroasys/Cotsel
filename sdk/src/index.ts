@@ -72,6 +72,7 @@ export {
   hashOrderSettlementPolicyV2,
   orderKeyV2,
 } from './modules/orderEscrowV2';
+export { isContractRefusal, isContractRevert } from './contractRevert';
 export { findNonceUser } from './nonceUser';
 export type { NonceOwner, NonceUser } from './nonceUser';
 export { investigateSignerAttempt } from './signerIncident';

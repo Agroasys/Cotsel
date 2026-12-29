@@ -22,6 +22,16 @@ const READS = new Set(['call', 'getCode', 'getNetwork', 'getBlock', 'getTransact
 const errors = {
   outage: makeError('connect ECONNREFUSED', 'NETWORK_ERROR', { event: 'test' }),
   timeout: makeError('timeout', 'TIMEOUT', { operation: 'test', reason: 'test' }),
+  // What `ethers` makes of a rate limit during a contract call. The code is the one of a revert.
+  limit: makeError('missing revert data', 'CALL_EXCEPTION', {
+    action: 'call',
+    data: null,
+    reason: null,
+    transaction: { to: null, data: '0x' },
+    invocation: null,
+    revert: null,
+    info: { error: { code: -32005, message: 'limit exceeded' } },
+  }),
 };
 
 suite('preparing a withdrawal while the settlement chain does not answer', () => {
@@ -99,36 +109,40 @@ suite('preparing a withdrawal while the settlement chain does not answer', () =>
   };
 
   it.each([
-    ['order_v2', undefined],
-    ['order_v2', 'approve'],
-    ['escrow_v1', undefined],
-  ] as const)('answers 503 for every read that fails (%s, %s)', async (protocol, emergency) => {
-    const failedReads: string[] = [];
-    for (;;) {
-      const error = failedReads.length % 2 ? errors.timeout : errors.outage;
-      const { failed, outcome } = await prepareWithFailure(
-        failedReads.length,
-        error,
-        protocol,
-        emergency,
-      );
-      if (!failed) {
-        // The version 1 escrow of this chain holds no fees, so only its simulation refuses.
-        expect(outcome).toEqual(
-          protocol === 'order_v2' ? 'prepared' : expect.objectContaining({ statusCode: 409 }),
+    ['order_v2', undefined, errors.outage],
+    ['order_v2', undefined, errors.timeout],
+    ['order_v2', undefined, errors.limit],
+    ['order_v2', 'approve', errors.limit],
+    ['escrow_v1', undefined, errors.limit],
+  ] as const)(
+    'answers 503 for every read that fails (%s, %s, %s)',
+    async (protocol, emergency, failure) => {
+      const failedReads: string[] = [];
+      for (;;) {
+        const { failed, outcome } = await prepareWithFailure(
+          failedReads.length,
+          failure,
+          protocol,
+          emergency,
         );
-        break;
+        if (!failed) {
+          // The version 1 escrow of this chain holds no fees, so only its simulation refuses.
+          expect(outcome).toEqual(
+            protocol === 'order_v2' ? 'prepared' : expect.objectContaining({ statusCode: 409 }),
+          );
+          break;
+        }
+        failedReads.push(failed);
+        expect({ failed, outcome }).toEqual({
+          failed,
+          outcome: expect.objectContaining({ statusCode: 503 }),
+        });
       }
-      failedReads.push(failed);
-      expect({ failed, outcome }).toEqual({
-        failed,
-        outcome: expect.objectContaining({ statusCode: 503 }),
-      });
-    }
-    expect(new Set(failedReads)).toEqual(
-      new Set(protocol === 'order_v2' ? READS : [...READS].filter((read) => read !== 'getCode')),
-    );
-  });
+      expect(new Set(failedReads)).toEqual(
+        new Set(protocol === 'order_v2' ? READS : [...READS].filter((read) => read !== 'getCode')),
+      );
+    },
+  );
 
   it('keeps a revert of the contract a refusal', async () => {
     const revert = makeError('execution reverted', 'CALL_EXCEPTION', {

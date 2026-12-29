@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { treasurySweepBatchReference } from '@agroasys/sdk';
 import { CallerSafeError } from '@agroasys/shared-http';
 import { assertBatchAllocationAllowed } from '../../core/accountingPolicy';
 import {
@@ -297,6 +298,11 @@ export async function addSweepBatchEntry(data: {
       throw new CallerSafeError('Ledger entry not found');
     }
     await assertLedgerEntryCanonical(client, data.ledgerEntryId);
+    if (ledgerEntry.order_v2_fee_event_id)
+      await client.query('UPDATE sweep_batches SET order_v2_reference = $2 WHERE id = $1', [
+        batch.id,
+        treasurySweepBatchReference(batch.id, batch.batch_key),
+      ]);
 
     const existingAllocation = await client.query<SweepBatchEntry>(
       `SELECT *

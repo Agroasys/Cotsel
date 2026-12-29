@@ -3752,8 +3752,9 @@ paths:
         Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
         binding, a different person than the one who prepared the batch, and at least one evidence reference.
         After a withdrawal was prepared, Treasury must have read the final chain past the last moment at which it
-        can arrive. A batch that paid out, that is held, or that has version 1 fees is refused with 409. The fees
-        of the batch are released and can go into another batch.
+        can arrive. A batch that is held is refused with 409. A batch that paid out, that has version 1 fees, or
+        whose withdrawal can still arrive is refused with 400. The fees of the batch are released and can go into
+        another batch.
       operationId: voidTreasurySweepBatch
       parameters:
         - $ref: '#/components/parameters/XRequestId'
@@ -10229,6 +10230,10 @@ components:
         matched_swept_at:
           type: string
           format: date-time
+          nullable: true
+        order_v2_reference:
+          description: The name of this batch in its withdrawal from the order escrow V2. Null for other batches.
+          type: string
           nullable: true
         exact_execution_authorized_at:
           description: When Treasury last cleared this batch for the preparation of its withdrawal.

@@ -5,6 +5,7 @@
  * blocks moved can still be finished.
  */
 import { isCallerSafeError } from '@agroasys/shared-http';
+import { AbiCoder } from 'ethers';
 import { startOrderV2Books, type OrderV2Books } from './helpers/orderV2Books';
 import { runPostgresIntegrationTests } from './helpers/treasuryPostgres';
 
@@ -26,15 +27,7 @@ suite('protections of order escrow V2 fees (postgres)', () => {
   const mineAgain: OrderV2Books['mineAgain'] = (...args) => books.mineAgain(...args);
   const pay: OrderV2Books['pay'] = (...args) => books.pay(...args);
 
-  const executed = async (key: string, feeEventId: number) => {
-    const { chain, approvedBatch, sweep, read, match, eventOf } = books;
-    const batch = await approvedBatch(key, feeEventId);
-    await chain.advance(120);
-    const swept = await sweep(batch);
-    await read();
-    await match(batch, swept);
-    return { batch, swept, withdrawal: await eventOf(swept.receipt.hash) };
-  };
+  const executed: OrderV2Books['executedBatch'] = (...args) => books.executedBatch(...args);
   const partner = (sweepBatchId: number, handoffStatus: 'SUBMITTED' | 'COMPLETED' = 'COMPLETED') =>
     books.queries.upsertPartnerHandoff({
       sweepBatchId,
@@ -220,23 +213,35 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     const { propose, decide, proveEntries, queries, periodId, treasury, entriesOf } = books;
     const hold = (feeEventId: number) => () =>
       propose(feeEventId, 'ESCALATE', { finding: 'COMPROMISED_AUTHORITY' });
-    const awaiting = (ledgerEntryId: number) => () =>
-      pay(ledgerEntryId, ['AWAITING_EXTERNAL_CONFIRMATION']);
 
     const held = await newFee();
+    await executed('racing payout', held.fee.id);
     await pay(held.entries[0].id, ['READY_FOR_EXTERNAL_HANDOFF']);
-    const afterHold = await inOrder(held.fee.id, hold(held.fee.id), awaiting(held.entries[0].id));
-    expect(afterHold.map(({ status }) => status)).toEqual(['fulfilled', 'rejected']);
+    const afterHold = await inOrder(held.fee.id, hold(held.fee.id), () =>
+      pay(held.entries[0].id, ['AWAITING_EXTERNAL_CONFIRMATION']),
+    );
+    expect(afterHold).toEqual([
+      expect.objectContaining({ status: 'fulfilled' }),
+      {
+        status: 'rejected',
+        reason: expect.objectContaining({ message: expect.stringMatching(HELD) }),
+      },
+    ]);
 
     const reversed = await newFee();
-    await pay(reversed.entries[0].id, ['READY_FOR_EXTERNAL_HANDOFF']);
     const { id: reversal } = await propose(reversed.fee.id, 'REVERSE');
     const afterReversal = await inOrder(
       reversed.fee.id,
       () => decide(reversal),
-      awaiting(reversed.entries[0].id),
+      () => pay(reversed.entries[0].id, ['READY_FOR_EXTERNAL_HANDOFF']),
     );
-    expect(afterReversal.map(({ status }) => status)).toEqual(['fulfilled', 'rejected']);
+    expect(afterReversal).toEqual([
+      expect.objectContaining({ status: 'fulfilled' }),
+      {
+        status: 'rejected',
+        reason: expect.objectContaining({ message: expect.stringMatching(/was reversed/) }),
+      },
+    ]);
     expect((await queries.getLatestPayoutState(reversed.entries[0].id))?.state).toBe('CANCELLED');
 
     const approval = await newFee();
@@ -325,28 +330,6 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     expect(await books.closeIssues()).not.toContain('ORDER_V2_FEE_LEFT_CHAIN');
   });
 
-  it('blocks the close when a fee that was paid out without a batch left the chain', async () => {
-    const { closeIssues, queries, eventOf, propose, decide } = books;
-    const known = await closeIssues();
-    const { before, released, signedRelease, fee, entries } = await newFee();
-    await books.proveEntries();
-    for (const entry of entries) {
-      await pay(entry.id);
-      await bank(entry.id);
-      await pay(entry.id, ['EXTERNAL_EXECUTION_CONFIRMED']);
-    }
-    await mineAgain(before);
-    expect(await closeIssues()).toEqual([...known, 'ORDER_V2_FEE_LEFT_CHAIN'].sort());
-    const listed = await queries.listOrderV2Exceptions({ limit: 200, offset: 0 });
-    expect(listed.map(({ id }) => id)).toContain(fee.id);
-
-    await mineAgain(await books.chain.provider.send('evm_snapshot', []), signedRelease);
-    await decide((await propose((await eventOf(released.hash)).id, 'RESTORE')).id);
-    expect(await closeIssues()).toEqual(known);
-    const notCounted = await queries.listOrderV2EntriesNotCounted();
-    expect(entries.map(({ id }) => notCounted.has(id))).toEqual([false, false]);
-  });
-
   it('keeps a held order blocked and decidable after its block left the chain', async () => {
     const { closeIssues, propose, decide, queries } = books;
     const known = await closeIssues();
@@ -419,7 +402,7 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     const { before, released, signedRelease, entries } = await newFee();
     await proveEntries();
     const [, small] = [...entries].sort((a, b) => Number(b.amount_raw) - Number(a.amount_raw));
-    await pay(small.id);
+    await books.approvedBatchOf('small part', [small]);
     await mineAgain(before, signedRelease);
     const moved = await eventOf(released.hash);
     await decide((await propose(moved.id, 'RESTORE')).id);
@@ -441,7 +424,7 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     );
     await expect(pay(whole.rows[0].id)).rejects.toThrow(/was used before/);
     await database.query('DELETE FROM treasury_ledger_entries WHERE id = $1', [whole.rows[0].id]);
-    await pay(other.id);
+    await pay(other.id, ['READY_FOR_EXTERNAL_HANDOFF']);
 
     await expect(
       database.query(
@@ -530,12 +513,18 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     const { swept } = await executed('outage', fee.id);
     await mineAgain(before, await signedOf(swept.sent));
     const withdrawal = await eventOf(swept.receipt.hash);
-    const spy = jest
-      .spyOn(chain.provider, 'getTransactionReceipt')
-      .mockRejectedValue(new Error('connect ECONNREFUSED'));
-    const error = await propose(withdrawal.id, 'REBIND_SWEEP').catch((cause: unknown) => cause);
-    spy.mockRestore();
-    expect(error).toBeInstanceOf(Error);
-    expect(isCallerSafeError(error)).toBe(false);
+    const rateLimit = AbiCoder.getBuiltinCallException('call', { to: null, data: '0x' }, null);
+    rateLimit.info = { error: { code: -32005, message: 'limit exceeded' } } as never;
+    for (const [read, failure] of [
+      ['getTransactionReceipt', new Error('connect ECONNREFUSED')],
+      ['call', rateLimit],
+    ] as const) {
+      const spy = jest.spyOn(chain.provider, read).mockRejectedValue(failure);
+      const error = await propose(withdrawal.id, 'REBIND_SWEEP').catch((cause: unknown) => cause);
+      expect(spy).toHaveBeenCalled();
+      spy.mockRestore();
+      expect(error).toBeInstanceOf(Error);
+      expect(isCallerSafeError(error)).toBe(false);
+    }
   });
 });
