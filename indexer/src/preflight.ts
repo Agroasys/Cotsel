@@ -4,6 +4,7 @@ import { ESCROW_EVENT_SIGNATURES, ORDER_ESCROW_V2_EVENT_SIGNATURES } from './eve
 import { RpcUnavailableError, callRpc, redactRpcUrlForLogs } from './rpc-preflight';
 
 const DEFAULT_TIMEOUT_MS = 3000;
+export const DEMO_ESCROW_ADDRESS = '0xe8787748547a6ce40287cde678a58e385b65d069';
 const EMPTY_CODE = '0x';
 
 /**
@@ -186,7 +187,7 @@ export function assertDeploymentPins(input: DeploymentPinInput): void {
     input.demoAlertsDisabled &&
     (input.profile !== 'staging' ||
       input.chainId !== 84532 ||
-      input.contractAddress?.toLowerCase() !== '0xe8787748547a6ce40287cde678a58e385b65d069' ||
+      input.contractAddress?.toLowerCase() !== DEMO_ESCROW_ADDRESS ||
       input.notificationsEnabled)
   ) {
     throw new Error(

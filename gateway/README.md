@@ -4,6 +4,8 @@ Use the [Gateway operations runbook](../docs/runbooks/dashboard-gateway-operatio
 
 ## Settlement investigation
 
+The [V1 Oracle execution endpoint](../docs/runbooks/api-gateway-boundary.md) returns HTTP 409 with `error.details.reason` set to `compliance_hold` when Compliance blocks progression. It returns HTTP 503 if the compliance read fails. Neither response dispatches to the Oracle. Retry the same request with its original progression key only after the block clears or the read recovers.
+
 - The reconciliation list provides bounded exception queues. Open a handoff by its handoff ID. The detail carries exact units when the source supplies them and preserves attempt and delivery evidence separately.
 - The trade evidence read supplies the trade projection and compliance records. Governance records are optional. Use the handoff detail for a particular handoff and keep the trade-level projection labeled separately.
 - The containment read relates verified signed findings and freeze-review information to recorded resumption actions. The upstream commercial owner supplies evidence for business corrections and acceptance.

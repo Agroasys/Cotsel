@@ -237,6 +237,12 @@ async function initialize(input) {
 async function project(input) {
   if (!runtime || !Number.isSafeInteger(input.blockNumber) || input.blockNumber < 0)
     throw new Error('Projection scope required');
+  // The receipt can predate several confirmed batches. Drain the fixed local
+  // chain to the processor's boundary before taking a reconciliation snapshot.
+  const { getChainHead } = require('../../../indexer/lib/chainReadiness');
+  const head = await getChainHead(runtime.indexerEnv.RPC_ENDPOINT, 3000);
+  const confirmed = head - BigInt(runtime.indexerEnv.FINALITY_CONFIRMATION_BLOCKS);
+  if (confirmed < BigInt(input.blockNumber)) throw new Error('Receipt is not confirmed');
   await wait(async () => {
     const r = await runtime.indexerPool.query(
       'SELECT height FROM squid_processor.status WHERE id=0',
@@ -245,10 +251,10 @@ async function project(input) {
       'SELECT last_processed_block FROM overview_snapshot LIMIT 1',
     );
     return (
-      r.rows[0]?.height >= input.blockNumber &&
-      BigInt(o.rows[0]?.last_processed_block ?? -1) >= BigInt(input.blockNumber)
+      BigInt(r.rows[0]?.height ?? -1) >= confirmed &&
+      BigInt(o.rows[0]?.last_processed_block ?? -1) >= confirmed
     );
-  }, 'Actual indexer checkpoint did not cover receipt');
+  }, 'Actual indexer checkpoint did not reach confirmed head');
   const runKey = `paired-projection-${randomBytes(10).toString('hex')}`;
   const child = spawn(process.execPath, ['dist/cli.js', 'once', `--run-key=${runKey}`], {
     cwd: path.join(root, 'reconciliation'),

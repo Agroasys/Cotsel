@@ -1,7 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { Interface, getAddress, ZeroAddress, type TransactionRequest } from 'ethers';
+import { Interface, getAddress, type TransactionRequest } from 'ethers';
 import {
   buildManagedSignerIntentHash,
   encodeOrderInstructionV2,
@@ -9,16 +9,12 @@ import {
   type OrderInstructionV2,
   type OrderOracleActionV2,
 } from '@agroasys/sdk';
+import { parseOracleSigningPolicy, type OracleSigningPolicy } from './oracle-policy-config';
 import { TriggerType } from '../types/trigger';
 import { serializeOracleSigningTransaction } from './managed-signer';
 
-export interface OracleSigningPolicy {
-  expectedSignerAddress: string;
-  transactionTypes: (0 | 2)[];
-  maxGasLimit: string;
-  maxFeePerGasWei: string;
-  maxNativeCostWei: string;
-}
+export { parseOracleSigningPolicy, type OracleSigningPolicy } from './oracle-policy-config';
+
 export interface OracleSigningCommand {
   commandId: string;
   /** A V1 `TriggerType`, or an `ORDER_V2_` type when `orderInstruction` is present. */
@@ -46,50 +42,6 @@ export function withOracleSigningCommand<T>(
   work: () => Promise<T>,
 ): Promise<T> {
   return commands.run(Object.freeze({ ...command }), work);
-}
-
-function positiveAmount(value: unknown): string {
-  if (typeof value !== 'string' || !/^[1-9][0-9]{0,77}$/.test(value) || BigInt(value) >= 2n ** 256n)
-    throw new Error('Oracle signing policy requires positive uint256 decimal limits');
-  return value;
-}
-
-/** No financial policy limit has a default. Operators must supply the reviewed policy. */
-export function parseOracleSigningPolicy(value: string | undefined): OracleSigningPolicy {
-  if (!value) throw new Error('ORACLE_SIGNING_POLICY_JSON is required for managed Oracle custody');
-  const policy = JSON.parse(value) as OracleSigningPolicy;
-  const keys = [
-    'expectedSignerAddress',
-    'transactionTypes',
-    'maxGasLimit',
-    'maxFeePerGasWei',
-    'maxNativeCostWei',
-  ];
-  if (
-    !policy ||
-    typeof policy !== 'object' ||
-    Object.keys(policy).sort().join() !== keys.sort().join()
-  )
-    throw new Error('Oracle signing policy has unexpected or missing fields');
-  const expectedSignerAddress = getAddress(policy.expectedSignerAddress);
-  if (
-    expectedSignerAddress === ZeroAddress ||
-    !Array.isArray(policy.transactionTypes) ||
-    policy.transactionTypes.length < 1 ||
-    policy.transactionTypes.length > 2 ||
-    new Set(policy.transactionTypes).size !== policy.transactionTypes.length ||
-    policy.transactionTypes.some((type) => type !== 0 && type !== 2)
-  )
-    throw new Error(
-      'Oracle signing policy requires a pinned signer and explicit transaction types',
-    );
-  return {
-    expectedSignerAddress,
-    transactionTypes: [...policy.transactionTypes].sort(),
-    maxGasLimit: positiveAmount(policy.maxGasLimit),
-    maxFeePerGasWei: positiveAmount(policy.maxFeePerGasWei),
-    maxNativeCostWei: positiveAmount(policy.maxNativeCostWei),
-  };
 }
 
 const abi = new Interface([

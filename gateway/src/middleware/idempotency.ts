@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { NextFunction, Request, Response } from 'express';
+import { COMPLIANCE_HOLD } from '../core/complianceHold';
 import { GatewayError } from '../errors';
 import {
   buildRequestFingerprint,
@@ -59,7 +60,8 @@ export async function persistIdempotentError(
     await persistIdempotentResponse(res, status, body);
     return;
   }
-  if (status >= 500) {
+  // Compliance can lift a hold, so a retry with the same key must be checked again.
+  if (status >= 500 || errorDetails(body)?.reason === COMPLIANCE_HOLD) {
     await finalizer.release();
     return;
   }
@@ -137,12 +139,16 @@ function hasTerminalFinancialFailure(body: unknown): boolean {
 }
 
 function financialOutcomeFromErrorBody(body: unknown): unknown {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  return errorDetails(body)?.outcome;
+}
+
+function errorDetails(body: unknown): { outcome?: unknown; reason?: unknown } | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const error = (body as { error?: unknown }).error;
-  if (!error || typeof error !== 'object' || Array.isArray(error)) return false;
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return null;
   const details = (error as { details?: unknown }).details;
-  if (!details || typeof details !== 'object' || Array.isArray(details)) return false;
-  return (details as { outcome?: unknown }).outcome;
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return null;
+  return details;
 }
 
 function financialOutcomeResponse(
