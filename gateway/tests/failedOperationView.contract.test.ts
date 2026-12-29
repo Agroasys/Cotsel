@@ -35,7 +35,7 @@ test('a failed compliance operation shows what a replay repeats and nothing priv
       decisionType: 'KYT',
       result: 'ALLOW',
       reasonCode: 'CMP_OVERRIDE_ACTIVE',
-      overrideWindowEndsAt: '2026-12-17T08:00:00.000Z',
+      overrideWindowEndsAt: '2026-12-17',
       provider: 'private-provider',
       providerRef: 'private-reference',
       subjectId: 'private-subject',
@@ -71,7 +71,7 @@ test('a failed compliance operation shows what a replay repeats and nothing priv
         decisionType: 'KYT',
         result: 'ALLOW',
         reasonCode: 'CMP_OVERRIDE_ACTIVE',
-        overrideWindowEndsAt: '2026-12-17T08:00:00.000Z',
+        overrideWindowEndsAt: '2026-12-17T00:00:00.000Z',
         decisionId: null,
       },
       resume: {

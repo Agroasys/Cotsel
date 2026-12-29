@@ -109,7 +109,10 @@ function complianceIntentView(spec: ComplianceReplaySpec) {
     decisionType: decision?.decisionType ?? null,
     result: decision?.result ?? null,
     reasonCode: spec.payload.reasonCode,
-    overrideWindowEndsAt: decision?.overrideWindowEndsAt ?? null,
+    // An operator can enter a date without a time. The API returns one format.
+    overrideWindowEndsAt: decision?.overrideWindowEndsAt
+      ? new Date(decision.overrideWindowEndsAt).toISOString()
+      : null,
     decisionId: control?.decisionId ?? null,
   };
 }

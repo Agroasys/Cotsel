@@ -234,6 +234,7 @@ describePostgres('failed-operation replay against stored state', () => {
     async function withTrade(
       run: (h: {
         compliance: ComplianceService;
+        failedOperations: ReturnType<typeof createPostgresFailedOperationStore>;
         store: ReturnType<typeof createPostgresComplianceStore>;
         writeStore: ReturnType<typeof createPostgresComplianceWriteStore>;
         replay: (type: string, payload: object) => Promise<() => Promise<unknown>>;
@@ -256,6 +257,7 @@ describePostgres('failed-operation replay against stored state', () => {
         );
         await run({
           compliance,
+          failedOperations,
           store,
           writeStore,
           async replay(type, payload) {
@@ -320,6 +322,28 @@ describePostgres('failed-operation replay against stored state', () => {
         expect(deny.status).toBe('fulfilled');
         expect(allow).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } });
         expect(await compliance.getTradeStatus('TRD-1')).toMatchObject({ currentResult: 'DENY' });
+      });
+    });
+
+    test('a record without a start time keeps its first failure when the operation is tried again', async () => {
+      await withTrade(async ({ compliance, replay, failedOperations }) => {
+        await failedOperations.recordFailure({
+          operationType: 'compliance.create_decision',
+          operationKey: 'compliance.create_decision',
+          targetService: 'gateway_compliance_write',
+          route: '/compliance',
+          method: 'POST',
+          requestId: 'request',
+          replayEligible: true,
+          terminalErrorClass: 'infrastructure',
+          terminalErrorCode: 'UPSTREAM_UNAVAILABLE',
+          terminalErrorMessage: 'unavailable',
+          failedAt: new Date(Date.now() - 1_000).toISOString(),
+        });
+        await compliance.createDecision({ ...decision('DENY'), ...live('deny') });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const replayAllow = await replay('compliance.create_decision', decision('ALLOW'));
+        await expect(replayAllow()).rejects.toMatchObject({ statusCode: 409 });
       });
     });
 
