@@ -1,4 +1,5 @@
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
+import { selectEscrowDecoder } from './escrowDecoder';
 import type { IndexerConfig } from './config';
 import type { IndexerAlerts } from './alerts';
 import {
@@ -44,6 +45,7 @@ export async function runStartupGates(deps: StartupGateDeps): Promise<void> {
       timeoutMs,
       expectedCodehash: config.expectedContractCodehash,
       expectedAbiFingerprint: config.expectedAbiFingerprint,
+      abiFingerprint: selectEscrowDecoder(config).fingerprint,
       verifyStartBlockCode: config.verifyStartBlockCode,
       allowPartialHistory: config.cotselEnvironment === 'local',
     },

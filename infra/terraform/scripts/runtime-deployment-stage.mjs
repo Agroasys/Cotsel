@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import { parseOracleSigningPolicy } from '../../../oracle/src/blockchain/oracle-policy-config.ts';
 
 export const METADATA_STAGE = 'database-metadata-preflight';
+export const RELAYER_STAGE = 'relayer-secrets';
+const SECRET = 'aws_secretsmanager_secret.platform';
 const ROOTS = ['base-sepolia-evidence-archive', 'staging-foundation', 'staging-platform'];
 const TASK = 'aws_ecs_task_definition.database_metadata_verification';
 const OUTPUT = 'database_metadata_verification_runtime';
@@ -47,14 +50,17 @@ function containsUnknown(value) {
 
 export function assertDeploymentStage(root, stage) {
   requirePlan(ROOTS.includes(root), 'Unknown Terraform root.');
-  requirePlan(stage === 'full' || stage === METADATA_STAGE, 'Unknown Terraform deployment stage.');
   requirePlan(
-    stage !== METADATA_STAGE || root === 'staging-platform',
-    'Database metadata preflight requires the staging-platform root.',
+    ['full', METADATA_STAGE, RELAYER_STAGE].includes(stage),
+    'Unknown Terraform deployment stage.',
+  );
+  requirePlan(
+    stage === 'full' || root === 'staging-platform',
+    'A scoped deployment requires the staging-platform root.',
   );
 }
 
-function preflightScope(plan) {
+function preflightScope(plan, target) {
   requirePlan(
     plan?.format_version === '1.2' &&
       plan.applyable === true &&
@@ -71,7 +77,7 @@ function preflightScope(plan) {
   ]) {
     requirePlan(
       plan[name] === undefined || (Array.isArray(plan[name]) && plan[name].length === 0),
-      'Database metadata preflight refuses drift, deferred changes and provider actions.',
+      'Scoped deployment refuses drift, deferred changes and provider actions.',
     );
   }
   for (const [key, value] of Object.entries({
@@ -79,26 +85,19 @@ function preflightScope(plan) {
     environment: 'staging',
     region: REGION,
   })) {
-    same(plan.variables?.[key]?.value, value, `Unexpected metadata preflight ${key}.`);
+    same(plan.variables?.[key]?.value, value, `Unexpected scoped deployment ${key}.`);
   }
 
   const configuration = plan.configuration;
-  const taskConfigurations = configuration?.root_module?.resources?.filter(
-    (entry) => entry.address === TASK,
+  const targets = configuration?.root_module?.resources?.filter(
+    (entry) => entry.address === target,
   );
-  requirePlan(
-    taskConfigurations?.length === 1,
-    'Missing exact metadata task provider configuration.',
-  );
-  same(
-    taskConfigurations[0].provider_config_key,
-    'aws',
-    'Metadata task must use the staging AWS provider.',
-  );
-  const provisioners = taskConfigurations[0].provisioners;
+  requirePlan(targets?.length === 1, 'Missing exact target provider configuration.');
+  same(targets[0].provider_config_key, 'aws', 'Target must use the staging AWS provider.');
+  const provisioners = targets[0].provisioners;
   requirePlan(
     provisioners === undefined || (Array.isArray(provisioners) && provisioners.length === 0),
-    'Metadata task cannot execute provisioners.',
+    'Target cannot execute provisioners.',
   );
   same(
     configuration.provider_config?.aws?.full_name,
@@ -108,7 +107,7 @@ function preflightScope(plan) {
   same(
     configuration.provider_config.aws.expressions?.region,
     { references: ['var.region'] },
-    'Metadata task provider must use the reviewed region variable.',
+    'Target provider must use the reviewed region variable.',
   );
 
   const changes = plan.resource_changes.filter((entry) => {
@@ -131,13 +130,15 @@ function preflightScope(plan) {
       return false;
     }
     requirePlan(
-      entry.mode === 'managed' && entry.address === TASK,
+      entry.mode === 'managed' &&
+        (target === SECRET
+          ? entry.address === SECRET + '[' + JSON.stringify(entry.index) + ']'
+          : entry.address === TASK),
       'Unexpected managed change scope.',
     );
     return true;
   });
-  requirePlan(changes.length === 1, 'Expected exactly one metadata task registration.');
-  return changes[0];
+  return { changes, configuration: targets[0] };
 }
 
 function taskDefinition(entry) {
@@ -320,7 +321,7 @@ function verifyOutputs(changes) {
           isDeepStrictEqual(change.actions, ['update'])) &&
         change.after_sensitive === false &&
         onlyKeys(change.after_unknown, ['task_revision']),
-      'Unexpected metadata preflight output change.',
+      'Unexpected scoped deployment output change.',
     );
     same(
       change.after,
@@ -336,7 +337,114 @@ function verifyOutputs(changes) {
 }
 
 export function assertMetadataPreflightPlan(plan, script) {
-  const entry = preflightScope(plan);
+  const { changes } = preflightScope(plan, TASK);
+  requirePlan(changes.length === 1, 'Expected exactly one metadata task registration.');
+  const [entry] = changes;
   verifyContainer(taskDefinition(entry), script, verifiedPrerequisites(plan));
   verifyOutputs(plan.output_changes);
+}
+
+export function assertFullRuntimeCounts(env, plan) {
+  for (const service of SERVICES) {
+    if (service === 'auth') continue; // Auth runs in the gateway task.
+    const key = service + '_desired_count';
+    const value = env['TF_VAR_' + key];
+    requirePlan(
+      ['0', '1'].includes(value) || (service === 'gateway' && value === '2'),
+      'Set an explicit COTSEL_STAGING_' + key.toUpperCase() + ' before planning or applying.',
+    );
+    if (plan !== undefined)
+      same(plan?.variables?.[key]?.value, Number(value), 'Saved plan differs from ' + key + '.');
+  }
+  const policy = env.TF_VAR_oracle_signing_policy_json ?? '';
+  const signer = env.TF_VAR_oracle_kms_expected_address ?? '';
+  if (env.TF_VAR_oracle_desired_count === '1') {
+    requirePlan(
+      /^0x[0-9a-fA-F]{40}$/.test(signer),
+      'Oracle signing policy requires a KMS address.',
+    );
+    try {
+      parseOracleSigningPolicy(policy, signer);
+    } catch {
+      // Do not print JSON parser errors or address values from the supplied policy.
+      throw new Error('A running Oracle requires a valid signing policy matching its KMS address.');
+    }
+  }
+  // Terraform can attach the KMS grant and register the task even at zero replicas.
+  if (plan !== undefined) {
+    same(
+      plan?.variables?.oracle_kms_expected_address?.value,
+      signer,
+      'Saved Oracle KMS address differs.',
+    );
+    same(
+      plan?.variables?.oracle_signing_policy_json?.value,
+      policy,
+      'Saved Oracle signing policy differs.',
+    );
+  }
+}
+
+export function assertRelayerSecretsPlan(plan) {
+  const { changes, configuration } = preflightScope(plan, SECRET);
+  requirePlan(
+    onlyKeys(configuration.expressions, [
+      'name',
+      'kms_key_id',
+      'description',
+      'recovery_window_in_days',
+    ]),
+    'Unreviewed secret configuration.',
+  );
+  const keys = plan.prior_state?.values?.root_module?.resources?.filter(
+    (e) => e.address === 'aws_kms_key.platform' && e.mode === 'managed',
+  );
+  const arn = keys?.[0]?.values?.arn;
+  requirePlan(
+    keys?.length === 1 && arn?.startsWith('arn:aws:kms:' + REGION + ':' + ACCOUNT + ':key/'),
+    'Missing staging platform key.',
+  );
+  const allowed = new Set([
+    'database/relayer/migration',
+    'database/relayer/runtime',
+    'relayer-server-ca',
+    'relayer-server-tls',
+  ]);
+  requirePlan(changes.length > 0, 'Expected a relayer secret creation.');
+  for (const e of changes) {
+    requirePlan(
+      allowed.delete(e.index) &&
+        e.type === 'aws_secretsmanager_secret' &&
+        e.name === 'platform' &&
+        e.provider_name === 'registry.terraform.io/hashicorp/aws' &&
+        !e.module_address,
+      'Unexpected relayer secret identity.',
+    );
+    const { actions, before, after, after_unknown: unknown, after_sensitive: sensitive } = e.change;
+    same(actions, ['create'], 'Only new relayer secret containers are permitted.');
+    requirePlan(
+      before === null && isObject(after.tags_all) && !containsUnknown(sensitive),
+      'Unexpected relayer secret contents.',
+    );
+    same(
+      unknown,
+      { arn: true, id: true, name_prefix: true, policy: true, replica: true, tags_all: {} },
+      'Unexpected computed relayer secret fields.',
+    );
+    same(
+      after,
+      {
+        name: '/agroasys/staging/cotsel/' + e.index,
+        description: 'Cotsel staging ' + e.index.replaceAll('-', ' '),
+        kms_key_id: arn,
+        recovery_window_in_days: 30,
+        force_overwrite_replica_secret: false,
+        tags: null,
+        tags_all: after.tags_all,
+      },
+      'Relayer secret settings differ from the staging boundary.',
+    );
+  }
+  for (const change of Object.values(plan.output_changes))
+    same(change.actions, ['no-op'], 'Unexpected output change.');
 }
