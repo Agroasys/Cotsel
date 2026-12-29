@@ -48,6 +48,7 @@ export async function runStartupGates(deps: StartupGateDeps): Promise<void> {
       abiFingerprint:
         config.protocolVersion === 'order_v2' ? ORDER_ESCROW_V2_ABI_FINGERPRINT : undefined,
       verifyStartBlockCode: config.verifyStartBlockCode,
+      allowPartialHistory: config.cotselEnvironment === 'local',
     },
     {
       warn: (message, meta) =>
@@ -67,6 +68,7 @@ export async function runStartupGates(deps: StartupGateDeps): Promise<void> {
   const checkpointState = await assertCheckpointOnChain({
     rpcUrl,
     checkpoint,
+    confirmedHeight: finality.head - BigInt(config.finalityConfirmationBlocks),
     startBlock: config.startBlock,
     timeoutMs,
   });

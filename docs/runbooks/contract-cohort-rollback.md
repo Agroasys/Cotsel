@@ -303,17 +303,25 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The reviewed recovery source is commit `d5d50daff9341d28e5524833b060e7797a126041`.
-It is `77571fdc` (`main`) with the V2 migration files and manifests, the packaging of the relayer migrations and tests. It has no V2 behavior.
+The recovery source for review is commit `e14cf4139570973e9465a662e68f21c172309fe5`.
+It uses `0b0635c8` with the nonce policy, replay evidence and rebuild hold migrations.
+It restricts database access and subscribes to all escrow logs.
+It handles unpause binding and treasury sweep events. It has no V2 behavior.
 
-| Deployed release   | Databases it accepts             |
-| ------------------ | -------------------------------- |
-| Staging `7904a777` | Its own migrations only          |
-| `main` `77571fdc`  | Its own migrations only          |
-| Recovery release   | All migrations of the V2 release |
-| V2 release         | All migrations of the V2 release |
+Changes to this source:
+
+- The 27 December release adds the indexer rebuild hold. Both releases must accept this migration before deployment.
+- The 26 December release added the Gateway nonce policy and indexer replay evidence. The earlier source `d5d50daf` refuses these migrations.
+
+| Deployed release        | Databases it accepts                          |
+| ----------------------- | --------------------------------------------- |
+| Staging `7904a777`      | Its own migrations only                       |
+| `main` `0b0635c8`       | All V2 migrations, but no replay evidence     |
+| Recovery release        | All migrations of the replay evidence release |
+| Replay evidence release | All migrations of the replay evidence release |
 
 The migration history of each release is an exact prefix of the next one.
+Build the V2 release from a `main` that includes the replay evidence release. Otherwise it refuses the migrated databases.
 
 This procedure is accepted for an isolated rehearsal with V1 trades only. A deployment needs its own approval.
 Before that approval, rehearse it with the images, service configuration and managed signing of staging.
@@ -346,7 +354,9 @@ Stop if a value is missing or step 1 finds any other difference. A tag or a bran
 3. Deploy the recovery release. Its migration jobs prepare the databases.
 4. Verify readiness, reconciliation and one read of each open trade.
 5. Accept the recovery release before you continue.
-6. Deploy the V2 release with intake paused. It has no pending migration.
+6. Deploy the V2 release with intake paused.
+7. Run its indexer migration job even if no migration is pending. This applies current permissions.
+8. Run the entitlement verifier.
 
 A failure in step 3 cannot return to an earlier release after the migrations commit.
 Each migration is one transaction, so a failed migration changes nothing. Correct it forward with intake paused.
@@ -360,9 +370,19 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 5. Reconcile every registered V2 escrow from deployment through a common finalized block on independent approved witnesses. Include enrollments, funding, protected balances and unresolved movements.
 6. Match chain identities to backend records and reconcile the relayer signing journal, including pending nonces. Record block hashes, database snapshot identifiers and worker fences.
 7. Stop if records are missing, disagree, change during the check, or show obligations. Keep V2 servicing available with intake paused and repair forward.
-8. If each count is zero and these checks agree, deploy the recovery release. Do not run an older migration job.
-9. Verify readiness and reconciliation. Continue the settlement of the open trades.
-10. Return to a corrected V2 release later with the ordinary deployment steps.
+8. If all counts are zero and the checks agree, stop the indexer.
+9. Record the confirmed checkpoint height and hash. Stop if a rebuild hold exists.
+10. Deploy the recovery release using its own migration job and database bootstrap.
+11. Verify readiness and reconciliation before continuing settlement of open trades.
+12. Stop the recovery indexer before returning to the corrected release.
+13. Pause settlement until the corrected release finishes replay and reconciliation.
+14. Deploy the corrected release with the ordinary deployment steps.
+15. Start its indexer.
+16. Wait for its checkpoint to advance. Verify that `squid_processor.hot_block` is empty.
+17. Stop the indexer.
+18. Use the database owner session for [replay](indexer-poison-log-recovery.md#5-replay) from the block after the recorded checkpoint.
+19. Start the indexer. Replay records identities for events that the recovery release processed.
+20. Verify readiness, complete reconciliation and the required approval before resuming settlement.
 
 If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
 Keep the V2 release with intake paused and correct it forward.

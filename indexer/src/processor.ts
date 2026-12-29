@@ -2,7 +2,6 @@ import { EvmBatchProcessor, type EvmBatchProcessorFields } from '@subsquid/evm-p
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
 import { selectReachableRpcEndpoint, redactRpcUrlForLogs } from './rpc-preflight';
 import { loadConfig } from './config';
-import { ESCROW_EVENT_TOPICS, ORDER_ESCROW_V2_EVENT_TOPICS } from './eventTopics';
 
 const config = loadConfig();
 
@@ -35,8 +34,7 @@ const processor = new EvmBatchProcessor()
   .setFinalityConfirmation(config.finalityConfirmationBlocks)
   .addLog({
     address: [ESCROW_ADDRESS],
-    topic0:
-      config.protocolVersion === 'order_v2' ? ORDER_ESCROW_V2_EVENT_TOPICS : ESCROW_EVENT_TOPICS,
+    // Filter by contract only. Unknown signatures must reach quarantine.
     transaction: true,
   })
   .setFields({

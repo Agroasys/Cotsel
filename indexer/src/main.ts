@@ -1,4 +1,6 @@
 import './secureLogger';
+import { checkReplay } from './replay';
+import { isDeepStrictEqual } from 'node:util';
 import { TypeormDatabase } from '@subsquid/typeorm-store';
 import { processor, applyReachableRpcEndpoint, ESCROW_ADDRESS } from './processor';
 import { contractInterface } from './abi';
@@ -22,12 +24,17 @@ import {
   applyTradeCreated,
   applyTradeCancelled,
   applyTradeTransition,
+  isCancellationEvent,
+  type PreviousTradeStatus,
 } from './overviewAggregate';
 import { buildEvmEventId, compareOrderedEvmEvents } from './eventIdentity';
 import { markGovernanceProposalExecuted } from './governanceProjection';
 import { isNonRetryablePersistenceError, persistIndexerBatch } from './persistence';
 import {
   CLAIM_TYPE_VALUES,
+  assertSameTradeLock,
+  safeTransactionHash,
+  splitPlatformFeeComponents,
   getOrLoadTrade,
   type DecodedEscrowLog,
   type IndexerBlock,
@@ -43,6 +50,7 @@ import {
   handleTreasuryPayoutAddressUpdateProposed,
   handleTreasuryPayoutAddressUpdated,
 } from './handlers/claims';
+import { handleReferenceEvent } from './handlers/references';
 import { loadConfig } from './config';
 import { createIndexerAlerts } from './alerts';
 import { createQuarantinePool, QuarantineStore } from './quarantine';
@@ -59,6 +67,7 @@ import { orderEscrowV2Observation } from './orderEscrowV2Projection';
 import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
 import type { OrderEscrowV2Event } from './model';
 import { readProcessorCheckpoint } from './chainReadiness';
+import { reportDivergence, runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
@@ -86,37 +95,7 @@ function poisonLogDeps(ctx: IndexerContext): PoisonLogDeps {
   };
 }
 
-/**
- * The transaction is requested for every escrow log, but a log we cannot
- * project is exactly the case where that assumption may not hold. An empty
- * hash still yields a unique quarantine identity, because the log index is
- * unique within its block.
- */
-function safeTransactionHash(log: IndexerBlock['logs'][number]): string {
-  try {
-    return log.getTransaction().hash;
-  } catch {
-    return '';
-  }
-}
-
-const SETTLEMENT_SUPPORT_FEE_BASE_UNITS = 4_000_000n;
 const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-function splitPlatformFeeComponents(platformFeesAmount: bigint): {
-  platformFeeNetAmount: bigint;
-  settlementSupportFeeAmount: bigint;
-} {
-  const settlementSupportFeeAmount =
-    platformFeesAmount < SETTLEMENT_SUPPORT_FEE_BASE_UNITS
-      ? platformFeesAmount
-      : SETTLEMENT_SUPPORT_FEE_BASE_UNITS;
-
-  return {
-    platformFeeNetAmount: platformFeesAmount - settlementSupportFeeAmount,
-    settlementSupportFeeAmount,
-  };
-}
 
 export async function processBatch(
   ctx: IndexerContext,
@@ -131,7 +110,7 @@ export async function processBatch(
   const adminChangeProposals: Map<string, AdminChangeProposal> = new Map();
   const adminEvents: AdminEvent[] = [];
   const systemEvents: SystemEvent[] = [];
-  const persistenceLogs: Omit<PoisonLogInput, 'reason' | 'error'>[] = [];
+  const persistenceLogs = new Map<string, Omit<PoisonLogInput, 'reason' | 'error'>>();
   let overviewSnapshot = await getOrLoadOverviewSnapshot(ctx);
 
   for (const block of ctx.blocks) {
@@ -177,14 +156,19 @@ export async function processBatch(
         });
       }
 
-      persistenceLogs.push({ ...poisonContext, eventName: decoded.name });
-
       try {
         const transaction = log.getTransaction();
-        const txHash = transaction.hash;
+        const txHash = transaction.hash.toLowerCase();
         const logIndex = log.logIndex;
         const transactionIndex = log.transactionIndex;
         const eventId = buildEvmEventId(txHash, logIndex);
+        const input = { ...poisonContext, eventName: decoded.name };
+        const previous = persistenceLogs.get(eventId);
+        if (previous) {
+          if (isDeepStrictEqual(previous, input)) continue;
+          throw new Error('Conflicting escrow logs have the same event identity');
+        }
+        persistenceLogs.set(eventId, input);
         const timestamp = new Date(block.header.timestamp || 0);
 
         switch (decoded.name) {
@@ -881,6 +865,13 @@ export async function processBatch(
             );
             break;
 
+          case 'UnpauseProposalBound':
+          case 'TreasurySweepExecuted': {
+            const reference = { id: eventId, block, txHash, source: log };
+            handleReferenceEvent(decoded, systemEvents, reference, ctx);
+            break;
+          }
+
           default:
             return haltOnPoisonLog(poisonDeps, {
               ...poisonContext,
@@ -904,7 +895,23 @@ export async function processBatch(
     }
   }
 
+  const { conflict, additions } = await checkReplay(
+    ctx.store,
+    [...tradeEvents, ...disputeEvents, ...oracleEvents, ...adminEvents, ...systemEvents],
+    persistenceLogs,
+  );
+  if (conflict) {
+    const input = persistenceLogs.get(conflict);
+    if (!input) throw new Error('Missing source log for conflicting persisted event');
+    return haltOnPoisonLog(poisonDeps, {
+      ...input,
+      reason: 'HANDLER_FAILURE',
+      error: new Error('Replay conflicts with persisted event'),
+    });
+  }
+
   try {
+    if (additions.length) await ctx.store.insert(additions);
     await persistIndexerBatch(ctx.store, {
       trades: trades.values(),
       tradeEvents,
@@ -922,7 +929,7 @@ export async function processBatch(
     // No individual log can be blamed when the atomic projection write fails.
     // Retain every matched log through independent connections before rollback.
     const persistenceError = new Error(`Batch persistence failed: ${describeError(error)}`);
-    for (const input of persistenceLogs) {
+    for (const input of persistenceLogs.values()) {
       await reportPoisonLog(poisonDeps, {
         ...input,
         reason: 'HANDLER_FAILURE',
@@ -989,13 +996,13 @@ let selectedRpcUrl: string | null = null;
 let startupComplete = false;
 
 export async function bootstrap(
-  database = new TypeormDatabase({ initializeStateSchema: false }),
+  database = new TypeormDatabase({ initializeStateSchema: false, supportHotBlocks: false }),
 ): Promise<void> {
   await startProbeServer(
     createIndexerProbeOptions(config, {
       startupComplete: () => startupComplete,
       rpcUrl: () => selectedRpcUrl,
-      readCheckpoint,
+      readCheckpoint: () => readProcessorCheckpoint(quarantinePool, 'readiness'),
       countUnresolvedQuarantine: () => quarantine.countUnresolved(),
     }),
   );
@@ -1003,15 +1010,21 @@ export async function bootstrap(
   selectedRpcUrl = (
     await applyReachableRpcEndpoint(async (rpcUrl) => {
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
-    })
+    }).catch((error: unknown) => reportDivergence(alerts, error, quarantinePool))
   ).url;
   await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
 
-  await processor.run(
+  await runConfirmedBlocks({
+    processor,
     database,
-    config.protocolVersion === 'order_v2' ? processOrderEscrowV2Batch : processBatch,
-  );
+    config,
+    rpcUrl: selectedRpcUrl,
+    readCheckpoint,
+    alerts,
+    evidence: quarantinePool,
+    handler: config.protocolVersion === 'order_v2' ? processOrderEscrowV2Batch : processBatch,
+  });
 }
 
 if (require.main === module) {
@@ -1033,7 +1046,7 @@ async function getOrLoadOverviewSnapshot(ctx: IndexerContext): Promise<OverviewS
   }
 
   const existingTrades = await ctx.store.find(Trade);
-  const terminalEvents = await ctx.store.find(TradeEvent);
+  const terminalEvents = await ctx.store.find(TradeEvent, { relations: { trade: true } });
   const counters = buildCountersFromExistingState(
     existingTrades.map((trade: Trade) => ({ id: trade.id, status: trade.status })),
     latestTerminalEventsByTradeId(terminalEvents),
@@ -1074,9 +1087,6 @@ async function handleTradeLocked(
     ricardianHash,
   ] = log.args;
 
-  const counters = applyTradeCreated(TradeStatus.LOCKED, snapshotCounters(overviewSnapshot));
-  applySnapshotCounters(overviewSnapshot, counters);
-  overviewSnapshot.lastTradeEventAt = timestamp;
   const { platformFeeNetAmount, settlementSupportFeeAmount } =
     splitPlatformFeeComponents(platformFeesAmount);
 
@@ -1098,12 +1108,22 @@ async function handleTradeLocked(
     paused: false,
   });
 
-  trades.set(tradeId.toString(), trade);
+  // A rewind retains the trade and its current lifecycle state. Only a new parent
+  // contributes to the overview. Conflicting terms must hold the checkpoint.
+  const previous = trades.get(trade.id) ?? (await ctx.store.get(Trade, trade.id));
+  if (previous) {
+    assertSameTradeLock(previous, trade);
+  } else {
+    const counters = applyTradeCreated(TradeStatus.LOCKED, snapshotCounters(overviewSnapshot));
+    applySnapshotCounters(overviewSnapshot, counters);
+  }
+  overviewSnapshot.lastTradeEventAt = timestamp;
+  trades.set(trade.id, previous ?? trade);
 
   events.push(
     new TradeEvent({
       id: eventId,
-      trade,
+      trade: previous ?? trade,
       eventName: 'TradeLocked',
       blockNumber: block.header.height,
       timestamp,
@@ -1142,7 +1162,7 @@ async function handleFundsReleasedStage1(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.IN_TRANSIT,
     snapshotCounters(overviewSnapshot),
   );
@@ -1234,7 +1254,7 @@ async function handleInspectionAvailable(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.ARRIVAL_CONFIRMED,
     snapshotCounters(overviewSnapshot),
   );
@@ -1320,7 +1340,7 @@ async function handleFinalTrancheReleased(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.CLOSED,
     snapshotCounters(overviewSnapshot),
   );
@@ -1367,7 +1387,7 @@ async function handleDisputeOpenedByBuyer(
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
   const counters = applyTradeTransition(
-    trade.status,
+    await previousTradeStatus(ctx, trade),
     TradeStatus.FROZEN,
     snapshotCounters(overviewSnapshot),
   );
@@ -1491,7 +1511,10 @@ async function handleTradeCancelledAfterLockTimeout(
 
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
-  const counters = applyTradeCancelled(trade.status, snapshotCounters(overviewSnapshot));
+  const counters = applyTradeCancelled(
+    await previousTradeStatus(ctx, trade),
+    snapshotCounters(overviewSnapshot),
+  );
   applySnapshotCounters(overviewSnapshot, counters);
   overviewSnapshot.lastTradeEventAt = timestamp;
 
@@ -1536,7 +1559,10 @@ async function handleInTransitTimeoutRefunded(
 
   const trade = await getOrLoadTrade(tradeId.toString(), trades, ctx);
 
-  const counters = applyTradeCancelled(trade.status, snapshotCounters(overviewSnapshot));
+  const counters = applyTradeCancelled(
+    await previousTradeStatus(ctx, trade),
+    snapshotCounters(overviewSnapshot),
+  );
   applySnapshotCounters(overviewSnapshot, counters);
   overviewSnapshot.lastTradeEventAt = timestamp;
 
@@ -1724,6 +1750,21 @@ async function handleBuyerRefundTransferred(
     `Buyer refund transferred for trade ${tradeId}: ${amount} to ${buyer} (${claimTypeEnum})`,
   );
   return overviewSnapshot;
+}
+
+async function previousTradeStatus(
+  ctx: IndexerContext,
+  trade: Trade,
+): Promise<PreviousTradeStatus> {
+  if (trade.status !== TradeStatus.CLOSED) return trade.status;
+
+  // During replay a closed trade can already be counted in the cancellation bucket.
+  const events = await ctx.store.find(TradeEvent, {
+    where: { trade: { id: trade.id } },
+    relations: { trade: true },
+  });
+  const terminal = latestTerminalEventsByTradeId(events).get(trade.id);
+  return isCancellationEvent(terminal) ? 'CANCELLED' : TradeStatus.CLOSED;
 }
 
 function snapshotCounters(snapshot: OverviewSnapshot) {
@@ -2012,8 +2053,15 @@ async function handleDisputePayout(
   const payoutTypeEnum = payoutType === 0n ? DisputeStatus.REFUND : DisputeStatus.RESOLVE;
   const counters =
     payoutTypeEnum === DisputeStatus.REFUND
-      ? applyTradeCancelled(trade.status, snapshotCounters(overviewSnapshot))
-      : applyTradeTransition(trade.status, TradeStatus.CLOSED, snapshotCounters(overviewSnapshot));
+      ? applyTradeCancelled(
+          await previousTradeStatus(ctx, trade),
+          snapshotCounters(overviewSnapshot),
+        )
+      : applyTradeTransition(
+          await previousTradeStatus(ctx, trade),
+          TradeStatus.CLOSED,
+          snapshotCounters(overviewSnapshot),
+        );
   applySnapshotCounters(overviewSnapshot, counters);
   overviewSnapshot.lastTradeEventAt = timestamp;
 

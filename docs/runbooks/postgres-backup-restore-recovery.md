@@ -347,3 +347,16 @@ pinned candidate.
 dump and restore mechanics for one synthetic sentinel. It is not AWS PITR,
 eight-database restore, production-size, role, RLS, or financial recovery
 evidence and cannot close WP-5.
+
+## Local PostgreSQL 16 logical restore rehearsal
+
+Run `node --test shared-db/logical-restore.postgres.test.js` with Docker.
+The test creates two disposable instances and exercises the seven manifest-based service databases.
+Run the indexer restore test separately in the indexer suite.
+
+PostgreSQL 16 can move a character array cast onto individual elements during a logical restore.
+This changes the catalog representation of some check constraints and partial indexes.
+The fixture pins the array type in the schema sections before PostgreSQL applies the outer cast.
+It transfers the data section unchanged and compares rows, sequences, grants, row security and exact manifest fingerprints.
+Reject unexpected schema differences. Never rewrite manifest checksums to accept restored objects.
+Keep the isolated RDS recovery procedure for staging.

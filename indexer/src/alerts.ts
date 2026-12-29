@@ -1,3 +1,4 @@
+import { logDigest } from './logDigest';
 import {
   createServiceNotifications,
   type NotificationDispatcher,
@@ -10,6 +11,7 @@ import type { QuarantinedLogEntry } from './quarantine';
 export interface IndexerAlerts {
   poisonLogDetected(entry: QuarantinedLogEntry): Promise<void>;
   unresolvedQuarantineOnStartup(count: number): Promise<void>;
+  chainDiverged(reason: string): Promise<void>;
 }
 
 /**
@@ -29,7 +31,7 @@ export class WebhookIndexerAlerts implements IndexerAlerts {
       source: 'indexer',
       type: 'INDEXER_POISON_LOG',
       severity: 'critical',
-      dedupKey: `indexer:poison:${entry.txHash}:${entry.logIndex}`,
+      dedupKey: `indexer:poison:${entry.txHash}:${entry.logIndex}:${logDigest(entry)}`,
       message:
         'Indexer quarantined an unprojectable escrow log and held the checkpoint. Settlement projection is stale until the cause is corrected and the range is replayed.',
       correlation: {
@@ -59,6 +61,19 @@ export class WebhookIndexerAlerts implements IndexerAlerts {
       metadata: {
         unresolvedCount: count,
       },
+    });
+  }
+
+  async chainDiverged(reason: string): Promise<void> {
+    await this.notifier.notify({
+      source: 'indexer',
+      type: 'INDEXER_POISON_LOG',
+      severity: 'critical',
+      dedupKey: 'indexer:poison:chain-diverged',
+      message:
+        'Indexer stopped: a stored block left the chain. The settlement projection holds events that did not finally occur. Rebuild it from the chain.',
+      correlation: {},
+      metadata: { reason },
     });
   }
 }

@@ -335,13 +335,13 @@
     },
     {
       "component": "gateway",
-      "headIdentity": "202612230026_order_v2_managed_signing",
-      "checksumSha256": "a7ab65b079fe90fc1ff0272f71f9919b6e0e852d89f94ef9e773fe1e1c20091e"
+      "headIdentity": "202612260027_nonce_reservation_rls",
+      "checksumSha256": "6350909d7517b990836d33903ed97b9820052023e2b54ab3491c615d4fcab6f6"
     },
     {
       "component": "indexer",
-      "headIdentity": "1797831899023_order_escrow_v2_events",
-      "checksumSha256": "cb909960e0091e8430a08258b0609985c3fafbdeae1ef6fcbf3acdb1daab9f1a"
+      "headIdentity": "1798322400000_indexer_rebuild_hold",
+      "checksumSha256": "4b8cdf35c770876d7fe7bedad2b3c1e7a918cb161784b3855c18e26cca8508c0"
     },
     {
       "component": "oracle",

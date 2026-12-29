@@ -173,6 +173,35 @@ test(
             );
             assert.ok(fetched.includes('e00001001'));
             assert.equal(completed.coverage?.window.fromTradeId, 0n);
+            const { readFinancialCoverage } = await import('../core/financialCoverage');
+            // Use the completion writer's clock. PostgreSQL timestamps can be
+            // fractionally ahead of JavaScript's millisecond precision.
+            const clock = await db!.query<{ observed_at: Date }>(
+              "SELECT clock_timestamp() + interval '1 millisecond' AS observed_at",
+            );
+            const observedAt = clock.rows[0].observed_at;
+            for (const tradeId of ['0', '1002']) {
+              const before = await readFinancialCoverage(
+                db!,
+                tradeId,
+                String(height - 1),
+                60_000,
+                observedAt,
+              );
+              assert.equal(before, null, 'the comparison is ahead of finality');
+              const finalized = await readFinancialCoverage(
+                db!,
+                tradeId,
+                String(height),
+                60_000,
+                observedAt,
+              );
+              assert.equal(finalized?.runKey, completed.runKey);
+            }
+            assert.equal(
+              await readFinancialCoverage(db!, '1003', String(height), 60_000, observedAt),
+              null,
+            );
           },
         );
 
