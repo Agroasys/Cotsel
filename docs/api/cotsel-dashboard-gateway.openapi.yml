@@ -126,6 +126,10 @@ paths:
   /treasury/entries/accounting: {$ref: ./cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1entries~1accounting}
   /treasury/entries/{entryId}/accounting: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1entries~1{entryId}~1accounting'}
   /treasury/entries/{entryId}/realizations: {$ref: './cotsel-dashboard-gateway/paths/treasury-02.yml#/paths/~1treasury~1entries~1{entryId}~1realizations'}
+  /treasury/accounting-periods/{periodId}/scopes/{scope}/close: {$ref: './cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1accounting-periods~1{periodId}~1scopes~1{scope}~1close'}
+  /treasury/order-v2/exceptions: {$ref: ./cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1order-v2~1exceptions}
+  /treasury/order-v2/fee-events/{feeEventId}/resolutions: {$ref: './cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1order-v2~1fee-events~1{feeEventId}~1resolutions'}
+  /treasury/order-v2/resolutions/{resolutionId}/decision: {$ref: './cotsel-dashboard-gateway/paths/treasury-order-v2.yml#/paths/~1treasury~1order-v2~1resolutions~1{resolutionId}~1decision'}
   /compliance/decisions: {$ref: ./cotsel-dashboard-gateway/paths/compliance-01.yml#/paths/~1compliance~1decisions}
   /compliance/decisions/{decisionId}: {$ref: './cotsel-dashboard-gateway/paths/compliance-01.yml#/paths/~1compliance~1decisions~1{decisionId}'}
   /compliance/trades/{tradeId}: {$ref: './cotsel-dashboard-gateway/paths/compliance-01.yml#/paths/~1compliance~1trades~1{tradeId}'}
@@ -393,6 +397,17 @@ components:
     TreasurySweepBatchExecutionSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasurySweepBatchExecutionSignerRequest}
     TreasuryPartnerHandoffSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasuryPartnerHandoffSignerRequest}
     TreasuryEntryRealizationSignerRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-04.yml#/components/schemas/TreasuryEntryRealizationSignerRequest}
+    TreasurySettlementScope: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasurySettlementScope}
+    TreasuryAccountingPeriodScopeClose: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryAccountingPeriodScopeClose}
+    TreasuryAccountingPeriodScopeCloseResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryAccountingPeriodScopeCloseResponse}
+    TreasuryOrderV2FeeComponent: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryOrderV2FeeComponent}
+    TreasuryOrderV2ResolutionAction: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryOrderV2ResolutionAction}
+    TreasuryOrderV2Resolution: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryOrderV2Resolution}
+    TreasuryOrderV2ResolutionResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryOrderV2ResolutionResponse}
+    TreasuryOrderV2Exception: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryOrderV2Exception}
+    TreasuryOrderV2ExceptionListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryOrderV2ExceptionListResponse}
+    TreasuryProposeOrderV2ResolutionRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryProposeOrderV2ResolutionRequest}
+    TreasuryDecideOrderV2ResolutionRequest: {$ref: ./cotsel-dashboard-gateway/components/schemas-treasury-order-v2.yml#/components/schemas/TreasuryDecideOrderV2ResolutionRequest}
     AttestationStatus: {$ref: ./cotsel-dashboard-gateway/components/schemas-compliance-01.yml#/components/schemas/AttestationStatus}
     AttestationIssuerRef: {$ref: ./cotsel-dashboard-gateway/components/schemas-compliance-01.yml#/components/schemas/AttestationIssuerRef}
     AttestationSubjectRef: {$ref: ./cotsel-dashboard-gateway/components/schemas-compliance-01.yml#/components/schemas/AttestationSubjectRef}

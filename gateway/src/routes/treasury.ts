@@ -24,9 +24,11 @@ import {
   parseOptionalString,
   parsePositiveInt,
   parseRequiredString,
+  parseSettlementScope,
   type TreasuryAuditPayload,
 } from './treasuryRequest';
 import { createTreasuryWriteGuards } from './treasuryGuards';
+import { registerTreasuryOrderV2Routes } from './treasuryOrderV2';
 import type { AuditLogStore } from '../core/auditLogStore';
 
 export interface TreasuryRouterOptions {
@@ -95,6 +97,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
         parsePositiveInt(req.params.periodId, 'periodId'),
         {
           format,
+          scope: parseSettlementScope(req.query.scope),
           requestContext: req.requestContext,
         },
       );
@@ -202,12 +205,13 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     }
   });
 
+  const guards = createTreasuryWriteGuards(options.config, options.auditLogStore);
   const {
     requireTreasuryPrepare,
     requireTreasuryApprove,
     requireTreasuryExecuteMatch,
     requireTreasuryClose,
-  } = createTreasuryWriteGuards(options.config, options.auditLogStore);
+  } = guards;
   const assertAuthorizedTreasurySigner = (
     req: Request,
     actionClass: 'treasury_approve' | 'treasury_execute' | 'treasury_close' | 'governance',
@@ -295,7 +299,11 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
   );
 
   router.post(
-    '/treasury/accounting-periods/:periodId/close',
+    [
+      '/treasury/accounting-periods/:periodId/close',
+      // One settlement version can close while the other cannot yet. The period itself stays open.
+      '/treasury/accounting-periods/:periodId/scopes/:scope/close',
+    ],
     ...requireTreasuryClose,
     async (req, res, next) => {
       try {
@@ -321,6 +329,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
             },
             audit: parseAudit(body.audit),
           },
+          parseSettlementScope(req.params.scope),
         );
 
         res.status(200).json(successResponse(result));
@@ -793,6 +802,12 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
       }
     },
   );
+
+  registerTreasuryOrderV2Routes(router, {
+    treasuryWorkflowService: options.treasuryWorkflowService,
+    guards,
+    authorizeSigner: assertAuthorizedTreasurySigner,
+  });
 
   return router;
 }

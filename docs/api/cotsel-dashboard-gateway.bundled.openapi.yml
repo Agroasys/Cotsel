@@ -2909,6 +2909,11 @@ paths:
               - json
               - markdown
             default: json
+        - name: scope
+          in: query
+          description: One settlement version. Without it the packet covers every version.
+          schema:
+            $ref: '#/components/schemas/TreasurySettlementScope'
       responses:
         '200':
           description: Treasury accounting period close packet.
@@ -3579,6 +3584,165 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+  /treasury/accounting-periods/{periodId}/scopes/{scope}/close:
+    post:
+      tags:
+        - Treasury
+      summary: Close one settlement version of an accounting period
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_close` operator signer
+        binding. Closes one settlement version while the other cannot be closed yet. The period itself stays
+        in `PENDING_CLOSE` until the close of the whole period, which needs every version to be ready.
+      operationId: closeTreasuryAccountingPeriodScope
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/AccountingPeriodId'
+        - name: scope
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/TreasurySettlementScope'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: The settlement version is closed for this period.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountingPeriodScopeCloseResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/order-v2/exceptions:
+    get:
+      tags:
+        - Treasury
+      summary: List order escrow V2 fee exceptions
+      description: |
+        Fee events and withdrawals of order escrow V2 that need a person, with every resolution that was
+        proposed or decided about them. An exception leaves this list only when its cause is resolved.
+      operationId: listTreasuryOrderV2Exceptions
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Order escrow V2 exceptions, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ExceptionListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /treasury/order-v2/fee-events/{feeEventId}/resolutions:
+    post:
+      tags:
+        - Treasury
+      summary: Propose a resolution of an order escrow V2 exception
+      description: |
+        Requires `treasury:prepare`. A proposal changes no books. Treasury checks it against the final chain
+        and refuses one that the chain contradicts. There is no resolution that declares an exception
+        reconciled. A finding of unauthorized withdrawal, compromised authority or uncertain signing holds
+        the order or withdrawal from the moment of the proposal.
+      operationId: proposeTreasuryOrderV2Resolution
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: feeEventId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryProposeOrderV2ResolutionRequest'
+      responses:
+        '201':
+          description: The resolution is proposed and waits for another person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ResolutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/order-v2/resolutions/{resolutionId}/decision:
+    post:
+      tags:
+        - Treasury
+      summary: Approve or reject a resolution of an order escrow V2 exception
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
+        binding, and a different person than the one who proposed the resolution. Treasury reads the chain
+        again before an approval. A decision is final. A later proposal corrects it and the history stays.
+      operationId: decideTreasuryOrderV2Resolution
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: resolutionId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryDecideOrderV2ResolutionRequest'
+      responses:
+        '200':
+          description: The resolution is decided.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ResolutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
   /compliance/decisions:
     post:
       tags:
@@ -10706,6 +10870,11 @@ components:
         - blocking_issues
         - warning_issues
       properties:
+        scopes:
+          description: The settlement versions that this packet covers. Only a packet with every version closes the period.
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasurySettlementScope'
         period:
           $ref: '#/components/schemas/TreasuryAccountingPeriod'
         generated_at:
@@ -11026,6 +11195,318 @@ components:
         note:
           type: string
           nullable: true
+        audit:
+          $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
+    TreasurySettlementScope:
+      type: string
+      enum:
+        - V1
+        - V2
+    TreasuryAccountingPeriodScopeClose:
+      type: object
+      required:
+        - id
+        - accounting_period_id
+        - scope
+        - closed_by
+        - close_reason
+        - closed_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        accounting_period_id:
+          type: integer
+          minimum: 1
+        scope:
+          $ref: '#/components/schemas/TreasurySettlementScope'
+        closed_by:
+          type: string
+        close_reason:
+          type: string
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
+    TreasuryAccountingPeriodScopeCloseResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/TreasuryAccountingPeriodScopeClose'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryOrderV2FeeComponent:
+      type: object
+      required:
+        - componentType
+        - amountRaw
+      properties:
+        componentType:
+          type: string
+          enum:
+            - LOGISTICS
+            - PLATFORM_FEE
+            - SETTLEMENT_SUPPORT_FEE
+        amountRaw:
+          description: Base units of the settlement asset.
+          type: string
+          pattern: ^[1-9][0-9]*$
+    TreasuryOrderV2ResolutionAction:
+      description: |
+        `RESTORE` books the fee by its signed agreement. `ADJUST` books it by a division that Finance decided,
+        only when no signed rule gives one. `REVERSE` takes unused entries back. `REBIND_SWEEP` accepts the same
+        signed withdrawal in another block. `ESCALATE` and `KEEP_QUARANTINE` record a finding and clear nothing.
+      type: string
+      enum:
+        - RESTORE
+        - ADJUST
+        - REVERSE
+        - REBIND_SWEEP
+        - ESCALATE
+        - KEEP_QUARANTINE
+    TreasuryOrderV2Resolution:
+      type: object
+      required:
+        - id
+        - order_v2_fee_event_id
+        - action
+        - finding
+        - components
+        - sweep_evidence
+        - reason
+        - evidence_reference
+        - proposed_by
+        - created_at
+        - decision
+        - decided_by
+        - note
+        - decided_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        order_v2_fee_event_id:
+          type: integer
+          minimum: 1
+        action:
+          $ref: '#/components/schemas/TreasuryOrderV2ResolutionAction'
+        finding:
+          type: string
+          nullable: true
+          enum:
+            - UNAUTHORIZED_WITHDRAWAL
+            - COMPROMISED_AUTHORITY
+            - UNCERTAIN_SIGNING
+            - UNKNOWN_WITHDRAWAL
+            - WRONGLY_ATTRIBUTED
+            - APPROVED_RECOVERY
+            - OTHER
+            - null
+        components:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2FeeComponent'
+        sweep_evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+        reason:
+          type: string
+        evidence_reference:
+          type: string
+        proposed_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        decision:
+          type: string
+          nullable: true
+          enum:
+            - APPROVED
+            - REJECTED
+            - null
+        decided_by:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+    TreasuryOrderV2ResolutionResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/TreasuryOrderV2Resolution'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryOrderV2Exception:
+      type: object
+      required:
+        - id
+        - chain_id
+        - escrow_address
+        - event_name
+        - order_key
+        - sweep_batch_reference
+        - sweep_receiver
+        - amount_raw
+        - disposition
+        - quarantine_reason
+        - tx_hash
+        - log_index
+        - log_identity_hash
+        - block_number
+        - block_hash
+        - occurred_at
+        - orphaned_at
+        - standing
+        - held
+        - resolutions
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        chain_id:
+          type: string
+        escrow_address:
+          type: string
+        event_name:
+          type: string
+        order_key:
+          type: string
+          nullable: true
+        sweep_batch_reference:
+          type: string
+          nullable: true
+        sweep_receiver:
+          type: string
+          nullable: true
+        amount_raw:
+          type: string
+          pattern: ^[0-9]+$
+        disposition:
+          type: string
+          enum:
+            - BOOKED
+            - QUARANTINED
+            - SWEPT
+        quarantine_reason:
+          type: string
+          nullable: true
+        tx_hash:
+          type: string
+        log_index:
+          type: integer
+          minimum: 0
+        log_identity_hash:
+          type: string
+        block_number:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        orphaned_at:
+          type: string
+          format: date-time
+          nullable: true
+        standing:
+          type: string
+          enum:
+            - BOOKED
+            - QUARANTINED
+            - MATCHED
+            - UNMATCHED
+            - ORPHANED
+        held:
+          description: Custody and security hold this order or withdrawal. Its books cannot change.
+          type: boolean
+        resolutions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2Resolution'
+    TreasuryOrderV2ExceptionListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2Exception'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryProposeOrderV2ResolutionRequest:
+      type: object
+      required:
+        - action
+        - audit
+      properties:
+        action:
+          $ref: '#/components/schemas/TreasuryOrderV2ResolutionAction'
+        finding:
+          description: Required for `ESCALATE` and refused for every other action.
+          type: string
+          enum:
+            - UNAUTHORIZED_WITHDRAWAL
+            - COMPROMISED_AUTHORITY
+            - UNCERTAIN_SIGNING
+            - UNKNOWN_WITHDRAWAL
+            - WRONGLY_ATTRIBUTED
+            - APPROVED_RECOVERY
+            - OTHER
+        components:
+          description: Required for `ADJUST` and refused for every other action. The amounts must add up to the fee exactly.
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2FeeComponent'
+        audit:
+          description: Needs at least one evidence reference.
+          allOf:
+            - $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
+    TreasuryDecideOrderV2ResolutionRequest:
+      type: object
+      required:
+        - signerWallet
+        - decision
+        - audit
+      properties:
+        signerWallet:
+          type: string
+        decision:
+          type: string
+          enum:
+            - APPROVED
+            - REJECTED
         audit:
           $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
     AttestationStatus:

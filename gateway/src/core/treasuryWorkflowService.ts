@@ -34,6 +34,15 @@ export interface TreasuryWorkflowAuditInput {
   metadata?: Record<string, unknown>;
 }
 
+type SettlementScope = 'V1' | 'V2';
+
+/** Treasury checks the action, finding and components against its own books and the chain. */
+interface OrderV2ResolutionInput {
+  action: string;
+  finding?: string;
+  components?: Array<{ componentType: string; amountRaw: string }>;
+}
+
 export interface TreasuryWorkflowReader {
   listAccountingPeriods(query: {
     status?: string;
@@ -73,9 +82,15 @@ export interface TreasuryWorkflowReader {
     periodId: number,
     query: {
       format?: 'json' | 'markdown';
+      scope?: SettlementScope;
       requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
     },
   ): Promise<unknown>;
+  listOrderV2Exceptions(query: {
+    limit: number;
+    offset: number;
+    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
+  }): Promise<unknown>;
   getSweepBatchTrace(
     batchId: number,
     requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>,
@@ -114,6 +129,17 @@ export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
   ): Promise<unknown>;
   closeAccountingPeriod(
     periodId: number,
+    context: TreasuryWorkflowMutationContext,
+    scope?: SettlementScope,
+  ): Promise<unknown>;
+  proposeOrderV2Resolution(
+    feeEventId: number,
+    input: OrderV2ResolutionInput,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown>;
+  decideOrderV2Resolution(
+    resolutionId: number,
+    decision: 'APPROVED' | 'REJECTED',
     context: TreasuryWorkflowMutationContext,
   ): Promise<unknown>;
   createSweepBatch(
@@ -315,10 +341,30 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     );
   }
 
+  async listOrderV2Exceptions(query: {
+    limit: number;
+    offset: number;
+    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
+  }): Promise<unknown> {
+    const { requestContext, ...queryParams } = query;
+    const response = await this.orchestrator.fetch('treasury', {
+      method: 'GET',
+      path: '/api/treasury/v1/order-v2/exceptions',
+      query: queryParams,
+      readOnly: true,
+      authenticated: true,
+      requestContext,
+      operation: 'treasury:listOrderV2Exceptions',
+    });
+
+    return parseTreasuryResponse(response, 'Failed to list order escrow V2 exceptions');
+  }
+
   async getAccountingPeriodClosePacket(
     periodId: number,
     query: {
       format?: 'json' | 'markdown';
+      scope?: SettlementScope;
       requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
     },
   ): Promise<unknown> {
@@ -404,15 +450,48 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
   async closeAccountingPeriod(
     periodId: number,
     context: TreasuryWorkflowMutationContext,
+    scope?: SettlementScope,
   ): Promise<unknown> {
+    const period = `/api/treasury/v1/internal/accounting-periods/${periodId}`;
     return this.mutate(
-      `/api/treasury/v1/internal/accounting-periods/${periodId}/close`,
-      'treasury.accounting_period.closed',
+      scope ? `${period}/scopes/${scope}/close` : `${period}/close`,
+      scope ? 'treasury.accounting_period_scope.closed' : 'treasury.accounting_period.closed',
       {
         actor: describeActor(context.session),
         closeReason: context.audit.reason,
         metadata: buildTreasuryMetadata(context),
       },
+      context,
+    );
+  }
+
+  async proposeOrderV2Resolution(
+    feeEventId: number,
+    input: OrderV2ResolutionInput,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    return this.mutate(
+      `/api/treasury/v1/internal/order-v2/fee-events/${feeEventId}/resolutions`,
+      'treasury.order_v2_resolution.proposed',
+      {
+        ...input,
+        reason: context.audit.reason,
+        evidenceReference: (context.audit.evidenceReferences ?? []).join(', '),
+        actor: describeActor(context.session),
+      },
+      context,
+    );
+  }
+
+  async decideOrderV2Resolution(
+    resolutionId: number,
+    decision: 'APPROVED' | 'REJECTED',
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    return this.mutate(
+      `/api/treasury/v1/internal/order-v2/resolutions/${resolutionId}/decision`,
+      `treasury.order_v2_resolution.${decision.toLowerCase()}`,
+      { decision, note: context.audit.reason, actor: describeActor(context.session) },
       context,
     );
   }

@@ -337,7 +337,13 @@ Order escrow V2 emits `TreasurySwept` with the batch reference, receiver and amo
 - The receipt has one `TreasurySwept` event, and the only token movement of the escrow is the same amount to the same receiver.
 - The request carries the preparation of the Gateway for this transaction and block, and the block is later than the approval.
 
-The Gateway does not prepare sweeps of order escrow V2 yet, so no such batch can be matched in a deployment. Emergency sweeps of order escrow V2 are refused.
+In an emergency two administrators can withdraw through the recovery registry that the escrow names itself. The matcher then requires the same batch, receiver, amount, event and token movement, and in addition:
+
+- The transaction called `executeEmergencyTreasurySweep` on that registry.
+- The registry emitted one `EmergencyTreasurySweepExecuted` event for this batch and for the administrator who sent the transaction.
+- The preparation of the Gateway names the same registry and administrator. A normal preparation does not cover an emergency withdrawal, and the reverse.
+
+The Gateway holds every preparation for order escrow V2 in the code, so no such batch can be matched in a deployment yet.
 
 A finalized sweep without an executed batch appears in the close packet as `ORDER_V2_SWEEP_UNMATCHED` and blocks the close of the period. `ORDER_V2_PERIOD_UNREAD` blocks it until ingestion has read the finalized chain past the end of the period. While order escrow V2 is configured, a period can therefore not be closed before it ends.
 

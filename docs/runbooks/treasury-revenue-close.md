@@ -244,6 +244,18 @@ curl -fsS -X POST "http://127.0.0.1:${GATEWAY_PORT:-3001}/api/dashboard-gateway/
   -d '{"audit":{"reason":"Close accounting period after reconciliation review","ticketRef":"FIN-208"}}'
 ```
 
+One settlement version can close while the other cannot yet. The path names the version, `V1` or `V2`. The period stays
+in `PENDING_CLOSE`, and the close of the whole period still needs every version to be ready:
+
+```bash
+curl -fsS -X POST "http://127.0.0.1:${GATEWAY_PORT:-3001}/api/dashboard-gateway/v1/treasury/accounting-periods/7/scopes/V1/close" \
+  -H "Authorization: Bearer $CLOSER_SESSION_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"signerWallet":"0x...","audit":{"reason":"Close version 1 while a version 2 fee is open","ticketRef":"FIN-209"}}'
+```
+
+Add `?scope=V1` or `?scope=V2` to the close packet to read one version.
+
 Period close is blocked when:
 
 - sweep batches in the period remain open
@@ -255,6 +267,31 @@ Gateway capability note:
 - `treasury:approve` is required to approve a sweep batch
 - `treasury:execute_match` is required to match on-chain claim evidence and record external handoff
 - `treasury:close` is required to close batches, record realization, and close the accounting period
+
+## Resolving an order escrow V2 exception
+
+`GET /treasury/order-v2/exceptions` lists every fee and withdrawal that needs a person, with its history. One person
+proposes a resolution (`treasury:prepare`). Another person with a registered `treasury_approve` signer decides it.
+Treasury reads the final chain at both steps. The original records never change.
+
+| Situation                                                            | Resolution        |
+| -------------------------------------------------------------------- | ----------------- |
+| The fee returned after a chain reorganization, or can be read again  | `RESTORE`         |
+| The signed agreement gives no division of the fee                    | `ADJUST`          |
+| An unused entry is wrong                                             | `REVERSE`         |
+| The same signed withdrawal of an executed batch is in another block  | `REBIND_SWEEP`    |
+| The cause is not known yet                                           | `KEEP_QUARANTINE` |
+| The withdrawal is unauthorized, unknown, or belongs to another batch | `ESCALATE`        |
+
+For a withdrawal without an executed batch, first match it to its approved batch. That works for a normal and for an
+emergency withdrawal, and only with the Gateway preparation from before the transaction. If there is none, escalate it
+with a finding. A withdrawal without prior authority stays an incident and keeps the period open.
+
+`UNAUTHORIZED_WITHDRAWAL`, `COMPROMISED_AUTHORITY` and `UNCERTAIN_SIGNING` hold the order or withdrawal from the moment
+of the proposal. Another person can reject the finding. After an approval nothing in the application lifts the hold:
+that needs the custody recovery procedure, which is not accepted yet.
+
+There is no action that marks an exception as reconciled.
 
 ## Required Evidence Packet
 
