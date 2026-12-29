@@ -114,7 +114,7 @@ The review command first reads the order, its events and every receipt, and chec
 - An incident belongs to one order key in one escrow on one chain. Version 1 containments and their signed manifests stay unchanged.
 - The Gateway and the Oracle ask for the incident before they send a payment of the order, again after signing, and before they repeat a lost payment. If they cannot get an answer, they send no payment. Disputes and holds are never stopped.
 - A payment that was signed but not sent gives its nonce up, so protections of other orders continue.
-- An incident is an internal stop. The order state reports it as `incident`. It reports the finalized pause of the escrow separately as `orderPaused`, and only that value describes protection on chain. The administrators apply that pause with `pauseTrade` or `containReconciliation`.
+- An incident is an internal stop. The order state reports it as `incident`. It reports the finalized pause of the escrow separately as `orderPaused`, and only that value describes protection on chain. The administrators apply that pause with `pause`, `pauseTrade` or `containReconciliation`.
 - A clean review moves the incident to `RECONCILED_PENDING_APPROVAL`. Payments stay stopped. `pnpm --dir reconciliation run reconcile:order-containment release` then records the finalized recovery that the administrators approved on chain. That recovery must name the incident reference and the order and reach the quorum. Its proposal and its execution must both come after the last finding, and it must lift the pause that the last review saw. After a new finding, pause the order again if it is not paused, and make a new proposal.
 - An incident cannot reverse a transfer that is already final.
 

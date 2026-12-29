@@ -154,6 +154,12 @@ const commands: Record<string, (input: Record<string, string>) => Promise<unknow
     await (await chain.escrow.connect(chain.admins[0]!).pauseTrade(BigInt(key!))).wait();
     await chain.finalize();
   },
+  /** One administrator stops the payments of every order on chain. */
+  async pauseEscrow() {
+    const { chain } = fixture!;
+    await (await chain.escrow.connect(chain.admins[0]!).pause()).wait();
+    await chain.finalize();
+  },
   /** Asks the contract itself, without a transaction, whether silence would pay this order now. */
   async wouldPayOnSilence({ key }) {
     const { chain } = fixture!;

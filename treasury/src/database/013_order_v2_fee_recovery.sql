@@ -390,6 +390,42 @@ FOR EACH STATEMENT EXECUTE FUNCTION advance_treasury_export_resolution_generatio
 CREATE TRIGGER treasury_export_source_generation AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON treasury_order_v2_resolution_decisions
 FOR EACH STATEMENT EXECUTE FUNCTION advance_treasury_export_resolution_generation();
 
+-- After a return to a release that does not know version 2, its fees may not pass as fees of version 1, and a period
+-- that has them may not close without the evidence of a full close.
+CREATE FUNCTION treasury_check_export_scope() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM captured
+        JOIN public.treasury_export_jobs job ON job.id = captured.job_id
+        JOIN public.treasury_ledger_entries entry ON entry.id = captured.ledger_entry_id
+        WHERE (entry.order_v2_fee_event_id IS NOT NULL) <> (job.scope = 'V2')
+    ) THEN
+        RAISE EXCEPTION 'treasury_export_rows_are_of_one_version';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER treasury_export_rows_scope AFTER INSERT ON treasury_export_rows
+    REFERENCING NEW TABLE AS captured FOR EACH STATEMENT EXECUTE FUNCTION treasury_check_export_scope();
+
+CREATE FUNCTION treasury_check_period_close() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.treasury_order_v2_fee_events)
+       AND NOT EXISTS (SELECT 1 FROM public.accounting_period_scope_closes
+                       WHERE accounting_period_id = NEW.id AND scope = 'ALL') THEN
+        RAISE EXCEPTION 'treasury_period_close_needs_its_evidence';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- The service writes the evidence after the status, in the same transaction.
+CREATE CONSTRAINT TRIGGER accounting_periods_close_evidence AFTER UPDATE ON accounting_periods
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    WHEN (NEW.status = 'CLOSED' AND OLD.status IS DISTINCT FROM NEW.status)
+    EXECUTE FUNCTION treasury_check_period_close();
+
 DO $$
 DECLARE
     runtime_user TEXT := NULLIF(current_setting('app.runtime_db_user', true), '');

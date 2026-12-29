@@ -71,6 +71,17 @@ const loseRegistrationAnswer: RequestHandler = (req, res, next) => {
   next();
 };
 
+/** The reason of every refused request, so that a failed test can name it. */
+const refusals: unknown[] = [];
+const recordRefusal: RequestHandler = (req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 400) refusals.push({ path: req.path, status: res.statusCode, body });
+    return json(body);
+  };
+  next();
+};
+
 async function close() {
   if (server) {
     server.closeAllConnections();
@@ -208,7 +219,9 @@ async function start(input: {
     buildTime: 'fixture',
     readinessCheck: async () => [],
     requestRateLimitMiddleware: (req, res, next) =>
-      loseRegistrationAnswer(req, res, () => limiter!.middleware(req, res, next)),
+      recordRefusal(req, res, () =>
+        loseRegistrationAnswer(req, res, () => limiter!.middleware(req, res, next)),
+      ),
     extraRouter: router,
   });
   const tls = process.env.PAIRED_TEST_TLS_DIRECTORY!;
@@ -233,7 +246,13 @@ process.on('message', (input: { command: string } & Parameters<typeof start>[0])
         const records = await db!.runtime.query(
           'SELECT transaction_hash,calldata_hash FROM gasless_transaction_outcomes ORDER BY created_at',
         );
-        process.send!({ event: 'inventory', signatures, broadcasts, records: records.rows });
+        process.send!({
+          event: 'inventory',
+          signatures,
+          broadcasts,
+          refusals,
+          records: records.rows,
+        });
       } else if (input.command === 'loseNextRegistrationAnswer') {
         loseAnswer = true;
         process.send!({ event: 'done' });

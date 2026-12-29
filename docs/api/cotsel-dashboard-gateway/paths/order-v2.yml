@@ -241,7 +241,7 @@ paths:
                     properties:
                       orderPaused:
                         type: boolean
-                        description: The escrow itself holds the payments of this order.
+                        description: The escrow itself holds the payments of this order, by a pause of the order or of the whole escrow.
                       incident:
                         type: object
                         description: >-

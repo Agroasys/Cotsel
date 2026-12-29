@@ -63,6 +63,7 @@ export interface OrderChainState {
   openCorrections: string;
   disputeEvidence: string;
   /** Governance stopped the payments of this order on chain. */
+  /** Administrators stopped this order or the whole escrow. The contract refuses every payment of it. */
   orderPaused: boolean;
 }
 const phases = ['unfunded', 'locked', 'origin_released', 'inspection_open', 'closed'] as const;
@@ -269,11 +270,12 @@ export class OrderRelayer {
     const states = await this.ask(async (witness) => {
       const escrow = OrderEscrowV2__factory.connect(this.deployment.escrowAddress, witness);
       const at = { blockTag: blockNumber };
-      const [block, funded, trade, orderPaused] = await Promise.all([
+      const [block, funded, trade, orderPaused, escrowPaused] = await Promise.all([
         witness.getBlock(blockNumber),
         escrow.fundedAgreement(orderKey, at),
         escrow.getTrade(orderKey, at),
         escrow.orderPaused(orderKey, at),
+        escrow.globallyPaused(at),
       ]);
       if (funded !== agreementDigest) throw new Error('The escrow holds no such funded order');
       return {
@@ -287,7 +289,7 @@ export class OrderRelayer {
         deliveryEvidence: trade.deliveryEvidence,
         openCorrections: String(trade.openCorrections),
         disputeEvidence: trade.disputeEvidence,
-        orderPaused,
+        orderPaused: orderPaused || escrowPaused,
       };
     });
     const agreed = sameWitness(states);

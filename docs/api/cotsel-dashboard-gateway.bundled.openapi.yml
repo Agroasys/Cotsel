@@ -1804,7 +1804,7 @@ paths:
                     properties:
                       orderPaused:
                         type: boolean
-                        description: The escrow itself holds the payments of this order.
+                        description: The escrow itself holds the payments of this order, by a pause of the order or of the whole escrow.
                       incident:
                         type: object
                         description: A reconciliation incident stops new payments in these services, not in the escrow. UNKNOWN means that nobody could answer, and it also stops payments.
