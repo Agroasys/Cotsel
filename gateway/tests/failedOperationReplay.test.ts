@@ -83,14 +83,17 @@ function complianceHarness() {
       service,
       {} as SettlementCallbackDispatcher,
     ),
-    async capture(replaySpec: ComplianceDecisionReplaySpec | ComplianceControlReplaySpec) {
+    async capture(
+      replaySpec: ComplianceDecisionReplaySpec | ComplianceControlReplaySpec,
+      startedAtMs = Date.now(),
+    ) {
       const record = await workflow.captureFailure({
         operationType: replaySpec.type,
         operationKey: 'original',
         targetService: 'gateway_compliance_write',
         route: '/compliance',
         method: 'POST',
-        requestContext,
+        requestContext: { ...requestContext, startedAtMs },
         idempotencyKey: 'original',
         principal,
         replaySpec,
@@ -134,6 +137,25 @@ describe('compliance replay cannot override a newer compliance state', () => {
     });
     jest.advanceTimersByTime(1_000);
     await h.service.createDecision({ ...decision('DENY'), ...h.live });
+
+    await expect(h.replayer.replay(id)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await h.service.getTradeStatus('TRD-1')).toMatchObject({ currentResult: 'DENY' });
+  });
+
+  test('an old ALLOW cannot supersede a DENY recorded between its first attempt and a retry', async () => {
+    const h = complianceHarness();
+    const allow = {
+      type: 'compliance.create_decision' as const,
+      routePath: '/compliance',
+      payload: decision('ALLOW'),
+    };
+    const startedAtMs = Date.now();
+    jest.advanceTimersByTime(1_000);
+    await h.service.createDecision({ ...decision('DENY'), ...h.live });
+    jest.advanceTimersByTime(1_000);
+    await h.capture(allow, startedAtMs);
+    jest.advanceTimersByTime(1_000);
+    const id = await h.capture(allow);
 
     await expect(h.replayer.replay(id)).rejects.toMatchObject({ statusCode: 409 });
     expect(await h.service.getTradeStatus('TRD-1')).toMatchObject({ currentResult: 'DENY' });

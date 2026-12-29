@@ -96,12 +96,30 @@ function requireReplayable(record: FailedOperationRecord, req: Request): void {
   }
 }
 
+type ComplianceReplaySpec = Exclude<
+  FailedOperationReplaySpec,
+  { type: 'settlement.callback_delivery' }
+>;
+
+/** What a replay repeats. The reason text, evidence, subject and provider reference stay private. */
+function complianceIntentView(spec: ComplianceReplaySpec) {
+  const decision = spec.type === 'compliance.create_decision' ? spec.payload : null;
+  const control = spec.type === 'compliance.create_decision' ? null : spec.payload;
+  return {
+    decisionType: decision?.decisionType ?? null,
+    result: decision?.result ?? null,
+    reasonCode: spec.payload.reasonCode,
+    overrideWindowEndsAt: decision?.overrideWindowEndsAt ?? null,
+    decisionId: control?.decisionId ?? null,
+  };
+}
+
 /** The stored row also holds a principal snapshot, payload and private URLs. None leave here. */
 function failedOperationView(record: FailedOperationRecord) {
   const replaySpec = record.metadata.replaySpec as FailedOperationReplaySpec | undefined;
   const callback = replaySpec?.type === 'settlement.callback_delivery' ? replaySpec : null;
   const compliance = replaySpec?.type.startsWith('compliance.')
-    ? (replaySpec as Exclude<FailedOperationReplaySpec, { type: 'settlement.callback_delivery' }>)
+    ? (replaySpec as ComplianceReplaySpec)
     : null;
   return {
     failedOperationId: record.failedOperationId,
@@ -110,6 +128,7 @@ function failedOperationView(record: FailedOperationRecord) {
     handoffId: callback?.handoffId ?? null,
     deliveryId: callback?.deliveryId ?? null,
     tradeId: compliance?.payload.tradeId ?? null,
+    complianceIntent: compliance && complianceIntentView(compliance),
     requestId: record.requestId,
     correlationId: record.correlationId,
     failureState: record.failureState,

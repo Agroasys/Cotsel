@@ -448,6 +448,7 @@ components:
     CreateTradeCommandListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandListResponse}
     CreateTradeCommandNullableResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-create-trade-recovery.yml#/components/schemas/CreateTradeCommandNullableResponse}
     FailedOperation: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperation}
+    ComplianceReplayIntent: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/ComplianceReplayIntent}
     FailedOperationResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationResponse}
     FailedOperationListResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-failed-operations.yml#/components/schemas/FailedOperationListResponse}
     ChainPostureResponse: {$ref: ./cotsel-dashboard-gateway/components/schemas-chain-posture.yml#/components/schemas/ChainPostureResponse}

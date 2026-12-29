@@ -262,7 +262,10 @@ export function createPostgresFailedOperationStore(pool: Pool): FailedOperationS
            terminal_error_class = EXCLUDED.terminal_error_class,
            terminal_error_code = EXCLUDED.terminal_error_code,
            terminal_error_message = EXCLUDED.terminal_error_message,
-           metadata = EXCLUDED.metadata,
+           -- The first attempt decides whether a replay is out of date, so its start time stays.
+           metadata = EXCLUDED.metadata || jsonb_strip_nulls(
+             jsonb_build_object('startedAt', failed_operations.metadata -> 'startedAt')
+           ),
            updated_at = NOW()
          WHERE failed_operations.payload_hash = EXCLUDED.payload_hash
          RETURNING ${RECORD_PROJECTION}`,
@@ -430,7 +433,8 @@ export function createInMemoryFailedOperationStore(
         existing.terminalErrorClass = input.terminalErrorClass;
         existing.terminalErrorCode = input.terminalErrorCode;
         existing.terminalErrorMessage = input.terminalErrorMessage;
-        existing.metadata = input.metadata ?? {};
+        const { startedAt } = existing.metadata;
+        existing.metadata = { ...input.metadata, ...(startedAt ? { startedAt } : {}) };
         existing.updatedAt = now;
         return { ...existing, metadata: { ...existing.metadata } };
       }

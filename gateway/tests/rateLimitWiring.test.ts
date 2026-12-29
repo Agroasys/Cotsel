@@ -1,4 +1,5 @@
 import express, { Router } from 'express';
+import { registerProposalReviews } from '../src/routes/proposalReviews';
 import { AddressInfo } from 'node:net';
 import { createHttpRateLimiter } from '@agroasys/shared-edge';
 import { createApp } from '../src/app';
@@ -68,6 +69,37 @@ describe('gateway rate-limit wiring', () => {
           const response = await request(baseUrl, '/api/dashboard-gateway/v1/version');
           expect(response.status).toBe(200);
         }
+      });
+    } finally {
+      await limiter.close();
+    }
+  });
+
+  test('the governance review queue stops at the read limit', async () => {
+    const limiter = await createHttpRateLimiter({
+      enabled: true,
+      nodeEnv: 'development',
+      keyPrefix: 'gateway-reviews',
+      classifyRoute: gatewayRateLimitPolicy,
+    });
+    const authenticate = jest.fn((_req, res) => res.status(401).json({ success: false }));
+    const extraRouter = Router();
+    registerProposalReviews(extraRouter, authenticate, {} as never);
+    const app = createApp({ corsAllowedOrigins: [], corsAllowNoOrigin: false } as never, {
+      version: '1.0.0-test',
+      commitSha: 'deadbeef',
+      buildTime: '2026-04-09T00:00:00.000Z',
+      readinessCheck: async () => [],
+      requestRateLimitMiddleware: limiter.middleware,
+      extraRouter,
+    });
+    try {
+      await withServer(app, async (baseUrl) => {
+        const reviews = '/api/dashboard-gateway/v1/governance/reviews';
+        for (let attempt = 0; attempt < 60; attempt += 1)
+          expect((await request(baseUrl, reviews)).status).toBe(401);
+        expect((await request(baseUrl, reviews)).status).toBe(429);
+        expect(authenticate).toHaveBeenCalledTimes(60);
       });
     } finally {
       await limiter.close();

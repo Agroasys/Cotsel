@@ -69,7 +69,7 @@ export interface FailedOperationCaptureInput {
   targetService: string;
   route: string;
   method: string;
-  requestContext: Pick<RequestContext, 'requestId' | 'correlationId'>;
+  requestContext: RequestContext;
   requestPayload?: Record<string, unknown> | null;
   idempotencyKey?: string | null;
   actionKey?: string | null;
@@ -147,6 +147,7 @@ export class GatewayErrorHandlerWorkflow {
       failedAt: new Date().toISOString(),
       metadata: {
         replaySpec: input.replaySpec,
+        startedAt: new Date(input.requestContext.startedAtMs).toISOString(),
         ...(principal ? { principalSnapshot: principal } : {}),
       },
     });
@@ -277,31 +278,18 @@ function restorePrincipal(snapshot: FailedOperationPrincipalSnapshot): GatewayPr
   };
 }
 
+/** A record made before the start time was stored has only the time of its first failure. */
+function firstAttemptedAt(record: FailedOperationRecord): string {
+  const { startedAt } = record.metadata;
+  return typeof startedAt === 'string' ? startedAt : record.firstFailedAt;
+}
+
 export class GatewayFailedOperationReplayer {
   constructor(
     private readonly failedOperationStore: FailedOperationStore,
     private readonly complianceService: ComplianceService,
     private readonly settlementCallbackDispatcher: SettlementCallbackDispatcher,
   ) {}
-
-  /**
-   * A replay reasserts an old intent. Once the trade's compliance state has
-   * moved on, replaying it would silently lift a newer hold or denial.
-   */
-  private async assertComplianceStateUnchanged(
-    record: FailedOperationRecord,
-    tradeId: string,
-  ): Promise<void> {
-    const status = await this.complianceService.getTradeStatus(tradeId);
-    if (status && Date.parse(status.updatedAt) >= Date.parse(record.lastFailedAt)) {
-      throw new GatewayError(
-        409,
-        'CONFLICT',
-        'The compliance state of this trade changed after the operation failed; record a new decision instead',
-        { failedOperationId: record.failedOperationId, tradeId },
-      );
-    }
-  }
 
   /**
    * The delivery row decides the outcome. An undelivered callback stays open so
@@ -354,7 +342,6 @@ export class GatewayFailedOperationReplayer {
     }
 
     try {
-      await this.assertComplianceStateUnchanged(record, replaySpec.payload.tradeId);
       const principalSnapshot = (record.metadata.principalSnapshot as
         FailedOperationPrincipalSnapshot | undefined) ?? {
         actorId: record.actorId || 'user:replay',
@@ -373,52 +360,34 @@ export class GatewayFailedOperationReplayer {
         writeEnabled: false,
       };
 
+      const context = {
+        principal: restorePrincipal(principalSnapshot),
+        requestContext: {
+          requestId: record.requestId,
+          correlationId: record.correlationId ?? record.requestId,
+          startedAtMs: Date.now(),
+        },
+        routePath: replaySpec.routePath,
+        idempotencyKey: record.idempotencyKey || record.operationKey,
+        // A replay repeats an old intent. It must not replace a state that the author did not see.
+        unchangedSince: firstAttemptedAt(record),
+      };
       switch (replaySpec.type) {
-        case 'compliance.create_decision': {
-          const principal = restorePrincipal(principalSnapshot);
-          await this.complianceService.createDecision({
-            ...replaySpec.payload,
-            principal,
-            requestContext: {
-              requestId: record.requestId,
-              correlationId: record.correlationId ?? record.requestId,
-              startedAtMs: Date.now(),
-            },
-            routePath: replaySpec.routePath,
-            idempotencyKey: record.idempotencyKey || record.operationKey,
-          });
+        case 'compliance.create_decision':
+          await this.complianceService.createDecision({ ...replaySpec.payload, ...context });
           break;
-        }
-        case 'compliance.block_oracle_progression': {
-          const principal = restorePrincipal(principalSnapshot);
+        case 'compliance.block_oracle_progression':
           await this.complianceService.blockOracleProgression({
             ...replaySpec.payload,
-            principal,
-            requestContext: {
-              requestId: record.requestId,
-              correlationId: record.correlationId ?? record.requestId,
-              startedAtMs: Date.now(),
-            },
-            routePath: replaySpec.routePath,
-            idempotencyKey: record.idempotencyKey || record.operationKey,
+            ...context,
           });
           break;
-        }
-        case 'compliance.resume_oracle_progression': {
-          const principal = restorePrincipal(principalSnapshot);
+        case 'compliance.resume_oracle_progression':
           await this.complianceService.resumeOracleProgression({
             ...replaySpec.payload,
-            principal,
-            requestContext: {
-              requestId: record.requestId,
-              correlationId: record.correlationId ?? record.requestId,
-              startedAtMs: Date.now(),
-            },
-            routePath: replaySpec.routePath,
-            idempotencyKey: record.idempotencyKey || record.operationKey,
+            ...context,
           });
           break;
-        }
         default:
           throw new Error(`Unsupported replay type ${(replaySpec as { type: string }).type}`);
       }

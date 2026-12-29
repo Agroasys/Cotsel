@@ -71,7 +71,11 @@ async function harness(operation: (typeof complianceOperations)[number]) {
     targetService: 'gateway_compliance_write',
     route: routePath,
     method: 'POST',
-    requestContext: { requestId: 'original-request', correlationId: 'original-correlation' },
+    requestContext: {
+      requestId: 'original-request',
+      correlationId: 'original-correlation',
+      startedAtMs: Date.now(),
+    },
     idempotencyKey: 'original-idempotency-key',
     principal,
     replaySpec:

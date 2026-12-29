@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { Pool, PoolClient } from 'pg';
+import { GatewayError } from '../errors';
 import { withStepUpEvidence } from './stepUpAudit';
 import { AuditLogEntry, AuditLogStore } from './auditLogStore';
 import {
@@ -10,15 +11,86 @@ import {
   OracleProgressionBlockRecord,
 } from './complianceStore';
 
+/**
+ * Writes for one trade run one at a time and get their time in that order, so the last write is
+ * always the latest state. With `unchangedSince`, a write is refused if the state changed after it.
+ */
 export interface ComplianceWriteStore {
   saveDecisionWithAudit(
     decision: ComplianceDecisionRecord,
     auditEntry: AuditLogEntry,
+    unchangedSince?: string,
   ): Promise<ComplianceDecisionRecord>;
   saveBlockStateWithAudit(
     block: OracleProgressionBlockRecord,
     auditEntry: AuditLogEntry,
+    unchangedSince?: string,
   ): Promise<OracleProgressionBlockRecord>;
+}
+
+function nextWriteTime(
+  tradeId: string,
+  decidedAt: string | undefined,
+  blockUpdatedAt: string | undefined,
+  unchangedSince: string | undefined,
+): string {
+  const changedAt = Math.max(
+    ...[decidedAt, blockUpdatedAt].map((time) => (time ? Date.parse(time) : 0)),
+  );
+  // A comparison with an unreadable time is false, so it is refused too.
+  if (unchangedSince !== undefined && !(changedAt < Date.parse(unchangedSince))) {
+    throw new GatewayError(
+      409,
+      'CONFLICT',
+      'The compliance state of this trade changed after the operation was attempted; record a new decision instead',
+      { tradeId },
+    );
+  }
+  return new Date(Math.max(Date.now(), changedAt + 1)).toISOString();
+}
+
+function decidedAtTime(decision: ComplianceDecisionRecord, time: string): ComplianceDecisionRecord {
+  return { ...decision, decidedAt: time, audit: { ...decision.audit, createdAt: time } };
+}
+
+function updatedAtTime(
+  block: OracleProgressionBlockRecord,
+  time: string,
+): OracleProgressionBlockRecord {
+  return {
+    ...block,
+    ...(block.blockState === 'blocked' ? { blockedAt: time } : { resumedAt: time }),
+    updatedAt: time,
+    audit: { ...block.audit, createdAt: time },
+  };
+}
+
+/**
+ * The lock is a separate statement: the read after it must see what the previous holder committed.
+ * The columns hold UTC without a zone, so the read names the zone.
+ */
+async function lockTradeForWrite(
+  client: PoolClient,
+  tradeId: string,
+  unchangedSince: string | undefined,
+): Promise<string> {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `compliance:${tradeId}`,
+  ]);
+  const { rows } = await client.query<{ decidedAt: Date | null; blockUpdatedAt: Date | null }>(
+    `SELECT
+       (SELECT MAX(decided_at) AT TIME ZONE 'UTC'
+        FROM compliance_decisions WHERE trade_id = $1) AS "decidedAt",
+       (SELECT updated_at AT TIME ZONE 'UTC'
+        FROM oracle_progression_blocks WHERE trade_id = $1) AS "blockUpdatedAt"`,
+    [tradeId],
+  );
+  return nextWriteTime(
+    tradeId,
+    rows[0].decidedAt?.toISOString(),
+    rows[0].blockUpdatedAt?.toISOString(),
+    unchangedSince,
+  );
 }
 
 async function insertAuditLog(client: PoolClient, entry: AuditLogEntry): Promise<void> {
@@ -223,9 +295,10 @@ export function createPostgresComplianceWriteStore(
   store: ComplianceStore,
 ): ComplianceWriteStore {
   return {
-    async saveDecisionWithAudit(decision, auditEntry) {
+    async saveDecisionWithAudit(decision, auditEntry, unchangedSince) {
       await runTransactionalWrite(pool, async (client) => {
-        await insertComplianceDecision(client, decision);
+        const time = await lockTradeForWrite(client, decision.tradeId, unchangedSince);
+        await insertComplianceDecision(client, decidedAtTime(decision, time));
         await insertAuditLog(client, auditEntry);
       });
 
@@ -237,9 +310,10 @@ export function createPostgresComplianceWriteStore(
       return stored;
     },
 
-    async saveBlockStateWithAudit(block, auditEntry) {
+    async saveBlockStateWithAudit(block, auditEntry, unchangedSince) {
       await runTransactionalWrite(pool, async (client) => {
-        await upsertOracleProgressionBlock(client, block);
+        const time = await lockTradeForWrite(client, block.tradeId, unchangedSince);
+        await upsertOracleProgressionBlock(client, updatedAtTime(block, time));
         await insertAuditLog(client, auditEntry);
       });
 
@@ -259,15 +333,25 @@ export function createPassthroughComplianceWriteStore(
   store: ComplianceStore,
   auditLogStore: AuditLogStore,
 ): ComplianceWriteStore {
+  async function writeTime(tradeId: string, unchangedSince: string | undefined): Promise<string> {
+    const [decision, block] = await Promise.all([
+      store.getLatestDecision(tradeId),
+      store.getOracleProgressionBlock(tradeId),
+    ]);
+    return nextWriteTime(tradeId, decision?.decidedAt, block?.updatedAt, unchangedSince);
+  }
+
   return {
-    async saveDecisionWithAudit(decision, auditEntry) {
-      const stored = await store.saveDecision(decision);
+    async saveDecisionWithAudit(decision, auditEntry, unchangedSince) {
+      const time = await writeTime(decision.tradeId, unchangedSince);
+      const stored = await store.saveDecision(decidedAtTime(decision, time));
       await auditLogStore.append(auditEntry);
       return stored;
     },
 
-    async saveBlockStateWithAudit(block, auditEntry) {
-      const stored = await store.saveOracleProgressionBlock(block);
+    async saveBlockStateWithAudit(block, auditEntry, unchangedSince) {
+      const time = await writeTime(block.tradeId, unchangedSince);
+      const stored = await store.saveOracleProgressionBlock(updatedAtTime(block, time));
       await auditLogStore.append(auditEntry);
       return stored;
     },

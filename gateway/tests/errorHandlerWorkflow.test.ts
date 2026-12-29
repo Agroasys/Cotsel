@@ -87,6 +87,7 @@ describe('gateway error handler workflow', () => {
       requestContext: {
         requestId: 'req-1',
         correlationId: 'corr-1',
+        startedAtMs: Date.now(),
       },
       requestPayload: { tradeId: 'TRD-1' },
       idempotencyKey: 'idem-1',
@@ -125,6 +126,7 @@ describe('gateway error handler workflow', () => {
       requestContext: {
         requestId: 'req-1',
         correlationId: 'corr-1',
+        startedAtMs: Date.now(),
       },
       requestPayload: { tradeId: 'TRD-1' },
       idempotencyKey: 'idem-1',
@@ -278,6 +280,7 @@ describe('gateway error handler workflow', () => {
       requestContext: {
         requestId: 'req-1',
         correlationId: 'corr-1',
+        startedAtMs: Date.now(),
       },
       requestPayload: { tradeId: 'TRD-1' },
       idempotencyKey: 'idem-1',
@@ -317,6 +320,7 @@ describe('gateway error handler workflow', () => {
         requestContext: {
           requestId: 'req-1',
           correlationId: 'corr-1',
+          startedAtMs: Date.now(),
         },
         requestPayload: { tradeId: 'TRD-2' },
         idempotencyKey: 'idem-1',

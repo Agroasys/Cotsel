@@ -41,7 +41,7 @@ describe('dashboard gateway OpenAPI bundle', () => {
 
     const spec = loadOpenApiSpec();
     expect(Object.keys(spec.paths)).toHaveLength(123);
-    expect(Object.keys(spec.components?.schemas ?? {})).toHaveLength(287);
+    expect(Object.keys(spec.components?.schemas ?? {})).toHaveLength(288);
     expect(spec.components?.schemas?.GovernanceUnpauseApprovalSignerRequest).toEqual(
       expect.objectContaining({
         allOf: expect.arrayContaining([

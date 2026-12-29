@@ -56,8 +56,10 @@ Operator rule:
 - dashboard/API replay requires a step-up check before idempotency. In enforce mode, missing or stale assurance returns `403 FORBIDDEN` with `details.reason=step_up_required` without replay.
 - dashboard/API replay is accepted only while the failed-operation record is still `open` and `replayEligible=true`
 - replaying a compliance operation also requires the operator's own `compliance:write` capability
-- a compliance replay is refused with `409` when the trade's compliance state changed after the failure. Record a new
-  decision instead: replaying the old one could lift a newer hold or denial
+- a compliance replay is refused with `409` when the trade's compliance state changed after the first attempt began.
+  Record a new decision instead: replaying the old one could lift a newer hold or denial. The check and the write use one
+  lock for each trade, so a decision that is recorded at the same time cannot be replaced
+- before a compliance replay, compare `complianceIntent` in the record with the current compliance state of the trade
 - preserve the original intent identity: replay keeps the same `requestId`, `correlationId`, and `idempotencyKey`
 - treat replay as a controlled reattempt of the same logical action, not a new operator request
 

@@ -111,8 +111,13 @@ All Oracle routes are mounted under `/api/oracle`, so the full URL for each entr
 - POST /finalize-trade
 - POST /confirm-arrival (legacy compatibility; applies the standard 72-hour policy)
 - POST /redrive
+- GET /triggers (operator read)
+- GET /notifications (operator read of the notification backlog)
 - GET /health
 - GET /ready
+
+The two operator reads share a limit of 20 requests in 10 seconds and 120 in one minute. This limit is separate from the
+limit of the routes that send a transaction.
 
 ## Request Contract
 

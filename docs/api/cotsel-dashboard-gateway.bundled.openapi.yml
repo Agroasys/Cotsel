@@ -4297,7 +4297,7 @@ paths:
         - Operations
       summary: Replay one open failed operation
       description: |
-        Requires operator write access, operations:replay, recent step-up, and an idempotency key. Compliance operations also require compliance:write, and are refused when the trade's compliance state changed after the failure. A callback is replayed only when its receiver accepts it; otherwise the operation stays open.
+        Requires operator write access, operations:replay, recent step-up, and an idempotency key. Compliance operations also require compliance:write, and are refused when the trade's compliance state changed after the first attempt began. A callback is replayed only when its receiver accepts it; otherwise the operation stays open.
       operationId: replayFailedOperation
       parameters:
         - $ref: '#/components/parameters/FailedOperationId'
@@ -13173,6 +13173,7 @@ components:
         - handoffId
         - deliveryId
         - tradeId
+        - complianceIntent
         - requestId
         - correlationId
         - failureState
@@ -13202,6 +13203,11 @@ components:
           type:
             - string
             - 'null'
+        complianceIntent:
+          description: What a replay repeats. Null for an operation that is not a compliance operation.
+          oneOf:
+            - $ref: '#/components/schemas/ComplianceReplayIntent'
+            - type: 'null'
         requestId:
           type: string
         correlationId:
@@ -13239,6 +13245,46 @@ components:
             - string
             - 'null'
           format: date-time
+    ComplianceReplayIntent:
+      type: object
+      additionalProperties: false
+      description: The reason text, evidence, subject and provider reference are never returned.
+      required:
+        - decisionType
+        - result
+        - reasonCode
+        - overrideWindowEndsAt
+        - decisionId
+      properties:
+        decisionType:
+          type:
+            - string
+            - 'null'
+          enum:
+            - KYB
+            - KYT
+            - SANCTIONS
+            - null
+        result:
+          type:
+            - string
+            - 'null'
+          enum:
+            - ALLOW
+            - DENY
+            - null
+        reasonCode:
+          type: string
+        overrideWindowEndsAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        decisionId:
+          type:
+            - string
+            - 'null'
+          description: The decision that a hold or its release names, if the author gave one.
     FailedOperationResponse:
       type: object
       required:

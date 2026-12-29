@@ -61,7 +61,7 @@ paths:
       description: >
         Requires operator write access, operations:replay, recent step-up, and an idempotency key.
         Compliance operations also require compliance:write, and are refused when the trade's
-        compliance state changed after the failure. A callback is replayed only when its receiver
+        compliance state changed after the first attempt began. A callback is replayed only when its receiver
         accepts it; otherwise the operation stays open.
       operationId: replayFailedOperation
       parameters:

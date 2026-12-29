@@ -17,6 +17,7 @@ components:
         - handoffId
         - deliveryId
         - tradeId
+        - complianceIntent
         - requestId
         - correlationId
         - failureState
@@ -34,6 +35,11 @@ components:
         handoffId: { type: [string, 'null'] }
         deliveryId: { type: [string, 'null'] }
         tradeId: { type: [string, 'null'] }
+        complianceIntent:
+          description: What a replay repeats. Null for an operation that is not a compliance operation.
+          oneOf:
+            - $ref: '#/components/schemas/ComplianceReplayIntent'
+            - type: 'null'
         requestId: { type: string }
         correlationId: { type: [string, 'null'] }
         failureState: { type: string, enum: [open, replayed, replay_failed] }
@@ -45,6 +51,19 @@ components:
         firstFailedAt: { type: string, format: date-time }
         lastFailedAt: { type: string, format: date-time }
         lastReplayedAt: { type: [string, 'null'], format: date-time }
+    ComplianceReplayIntent:
+      type: object
+      additionalProperties: false
+      description: The reason text, evidence, subject and provider reference are never returned.
+      required: [decisionType, result, reasonCode, overrideWindowEndsAt, decisionId]
+      properties:
+        decisionType: { type: [string, 'null'], enum: [KYB, KYT, SANCTIONS, null] }
+        result: { type: [string, 'null'], enum: [ALLOW, DENY, null] }
+        reasonCode: { type: string }
+        overrideWindowEndsAt: { type: [string, 'null'], format: date-time }
+        decisionId:
+          type: [string, 'null']
+          description: The decision that a hold or its release names, if the author gave one.
     FailedOperationResponse:
       type: object
       required: [success, data, timestamp]
