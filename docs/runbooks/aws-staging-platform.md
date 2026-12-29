@@ -55,6 +55,40 @@ To add or change a destination:
    `staging-network`.
 3. Plan this root. The gate passes only when both lists agree.
 
+## Choose a deployment stage
+
+Use the same deployment stage for plan and apply.
+
+- For `full`, set each `COTSEL_STAGING_<SERVICE>_DESIRED_COUNT` variable
+  explicitly. The services are Gateway, Indexer, Oracle, Reconciliation,
+  Relayer, Ricardian and Treasury. Zero stops a service. Review the live counts
+  before planning. A running Oracle also requires the approved
+  `COTSEL_STAGING_ORACLE_SIGNING_POLICY_JSON`. Match its signer to
+  `COTSEL_STAGING_ORACLE_KMS_EXPECTED_ADDRESS`. Specify the reviewed transaction
+  types and positive decimal gas, fee and native cost limits. The workflow uses
+  the Oracle startup parser before planning. It rejects changes to the signer,
+  policy or counts when checking the saved plan. Check these inputs even when
+  the Oracle count is zero. Terraform can still grant signing permissions.
+- For `relayer-secrets`, review only new empty containers under
+  `/agroasys/staging/cotsel/`. The allowed names are `database/relayer/migration`,
+  `database/relayer/runtime`, `relayer-server-ca` and `relayer-server-tls`.
+  Check the staging platform key and 30-day recovery window. Stop on any other
+  managed change. Credential and certificate provisioning, database bootstrap,
+  migrations and service rollout each need separate review. Run a fresh full
+  plan before rollout.
+- For `database-metadata-preflight`, follow the
+  [metadata procedure](staging-migration-metadata-preflight.md).
+
+The test-only Base Sepolia demo requires both RPC witnesses. HTTP 429 allows
+two retries per witness. For repeated throttling, the operator can configure
+the Actions secret `COTSEL_STAGING_DEMO_TENDERLY_RPC_URL` with an authenticated
+HTTPS URL on `base-sepolia.gateway.tenderly.co`. Never include the URL in
+dispatch inputs or evidence. Stop if either witness fails.
+
+The staging indexer uses the 49 original event layouts only for the pinned
+demo deployment. It verifies historical code and the event fingerprint.
+Unexpected events halt projection. This demo cannot supply pilot acceptance.
+
 ## Plan
 
 1. Run the pull-request Terraform validation and security jobs.

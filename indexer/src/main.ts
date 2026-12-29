@@ -3,7 +3,7 @@ import { checkReplay } from './replay';
 import { isDeepStrictEqual } from 'node:util';
 import { TypeormDatabase } from '@subsquid/typeorm-store';
 import { processor, applyReachableRpcEndpoint, ESCROW_ADDRESS } from './processor';
-import { contractInterface } from './abi';
+import { selectEscrowDecoder } from './escrowDecoder';
 import {
   Trade,
   TradeEvent,
@@ -63,7 +63,6 @@ import {
   type PoisonLogDeps,
   type PoisonLogInput,
 } from './poisonLog';
-import { ESCROW_ABI_FINGERPRINT } from './preflight';
 import { persistOrderEscrowV2Batch } from './orderEscrowV2Batch';
 import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
 import { readProcessorCheckpoint } from './chainReadiness';
@@ -72,6 +71,7 @@ import { createIndexerProbeOptions, startProbeServer } from './probeServer';
 import { logBootstrapEvent, runStartupGates } from './startup';
 
 const config = loadConfig();
+const { decoder: contractInterface, fingerprint } = selectEscrowDecoder(config);
 
 const quarantinePool = createQuarantinePool({
   host: config.dbHost,
@@ -116,7 +116,7 @@ export async function processBatch(
       }
 
       const poisonContext = {
-        abiFingerprint: ESCROW_ABI_FINGERPRINT,
+        abiFingerprint: fingerprint,
         blockNumber: block.header.height,
         blockHash: block.header.hash,
         txHash: safeTransactionHash(log),
