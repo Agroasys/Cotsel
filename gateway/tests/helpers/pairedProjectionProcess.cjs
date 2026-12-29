@@ -235,8 +235,15 @@ async function initialize(input) {
   return { event: 'ready', indexerUrl: `http://127.0.0.1:${indexerEnv.READINESS_PORT}/coverage` };
 }
 async function project(input) {
-  if (!runtime || !Number.isSafeInteger(input.blockNumber) || input.blockNumber < 0)
+  if (
+    !runtime ||
+    !Number.isSafeInteger(input.blockNumber) ||
+    input.blockNumber < 0 ||
+    !Number.isSafeInteger(input.finalizedBlockNumber)
+  )
     throw new Error('Projection scope required');
+  // Reconciliation gives no verdict while the indexer still moves, so it starts after the last final block.
+  const target = Math.max(input.blockNumber, input.finalizedBlockNumber);
   await wait(async () => {
     const r = await runtime.indexerPool.query(
       'SELECT height FROM squid_processor.status WHERE id=0',
@@ -245,7 +252,7 @@ async function project(input) {
       'SELECT last_processed_block FROM overview_snapshot LIMIT 1',
     );
     return (
-      r.rows[0]?.height >= input.blockNumber &&
+      r.rows[0]?.height >= target &&
       BigInt(o.rows[0]?.last_processed_block ?? -1) >= BigInt(input.blockNumber)
     );
   }, 'Actual indexer checkpoint did not cover receipt');
