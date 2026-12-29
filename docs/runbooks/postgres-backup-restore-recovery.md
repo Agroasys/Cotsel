@@ -123,7 +123,8 @@ true:
    procedure. Treasury must remain at desired count zero.
 6. Record the writer-freeze timestamp and prove no active writer remains.
 7. Run the source recovery-manifest task described below.
-8. Choose a PITR timestamp after the writer freeze and source manifest. Record
+8. Record the eight current migration secret version IDs with Secrets Manager `describe-secret`. Never retrieve secret values.
+9. Choose a PITR timestamp after the writer freeze and source manifest. Record
    that timestamp exactly.
 
 The source freeze is necessary because table fingerprints are collected in
@@ -243,6 +244,90 @@ three-service verifier.
 
 The entitlement verifier and manifest comparator prove different properties.
 Both must pass.
+
+## Prepare isolated migration tasks
+
+Use this procedure only after the source and target manifests match and the entitlement checks pass.
+The tool prepares eight Amazon Elastic Container Service (ECS) registration inputs and a separate task network configuration.
+It cannot change AWS resources, register tasks, start migrations or approve a release.
+
+1. Confirm the restore event, timestamp, source, target resource ID and release image signatures against the approved drill record.
+2. Confirm no credential changed after the selected restore time.
+3. Verify the reviewed private subnet routes and firewall denial evidence for HTTPS egress.
+4. Confirm exclusive use of the rehearsal task and database security groups.
+5. Stop if the parity verifier still has access through another group.
+
+The target must use only the dedicated database group during migration.
+Allow inbound TCP 5432 only from the rehearsal task group.
+The task group must have no ingress.
+Allow task egress only to the database group on TCP 5432 and through approved HTTPS paths on TCP 443.
+Plan the transition from verifier access separately with the network reviewer.
+Never attach a staging data-client group or change shared Terraform outputs.
+
+6. Create a private JSON file named `packet.json` with exactly these fields.
+
+| Field                  | Approved value                                                                           |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| `targetIdentifier`     | The restored RDS identifier in the format `cotsel-rehearsal-yyyymmddthhmmssz` (UTC).     |
+| `targetResourceId`     | The restored instance's immutable RDS `DbiResourceId`.                                   |
+| `taskGroup`, `dbGroup` | The dedicated task and database security group IDs.                                      |
+| `subnets`              | An array of private task subnet IDs.                                                     |
+| `secretVersions`       | An object with the eight migration secret version IDs recorded before the restore point. |
+| `images`               | An object with one reviewed `sha256:` digest for each service below.                     |
+
+For both objects, use keys `auth`, `gateway`, `indexer`, `oracle`, `reconciliation`, `relayer`, `ricardian` and `treasury`.
+Use the Indexer pipeline digest for `indexer`.
+Do not include endpoints, credentials, commands or task overrides.
+
+### Prepare the review files
+
+1. Use the AWS profile from the approved drill record.
+2. Use the Node.js version from the [contribution guide](../../CONTRIBUTING.md).
+3. Set `DRILL` to the protected evidence directory outside Git.
+4. Run these commands from the repository root.
+
+```bash
+(
+  set -euC
+  umask 077
+  node infra/terraform/scripts/rehearsal-migrations.mjs prepare "${DRILL:?}/packet.json" > "$DRILL/bundle.json"
+  shasum -a 256 "$DRILL/packet.json" "$DRILL/bundle.json"
+)
+```
+
+The tool reads caller identity, RDS instances, security groups, subnets and migration secret metadata.
+It requires Multi-AZ and checks each recorded version against the current version.
+It does not retrieve secret values.
+
+5. Stop on any error or empty output file.
+6. Keep both files private.
+7. Have the independent reviewer compare the source and target resource IDs with the restore evidence.
+8. Review the definitions, execution roles, secret versions, images, HTTPS destinations and network routes.
+9. Record both SHA-256 hashes in the independent approval record.
+
+### Check each registration and launch
+
+ECS stores the task network separately from each task definition.
+The tool checks metadata only. It cannot prove route enforcement, restore provenance or the actual launch request.
+
+1. Get `PACKET_SHA256` and `BUNDLE_SHA256` from the independent approval record.
+2. Before each registration and launch, verify both files and current AWS metadata.
+
+```bash
+node infra/terraform/scripts/rehearsal-migrations.mjs verify \
+  "${DRILL:?}/packet.json" "$DRILL/bundle.json" "${PACKET_SHA256:?}" "${BUNDLE_SHA256:?}"
+```
+
+3. Stop on drift, rotation, an AWS error or a failed review.
+4. After separate authorization, use only the approved bundle's `definitions[service]` for registration.
+5. Compare the registered revision with its reviewed definition.
+6. Require the exact revision, cluster and `networkConfiguration` in the launch review.
+7. Reject all overrides and additional security groups.
+8. Prove the source is unreachable from the rehearsal task network before migration.
+9. After each approved task, record its ARN and inspect the service log group.
+10. Use the rehearsal stream `<targetIdentifier>/<service>-migrate/<task-id>` for the exact task ID.
+
+Keep the copy isolated and stop the drill on failure. Never fall back to staging migration families.
 
 ## Migration recovery
 
