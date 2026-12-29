@@ -21,6 +21,7 @@ import { assertTransitionApplied } from '../../core/transitionConcurrency';
 import type { SweepBatch, SweepBatchStatus } from '../../types';
 import { pool } from '../connection';
 import { assertSweepBatchEntriesCanonical } from './chainCanonicality';
+import { withSweepRebinding } from './orderV2Resolutions';
 import { listTransitionActors, recordTransitionActor } from './transitionActors';
 import { upsertTreasuryClaimEventWith, type TreasuryClaimEventUpsert } from './treasuryClaims';
 
@@ -165,7 +166,10 @@ async function applySweepBatchStatusUpdate(
   }
 
   if (data.status === 'HANDED_OFF' || data.status === 'CLOSED')
-    assertSweepFinalityForProgression(existing, data.finalizedSweepEvidence);
+    assertSweepFinalityForProgression(
+      await withSweepRebinding(existing, client),
+      data.finalizedSweepEvidence,
+    );
 
   const approvalRequestedAt =
     data.status === 'PENDING_APPROVAL' ? new Date() : existing.approval_requested_at;

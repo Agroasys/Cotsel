@@ -53,6 +53,7 @@ jest.mock('../src/database/queries', () => ({
   addSweepBatchEntry: jest.fn(),
   getLedgerEntriesForEligibilityByIds: jest.fn(),
   getSweepBatchDetail: jest.fn(),
+  listStandingEntryIds: jest.fn(async (ids: number[]) => ids),
   updateSweepBatchStatus: jest.fn(),
 }));
 

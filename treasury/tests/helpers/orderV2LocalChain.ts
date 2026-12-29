@@ -53,7 +53,7 @@ async function accountingOf(chain: OrderChain) {
     },
     reader,
   );
-  return { ingestion, deployment };
+  return { ingestion, deployment, reader };
 }
 
 /** Reads the fees of the escrow on this local chain into the configured database, up to the final block. */
@@ -75,4 +75,25 @@ export async function ingestionRunsOf(chain: OrderChain) {
     },
   });
   return () => service.ingestOnce('V2');
+}
+
+/** Resolutions and batch matching with the chain itself as both independent RPC witnesses. */
+export async function resolutionsOf(chain: OrderChain) {
+  const { FinalizedTransactionVerifier } = await import('../../src/core/finalizedTransaction');
+  const { OrderV2ResolutionService } = await import('../../src/core/orderV2Resolutions');
+  const { SweepExecutionMatcherService } = await import('../../src/core/sweepExecutionMatcher');
+  const { reader, deployment } = await accountingOf(chain);
+  const { chainId, escrowAddress, usdcAddress } = deployment;
+  const verifier = new FinalizedTransactionVerifier({
+    witnesses: ['a', 'b'].map((name) => ({ id: name.repeat(64), provider: chain.provider })),
+    rail: { chainId, escrowAddress, usdcAddress, protocol: 'order_v2' },
+  });
+  return {
+    deployment,
+    resolutions: new OrderV2ResolutionService(reader, verifier),
+    matcher: new SweepExecutionMatcherService({
+      indexerClient: { fetchTreasuryClaimEventByTxHash: async () => null },
+      orderV2Verifier: verifier,
+    }),
+  };
 }

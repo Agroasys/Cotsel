@@ -1,14 +1,16 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import { OrderEscrowV2__factory } from '@agroasys/sdk';
+import { EscrowRecoveryRegistry__factory, OrderEscrowV2__factory } from '@agroasys/sdk';
 import type { FinalizedTransactionVerdict } from './finalizedTransaction';
 import { movesExactly } from './treasuryClaimLog';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
+const registryAbi = EscrowRecoveryRegistry__factory.createInterface();
 type FinalizedSweep = Extract<FinalizedTransactionVerdict, { finalized: true }>;
 
 /**
  * Null when the finalized transaction is the approved sweep of an order escrow V2: the treasury role called the
- * escrow itself with this batch, receiver and amount, one event says the same, and only that money moved.
+ * escrow itself with this batch, receiver and amount, one event says the same, and only that money moved. In an
+ * emergency an administrator calls the recovery registry of the escrow instead, which confirms who executed it.
  * Otherwise the reason. The event leaves the caller out, so the caller is read from the transaction.
  */
 export function verifyOrderV2Sweep(
@@ -29,15 +31,29 @@ export function verifyOrderV2Sweep(
     String(event.args.amount) !== expected.amountRaw
   )
     return 'the event differs from the approved batch';
-  const sweep = call && escrowAbi.parseTransaction({ data: call.data });
+  const sweep = call && readSweepCall(call);
   if (
-    sweep?.name !== 'claimTreasuryExact' ||
-    !agrees(sweep.args) ||
-    String(sweep.args.receiver).toLowerCase() !== expected.receiver ||
-    String(sweep.args.amount) !== expected.amountRaw
+    !sweep ||
+    String(sweep.batchReference).toLowerCase() !== expected.batchReference ||
+    String(sweep.receiver).toLowerCase() !== expected.receiver ||
+    String(sweep.amount) !== expected.amountRaw
   )
     return 'the call differs from the approved batch';
-  if (call?.sender !== treasuryIdentity) return 'the caller is not the treasury role of the escrow';
+  if (call.emergencyRegistry) {
+    const confirmed = logs
+      .filter(({ address }) => address?.toLowerCase() === call.emergencyRegistry)
+      .map((log) =>
+        registryAbi.parseLog({ topics: [...(log.topics ?? [])], data: log.data ?? '0x' }),
+      )
+      .filter((logged) => logged?.name === 'EmergencyTreasurySweepExecuted');
+    if (
+      confirmed.length !== 1 ||
+      String(confirmed[0]!.args.batchReference).toLowerCase() !== expected.batchReference ||
+      String(confirmed[0]!.args.administrator).toLowerCase() !== call.sender
+    )
+      return 'the recovery registry does not confirm this emergency execution';
+  } else if (call.sender !== treasuryIdentity)
+    return 'the caller is not the treasury role of the escrow';
   if (
     !movesExactly(logs, tokenAddress, {
       from: escrowAddress,
@@ -47,4 +63,13 @@ export function verifyOrderV2Sweep(
   )
     return 'the token movement differs from the approved batch';
   return null;
+}
+
+function readSweepCall({ data, emergencyRegistry }: NonNullable<FinalizedSweep['call']>) {
+  if (!emergencyRegistry) {
+    const parsed = escrowAbi.parseTransaction({ data });
+    return parsed?.name === 'claimTreasuryExact' ? parsed.args : null;
+  }
+  const parsed = registryAbi.parseTransaction({ data });
+  return parsed?.name === 'executeEmergencyTreasurySweep' ? parsed.args.sweep : null;
 }

@@ -14,6 +14,17 @@ import type { ReconciliationGateService as Gate } from '../src/core/reconciliati
 import { completeAndSealRun, testRunVerifier } from './helpers/sealedReconciliationRun';
 import { applyTreasuryTestEnv } from './helpers/treasuryPostgres';
 
+// The batch itself is not the subject here: the question is which signed review lets it through.
+jest.mock('../src/database/queries', () => ({
+  ...jest.requireActual('../src/database/queries'),
+  getSweepBatchDetail: jest.fn(),
+  getLedgerEntriesForEligibilityByIds: jest.fn(),
+}));
+jest.mock('../src/database/queries/sweepBatchTransitions', () => ({
+  ...jest.requireActual('../src/database/queries/sweepBatchTransitions'),
+  readApprovedSweepExecution: jest.fn(),
+}));
+
 const describePostgres = process.env.TREASURY_POSTGRES_TESTS === 'true' ? describe : describe.skip;
 const CHAIN = 31337;
 const ESCROW = `0x${'e'.repeat(40)}`;
@@ -150,6 +161,26 @@ describePostgres('the payout gate of order escrow V2', () => {
     return runKey;
   };
 
+  const payoutEligibility = async () => {
+    const { TreasuryEligibilityService } = await import('../src/core/exportEligibility');
+    return new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
+      provider: { getBlock: async () => ({ number: 500, hash: word('d') }) },
+      reconciliationGate: gate(),
+      ingestionFreshness: {
+        assess: async () => ({ status: 'FRESH', blockedReasons: [] }) as never,
+      },
+      canonicalityVerifier: {
+        resetCache: () => {},
+        verify: async () => ({ state: 'CANONICAL', blockHash: word('b') }),
+      } as never,
+      canonicalityWriter: {
+        markCanonical: async () => ({ state: 'CANONICAL' }) as never,
+        recordOrphaned: jest.fn(),
+      },
+    });
+  };
+
   it('clears exactly the orders that the signed run reconciled', async () => {
     const runKey = await publish();
     expect(await assess(paid)).toEqual({
@@ -267,22 +298,7 @@ describePostgres('the payout gate of order escrow V2', () => {
 
   it('clears an entry only up to the reviewed block and only from the reviewed escrow', async () => {
     await publish();
-    const { TreasuryEligibilityService } = await import('../src/core/exportEligibility');
-    const eligibility = new TreasuryEligibilityService({
-      provider: { getBlock: async () => ({ number: 500, hash: word('d') }) },
-      reconciliationGate: gate(),
-      ingestionFreshness: {
-        assess: async () => ({ status: 'FRESH', blockedReasons: [] }) as never,
-      },
-      canonicalityVerifier: {
-        resetCache: () => {},
-        verify: async () => ({ state: 'CANONICAL', blockHash: word('b') }),
-      } as never,
-      canonicalityWriter: {
-        markCanonical: async () => ({ state: 'CANONICAL' }) as never,
-        recordOrphaned: jest.fn(),
-      },
-    });
+    const eligibility = await payoutEligibility();
     const entry = (id: number, block: number, emitter: string) =>
       ({ id, trade_id: paid, block_number: block, log_address: emitter }) as never;
     const found = await eligibility.assessEntries([
@@ -294,4 +310,41 @@ describePostgres('the payout gate of order escrow V2', () => {
     expect(found.get(2)?.blockedReasons.join()).toContain('beyond reconciliation run');
     expect(found.get(3)?.blockedReasons.join()).toContain('not emitted by the reconciled escrow');
   });
+
+  const reviews: Array<[string, (() => Promise<unknown>) | null, number]> = [
+    ['a complete, recent review', () => publish(), 200],
+    ['no review', null, 409],
+    ['an old review', () => publish({}, { finishedAt: ago(901) }), 409],
+    ['a review with gaps', () => publish({ coverageComplete: false }), 409],
+    ['a review that was changed', () => publish({}, { alter: { gaps: [1] } }), 409],
+  ];
+  it.each(reviews)(
+    'answers the preparation of a withdrawal after %s',
+    async (_name, review, status) => {
+      await review?.();
+      const { TreasuryController } = await import('../src/api/controller');
+      const { SweepBatchGate } = await import('../src/api/sweepBatchGate');
+      const queries = await import('../src/database/queries');
+      const transitions = await import('../src/database/queries/sweepBatchTransitions');
+      jest.mocked(queries.getSweepBatchDetail).mockResolvedValue({
+        entries: [{ ledger_entry_id: 1, allocation_status: 'ALLOCATED' }],
+      } as never);
+      jest
+        .mocked(queries.getLedgerEntriesForEligibilityByIds)
+        .mockResolvedValue([
+          { id: 1, trade_id: paid, block_number: 100, log_address: ESCROW } as never,
+        ]);
+      const prepare = jest.mocked(transitions.readApprovedSweepExecution);
+      prepare.mockReset().mockResolvedValue({ batchId: 7 } as never);
+      const controller = new TreasuryController();
+      Reflect.set(controller, 'sweepGate', new SweepBatchGate(await payoutEligibility()));
+      const response = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+      await controller.authorizeExactSweep(
+        { params: { batchId: '7' }, body: { actor: 'executor' }, headers: {} } as never,
+        response as never,
+      );
+      expect(response.status).toHaveBeenCalledWith(status);
+      expect(prepare).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
 });

@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { CallerSafeError } from '@agroasys/shared-http';
 import type { PoolClient } from 'pg';
 import { pool } from '../connection';
 import { assertCanonicalRawAmount } from '../../core/canonicalAmount';
@@ -217,24 +218,33 @@ export async function writeLedgerEntry(
   };
 }
 
+/** The database refuses to use one order escrow V2 fee twice. The caller can be told why. */
+export function explainFeeUsedTwice(error: unknown): unknown {
+  const { constraint, message } = error as { constraint?: string; message?: string };
+  return constraint === 'treasury_order_v2_fee_used_once' ? new CallerSafeError(message!) : error;
+}
+
 export async function appendPayoutState(data: {
   ledgerEntryId: number;
   state: PayoutState;
   note?: string;
   actor?: string;
 }): Promise<PayoutLifecycleEvent> {
-  const result = await pool.query<PayoutLifecycleEvent>(
-    `INSERT INTO payout_lifecycle_events (
+  try {
+    const result = await pool.query<PayoutLifecycleEvent>(
+      `INSERT INTO payout_lifecycle_events (
       ledger_entry_id,
       state,
       note,
       actor
     ) VALUES ($1, $2, $3, $4)
     RETURNING *`,
-    [data.ledgerEntryId, data.state, data.note || null, data.actor || null],
-  );
-
-  return result.rows[0];
+      [data.ledgerEntryId, data.state, data.note || null, data.actor || null],
+    );
+    return result.rows[0];
+  } catch (error) {
+    throw explainFeeUsedTwice(error);
+  }
 }
 
 export async function getLatestPayoutState(
@@ -338,8 +348,8 @@ export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
         COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NULL)::text AS row_count,
         COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NULL), 0)::text
           AS total_amount_raw,
-        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED')::text AS v2_count,
-        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED'), 0)::text
+        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED' AND e.reversed_by_resolution_id IS NULL)::text AS v2_count,
+        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED' AND e.reversed_by_resolution_id IS NULL), 0)::text
           AS v2_amount_raw
       FROM treasury_ledger_entries e
       WHERE e.created_at <= $1`,

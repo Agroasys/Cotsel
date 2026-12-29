@@ -9,6 +9,8 @@ import { rejectConcurrentWrite } from '../../core/transitionConcurrency';
 import type { RevenueRealization, SweepBatch } from '../../types';
 import { pool } from '../connection';
 import { getLedgerEntryAccountingFacts } from './accountingProjections';
+import { withSweepRebinding } from './orderV2Resolutions';
+
 export async function createRevenueRealization(data: {
   finalizedSweepEvidence?: TreasuryFinalizedEvidence;
   ledgerEntryId: number;
@@ -37,7 +39,8 @@ export async function createRevenueRealization(data: {
       [discovered.sweep_batch_id],
     );
     if (!locked.rows[0]) throw new CallerSafeError('Original sweep batch is unavailable');
-    assertSweepFinalityForProgression(locked.rows[0], data.finalizedSweepEvidence);
+    const sweptBatch = await withSweepRebinding(locked.rows[0], client);
+    assertSweepFinalityForProgression(sweptBatch, data.finalizedSweepEvidence);
 
     // Realization is once-per-entry. Locking the batch, then its entry, makes the
     // eligibility read and the insert one decision, so two concurrent
@@ -101,7 +104,7 @@ export async function createRevenueRealization(data: {
       );
     }
 
-    assertSweepFinalityForProgression(locked.rows[0], data.finalizedSweepEvidence);
+    assertSweepFinalityForProgression(sweptBatch, data.finalizedSweepEvidence);
 
     const result = await rejectConcurrentWrite(
       async () =>

@@ -21,6 +21,7 @@ import { canTransition } from './payout';
 import { createSettlementProvider } from './settlementProvider';
 import {
   getLatestBankPayoutConfirmation,
+  listHeldOrderV2Entries,
   markLedgerEntryCanonical,
   recordLedgerEntryOrphaned,
 } from '../database/queries';
@@ -74,8 +75,9 @@ function buildBlockedReasons(input: {
   canonicalityBlockedReason: string | null;
   ingestionBlockedReasons: string[];
   reconciliationCoverageBlockedReason: string | null;
+  resolutionBlockedReasons: string[];
 }): string[] {
-  const reasons: string[] = [];
+  const reasons: string[] = [...input.resolutionBlockedReasons];
 
   // WP-4 B-09 / FAIL-10. This is a property of the entry's scope, not of the
   // entry: stale ingestion does not make any one entry wrong, it makes the
@@ -159,6 +161,7 @@ export class TreasuryEligibilityService {
   private readonly canonicalityVerifier: ChainCanonicalityVerifier;
   private readonly canonicalityWriter: CanonicalityWriter;
   private readonly ingestionFreshness: IngestionFreshnessReader;
+  private readonly listHeldEntries: typeof listHeldOrderV2Entries;
 
   constructor(deps?: {
     provider?: SettlementHeadProvider | null;
@@ -167,6 +170,7 @@ export class TreasuryEligibilityService {
     canonicalityVerifier?: ChainCanonicalityVerifier;
     canonicalityWriter?: CanonicalityWriter;
     ingestionFreshness?: IngestionFreshnessReader;
+    listHeldEntries?: typeof listHeldOrderV2Entries;
   }) {
     this.provider = deps?.provider !== undefined ? deps.provider : createSettlementProvider();
     this.reconciliationGate = deps?.reconciliationGate ?? new ReconciliationGateService();
@@ -183,6 +187,7 @@ export class TreasuryEligibilityService {
       recordOrphaned: recordLedgerEntryOrphaned,
     };
     this.ingestionFreshness = deps?.ingestionFreshness ?? new TreasuryIngestionFreshnessService();
+    this.listHeldEntries = deps?.listHeldEntries ?? listHeldOrderV2Entries;
   }
 
   async createSnapshotContext(scope: SettlementScope): Promise<SnapshotEligibilityContext> {
@@ -474,6 +479,11 @@ export class TreasuryEligibilityService {
       }
     }
 
+    const orderV2Entries = entries.filter((entry) => scopeOfTrade(entry.trade_id) === 'V2');
+    const held =
+      orderV2Entries.length > 0
+        ? await this.listHeldEntries(orderV2Entries.map(({ id }) => id))
+        : new Set<number>();
     for (const entry of entries) {
       const confirmationState = heads
         ? resolveSettlementConfirmationStage(entry.block_number, heads)
@@ -511,6 +521,14 @@ export class TreasuryEligibilityService {
         ingestionBlockedReasons:
           ingestionByScope.get(scopeOfTrade(entry.trade_id))?.blockedReasons ?? [],
         reconciliationCoverageBlockedReason,
+        resolutionBlockedReasons: [
+          ...(entry.reversed_by_resolution_id
+            ? [`Entry was reversed by approved resolution ${entry.reversed_by_resolution_id}.`]
+            : []),
+          ...(held.has(entry.id)
+            ? ['The order of this entry is held for custody and security.']
+            : []),
+        ],
       });
       const eligibleForPayout = blockedReasons.length === 0;
       const eligibleForExport = eligibleForPayout && isExportableState(entry.latest_state);

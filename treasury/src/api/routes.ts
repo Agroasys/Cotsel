@@ -218,6 +218,30 @@ export function createRouter(
         next(error);
       }
     };
+  let resolutions: Promise<import('./orderV2Resolutions').OrderV2ResolutionsController> | undefined;
+  const resolutionHandler =
+    (method: 'list' | 'propose' | 'decide'): RequestHandler =>
+    async (req, res, next) => {
+      try {
+        resolutions ??= import('./orderV2Resolutions').then(
+          ({ OrderV2ResolutionsController }) => new OrderV2ResolutionsController(),
+        );
+        await (await resolutions)[method](req, res);
+      } catch (error) {
+        next(error);
+      }
+    };
+  router.get('/order-v2/exceptions', ...protectedMiddlewares, resolutionHandler('list'));
+  router.post(
+    '/internal/order-v2/fee-events/:feeEventId/resolutions',
+    ...internalMutationMiddlewares,
+    resolutionHandler('propose'),
+  );
+  router.post(
+    '/internal/order-v2/resolutions/:resolutionId/decision',
+    ...internalMutationMiddlewares,
+    resolutionHandler('decide'),
+  );
   router.post('/exports', ...protectedMiddlewares, snapshotHandler('create'));
   // Before the export with an ID, which would match the same path.
   router.get('/exports/consolidated', ...protectedMiddlewares, snapshotHandler('consolidated'));

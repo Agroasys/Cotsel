@@ -454,7 +454,11 @@ export async function getIngestionStableBlock(): Promise<number | null> {
   return value === null || value === undefined ? null : Number(value);
 }
 
-type LockedCanonicality = { ledger_entry_id: number; canonicality_state: ChainCanonicalityState };
+type LockedCanonicality = {
+  ledger_entry_id: number;
+  /** HELD: custody and security look at the order of this entry. */
+  canonicality_state: ChainCanonicalityState | 'HELD';
+};
 
 function assertLockedRowsCanonical(rows: LockedCanonicality[]): void {
   assertSweepEntriesCanonical(
@@ -485,15 +489,26 @@ export async function assertLedgerEntryCanonical(
   assertLockedRowsCanonical(result.rows);
 }
 
-/** The same guarantee for every entry actively allocated to a sweep batch. */
+/**
+ * The same guarantee for every entry actively allocated to a sweep batch. After the money moved, an entry whose block
+ * was replaced is proven by the entry that an approved resolution booked for the same money.
+ */
 export async function assertSweepBatchEntriesCanonical(
   client: PoolClient,
   sweepBatchId: number,
 ): Promise<void> {
   const result = await client.query<LockedCanonicality>(
-    `SELECT e.id AS ledger_entry_id, e.canonicality_state
+    `SELECT e.id AS ledger_entry_id,
+            CASE WHEN COALESCE(fee.held, false) THEN 'HELD'
+                 WHEN batch.status IN ('EXECUTED', 'HANDED_OFF') THEN COALESCE((
+                   SELECT later.canonicality_state FROM treasury_order_v2_entry_successors s
+                   JOIN treasury_ledger_entries later ON later.id = s.successor_id
+                   WHERE s.ledger_entry_id = e.id), e.canonicality_state)
+                 ELSE e.canonicality_state END AS canonicality_state
      FROM sweep_batch_entries sbe
+     JOIN sweep_batches batch ON batch.id = sbe.sweep_batch_id
      JOIN treasury_ledger_entries e ON e.id = sbe.ledger_entry_id
+     LEFT JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = e.order_v2_fee_event_id
      WHERE sbe.sweep_batch_id = $1
        AND sbe.allocation_status = 'ALLOCATED'
      ORDER BY e.id

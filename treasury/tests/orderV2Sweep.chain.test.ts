@@ -235,7 +235,7 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
         ...good,
         emergencyExecution: { registry: '0x1', administrator: '0x2' },
       }),
-    ).rejects.toThrow(/Emergency sweeps/);
+    ).rejects.toThrow(/emergency execution of this sweep differs/);
     await database.query(
       `UPDATE sweep_batches SET approved_at = NOW() + interval '1 day' WHERE id = $1`,
       [batch.id],
@@ -341,12 +341,18 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
     expect(await unread(endsWithLast)).toBe(1);
   });
 
-  it('executes a batch that the Gateway prepared, from the authorization to the match', async () => {
-    const receiver = new Wallet(id('payout receiver')).address;
-    await chain.rotatePayoutReceiver(receiver);
-    await accrueFees();
-    const batch = await approvedBatch('PLATFORM_FEE', '10000000', receiver);
-
+  /** The real Gateway service, with this Treasury behind it. */
+  const withGateway = async (
+    batch: SweepBatch,
+    run: (gateway: {
+      service: import('../../gateway/src/core/treasuryWorkflowService').TreasuryWorkflowService;
+      send: (from: Wallet, emergencyAction?: 'approve' | 'execute') => Promise<TransactionReceipt>;
+      operator: (
+        from: Wallet,
+      ) => import('../../gateway/src/core/treasuryWorkflowService').TreasuryWorkflowMutationContext;
+      prepareAgain: () => Promise<unknown>;
+    }) => Promise<void>,
+  ) => {
     process.env.SETTLEMENT_ACTIVITY_DATABASE_URL ??= `postgres://${process.env.DB_HOST}:${process.env.DB_PORT}/postgres`;
     const { createUserActionEnginePostgres } =
       await import('../../gateway/tests/helpers/userActionEnginePostgres');
@@ -372,31 +378,100 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
         { assertEnabled: () => undefined },
       );
       const now = await chain.now();
-      const operator = withdrawalOperator(treasury.address, now);
-      jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
-      const prepared = (await service.prepareExactSweep(batch.id, config, operator)) as {
-        txRequest: { to: string; data: string };
+      const operator = (from: Wallet) => withdrawalOperator(from.address, now);
+      const send = async (from: Wallet, emergencyAction?: 'approve' | 'execute') => {
+        const signer = operator(from);
+        if (emergencyAction) signer.signerPolicy!.actionClass = 'governance';
+        jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+        const { txRequest } = (await service.prepareExactSweep(
+          batch.id,
+          config,
+          signer,
+          emergencyAction,
+        )) as { txRequest: { to: string; data: string } };
+        jest.restoreAllMocks();
+        const { to, data } = txRequest;
+        return (await (await from.sendTransaction({ to, data })).wait())!;
       };
+      await run({
+        service,
+        send,
+        operator,
+        prepareAgain: () => service.prepareExactSweep(batch.id, config, operator(treasury)),
+      });
+    } finally {
       jest.restoreAllMocks();
-      const { to, data } = prepared.txRequest;
-      const receipt = (await (await treasury.sendTransaction({ to, data })).wait())!;
+      await gateway.close();
+    }
+  };
+
+  it('executes a batch that the Gateway prepared, from the authorization to the match', async () => {
+    const receiver = new Wallet(id('payout receiver')).address;
+    await chain.rotatePayoutReceiver(receiver);
+    await accrueFees();
+    const batch = await approvedBatch('PLATFORM_FEE', '10000000', receiver);
+    await withGateway(batch, async ({ service, send, operator, prepareAgain }) => {
+      const receipt = await send(treasury);
       await chain.finalize();
       await ingest();
       expect(await unmatched()).toContain(receipt.hash);
 
       const input = { matchedSweepTxHash: receipt.hash };
-      expect(await service.markSweepBatchExecuted(batch.id, input, operator)).toMatchObject({
+      expect(
+        await service.markSweepBatchExecuted(batch.id, input, operator(treasury)),
+      ).toMatchObject({ status: 'EXECUTED', matched_sweep_tx_hash: receipt.hash });
+      expect(await unmatched()).not.toContain(receipt.hash);
+      expect(
+        await service.resolveExactSweep(batch.id, referenceOf(batch), operator(treasury)),
+      ).toMatchObject({ status: 'executed', protocol: 'order_v2' });
+      await expect(prepareAgain()).rejects.toThrow();
+    });
+  });
+
+  it('executes an approved batch in an emergency only as two administrators prepared and sent it', async () => {
+    const receiver = new Wallet(id('emergency receiver')).address;
+    await chain.rotatePayoutReceiver(receiver);
+    await accrueFees();
+    const batch = await approvedBatch('PLATFORM_FEE', '10000000', receiver);
+    const [approver, executor] = chain.admins as [Wallet, Wallet];
+    const registry = (await chain.escrow.recoveryRegistry()).toLowerCase();
+    const administrator = executor.address.toLowerCase();
+    await withGateway(batch, async ({ service, send, operator }) => {
+      await expect(send(executor, 'execute')).rejects.toThrow(/no current emergency approval/);
+      jest.restoreAllMocks();
+      await send(approver, 'approve');
+      const receipt = await send(executor, 'execute');
+      await chain.finalize();
+      await ingest();
+      expect(await unmatched()).toContain(receipt.hash);
+
+      const normal = prepared(batch, receipt);
+      for (const emergencyExecution of [
+        undefined,
+        {},
+        { registry, administrator: approver.address.toLowerCase() },
+        { registry: chain.escrowAddress.toLowerCase(), administrator },
+      ])
+        await expect(match(batch, receipt, { ...normal, emergencyExecution })).rejects.toThrow(
+          /emergency execution of this sweep differs/,
+        );
+      expect((await queries.getSweepBatchDetail(batch.id))?.batch.status).toBe('APPROVED');
+
+      const input = { matchedSweepTxHash: receipt.hash };
+      expect(
+        await service.markSweepBatchExecuted(batch.id, input, operator(treasury)),
+      ).toMatchObject({
         status: 'EXECUTED',
-        matched_sweep_tx_hash: receipt.hash,
+        metadata: { exactSweepPreparation: { emergencyExecution: { registry, administrator } } },
+      });
+      expect(await queries.getTreasuryClaimEventByBatchId(batch.id)).toMatchObject({
+        payout_receiver: receiver.toLowerCase(),
+        triggered_by: administrator,
       });
       expect(await unmatched()).not.toContain(receipt.hash);
-      expect(await service.resolveExactSweep(batch.id, referenceOf(batch), operator)).toMatchObject(
-        { status: 'executed', protocol: 'order_v2' },
-      );
-      await expect(service.prepareExactSweep(batch.id, config, operator)).rejects.toThrow();
-    } finally {
-      jest.restoreAllMocks();
-      await gateway.close();
-    }
+      expect(await matcher.revalidateMatchedBatch(batch.id)).toMatchObject({
+        transactionHash: receipt.hash,
+      });
+    });
   });
 });

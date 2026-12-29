@@ -164,7 +164,7 @@ function actorIdentity(actor: string): string {
     .replace(/\|0x[0-9a-f]{40}$/i, '');
 }
 
-function isSameActor(left: string | null, right: string): boolean {
+export function isSameActor(left: string | null, right: string): boolean {
   return left !== null && actorIdentity(left) === actorIdentity(right);
 }
 

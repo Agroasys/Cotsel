@@ -66,6 +66,8 @@ export interface LedgerEntry {
   canonicality_observed_block_hash: string | null;
   canonicality_depth: number | null;
   canonicality_stable_block_number: number | null;
+  /** The approved resolution that took this order escrow V2 entry out of the books. */
+  reversed_by_resolution_id?: number | null;
 }
 
 export interface LedgerEntryWithState extends LedgerEntry {

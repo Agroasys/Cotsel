@@ -9,12 +9,15 @@ import {
   getAccountingPeriodById,
   getSweepBatchDetail,
   getTreasuryClaimEventByBatchId,
+  listOrderV2ChainLosses,
+  listOrderV2EntriesNotCounted,
   listQuarantinedOrderV2Fees,
   listUnmatchedOrderV2Sweeps,
   listLedgerEntryAccountingProjections,
   listSweepBatches,
   readOrderV2Liability,
 } from '../database/queries';
+import type { OrderV2ChainLoss } from '../database/queries/orderV2Resolutions';
 import {
   AccountingPeriod,
   LedgerEntryAccountingProjection,
@@ -415,15 +418,37 @@ function periodIssue(
   };
 }
 
+const CHAIN_LOSS_ISSUES: Record<
+  OrderV2ChainLoss['problem'],
+  [code: string, owner: TreasuryCloseIssue['owner'], message: string]
+> = {
+  LOST_SWEEP: [
+    'ORDER_V2_SWEEP_LEFT_CHAIN',
+    'TREASURY',
+    'The withdrawal of an executed batch is no longer in the block that it was matched in',
+  ],
+  LOST_FEE: [
+    'ORDER_V2_FEE_LEFT_CHAIN',
+    'FINANCE',
+    'A batch paid out a fee whose block left the chain, and no approved entry replaces it',
+  ],
+  HELD: [
+    'ORDER_V2_HELD_FOR_CUSTODY',
+    'TREASURY',
+    'Custody and security look at this order or withdrawal',
+  ],
+};
+
 /** Everything about the money of order escrow V2 that holds the close, beyond its entries and batches. */
 async function loadOrderV2PeriodIssues(
   endsAt: Date,
   unread: string | null,
   reconciliationGate: Pick<ReconciliationGateService, 'readOrderV2Review'>,
 ): Promise<TreasuryCloseIssue[]> {
-  const [quarantinedFees, unmatchedSweeps, reviewIssues] = await Promise.all([
+  const [quarantinedFees, unmatchedSweeps, losses, reviewIssues] = await Promise.all([
     listQuarantinedOrderV2Fees(endsAt),
     listUnmatchedOrderV2Sweeps(endsAt),
+    listOrderV2ChainLosses(endsAt),
     findOrderV2ReviewIssues(endsAt, () => reconciliationGate.readOrderV2Review()),
   ]);
   return [
@@ -436,6 +461,13 @@ async function loadOrderV2PeriodIssues(
         fee.quarantine_reason,
         { feeEventId: fee.id, amountRaw: fee.amount_raw, transactionHash: fee.tx_hash },
         fee.order_key,
+      ),
+    ),
+    ...losses.map((loss) =>
+      periodIssue(
+        ...CHAIN_LOSS_ISSUES[loss.problem],
+        { feeEventId: loss.id, amountRaw: loss.amount_raw, transactionHash: loss.tx_hash },
+        loss.order_key,
       ),
     ),
     ...unmatchedSweeps.map((sweep) =>
@@ -469,13 +501,17 @@ export async function loadTreasuryAccountingPeriodClosePacket(
   const withOrderV2 = scopes.includes('V2');
   // Before the events are read: a later run only adds later events.
   const unreadOrderV2 = withOrderV2 ? await findUnreadOrderV2Period(period.ends_at) : null;
-  const [allEntries, batches, orderV2Issues, orderV2Liability] = await Promise.all([
+  const [allEntries, batches, orderV2Issues, orderV2Liability, notCounted] = await Promise.all([
     loadAllAccountingEntriesUpTo(period.ends_at),
     loadAllSweepBatchesForPeriod(periodId),
     withOrderV2 ? loadOrderV2PeriodIssues(period.ends_at, unreadOrderV2, reconciliationGate) : [],
     withOrderV2 ? readOrderV2Liability(period.starts_at, period.ends_at) : null,
+    withOrderV2 ? listOrderV2EntriesNotCounted() : new Set<number>(),
   ]);
-  const entries = allEntries.filter((entry) => scopes.includes(scopeOfTrade(entry.trade_id)));
+  const entries = allEntries.filter(
+    (entry) =>
+      scopes.includes(scopeOfTrade(entry.trade_id)) && !notCounted.has(entry.ledger_entry_id),
+  );
 
   const batchReports = (
     await Promise.all(batches.map((batch) => loadTreasuryBatchTraceReport(batch.id)))

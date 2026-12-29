@@ -24,6 +24,7 @@ import type {
 import { pool } from '../connection';
 import { getLedgerEntryAccountingProjection } from './accountingProjections';
 import { assertLedgerEntryCanonical } from './chainCanonicality';
+import { explainFeeUsedTwice } from './ledger';
 
 export async function createSweepBatch(data: {
   batchKey: string;
@@ -356,7 +357,7 @@ export async function addSweepBatchEntry(data: {
     return result.rows[0];
   } catch (error) {
     await client.query('ROLLBACK');
-    throw error;
+    throw explainFeeUsedTwice(error);
   } finally {
     client.release();
   }

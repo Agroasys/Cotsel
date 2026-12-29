@@ -176,6 +176,9 @@ describe('treasury router auth scope', () => {
   test.each([
     ['POST', '/exports'],
     ['GET', '/exports/consolidated'],
+    ['GET', '/order-v2/exceptions'],
+    ['POST', '/internal/order-v2/fee-events/1/resolutions'],
+    ['POST', '/internal/order-v2/resolutions/1/decision'],
     ['GET', '/accounting-periods/1/close-packet'],
     ['GET', '/exports/8f8b1320-e081-4887-8c3b-87497d39c483'],
     ['GET', '/exports/8f8b1320-e081-4887-8c3b-87497d39c483/entries'],

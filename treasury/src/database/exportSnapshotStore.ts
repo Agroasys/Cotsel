@@ -180,10 +180,11 @@ export class ExportSnapshotStore {
                 q.count AS "quarantinedFeeCount", q.total AS "quarantinedFeeAmountRaw"
          FROM (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
                FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NOT NULL
-                 AND canonicality_state <> 'ORPHANED' AND $2 = 'V1') e,
+                 AND canonicality_state <> 'ORPHANED' AND reversed_by_resolution_id IS NULL AND $2 = 'V1') e,
               (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
-               FROM treasury_order_v2_fee_events WHERE created_at <= $1 AND disposition = 'QUARANTINED'
-                 AND orphaned_at IS NULL) q`,
+               FROM treasury_order_v2_fee_events
+               JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id AND fee.standing = 'QUARANTINED'
+               WHERE created_at <= $1) q`,
         [job.cutoff, job.scope],
       );
       if (BigInt(count) > BigInt(maxRows)) throw new Error('Export job size limit exceeded');

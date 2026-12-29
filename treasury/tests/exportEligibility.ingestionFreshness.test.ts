@@ -83,6 +83,7 @@ function makeEntry(overrides: Partial<LedgerEntryWithState> = {}): LedgerEntryWi
  */
 function serviceWith(ingestionFreshness: IngestionFreshnessReader): TreasuryEligibilityService {
   return new TreasuryEligibilityService({
+    listHeldEntries: async () => new Set(),
     ingestionFreshness,
     canonicalityVerifier: alwaysCanonicalVerifier(),
     canonicalityWriter: recordingCanonicalityWriter().writer,

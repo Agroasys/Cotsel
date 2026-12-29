@@ -27,6 +27,19 @@ export {
   recordOrderV2FeeEvent,
   sumOrderV2OutstandingFees,
 } from './queries/orderV2Fees';
+export {
+  decideOrderV2Resolution,
+  findBatchOfMovedSweep,
+  findOrderV2FeeEvent,
+  findOrderV2Resolution,
+  insertOrderV2Resolution,
+  listHeldOrderV2Entries,
+  listOrderV2ChainLosses,
+  listOrderV2EntriesNotCounted,
+  listOrderV2Exceptions,
+  listStandingEntryIds,
+  withSweepRebinding,
+} from './queries/orderV2Resolutions';
 export { upsertBankPayoutConfirmation } from './queries/bankPayouts';
 export {
   countLedgerEntriesByCanonicality,

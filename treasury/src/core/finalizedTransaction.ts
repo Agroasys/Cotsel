@@ -19,6 +19,7 @@ const escrow = new Interface([
 const orderEscrow = new Interface([
   'function governanceSource() view returns(address)',
   'function asset() view returns(address)',
+  'function recoveryRegistry() view returns(address)',
 ]);
 export type TreasurySweepWitness = {
   id: string;
@@ -53,8 +54,11 @@ export type FinalizedTransactionVerdict =
       escrowAddress: string;
       tokenAddress: string;
       treasuryIdentity: string;
-      /** Order escrow V2 only: who sent the transaction and what it called. */
-      call?: { sender: string; data: string };
+      /**
+       * Order escrow V2 only: who sent the transaction and what it called. `emergencyRegistry` is set when it
+       * called the recovery registry of the escrow instead of the escrow itself.
+       */
+      call?: { sender: string; data: string; emergencyRegistry?: string };
       finalizedEvidence: TreasuryFinalizedEvidence;
       logs: ReadonlyArray<SettlementLog>;
     }
@@ -136,7 +140,6 @@ export class FinalizedTransactionVerifier {
               );
             if (
               receipt.hash.toLowerCase() !== txHash.toLowerCase() ||
-              receipt.to?.toLowerCase() !== getAddress(rail.escrowAddress).toLowerCase() ||
               !block?.hash ||
               block.hash.toLowerCase() !== receipt.blockHash.toLowerCase()
             )
@@ -149,6 +152,16 @@ export class FinalizedTransactionVerifier {
               return getAddress(abi.decodeFunctionResult(method, answer)[0]).toLowerCase();
             };
             const isOrderV2 = rail.protocol === 'order_v2';
+            // Administrators withdraw in an emergency through the registry that this escrow names itself.
+            const calledTo = receipt.to?.toLowerCase();
+            const isEmergency =
+              isOrderV2 &&
+              calledTo !== getAddress(rail.escrowAddress).toLowerCase() &&
+              calledTo === (await readAddress(orderEscrow, 'recoveryRegistry', rail.escrowAddress));
+            if (!isEmergency && calledTo !== getAddress(rail.escrowAddress).toLowerCase())
+              throw new TreasuryReceiptEvidenceError(
+                'Treasury claim receipt does not match its approved escrow and canonical block',
+              );
             const [roles, tokenAddress, transaction] = isOrderV2
               ? await Promise.all([
                   readAddress(orderEscrow, 'governanceSource', rail.escrowAddress),
@@ -164,7 +177,11 @@ export class FinalizedTransactionVerifier {
             if (isOrderV2 && !transaction)
               throw new TreasuryReceiptEvidenceError('Treasury sweep call is not available');
             const call = transaction
-              ? { sender: transaction.from.toLowerCase(), data: transaction.data.toLowerCase() }
+              ? {
+                  sender: transaction.from.toLowerCase(),
+                  data: transaction.data.toLowerCase(),
+                  ...(isEmergency ? { emergencyRegistry: calledTo } : {}),
+                }
               : undefined;
             if (tokenAddress !== getAddress(rail.usdcAddress).toLowerCase())
               throw new TreasuryReceiptEvidenceError(

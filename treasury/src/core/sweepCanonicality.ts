@@ -32,7 +32,7 @@ const TRANSITIONS_REQUIRING_CANONICAL_ENTRIES: ReadonlySet<SweepBatchStatus> = n
 
 export interface SweepEntryCanonicality {
   ledgerEntryId: number;
-  canonicalityState: ChainCanonicalityState;
+  canonicalityState: ChainCanonicalityState | 'HELD';
 }
 
 export class SweepCanonicalityError extends Error {

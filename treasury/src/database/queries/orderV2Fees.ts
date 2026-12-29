@@ -269,9 +269,12 @@ export interface QuarantinedOrderV2Fee {
 
 export async function listQuarantinedOrderV2Fees(endsAt: Date): Promise<QuarantinedOrderV2Fee[]> {
   const result = await pool.query<QuarantinedOrderV2Fee>(
-    `SELECT id, order_key, amount_raw, quarantine_reason, tx_hash
+    `SELECT id, order_key, amount_raw, tx_hash,
+            COALESCE(quarantine_reason, 'The entries of this fee were reversed by an approved resolution')
+              AS quarantine_reason
      FROM treasury_order_v2_fee_events
-     WHERE disposition = 'QUARANTINED' AND orphaned_at IS NULL AND occurred_at <= $1
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id AND fee.standing = 'QUARANTINED'
+     WHERE occurred_at <= $1
      ORDER BY id`,
     [endsAt],
   );
@@ -294,9 +297,10 @@ const SWEEP_COLUMNS = `id, sweep_batch_reference, sweep_receiver, amount_raw, tx
 export async function findOrderV2Sweep(
   batchReference: string,
   txHash: string,
-): Promise<OrderV2Sweep | null> {
-  const result = await pool.query<OrderV2Sweep>(
-    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events
+): Promise<(OrderV2Sweep & { held: boolean }) | null> {
+  const result = await pool.query<OrderV2Sweep & { held: boolean }>(
+    `SELECT ${SWEEP_COLUMNS}, fee.held FROM treasury_order_v2_fee_events
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id
      WHERE disposition = 'SWEPT' AND orphaned_at IS NULL AND sweep_batch_reference = $1 AND tx_hash = $2`,
     [batchReference, txHash],
   );
@@ -306,11 +310,9 @@ export async function findOrderV2Sweep(
 /** Fees that left the escrow without a batch of Treasury that says why. */
 export async function listUnmatchedOrderV2Sweeps(endsAt: Date): Promise<OrderV2Sweep[]> {
   const result = await pool.query<OrderV2Sweep>(
-    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events sweep
-     WHERE disposition = 'SWEPT' AND orphaned_at IS NULL AND occurred_at <= $1
-       AND NOT EXISTS (
-         SELECT 1 FROM treasury_claim_events claim
-         WHERE claim.source_event_id = 'order_v2:' || sweep.id AND claim.matched_sweep_batch_id IS NOT NULL)
+    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id AND fee.standing = 'UNMATCHED'
+     WHERE occurred_at <= $1
      ORDER BY id`,
     [endsAt],
   );
