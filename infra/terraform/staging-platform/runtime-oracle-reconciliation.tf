@@ -78,7 +78,22 @@ locals {
     }
   }
 
-  reconciliation_environment = [
+  # Version 2 keeps its own evidence. Its second node is the fallback provider of version 1, so that secret must
+  # hold one URL.
+  order_v2_reconciliation_environment = var.order_v2_reconciliation == null ? {} : {
+    ADDRESS              = var.order_v2_reconciliation.escrow_address
+    CODEHASH             = var.order_v2_reconciliation.codehash
+    DEPLOYMENT_BLOCK     = tostring(var.order_v2_reconciliation.deployment_block)
+    GOVERNANCE_SOURCE    = var.order_v2_reconciliation.governance_source
+    GOVERNANCE_CODEHASH  = var.order_v2_reconciliation.governance_codehash
+    INDEXER_GRAPHQL_URL  = "http://indexer-graphql.cotsel-staging.internal:4350/graphql"
+    INDEXER_COVERAGE_URL = "http://indexer-graphql.cotsel-staging.internal:8090/coverage"
+    FUNDING_BUCKET       = var.order_v2_reconciliation.funding_bucket
+    FUNDING_REGION       = var.region
+    FUNDING_PUBLIC_KEYS  = jsonencode({ (var.order_v2_reconciliation.funding_key_id) = var.order_v2_reconciliation.funding_public_key })
+  }
+
+  reconciliation_environment = concat([
     { name = "COTSEL_ENVIRONMENT", value = "staging" },
     { name = "CHAIN_ID", value = tostring(local.base_sepolia_chain_id) },
     { name = "DB_HOST", value = local.postgres_host },
@@ -112,14 +127,19 @@ locals {
     { name = "RECONCILIATION_REQUIRE_CONTAINER_SAFE_INDEXER_URL", value = "true" },
     { name = "SETTLEMENT_RUNTIME", value = "base-sepolia" },
     { name = "USDC_ADDRESS", value = var.base_sepolia_usdc_address },
-  ]
+    ], [
+    for name, value in local.order_v2_reconciliation_environment :
+    { name = "RECONCILIATION_ORDER_ESCROW_V2_${name}", value = value }
+  ])
 
-  reconciliation_secrets = [
+  reconciliation_secrets = concat([
     { name = "DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.platform["database/reconciliation/runtime"].arn}:password::" },
     { name = "DB_USER", valueFrom = "${aws_secretsmanager_secret.platform["database/reconciliation/runtime"].arn}:username::" },
     { name = "RPC_FALLBACK_URLS", valueFrom = aws_secretsmanager_secret.platform["rpc-base-sepolia-fallback"].arn },
     { name = "RPC_URL", valueFrom = aws_secretsmanager_secret.platform["rpc-base-sepolia-primary"].arn },
-  ]
+    ], var.order_v2_reconciliation == null ? [] : [
+    { name = "RECONCILIATION_ORDER_ESCROW_V2_WITNESS_RPC_URL", valueFrom = aws_secretsmanager_secret.platform["rpc-base-sepolia-fallback"].arn },
+  ])
 
   reconciliation_container = {
     name                   = "reconciliation"
