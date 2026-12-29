@@ -96,7 +96,7 @@ interface WindowOutcome {
 
 export interface OrderV2Accounting {
   indexer: Pick<OrderV2IndexerClient, 'fetchProcessedBlock'>;
-  ingestion: Pick<OrderV2FeeIngestion, 'ingest'>;
+  ingestion: Pick<OrderV2FeeIngestion, 'ingest' | 'orphanMovedEvents'>;
 }
 
 function createOrderV2Accounting(
@@ -239,8 +239,10 @@ export class TreasuryIngestionService {
   private async ingestV2(): Promise<TreasuryIngestionResult> {
     if (!this.orderV2) throw new Error('Order escrow V2 is not configured');
     const { indexer, ingestion } = this.orderV2;
-    const started = await readOrderV2Cursor(ORDER_V2_FEE_CURSOR);
     const head = await this.verifier.resolveStableHead();
+    // Before the cursor is read, because this can move it back.
+    if (head) await ingestion.orphanMovedEvents(this.verifier, head.finalizedBlockNumber);
+    const started = await readOrderV2Cursor(ORDER_V2_FEE_CURSOR);
     if (!head)
       return this.blocked('Settlement RPC did not report a finalized head for order escrow V2', {
         orderV2Watermark: started.blockNumber,
@@ -260,6 +262,8 @@ export class TreasuryIngestionService {
       started.blockNumber,
       toBlock,
     );
+    // The chain can also change during the run. The cursor then stays where the orphaning put it.
+    await ingestion.orphanMovedEvents(this.verifier, stableBlockNumber);
     const coverage = provenCoverage(nextBlockNumber);
     await advanceOrderV2Cursor(ORDER_V2_FEE_CURSOR, started, nextBlockNumber, coverage);
     return {

@@ -4,8 +4,8 @@
 import { OrderEscrowV2__factory } from '@agroasys/sdk';
 import type { OrderChain } from '../../../oracle/tests/helpers/orderChain';
 
-/** Reads the fees of the escrow on this local chain into the configured database, up to the final block. */
-export async function ingestionOf(chain: OrderChain) {
+/** The real fee ingestion on this local chain. Only the indexer is replaced, by the logs of the chain itself. */
+async function accountingOf(chain: OrderChain) {
   // Loaded late: these modules read the configuration of the test database.
   const { OrderV2FeeIngestion } = await import('../../src/core/orderV2FeeIngestion');
   const { ORDER_V2_FEE_EVENTS } = await import('../../src/indexer/orderV2Client');
@@ -53,5 +53,26 @@ export async function ingestionOf(chain: OrderChain) {
     },
     reader,
   );
+  return { ingestion, deployment };
+}
+
+/** Reads the fees of the escrow on this local chain into the configured database, up to the final block. */
+export async function ingestionOf(chain: OrderChain) {
+  const { ingestion } = await accountingOf(chain);
   return async () => ingestion.ingest(0, (await chain.provider.getBlock('finalized'))!.number);
+}
+
+/** One run of the version 2 worker, with its cursor and its check for a reorganized chain. */
+export async function ingestionRunsOf(chain: OrderChain) {
+  const { TreasuryIngestionService } = await import('../../src/core/ingestion');
+  const { ChainCanonicalityVerifier } = await import('../../src/core/chainCanonicality');
+  const { ingestion } = await accountingOf(chain);
+  const service = new TreasuryIngestionService({
+    verifier: new ChainCanonicalityVerifier({ provider: chain.provider }),
+    orderV2: {
+      indexer: { fetchProcessedBlock: () => chain.provider.getBlockNumber() },
+      ingestion,
+    },
+  });
+  return () => service.ingestOnce('V2');
 }

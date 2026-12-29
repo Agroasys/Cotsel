@@ -11,8 +11,9 @@
  */
 import { pool } from '../connection';
 import type { PoolClient } from 'pg';
-import type { ChainMismatchReason } from '../../core/chainCanonicality';
 import type {
+  ChainMismatchReason,
+  OrphanedVerdict,
   ChainCanonicalityCounts,
   ChainCanonicalityState,
   LedgerChainReorgEvent,
@@ -143,23 +144,115 @@ export async function recordLedgerEntryOrphaned(
       [data.ledgerEntryId],
     );
 
-    // Replay from the affected height so the canonical events that now occupy
-    // it are ingested. The watermark only ever moves backwards here; a run that
-    // has already passed this block must return to it. Every cursor is written,
-    // also one below the block: that waits for a run which is saving its cursor
-    // right now, and then takes back what that run saved. The worker locks these
-    // rows in its own order, so the table lock comes first: no row is held while
-    // this waits for another.
-    await client.query('LOCK TABLE treasury_ingestion_state IN EXCLUSIVE MODE');
-    await client.query(
-      `UPDATE treasury_ingestion_state
-       SET next_block_number = LEAST(next_block_number, $1),
-           updated_at = NOW()`,
-      [data.blockNumber],
-    );
+    await rewindCursors(client, data.blockNumber);
 
     await client.query('COMMIT');
     return revoked;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Replay from the affected height so the canonical events that now occupy it are
+ * ingested. The watermark only ever moves backwards here; a run that has already
+ * passed this block must return to it. Every named cursor is written, also one
+ * below the block: that waits for a run which is saving its cursor right now, and
+ * then takes back what that run saved. The worker locks these rows in its own
+ * order, so the table lock comes first: no row is held while this waits for
+ * another.
+ */
+async function rewindCursors(
+  client: PoolClient,
+  blockNumber: number,
+  onlyCursor?: string,
+): Promise<void> {
+  await client.query('LOCK TABLE treasury_ingestion_state IN EXCLUSIVE MODE');
+  await client.query(
+    `UPDATE treasury_ingestion_state
+     SET next_block_number = LEAST(next_block_number, $1),
+         updated_at = NOW()
+     WHERE $2::text IS NULL OR cursor_name = $2`,
+    [blockNumber, onlyCursor ?? null],
+  );
+}
+
+/**
+ * Takes one fee event of order escrow V2 out of the books, because the chain no longer has it. Its ledger entries
+ * lose their standing with it. A quarantined fee and a withdrawal have none, so the evidence names the event.
+ */
+export async function recordOrderV2FeeEventOrphaned(data: {
+  feeEventId: number;
+  verdict: OrphanedVerdict;
+  cursorName: string;
+  actor: string;
+}): Promise<void> {
+  const { feeEventId, verdict, cursorName, actor } = data;
+  const entries = await pool.query<{
+    id: number;
+    entry_key: string;
+    trade_id: string;
+    tx_hash: string;
+    block_number: number;
+    payout_state: PayoutState | null;
+  }>(
+    `SELECT e.id, e.entry_key, e.trade_id, e.tx_hash, e.block_number,
+            (SELECT p.state FROM payout_lifecycle_events p WHERE p.ledger_entry_id = e.id
+             ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS payout_state
+     FROM treasury_ledger_entries e WHERE e.order_v2_fee_event_id = $1 ORDER BY e.id LIMIT 1`,
+    [feeEventId],
+  );
+  const observed = {
+    expectedBlockHash: verdict.expectedBlockHash,
+    observedBlockHash: verdict.observedBlockHash,
+    observedBlockNumber: verdict.observedBlockNumber,
+    observedLogIndex: verdict.observedLogIndex,
+    reorgDepth: verdict.depth,
+    stableBlockNumber: verdict.stableBlockNumber,
+    mismatchReason: verdict.reason,
+    detail: verdict.detail,
+  };
+  const [entry] = entries.rows;
+  if (entry) {
+    await recordLedgerEntryOrphaned({
+      ...observed,
+      ledgerEntryId: entry.id,
+      entryKey: entry.entry_key,
+      tradeId: entry.trade_id,
+      txHash: entry.tx_hash,
+      blockNumber: entry.block_number,
+      cancelFromState: canTransition(entry.payout_state, 'CANCELLED') ? entry.payout_state : null,
+      actor,
+    });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const orphaned = await client.query<{ block_number: number; tx_hash: string; subject: string }>(
+      `UPDATE treasury_order_v2_fee_events SET orphaned_at = NOW()
+       WHERE id = $1 AND orphaned_at IS NULL
+       RETURNING block_number, tx_hash, COALESCE(order_key, sweep_batch_reference) AS subject`,
+      [feeEventId],
+    );
+    const [event] = orphaned.rows;
+    if (event) {
+      await insertReorgEvidence(client, {
+        ...observed,
+        ledgerEntryId: null,
+        orderV2FeeEventId: feeEventId,
+        entryKey: `order_v2:${feeEventId}`,
+        tradeId: event.subject,
+        txHash: event.tx_hash,
+        blockNumber: event.block_number,
+      });
+      await rewindCursors(client, event.block_number, cursorName);
+    }
+    await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -209,13 +302,16 @@ interface OrphanedEntry {
   actor: string;
 }
 
-async function revokeEntry(
-  client: PoolClient,
-  data: OrphanedEntry,
-): Promise<{ evidenceId: number; payoutCancelled: boolean }> {
+interface ReorgEvidence extends Omit<OrphanedEntry, 'ledgerEntryId' | 'cancelFromState' | 'actor'> {
+  ledgerEntryId: number | null;
+  orderV2FeeEventId?: number;
+}
+
+async function insertReorgEvidence(client: PoolClient, data: ReorgEvidence): Promise<number> {
   const evidence = await client.query<{ id: number }>(
     `INSERT INTO treasury_chain_reorg_events (
           ledger_entry_id,
+          order_v2_fee_event_id,
           entry_key,
           trade_id,
           tx_hash,
@@ -228,10 +324,11 @@ async function revokeEntry(
           stable_block_number,
           mismatch_reason,
           detail
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         RETURNING id`,
     [
       data.ledgerEntryId,
+      data.orderV2FeeEventId ?? null,
       data.entryKey,
       data.tradeId,
       data.txHash,
@@ -246,6 +343,14 @@ async function revokeEntry(
       data.detail,
     ],
   );
+  return evidence.rows[0].id;
+}
+
+async function revokeEntry(
+  client: PoolClient,
+  data: OrphanedEntry,
+): Promise<{ evidenceId: number; payoutCancelled: boolean }> {
+  const evidenceId = await insertReorgEvidence(client, data);
 
   await client.query(
     `UPDATE treasury_ledger_entries
@@ -277,7 +382,7 @@ async function revokeEntry(
     payoutCancelled = true;
   }
 
-  return { evidenceId: evidence.rows[0].id, payoutCancelled };
+  return { evidenceId, payoutCancelled };
 }
 
 export async function listChainReorgEvents(params: {

@@ -85,6 +85,13 @@
       "file": "012_settlement_scopes.sql",
       "sha256": "d26560e3b21814c95903a48a04dbfb2f2103437c78b17250258e463ee8225cc4",
       "schema_sha256": "6047cf9ff261028c03b8cde89e2bc3d5f45a56d2af6bd7a427319afe9f5e5547"
+    },
+    {
+      "version": "202612290013",
+      "name": "order_v2_fee_recovery",
+      "file": "013_order_v2_fee_recovery.sql",
+      "sha256": "7352a4fd00c5c1ea6a25921559bcdd5d094590cd2ba8223a90a5eb206a255dd0",
+      "schema_sha256": "27c6e4acf58dfcdf288ea0659c8eb2693ab8c427c5aa0d3711c5f32f804ea61b"
     }
   ]
 }

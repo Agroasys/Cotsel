@@ -23,6 +23,7 @@ export {
   readOrderV2Cursor,
   hasOrderV2FeeEvents,
   readOrderV2Liability,
+  findNewestOrderV2FeeEvent,
   recordOrderV2FeeEvent,
   sumOrderV2OutstandingFees,
 } from './queries/orderV2Fees';
@@ -33,6 +34,7 @@ export {
   listChainReorgEvents,
   markLedgerEntryCanonical,
   recordLedgerEntryOrphaned,
+  recordOrderV2FeeEventOrphaned,
 } from './queries/chainCanonicality';
 export {
   getFiatDepositByProviderEventId,

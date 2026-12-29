@@ -410,7 +410,9 @@ export class ChainCanonicalityVerifier {
 /** Row shape of the append-only `treasury_chain_reorg_events` evidence table. */
 export interface LedgerChainReorgEvent {
   id: number;
-  ledger_entry_id: number;
+  /** Null for an order escrow V2 fee event that has no ledger entry. */
+  ledger_entry_id: number | null;
+  order_v2_fee_event_id: number | null;
   entry_key: string;
   trade_id: string;
   tx_hash: string;

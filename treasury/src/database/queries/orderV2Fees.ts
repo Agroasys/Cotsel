@@ -22,17 +22,21 @@ export async function recordOrderV2FeeEvent(
     // An order that earned its fees in a block that is gone may have been paid out already. The same earning in
     // a new block needs a decision, not a second entry. The lock waits for an orphaning that is not committed.
     const earlier = await client.query<{ orphaned: boolean }>(
-      `SELECT orphaned_at IS NOT NULL AS orphaned FROM treasury_order_v2_fee_events
+      `SELECT orphaned_at IS NOT NULL AND EXISTS (
+                SELECT 1 FROM treasury_ledger_entries entry WHERE entry.order_v2_fee_event_id = event.id
+              ) AS orphaned
+       FROM treasury_order_v2_fee_events event
        WHERE chain_id = $1 AND escrow_address = $2 AND order_key = $3 ORDER BY id FOR UPDATE`,
       [chainId, escrowAddress, orderKey],
     );
     const orphaned = earlier.rows.some((row: { orphaned: boolean }) => row.orphaned);
     const disposition = orphaned ? 'QUARANTINED' : effect.disposition;
-    const reason = orphaned
-      ? 'The fees of this order were recorded before in a block that left the chain'
-      : effect.disposition === 'QUARANTINED'
-        ? effect.reason
-        : null;
+    const reasons = [
+      ...(orphaned
+        ? ['The fees of this order were booked before in a block that left the chain']
+        : []),
+      ...(effect.disposition === 'QUARANTINED' ? [effect.reason] : []),
+    ];
     const stored = await client.query<{ id: number }>(
       `INSERT INTO treasury_order_v2_fee_events (
          chain_id, escrow_address, event_name, order_key, sweep_batch_reference, sweep_receiver, amount_raw,
@@ -49,7 +53,7 @@ export async function recordOrderV2FeeEvent(
         effect.disposition === 'SWEPT' ? effect.receiver : null,
         event.amountRaw,
         disposition,
-        reason,
+        reasons.join('. ') || null,
         event.txHash,
         event.logIndex,
         event.logIdentityHash,
@@ -106,6 +110,27 @@ export async function recordOrderV2FeeEvent(
   } finally {
     client.release();
   }
+}
+
+/** The last recorded event that Treasury still believes, with the identity that the chain must confirm. */
+export async function findNewestOrderV2FeeEvent({ chainId, escrowAddress }: Escrow): Promise<{
+  id: number;
+  txHash: string;
+  blockNumber: number;
+  blockHash: string;
+  logIndex: number;
+  logAddress: string;
+  logIdentityHash: string;
+} | null> {
+  const result = await pool.query(
+    `SELECT id, tx_hash AS "txHash", block_number AS "blockNumber", block_hash AS "blockHash",
+            log_index AS "logIndex", escrow_address AS "logAddress", log_identity_hash AS "logIdentityHash"
+     FROM treasury_order_v2_fee_events
+     WHERE chain_id = $1 AND escrow_address = $2 AND orphaned_at IS NULL
+     ORDER BY block_number DESC, log_index DESC LIMIT 1`,
+    [chainId, escrowAddress],
+  );
+  return result.rows[0] ?? null;
 }
 
 /** Where a run starts, and how many fees had left the chain by then. */
