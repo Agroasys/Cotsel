@@ -148,7 +148,9 @@ suite('batches of several order escrow V2 fees (postgres)', () => {
       [batch.id],
     );
     const { id: reversal } = await propose(fee.id, 'REVERSE');
-    await expect(decide(reversal)).rejects.toThrow(/payout partner has cannot be reversed/);
+    await expect(decide(reversal)).rejects.toThrow(
+      'A fee that a sweep batch or a payout partner has cannot be reversed',
+    );
     // The database refuses it too, with an approval in place.
     const owner = await database.connect();
     await owner.query('BEGIN');
@@ -172,6 +174,25 @@ suite('batches of several order escrow V2 fees (postgres)', () => {
     const [again] = await entriesOf(moved.id);
     await expect(approvedBatch('second handoff', moved.id)).rejects.toThrow(/was used before/);
     await expect(pay(again.id)).rejects.toThrow(/was used before/);
+  });
+
+  it('puts a fee only in a batch whose name on chain is recorded', async () => {
+    const { database, queries, periodId } = books;
+    const { entries } = await books.newFee();
+    const { id: batchId } = await queries.createSweepBatch({
+      batchKey: 'no name',
+      accountingPeriodId: periodId,
+      assetSymbol: 'USDC',
+      expectedTotalRaw: entries[0].amount_raw,
+      createdBy: 'maker',
+    });
+    await expect(
+      database.query(
+        `INSERT INTO sweep_batch_entries (sweep_batch_id, ledger_entry_id, entry_amount_raw, allocation_status, allocated_by)
+         VALUES ($1, $2, $3, 'ALLOCATED', 'maker')`,
+        [batchId, entries[0].id, entries[0].amount_raw],
+      ),
+    ).rejects.toThrow(/has no name on chain/);
   });
 
   it('gives the service no way to change what was handed out', async () => {
