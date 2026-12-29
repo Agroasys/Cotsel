@@ -2,17 +2,43 @@
 import type { Pool, PoolClient } from 'pg';
 import type { SettlementScope } from '../core/settlementScope';
 
-export async function readSourceGeneration(client: Pool | PoolClient): Promise<string> {
-  const guards = await client.query<{ count: string }>(`SELECT count(*)::text AS count
+/** The tables that an export of this scope reads. Decisions about version 2 never stop an export of version 1. */
+export function exportSourceTables(scope: SettlementScope): string[] {
+  return [
+    'treasury_ledger_entries',
+    'payout_lifecycle_events',
+    'bank_payout_confirmations',
+    'treasury_ingestion_state',
+    ...(scope === 'V2'
+      ? ['treasury_order_v2_resolutions', 'treasury_order_v2_resolution_decisions']
+      : []),
+  ];
+}
+
+export async function readSourceGeneration(
+  client: Pool | PoolClient,
+  scope: SettlementScope,
+): Promise<string> {
+  const tables = exportSourceTables(scope);
+  const guards = await client.query<{ count: string }>(
+    `SELECT count(*)::text AS count
     FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='public' AND c.relname IN ('treasury_ledger_entries','payout_lifecycle_events','bank_payout_confirmations','treasury_ingestion_state')
-      AND t.tgname='treasury_export_source_generation' AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal`);
-  if (guards.rows[0]?.count !== '4') throw new Error('Export source guard unavailable');
-  const result = await client.query<{ generation: string }>(`SELECT concat_ws(':',
+    WHERE n.nspname='public' AND c.relname = ANY($1)
+      AND t.tgname='treasury_export_source_generation' AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal`,
+    [tables],
+  );
+  if (guards.rows[0]?.count !== String(tables.length))
+    throw new Error('Export source guard unavailable');
+  const result = await client.query<{ generation: string }>(
+    `SELECT concat_ws(':',
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ledger_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_payout_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_bank_generation),
-    (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation)) AS generation`);
+    (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation),
+    CASE WHEN $1 = 'V2' THEN
+      (SELECT last_value::text || '/' || is_called::text FROM treasury_export_resolution_generation) END) AS generation`,
+    [scope],
+  );
   return result.rows[0].generation;
 }
 
@@ -43,7 +69,9 @@ export async function capturedSourcesMatch(
           IS DISTINCT FROM (c.captured_row - ARRAY['latest_state','latest_state_at','canonicality_state','canonicality_verified_at','canonicality_observed_block_hash','canonicality_depth','canonicality_stable_block_number'])
        OR COALESCE(s.payout, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'payout'
        OR COALESCE(s.bank, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'bank'
-       OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'`,
+       OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'
+       OR ($4 = 'V2' AND c.eligibility->>'eligibleForPayout' = 'true'
+           AND s.id IN (SELECT ledger_entry_id FROM treasury_order_v2_held_entries))`,
     [jobId, attempt, cutoff, scope],
   );
   return result.rows[0]?.mismatches === '0';
@@ -73,16 +101,17 @@ export async function compareCapturedSourcesWithTimeout(
 }
 
 /** Fence starts only after all earlier source writers have completed. */
-export async function captureQuiescentSourceGeneration(pool: Pool): Promise<string> {
+export async function captureQuiescentSourceGeneration(
+  pool: Pool,
+  scope: SettlementScope,
+): Promise<string> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query("SET LOCAL statement_timeout='500ms'");
     await client.query("SET LOCAL idle_in_transaction_session_timeout='500ms'");
-    await client.query(
-      'LOCK TABLE treasury_ledger_entries, payout_lifecycle_events, bank_payout_confirmations, treasury_ingestion_state IN SHARE MODE NOWAIT',
-    );
-    const generation = await readSourceGeneration(client);
+    await client.query(`LOCK TABLE ${exportSourceTables(scope).join(', ')} IN SHARE MODE NOWAIT`);
+    const generation = await readSourceGeneration(client, scope);
     await client.query('COMMIT');
     return generation;
   } catch (error) {

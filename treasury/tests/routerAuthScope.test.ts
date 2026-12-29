@@ -108,6 +108,9 @@ describe('treasury router auth scope', () => {
       approveSweepBatch: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { approved: true } });
       },
+      voidSweepBatch: (_req: Request, res: Response) => {
+        res.status(200).json({ success: true });
+      },
       authorizeExactSweep: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { authorized: true } });
       },

@@ -3,7 +3,7 @@
  */
 import type { RealizationReconciliationBinding } from '../core/accountingPolicy';
 import type { TradeReconciliationGate } from '../core/reconciliationGate';
-import { getLedgerEntryById } from '../database/queries';
+import { getLedgerEntryById, listStandingEntryIds } from '../database/queries';
 
 interface ReconciliationGateReader {
   assessTrades(tradeIds: string[]): Promise<Map<string, TradeReconciliationGate>>;
@@ -20,7 +20,8 @@ export async function resolveRealizationBinding(
   reconciliationGate: ReconciliationGateReader,
   entryId: number,
 ): Promise<RealizationReconciliationBinding | null> {
-  const entry = await getLedgerEntryById(entryId);
+  const [standingEntryId] = await listStandingEntryIds([entryId]);
+  const entry = standingEntryId === undefined ? null : await getLedgerEntryById(standingEntryId);
   if (!entry) {
     return null;
   }

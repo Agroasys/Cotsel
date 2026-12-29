@@ -22,7 +22,7 @@ jest.mock('../src/database/queries', () => ({
 }));
 jest.mock('../src/database/queries/sweepBatchTransitions', () => ({
   ...jest.requireActual('../src/database/queries/sweepBatchTransitions'),
-  readApprovedSweepExecution: jest.fn(),
+  authorizeSweepExecution: jest.fn(),
 }));
 
 const describePostgres = process.env.TREASURY_POSTGRES_TESTS === 'true' ? describe : describe.skip;
@@ -362,7 +362,7 @@ describePostgres('the payout gate of order escrow V2', () => {
         .mockResolvedValue([
           { id: 1, trade_id: paid, block_number: 100, log_address: ESCROW } as never,
         ]);
-      const prepare = jest.mocked(transitions.readApprovedSweepExecution);
+      const prepare = jest.mocked(transitions.authorizeSweepExecution);
       prepare.mockReset().mockResolvedValue({ batchId: 7 } as never);
       const controller = new TreasuryController();
       Reflect.set(controller, 'sweepGate', new SweepBatchGate(await payoutEligibility()));

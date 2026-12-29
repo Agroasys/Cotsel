@@ -53,6 +53,7 @@ import {
 import { SETTLEMENT_SCOPES, type SettlementScope } from '../core/settlementScope';
 import { assertFiatDepositState, FiatDepositConflictError } from '../core/fiatDeposit';
 import { assertValidTransition } from '../core/payout';
+import { voidOrderV2Batch } from '../core/sweepBatchVoid';
 import type { ChainCanonicalityState, LedgerChainReorgEvent } from '../core/chainCanonicality';
 import {
   closeAccountingPeriodScope,
@@ -68,6 +69,8 @@ import {
   getLedgerEntryAccountingProjection,
   getLatestPayoutState,
   getLedgerEntries,
+  getLedgerEntriesForEligibilityByIds,
+  listStandingEntryIds,
   getLedgerEntryById,
   getSweepBatchDetail,
   countLedgerEntriesByCanonicality,
@@ -83,7 +86,7 @@ import {
   upsertFiatDepositReference,
   upsertTreasuryPartnerHandoff,
 } from '../database/queries';
-import { readApprovedSweepExecution } from '../database/queries/sweepBatchTransitions';
+import { authorizeSweepExecution } from '../database/queries/sweepBatchTransitions';
 import { TreasuryPartnerHandoffConflictError } from '../core/treasuryPartnerHandoff';
 import {
   AccountingPeriodStatus,
@@ -830,6 +833,21 @@ export class TreasuryController {
     }
   }
 
+  async voidSweepBatch(req: Request<{ batchId: string }>, res: Response): Promise<void> {
+    try {
+      const body = requireObject<Record<string, unknown>>(req.body, 'body');
+      const batch = await voidOrderV2Batch({
+        batchId: parseBatchId(req.params.batchId),
+        actor: actorFor(req, body.actor as string | undefined),
+        reason: requireString(body.reason, 'reason'),
+        evidenceReference: requireString(body.evidenceReference, 'evidenceReference'),
+      });
+      res.status(200).json(success(batch));
+    } catch (error: unknown) {
+      sendMappedError(req, res, error, 'Failed to void sweep batch');
+    }
+  }
+
   async authorizeExactSweep(
     req: Request<{ batchId: string }, Record<string, never>, UpdateSweepBatchStatusBody>,
     res: Response,
@@ -841,7 +859,7 @@ export class TreasuryController {
       const detail = await getSweepBatchDetail(batchId);
       if (!detail) throw new HttpError(404, 'NotFound', 'Sweep batch not found');
       await this.sweepGate.assertBatch(detail, 'PAYOUT');
-      const preparation = await readApprovedSweepExecution(batchId, actor);
+      const preparation = await authorizeSweepExecution(batchId, actor);
       res.status(200).json(success(preparation));
     } catch (error: unknown) {
       if (isCallerSafeError(error)) {
@@ -1223,8 +1241,8 @@ export class TreasuryController {
       }
 
       if (requestedState === 'READY_FOR_EXTERNAL_HANDOFF') {
-        const entries = await getLedgerEntries({ tradeId: entry.trade_id, limit: 500, offset: 0 });
-        const candidate = entries.find((item) => item.id === entryId);
+        const [standingEntryId = entryId] = await listStandingEntryIds([entryId]);
+        const [candidate] = await getLedgerEntriesForEligibilityByIds([standingEntryId]);
         if (!candidate) {
           throw new HttpError(
             404,
@@ -1234,7 +1252,7 @@ export class TreasuryController {
         }
 
         const eligibility = await this.eligibility.assessEntries([candidate]);
-        const gate = eligibility.get(entryId);
+        const gate = eligibility.get(candidate.id);
         if (!gate?.eligibleForPayout) {
           throw new HttpError(
             409,

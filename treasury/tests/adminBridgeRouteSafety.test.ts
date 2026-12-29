@@ -195,6 +195,7 @@ describe('admin bridge route safety — close/sweep consumption paths', () => {
       addSweepBatchEntry: addSweepBatchEntryHandler,
       requestSweepBatchApproval: requestSweepBatchApprovalHandler,
       approveSweepBatch: approveSweepBatchHandler,
+      voidSweepBatch: jest.fn(),
       authorizeExactSweep: jest.fn((_req: Request, res: Response) => {
         res.status(200).json({ success: true });
       }),

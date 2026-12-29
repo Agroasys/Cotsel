@@ -25,10 +25,13 @@ async function readThroughBlock(): Promise<number> {
 }
 
 /**
- * Why Treasury cannot know yet which order escrow V2 fees and sweeps belong to a period, or null when it read the
- * final chain past the end of it. Read this before the events of the period: later runs only add later events.
+ * Why Treasury cannot know yet which order escrow V2 fees and sweeps happened until a moment, or null when it read the
+ * final chain past it. Read this before the events: later runs only add later events.
  */
-export async function findUnreadOrderV2Period(endsAt: Date): Promise<string | null> {
+export async function findUnreadOrderV2(
+  until: Date,
+  moment = 'the end of the period',
+): Promise<string | null> {
   if (!config.orderEscrowV2)
     return 'Treasury recorded order escrow V2 fees, but the order escrow V2 is not configured';
   const readThrough = await readThroughBlock();
@@ -37,9 +40,9 @@ export async function findUnreadOrderV2Period(endsAt: Date): Promise<string | nu
   try {
     const block = await provider?.getBlock(readThrough);
     if (!block) return 'The settlement RPC cannot say when the last read order escrow V2 block was';
-    return block.timestamp * 1000 > endsAt.getTime()
+    return block.timestamp * 1000 > until.getTime()
       ? null
-      : 'Treasury has not read the order escrow V2 past the end of the period';
+      : `Treasury has not read the order escrow V2 past ${moment}`;
   } catch {
     // The error can contain the address of the RPC provider with its key.
     return 'The settlement RPC cannot say when the last read order escrow V2 block was';

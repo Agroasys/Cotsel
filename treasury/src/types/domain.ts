@@ -106,6 +106,7 @@ export interface SweepBatch {
   matched_sweep_tx_hash: string | null;
   matched_sweep_block_number: string | null;
   matched_swept_at: Date | null;
+  exact_execution_authorized_at: Date | null;
   executed_by: string | null;
   closed_at: Date | null;
   closed_by: string | null;

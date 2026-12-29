@@ -219,6 +219,7 @@ const PUBLIC_FIELDS = [
   'indexerProcessedBlockNumber',
   'ingestedThroughBlockNumber',
   'nextTradeBlockNumber',
+  'nextOrderV2BlockNumber',
   'nextClaimBlockNumber',
   'tradeWatermark',
   'claimWatermark',

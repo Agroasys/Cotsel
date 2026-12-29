@@ -29,7 +29,7 @@ const EVENT_COLUMNS = `event.id, event.chain_id::text, event.escrow_address, eve
   event.tx_hash, event.log_index, event.log_identity_hash, event.block_number, event.block_hash, event.occurred_at,
   event.orphaned_at, fee.standing, fee.held`;
 const RESOLUTION_COLUMNS = `r.id, r.order_v2_fee_event_id, r.action, r.finding, r.components, r.sweep_evidence,
-  r.reason, r.evidence_reference, r.proposed_by, r.created_at, d.decision, d.decided_by, d.note, d.decided_at`;
+  r.entry_ids, r.reason, r.evidence_reference, r.proposed_by, r.created_at, d.decision, d.decided_by, d.note, d.decided_at`;
 
 export async function findOrderV2FeeEvent(
   id: number,
@@ -63,11 +63,10 @@ const LOST_SWEEP = `event.disposition = 'SWEPT' AND event.orphaned_at IS NOT NUL
         SELECT 1 FROM treasury_order_v2_fee_events present
         JOIN treasury_order_v2_fee_standing now_at ON now_at.fee_event_id = present.id AND now_at.standing = 'MATCHED'
         WHERE present.tx_hash = claim.tx_hash AND present.sweep_batch_reference = event.sweep_batch_reference))`;
-/** A fee that left the chain while a batch paid it out, and that no approved entry replaces. */
+/** A fee that a batch or a payout partner used, whose block left the chain, and that no approved entry replaces. */
 const LOST_FEE = `event.disposition <> 'SWEPT' AND event.orphaned_at IS NOT NULL AND EXISTS (
-    SELECT 1 FROM treasury_ledger_entries entry
-    JOIN sweep_batch_entries allocated ON allocated.ledger_entry_id = entry.id AND allocated.allocation_status = 'ALLOCATED'
-    JOIN sweep_batches batch ON batch.id = allocated.sweep_batch_id AND batch.status IN ('EXECUTED', 'HANDED_OFF', 'CLOSED')
+    SELECT 1 FROM treasury_order_v2_used_entries used
+    JOIN treasury_ledger_entries entry ON entry.id = used.ledger_entry_id
     WHERE entry.order_v2_fee_event_id = event.id AND entry.reversed_by_resolution_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM treasury_order_v2_entry_successors s WHERE s.ledger_entry_id = entry.id))`;
 
@@ -79,7 +78,7 @@ export async function listOrderV2Exceptions(page: {
   const events = await pool.query<OrderV2FeeEventRecord>(
     `SELECT ${EVENT_COLUMNS} FROM treasury_order_v2_fee_events event
      JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = event.id
-     WHERE fee.standing IN ('QUARANTINED', 'UNMATCHED') OR (fee.held AND event.orphaned_at IS NULL)
+     WHERE fee.standing IN ('QUARANTINED', 'UNMATCHED') OR fee.held
         OR (${LOST_SWEEP}) OR (${LOST_FEE})
      ORDER BY event.id LIMIT $1 OFFSET $2`,
     [page.limit, page.offset],
@@ -112,7 +111,7 @@ export async function listOrderV2ChainLosses(endsAt: Date): Promise<OrderV2Chain
     `SELECT * FROM (
        SELECT event.id, event.order_key, event.amount_raw, event.tx_hash,
               CASE WHEN ${LOST_SWEEP} THEN 'LOST_SWEEP' WHEN ${LOST_FEE} THEN 'LOST_FEE'
-                   WHEN fee.held AND event.orphaned_at IS NULL THEN 'HELD' END AS problem
+                   WHEN fee.held THEN 'HELD' END AS problem
        FROM treasury_order_v2_fee_events event
        JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = event.id
        WHERE event.occurred_at <= $1
@@ -124,24 +123,27 @@ export async function listOrderV2ChainLosses(endsAt: Date): Promise<OrderV2Chain
 
 /**
  * Entries that would count one fee twice in a period report: those that were reversed or left the chain without
- * being paid out, and those that replace an entry which a batch did pay out.
+ * being used, and those that replace an entry which was used.
  */
 export async function listOrderV2EntriesNotCounted(): Promise<Set<number>> {
   const result = await pool.query<{ id: number }>(
     `SELECT entry.id FROM treasury_ledger_entries entry
      WHERE entry.order_v2_fee_event_id IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM sweep_batch_entries a WHERE a.ledger_entry_id = entry.id AND a.allocation_status = 'ALLOCATED')
+       AND NOT EXISTS (SELECT 1 FROM treasury_order_v2_used_entries used WHERE used.ledger_entry_id = entry.id)
        AND (entry.reversed_by_resolution_id IS NOT NULL OR entry.canonicality_state = 'ORPHANED' OR EXISTS (
          SELECT 1 FROM treasury_order_v2_entry_successors s
-         JOIN sweep_batch_entries a ON a.ledger_entry_id = s.ledger_entry_id AND a.allocation_status = 'ALLOCATED'
+         JOIN treasury_order_v2_used_entries used ON used.ledger_entry_id = s.ledger_entry_id
          WHERE s.successor_id = entry.id))`,
   );
   return new Set(result.rows.map(({ id }: { id: number }) => id));
 }
 
 /** The entries whose proof on the chain now stands for the given ones. */
-export async function listStandingEntryIds(ledgerEntryIds: number[]): Promise<number[]> {
-  const result = await pool.query<{ id: number }>(
+export async function listStandingEntryIds(
+  ledgerEntryIds: number[],
+  queryable: Queryable = pool,
+): Promise<number[]> {
+  const result = await queryable.query<{ id: number }>(
     `SELECT COALESCE(s.successor_id, entry.id) AS id FROM treasury_ledger_entries entry
      LEFT JOIN treasury_order_v2_entry_successors s ON s.ledger_entry_id = entry.id
      WHERE entry.id = ANY($1) ORDER BY entry.id`,
@@ -152,12 +154,19 @@ export async function listStandingEntryIds(ledgerEntryIds: number[]): Promise<nu
 
 export async function listHeldOrderV2Entries(ledgerEntryIds: number[]): Promise<Set<number>> {
   const result = await pool.query<{ id: number }>(
-    `SELECT entry.id FROM treasury_ledger_entries entry
-     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = entry.order_v2_fee_event_id AND fee.held
-     WHERE entry.id = ANY($1)`,
+    'SELECT ledger_entry_id AS id FROM treasury_order_v2_held_entries WHERE ledger_entry_id = ANY($1)',
     [ledgerEntryIds],
   );
   return new Set(result.rows.map(({ id }: { id: number }) => id));
+}
+
+/** Whether custody holds this batch. The answer stays true until the transaction of the caller ends. */
+export async function isSweepBatchHeld(client: PoolClient, batchId: number): Promise<boolean> {
+  const result = await client.query<{ held: boolean }>(
+    'SELECT treasury_sweep_batch_held($1) AS held',
+    [batchId],
+  );
+  return result.rows[0].held;
 }
 
 /** The batch that this same signed withdrawal executed, when the block that it was matched in left the chain. */
@@ -266,8 +275,11 @@ export function insertOrderV2Resolution(
     if (refusal) throw new CallerSafeError(refusal);
     const inserted = await client.query<{ id: number }>(
       `INSERT INTO treasury_order_v2_resolutions
-         (order_v2_fee_event_id, action, finding, components, sweep_evidence, reason, evidence_reference, proposed_by)
-       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8) RETURNING id`,
+         (order_v2_fee_event_id, action, finding, components, sweep_evidence, reason, evidence_reference, proposed_by,
+          entry_ids)
+       VALUES ($1, $2::text, $3, $4::jsonb, $5::jsonb, $6, $7, $8, CASE WHEN $2::text = 'REVERSE' THEN ARRAY(
+         SELECT id FROM treasury_ledger_entries
+         WHERE order_v2_fee_event_id = $1 AND reversed_by_resolution_id IS NULL ORDER BY id) END) RETURNING id`,
       [
         proposal.feeEventId,
         proposal.action,
@@ -353,7 +365,7 @@ async function bookEntries(
 async function reverseEntries(
   client: PoolClient,
   event: OrderV2FeeEventRecord,
-  { id }: OrderV2Resolution,
+  { id, entry_ids: proposed }: OrderV2Resolution,
   actor: string,
 ): Promise<void> {
   const entries = await client.query<{ id: number; state: PayoutState | null; allocated: boolean }>(
@@ -366,6 +378,8 @@ async function reverseEntries(
      WHERE entry.order_v2_fee_event_id = $1 AND entry.reversed_by_resolution_id IS NULL ORDER BY entry.id`,
     [event.id],
   );
+  if (String(entries.rows.map((entry: { id: number }) => entry.id)) !== String(proposed))
+    throw new CallerSafeError('These are no longer the entries that the reversal was proposed for');
   if (entries.rows.some((entry: { allocated: boolean }) => entry.allocated))
     throw new CallerSafeError('A fee that a sweep batch holds cannot be reversed');
   for (const entry of entries.rows) {

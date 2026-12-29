@@ -4,6 +4,7 @@ import {
   Interface,
   JsonRpcProvider,
   getAddress,
+  isError,
   keccak256,
   toUtf8Bytes,
   type Provider,
@@ -253,12 +254,15 @@ export class FinalizedTransactionVerifier {
         logs: first.logs,
       };
     } catch (error) {
+      if (error instanceof TreasuryReceiptEvidenceError)
+        return { finalized: false, detail: error.message };
       return {
         finalized: false,
-        detail:
-          error instanceof TreasuryReceiptEvidenceError
-            ? error.message
-            : 'Independent treasury receipt verification is unavailable',
+        detail: 'Independent treasury receipt verification is unavailable',
+        // An answer that is a revert, or that cannot be decoded, says something about the contract. No answer does not.
+        ...(isError(error, 'CALL_EXCEPTION') || isError(error, 'BAD_DATA')
+          ? {}
+          : { unavailable: true as const }),
       };
     } finally {
       if (timer) clearTimeout(timer);

@@ -107,6 +107,9 @@ describe('treasury rate-limit wiring', () => {
       async approveSweepBatch(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },
+      async voidSweepBatch(_req: express.Request, res: express.Response) {
+        res.status(200).json({ success: true });
+      },
       async authorizeExactSweep(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },

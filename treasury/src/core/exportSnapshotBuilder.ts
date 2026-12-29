@@ -6,6 +6,7 @@ import { ExportSnapshotStore } from '../database/exportSnapshotStore';
 import {
   captureQuiescentSourceGeneration,
   compareCapturedSourcesWithTimeout,
+  exportSourceTables,
   readSourceGeneration,
 } from '../database/exportSnapshotVerification';
 import type { LedgerEntryForExport } from '../database/queries/ledger';
@@ -128,7 +129,7 @@ export class ExportSnapshotBuilder {
       const setAside = await this.store.sumSetAside(jobId, job.attempt);
       const clearedOrders =
         job.scope === 'V2' ? await this.store.listClearedTradeIds(jobId, job.attempt) : [];
-      const generation = await captureQuiescentSourceGeneration(this.db);
+      const generation = await captureQuiescentSourceGeneration(this.db, job.scope);
       if (
         !(await compareCapturedSourcesWithTimeout(
           this.db,
@@ -180,9 +181,9 @@ export class ExportSnapshotBuilder {
         await client.query("SET LOCAL statement_timeout = '500ms'");
         await client.query("SET LOCAL idle_in_transaction_session_timeout = '500ms'");
         await client.query(
-          'LOCK TABLE treasury_ledger_entries, payout_lifecycle_events, bank_payout_confirmations, treasury_ingestion_state IN SHARE MODE NOWAIT',
+          `LOCK TABLE ${exportSourceTables(job.scope).join(', ')} IN SHARE MODE NOWAIT`,
         );
-        if (generation !== (await readSourceGeneration(client)))
+        if (generation !== (await readSourceGeneration(client, job.scope)))
           throw new Error('Captured ledger sources changed');
         if (!context.chainVerifiedAt || Date.now() - context.chainVerifiedAt.getTime() > 30_000)
           throw new Error('Finalized chain verification expired before publication');

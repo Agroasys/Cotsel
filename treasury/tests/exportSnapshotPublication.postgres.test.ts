@@ -33,6 +33,7 @@ describePostgres('snapshot evidence publication across databases', () => {
     key: string,
     mode?:
       | 'incident'
+      | 'hold'
       | 'drift'
       | 'disabled'
       | 'ingestion'
@@ -186,6 +187,14 @@ describePostgres('snapshot evidence publication across databases', () => {
         ingestionFreshness: {
           assess: async (scope, options) => {
             // Only the last check before publication reads through the publishing connection.
+            if (mode === 'hold' && options?.executor)
+              await treasury.query(
+                `INSERT INTO treasury_order_v2_resolutions
+                   (order_v2_fee_event_id,action,finding,reason,evidence_reference,proposed_by)
+                 SELECT id,'ESCALATE','COMPROMISED_AUTHORITY','test','test','maker'
+                 FROM treasury_order_v2_fee_events WHERE order_key=$1`,
+                [word(scope === 'V2' ? '7' : '8')],
+              );
             if (mode === 'incident' && options?.executor)
               await reconciliation.query(
                 `INSERT INTO reconcile_order_containments (incident_reference,chain_id,escrow_address,order_key,
@@ -407,8 +416,6 @@ describePostgres('snapshot evidence publication across databases', () => {
       await setCursor('1 hour');
       await publish();
       await expect(build('v2-stale', undefined, 'V2')).rejects.toThrow('Ingestion evidence');
-      // The same stopped feed of version 2 does not hold version 1.
-      expect(await build('v1-beside-stale-v2')).toBe(true);
 
       await setCursor('0 seconds');
       await publish({ coverageComplete: false });
@@ -464,9 +471,18 @@ describePostgres('snapshot evidence publication across databases', () => {
         blockedAmountRaw: '0',
       });
 
+      // A decision that is written during the publication is not missed.
+      await expect(build('v2-hold', 'hold', 'V2')).rejects.toThrow(
+        'Captured ledger sources changed',
+      );
+
       await expect(build('v2-incident', 'incident', 'V2')).rejects.toThrow(
         'Reconciliation evidence changed',
       );
+
+      // Neither the stopped feed nor the decisions of version 2 hold version 1.
+      await setCursor('1 hour');
+      expect(await build('v1-beside-blocked-v2', 'hold')).toBe(true);
     } finally {
       await treasury.query(
         'DELETE FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NOT NULL',

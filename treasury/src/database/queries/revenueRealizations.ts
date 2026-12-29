@@ -9,7 +9,7 @@ import { rejectConcurrentWrite } from '../../core/transitionConcurrency';
 import type { RevenueRealization, SweepBatch } from '../../types';
 import { pool } from '../connection';
 import { getLedgerEntryAccountingFacts } from './accountingProjections';
-import { withSweepRebinding } from './orderV2Resolutions';
+import { listStandingEntryIds, withSweepRebinding } from './orderV2Resolutions';
 
 export async function createRevenueRealization(data: {
   finalizedSweepEvidence?: TreasuryFinalizedEvidence;
@@ -54,9 +54,11 @@ export async function createRevenueRealization(data: {
       throw new CallerSafeError('Ledger entry accounting facts not found');
     }
 
+    // A fee whose block was replaced is proven where it is now.
+    const [standingEntryId] = await listStandingEntryIds([data.ledgerEntryId], client);
     const entryBlock = await client.query<{ block_number: number }>(
       `SELECT block_number FROM treasury_ledger_entries WHERE id = $1`,
-      [data.ledgerEntryId],
+      [standingEntryId],
     );
     const entryBlockNumber = Number(entryBlock.rows[0]?.block_number);
     if (!Number.isFinite(entryBlockNumber)) {

@@ -53,9 +53,13 @@ export function registerExportSnapshotBoundsCases(
     try {
       await writer.query('BEGIN');
       await writer.query('UPDATE treasury_ingestion_state SET next_block_number=next_block_number');
-      await expect(captureQuiescentSourceGeneration(pool)).rejects.toThrow(/could not obtain lock/);
+      await expect(captureQuiescentSourceGeneration(pool, 'V1')).rejects.toThrow(
+        /could not obtain lock/,
+      );
       await writer.query('COMMIT');
-      await expect(captureQuiescentSourceGeneration(pool)).resolves.toEqual(expect.any(String));
+      await expect(captureQuiescentSourceGeneration(pool, 'V1')).resolves.toEqual(
+        expect.any(String),
+      );
     } finally {
       await writer.query('ROLLBACK');
       writer.release();
@@ -65,20 +69,20 @@ export function registerExportSnapshotBoundsCases(
   test('generation guards fail closed and runtime cannot reset the fence', async () => {
     const { pool, runtime } = connections();
     const { readSourceGeneration } = await import('../../src/database/exportSnapshotVerification');
-    const first = await readSourceGeneration(runtime);
+    const first = await readSourceGeneration(runtime, 'V1');
     const writer = await pool.connect();
     await writer.query('BEGIN');
     try {
       await writer.query('UPDATE treasury_ingestion_state SET next_block_number=next_block_number');
       await writer.query('ROLLBACK');
-      expect(await readSourceGeneration(runtime)).not.toBe(first);
+      expect(await readSourceGeneration(runtime, 'V1')).not.toBe(first);
       await expect(
         runtime.query("SELECT setval('treasury_export_ledger_generation', 1)"),
       ).rejects.toThrow(/permission denied/);
       await pool.query(
         'ALTER TABLE treasury_ledger_entries DISABLE TRIGGER treasury_export_source_generation',
       );
-      await expect(readSourceGeneration(runtime)).rejects.toThrow(/guard unavailable/);
+      await expect(readSourceGeneration(runtime, 'V1')).rejects.toThrow(/guard unavailable/);
     } finally {
       await writer.query('ROLLBACK');
       writer.release();

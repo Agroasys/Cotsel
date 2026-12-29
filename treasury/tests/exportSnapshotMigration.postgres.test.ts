@@ -223,7 +223,7 @@ describePostgres('treasury export snapshot migration', () => {
       const writer = await pool.connect();
       try {
         await verification.query('BEGIN');
-        const before = await readSourceGeneration(verification);
+        const before = await readSourceGeneration(verification, 'V2');
         expect(await capturedSourcesMatch(verification, job.id, 2, cutoff, 'V1')).toBe(true);
         await writer.query("SET lock_timeout = '100ms'");
         // Expensive comparison holds no financial write lock. Even a no-op write
@@ -231,7 +231,7 @@ describePostgres('treasury export snapshot migration', () => {
         await writer.query(
           'UPDATE treasury_ledger_entries SET trade_id=trade_id WHERE id=(SELECT min(id) FROM treasury_ledger_entries)',
         );
-        expect(await readSourceGeneration(verification)).not.toBe(before);
+        expect(await readSourceGeneration(verification, 'V2')).not.toBe(before);
         await verification.query('COMMIT');
       } finally {
         await verification.query('ROLLBACK');

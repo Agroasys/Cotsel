@@ -66,6 +66,8 @@ export interface OrderV2Resolution {
   finding: OrderV2ResolutionFinding | null;
   components: OrderV2FeeComponent[] | null;
   sweep_evidence: SweepEvidence | null;
+  /** The entries that a REVERSE is about. */
+  entry_ids: number[] | null;
   reason: string;
   evidence_reference: string;
   proposed_by: string;

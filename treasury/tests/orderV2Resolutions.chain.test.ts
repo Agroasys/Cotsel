@@ -1,233 +1,44 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  *
- * Resolving order escrow V2 exceptions: one person proposes, another decides, the chain is asked both times. The
- * compiled contract runs on a local chain that really goes back and mines the same signed transactions again.
+ * Resolving order escrow V2 exceptions: one person proposes, another decides, the chain is asked both times.
  */
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { Pool } from 'pg';
-import { treasurySweepBatchReference } from '@agroasys/sdk';
-import { id, Transaction, Wallet, type TransactionResponse } from 'ethers';
-import { OrderChain } from '../../oracle/tests/helpers/orderChain';
-import type { SweepBatch } from '../src/types';
-import type { ProposeResolution } from '../src/core/orderV2Resolutions';
-import { ingestionRunsOf, resolutionsOf } from './helpers/orderV2LocalChain';
-import {
-  applyTreasuryTestEnv,
-  provisionTreasuryDatabase,
-  runPostgresIntegrationTests,
-} from './helpers/treasuryPostgres';
+import { id } from 'ethers';
+import { DAY, startOrderV2Books, TERMS, type OrderV2Books } from './helpers/orderV2Books';
+import { runPostgresIntegrationTests } from './helpers/treasuryPostgres';
 
 const suite =
   runPostgresIntegrationTests && process.env.RUN_TREASURY_ORDER_CHAIN === 'true'
     ? describe
     : describe.skip;
-const DAY = 86_400;
-const PERIOD_ENDS = new Date('2100-01-01');
-const TERMS = {
-  total: 1_009_000_000n,
-  firstTranche: 595_000_000n,
-  finalTranche: 400_000_000n,
-  logisticsFee: 0n,
-  platformFees: 14_000_000n,
-};
-const CHECKER = 'service:gateway::finance-checker';
 
 suite('resolutions of order escrow V2 fee events (postgres)', () => {
   jest.setTimeout(180_000);
-  let chain: OrderChain;
-  let database: Pool;
-  let cleanup: (() => Promise<void>) | undefined;
-  let connection: typeof import('../src/database/connection');
-  let queries: typeof import('../src/database/queries');
-  let run: Awaited<ReturnType<typeof ingestionRunsOf>>;
-  let rail: Awaited<ReturnType<typeof resolutionsOf>>;
-  let closeIssues: () => Promise<string[]>;
-  let treasury: Wallet;
-  let periodId: number;
-
+  let books: OrderV2Books;
   beforeAll(async () => {
-    const provisioned = await provisionTreasuryDatabase('treasury_order_v2_resolve');
-    cleanup = provisioned.cleanup;
-    applyTreasuryTestEnv(provisioned.dbName);
-    jest.resetModules();
-    connection = await import('../src/database/connection');
-    queries = await import('../src/database/queries');
-    database = new Pool({
-      host: process.env.DB_HOST,
-      port: Number(process.env.DB_PORT),
-      database: provisioned.dbName,
-      user: process.env.DB_USER,
-      password: process.env.DB_PASSWORD,
-    });
-    chain = await OrderChain.start();
-    treasury = new Wallet(id('treasury'), chain.provider);
-    await chain.provider.send('anvil_setBalance', [treasury.address, '0x56BC75E2D63100000']);
-    const { config } = await import('../src/config');
-    config.chainId = chain.deployment.chainId;
-    config.orderEscrowV2 = {
-      escrowAddress: chain.escrowAddress.toLowerCase(),
-      indexerGraphqlUrl: 'unused',
-      codehash: chain.codehash,
-      deploymentBlock: 0,
-    };
-    run = await ingestionRunsOf(chain);
-    rail = await resolutionsOf(chain);
-    const { loadTreasuryAccountingPeriodClosePacket } = await import('../src/core/closeReporting');
-    const { ReconciliationGateService } = await import('../src/core/reconciliationGate');
-    closeIssues = async () =>
-      (
-        await loadTreasuryAccountingPeriodClosePacket(
-          periodId,
-          new ReconciliationGateService({ pool: null }),
-        )
-      ).blocking_issues
-        .map(({ code }) => code)
-        .filter((code) => /ORDER_V2_(FEE|SWEEP|HELD)/.test(code))
-        .sort();
-    ({ id: periodId } = await queries.createAccountingPeriod({
-      periodKey: 'resolutions',
-      startsAt: new Date('2020-01-01'),
-      endsAt: PERIOD_ENDS,
-      createdBy: 'maker',
-      metadata: {},
-    }));
+    books = await startOrderV2Books('treasury_order_v2_resolve');
   });
-  afterAll(async () => {
-    await chain?.stop();
-    await database?.end();
-    await connection?.closeConnection();
-    await cleanup?.();
-  });
-
-  const signedOf = async (sent: TransactionResponse) =>
-    Transaction.from((await chain.provider.getTransaction(sent.hash))!).serialized;
-  const release = async (orderKey: string) => {
-    const sent = await chain.escrow
-      .connect(chain.oracle)
-      .releaseOrigin(
-        orderKey,
-        id('origin requirements'),
-        id('custody'),
-        2_000_000_000n,
-        await chain.now(),
-      );
-    await sent.wait();
-    return sent;
-  };
-  const read = async () => {
-    await chain.finalize();
-    await run();
-  };
-  /** Treasury explains exactly the fees that the escrow holds, whatever was decided. */
-  const expectBalanced = async () =>
-    expect(
-      await queries.sumOrderV2OutstandingFees(
-        rail.deployment,
-        (await chain.provider.getBlock('finalized'))!.number,
-      ),
-    ).toBe(await chain.escrow.treasuryAccrued());
-  const eventOf = async (txHash: string) => {
-    const { rows } = await database.query(
-      'SELECT max(id) AS id FROM treasury_order_v2_fee_events WHERE tx_hash = $1',
-      [txHash],
-    );
-    return (await queries.findOrderV2FeeEvent(rows[0].id))!;
-  };
-  const propose = (
-    feeEventId: number,
-    action: ProposeResolution['action'],
-    extra: Partial<ProposeResolution> = {},
-  ) =>
-    rail.resolutions.propose({
-      feeEventId,
-      action,
-      finding: null,
-      components: null,
-      reason: 'test',
-      evidenceReference: 'case-1',
-      actor: 'service:gateway::treasury-maker',
-      ...extra,
-    });
-  const decide = (
-    resolutionId: number,
-    decision: 'APPROVED' | 'REJECTED' = 'APPROVED',
-    actor = CHECKER,
-  ) => rail.resolutions.decide({ resolutionId, decision, actor, note: null });
-  const entriesOf = async (feeEventId: number) =>
-    (
-      await database.query(
-        `SELECT id, component_type, amount_raw, reversed_by_resolution_id AS reversed
-         FROM treasury_ledger_entries WHERE order_v2_fee_event_id = $1 ORDER BY id`,
-        [feeEventId],
-      )
-    ).rows;
-  const proveEntries = () =>
-    database.query(
-      `UPDATE treasury_ledger_entries SET canonicality_state = 'CANONICAL', canonicality_verified_at = NOW()
-       WHERE canonicality_state = 'UNVERIFIED'`,
-    );
-  /** An approved batch for the whole fee of one event. */
-  const approvedBatch = async (key: string, feeEventId: number): Promise<SweepBatch> => {
-    await proveEntries();
-    const { id: batchId } = await queries.createSweepBatch({
-      batchKey: key,
-      accountingPeriodId: periodId,
-      assetSymbol: 'USDC',
-      expectedTotalRaw: '14000000',
-      payoutReceiverAddress: treasury.address,
-      createdBy: 'maker',
-    });
-    for (const entry of await entriesOf(feeEventId))
-      await queries.addSweepBatchEntry({
-        sweepBatchId: batchId,
-        ledgerEntryId: entry.id,
-        allocatedBy: 'maker',
-      });
-    await queries.updateSweepBatchStatus({ batchId, status: 'PENDING_APPROVAL', actor: 'maker' });
-    return queries.updateSweepBatchStatus({ batchId, status: 'APPROVED', actor: 'checker' });
-  };
-  const sweep = async (batch: SweepBatch) => {
-    const sent = await chain.escrow
-      .connect(treasury)
-      .claimTreasuryExact(
-        treasurySweepBatchReference(batch.id, batch.batch_key),
-        14_000_000n,
-        treasury.address,
-        (await chain.now()) + 3600,
-      );
-    return { sent, receipt: (await sent.wait())! };
-  };
-  const match = (batch: SweepBatch, { receipt }: Awaited<ReturnType<typeof sweep>>) =>
-    rail.matcher.matchApprovedBatch({
-      batchId: batch.id,
-      txHash: receipt.hash,
-      actor: 'executor',
-      exactPreparation: {
-        batchReference: treasurySweepBatchReference(batch.id, batch.batch_key),
-        transactionHash: receipt.hash,
-        blockHash: receipt.blockHash,
-      },
-    });
-  const closeBatch = async (batchId: number) =>
-    queries.updateSweepBatchStatus({
-      batchId,
-      status: 'CLOSED',
-      finalizedSweepEvidence: await rail.matcher.revalidateMatchedBatch(batchId),
-      actor: 'closer',
-    });
-  const stored = async (batchId: number) =>
-    (
-      await database.query(
-        `SELECT to_jsonb(b) - 'status' - 'closed_at' - 'closed_by' - 'updated_at' AS batch, to_jsonb(c) AS claim
-         FROM sweep_batches b JOIN treasury_claim_events c ON c.matched_sweep_batch_id = b.id WHERE b.id = $1`,
-        [batchId],
-      )
-    ).rows[0];
+  afterAll(() => books?.stop());
 
   it('books a fee without a signed division only by an exact, independently approved one', async () => {
+    const {
+      chain,
+      database,
+      queries,
+      treasury,
+      periodId,
+      closeIssues,
+      read,
+      expectBalanced,
+      eventOf,
+      propose,
+      decide,
+      entriesOf,
+      proveEntries,
+    } = books;
     const { orderKey } = await chain.fund({ feesKeptBeforeOrigin: 4_000_000n }, TERMS);
     await chain.advance(8 * DAY);
     const oracle = chain.escrow.connect(chain.oracle);
@@ -320,6 +131,26 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
   });
 
   it('closes a batch whose fee and withdrawal both moved, and never pays that fee again', async () => {
+    const {
+      chain,
+      queries,
+      periodId,
+      closeIssues,
+      signedOf,
+      release,
+      read,
+      expectBalanced,
+      eventOf,
+      propose,
+      decide,
+      entriesOf,
+      proveEntries,
+      approvedBatch,
+      sweep,
+      match,
+      closeBatch,
+      stored,
+    } = books;
     const { orderKey } = await chain.fund({}, TERMS);
     const before = await chain.provider.send('evm_snapshot', []);
     const released = await release(orderKey);
@@ -397,6 +228,23 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
   });
 
   it('keeps a withdrawal that disappeared blocked, with no way to approve it or pay again', async () => {
+    const {
+      chain,
+      queries,
+      periodId,
+      closeIssues,
+      release,
+      read,
+      expectBalanced,
+      eventOf,
+      propose,
+      decide,
+      entriesOf,
+      approvedBatch,
+      sweep,
+      match,
+      closeBatch,
+    } = books;
     const { orderKey } = await chain.fund({}, TERMS);
     const released = await release(orderKey);
     await read();
@@ -440,6 +288,18 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
   });
 
   it('holds an order for custody from the proposal until another person rejects the finding', async () => {
+    const {
+      chain,
+      queries,
+      closeIssues,
+      release,
+      read,
+      eventOf,
+      propose,
+      decide,
+      entriesOf,
+      approvedBatch,
+    } = books;
     const known = await closeIssues();
     const { orderKey } = await chain.fund({}, TERMS);
     const released = await release(orderKey);
@@ -459,15 +319,16 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
 
     const batch = await approvedBatch('held later', fee.id);
     await decide((await propose(fee.id, 'ESCALATE', { finding: 'UNCERTAIN_SIGNING' })).id);
-    const { readApprovedSweepExecution } =
+    const { authorizeSweepExecution } =
       await import('../src/database/queries/sweepBatchTransitions');
-    await expect(readApprovedSweepExecution(batch.id, 'executor')).rejects.toThrow(
-      /not proven canonical: \d+ \(HELD\)/,
+    await expect(authorizeSweepExecution(batch.id, 'executor')).rejects.toThrow(
+      /held for custody and security/,
     );
     expect(await queries.listHeldOrderV2Entries([entry.id])).toEqual(new Set([entry.id]));
   });
 
   it('names no batch for a withdrawal that Treasury never prepared', async () => {
+    const { chain, database, queries, treasury, closeIssues, read, propose, decide } = books;
     await (
       await chain.escrow
         .connect(treasury)
@@ -488,6 +349,19 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
   });
 
   it('stops a batch at a withdrawal that is held, before and after its execution', async () => {
+    const {
+      chain,
+      closeIssues,
+      release,
+      read,
+      eventOf,
+      propose,
+      decide,
+      approvedBatch,
+      sweep,
+      match,
+      closeBatch,
+    } = books;
     const { orderKey } = await chain.fund({}, TERMS);
     const released = await release(orderKey);
     await read();
@@ -509,6 +383,7 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
   });
 
   it('serves exceptions, proposals and decisions over HTTP', async () => {
+    const { chain } = books;
     const { config } = await import('../src/config');
     const { createRouter } = await import('../src/api/routes');
     const { TreasuryController } = await import('../src/api/controller');

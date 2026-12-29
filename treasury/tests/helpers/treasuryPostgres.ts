@@ -46,8 +46,13 @@ export async function dropTreasuryTestDatabase(admin: Pool, dbName: string): Pro
  * Applies the full manifest chain rather than the baseline alone: the
  * maker-checker guarantees these suites exercise live in migration 003, so a
  * baseline-only database would quietly test the schema they replaced.
+ *
+ * With a runtime role the migrations grant that role what the running service gets, and nothing more.
  */
-export async function provisionTreasuryDatabase(prefix: string): Promise<{
+export async function provisionTreasuryDatabase(
+  prefix: string,
+  runtimeRole?: { name: string; password: string },
+): Promise<{
   dbName: string;
   cleanup: () => Promise<void>;
 }> {
@@ -55,10 +60,17 @@ export async function provisionTreasuryDatabase(prefix: string): Promise<{
   const admin = adminPool();
   await admin.query(`CREATE DATABASE "${dbName}"`);
 
+  if (runtimeRole)
+    await admin.query(
+      `CREATE ROLE "${runtimeRole.name}" LOGIN PASSWORD '${runtimeRole.password}' NOSUPERUSER NOBYPASSRLS`,
+    );
+
   const pool = new Pool({
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 5432),
     database: dbName,
+    // One connection, because the role is a setting of the session.
+    max: 1,
     user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || 'postgres',
   });
@@ -68,6 +80,8 @@ export async function provisionTreasuryDatabase(prefix: string): Promise<{
       migrations: Array<{ file: string }>;
     };
 
+    if (runtimeRole)
+      await pool.query("SELECT set_config('app.runtime_db_user', $1, false)", [runtimeRole.name]);
     for (const migration of manifest.migrations) {
       await pool.query(readFileSync(resolve(databaseDir, migration.file), 'utf8'));
     }
@@ -80,6 +94,7 @@ export async function provisionTreasuryDatabase(prefix: string): Promise<{
     async cleanup() {
       try {
         await dropTreasuryTestDatabase(admin, dbName);
+        if (runtimeRole) await admin.query(`DROP ROLE "${runtimeRole.name}"`);
       } finally {
         await admin.end();
       }

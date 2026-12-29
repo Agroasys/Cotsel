@@ -93,6 +93,7 @@ export {
   recordSweepBatchExecution,
   updateSweepBatchStatus,
 } from './queries/sweepBatchTransitions';
+export { voidOrderV2SweepBatch } from './queries/sweepBatchVoid';
 export {
   createRevenueRealization,
   upsertPartnerHandoff,

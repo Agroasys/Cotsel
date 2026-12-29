@@ -175,6 +175,7 @@ describe('independent finalized treasury sweep receipts', () => {
     expect(result).toEqual({
       finalized: false,
       detail: 'Independent treasury receipt verification is unavailable',
+      unavailable: true,
     });
   });
 });

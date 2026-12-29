@@ -358,7 +358,7 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
       await import('../../gateway/tests/helpers/userActionEnginePostgres');
     const { withdrawalConfig, withdrawalOperator, withdrawalService } =
       await import('../../gateway/tests/helpers/treasuryWithdrawals');
-    const { readApprovedSweepExecution } =
+    const { authorizeSweepExecution } =
       await import('../src/database/queries/sweepBatchTransitions');
     const gateway = await createUserActionEnginePostgres();
     try {
@@ -368,7 +368,7 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
         config,
         async (path, body) =>
           path.endsWith('authorize-exact-execution')
-            ? readApprovedSweepExecution(batch.id, 'executor')
+            ? authorizeSweepExecution(batch.id, 'executor')
             : matcher.matchApprovedBatch({
                 batchId: batch.id,
                 txHash: body.matchedSweepTxHash as string,

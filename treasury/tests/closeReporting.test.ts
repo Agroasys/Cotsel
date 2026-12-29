@@ -9,7 +9,7 @@ process.env.INDEXER_GRAPHQL_URL =
 
 jest.mock('../src/core/orderV2PeriodCoverage', () => ({
   requiredScopes: jest.fn().mockResolvedValue(['V1']),
-  findUnreadOrderV2Period: jest.fn().mockResolvedValue(null),
+  findUnreadOrderV2: jest.fn().mockResolvedValue(null),
   findOrderV2ReviewIssues: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('../src/database/queries', () => ({
@@ -124,6 +124,7 @@ function makeBatch(overrides: Partial<SweepBatchWithPeriod> = {}): SweepBatchWit
     matched_sweep_tx_hash: '0xclaim',
     matched_sweep_block_number: '101',
     matched_swept_at: new Date('2026-03-22T12:00:00.000Z'),
+    exact_execution_authorized_at: null,
     executed_by: 'user:treasury-executor',
     closed_at: new Date('2026-03-23T12:00:00.000Z'),
     closed_by: 'user:treasury-closer',

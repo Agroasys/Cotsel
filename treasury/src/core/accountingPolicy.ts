@@ -226,6 +226,19 @@ export function assertSweepBatchRoleSeparation(params: {
   }
 }
 
+/** Whoever prepared a batch cannot take it back alone. */
+export function assertSweepBatchVoidSeparation(
+  batch: { created_by: string; approval_requested_by: string | null },
+  transitionChain: TransitionActorRecord[],
+  actor: string,
+): void {
+  if (
+    [batch.created_by, batch.approval_requested_by].some((maker) => isSameActor(maker, actor)) ||
+    heldRoles(transitionChain, actor).has('MAKER')
+  )
+    throw new CallerSafeError('Voiding a sweep batch requires a different actor than preparation');
+}
+
 /**
  * Closing an accounting period freezes a financial result, so it carries the
  * same two-person rule the sweep batches already had: whoever asked for the

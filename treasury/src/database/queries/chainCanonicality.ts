@@ -123,16 +123,17 @@ export async function recordLedgerEntryOrphaned(
       return { evidenceId: known.rows[0].id, payoutCancelled: false };
     }
 
-    const revoked = await revokeEntry(client, data);
+    const revoked = await revokeEntry(
+      client,
+      own ? { ...data, cancelFromState: own.cancelFromState } : data,
+    );
     for (const component of components) {
       if (component === own || component.canonicality_state === 'ORPHANED') continue;
       await revokeEntry(client, {
         ...data,
         ledgerEntryId: component.id,
         entryKey: component.entry_key,
-        cancelFromState: canTransition(component.payout_state, 'CANCELLED')
-          ? component.payout_state
-          : null,
+        cancelFromState: component.cancelFromState,
       });
     }
 
@@ -240,6 +241,12 @@ export async function recordOrderV2FeeEventOrphaned(data: {
       [feeEventId],
     );
     const [event] = orphaned.rows;
+    // An approval that this update waited for can have booked entries. The next run finds and revokes them.
+    const booked = await client.query(
+      'SELECT 1 FROM treasury_ledger_entries WHERE order_v2_fee_event_id = $1 LIMIT 1',
+      [feeEventId],
+    );
+    if (booked.rows[0]) throw new Error('The fee was booked while its block left the chain');
     if (event) {
       await insertReorgEvidence(client, {
         ...observed,
@@ -266,22 +273,34 @@ export async function recordOrderV2FeeEventOrphaned(data: {
  * so its entries lose their standing together. Empty for an entry of version 1.
  */
 async function lockOrderV2FeeComponents(client: PoolClient, ledgerEntryId: number) {
+  // Locked first and read afterwards, so that a payout which was being written is seen.
+  await client.query(
+    `SELECT id FROM treasury_ledger_entries
+     WHERE order_v2_fee_event_id = (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = $1)
+     ORDER BY id FOR UPDATE`,
+    [ledgerEntryId],
+  );
   const components = await client.query<{
     id: number;
     entry_key: string;
     canonicality_state: ChainCanonicalityState;
     payout_state: PayoutState | null;
+    used: boolean;
   }>(
     `SELECT e.id, e.entry_key, e.canonicality_state,
             (SELECT p.state FROM payout_lifecycle_events p WHERE p.ledger_entry_id = e.id
-             ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS payout_state
+             ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS payout_state,
+            EXISTS (SELECT 1 FROM treasury_order_v2_used_entries u WHERE u.ledger_entry_id = e.id) AS used
      FROM treasury_ledger_entries e
      WHERE e.order_v2_fee_event_id = (SELECT order_v2_fee_event_id FROM treasury_ledger_entries WHERE id = $1)
-     ORDER BY e.id
-     FOR UPDATE OF e`,
+     ORDER BY e.id`,
     [ledgerEntryId],
   );
-  return components.rows;
+  return components.rows.map(({ used, payout_state, ...component }) => ({
+    ...component,
+    // The money of a used entry is on its way or gone. Its state stays, and the missing block stops the next step.
+    cancelFromState: !used && canTransition(payout_state, 'CANCELLED') ? payout_state : null,
+  }));
 }
 
 interface OrphanedEntry {
@@ -456,8 +475,7 @@ export async function getIngestionStableBlock(): Promise<number | null> {
 
 type LockedCanonicality = {
   ledger_entry_id: number;
-  /** HELD: custody and security look at the order of this entry. */
-  canonicality_state: ChainCanonicalityState | 'HELD';
+  canonicality_state: ChainCanonicalityState;
 };
 
 function assertLockedRowsCanonical(rows: LockedCanonicality[]): void {
@@ -499,8 +517,7 @@ export async function assertSweepBatchEntriesCanonical(
 ): Promise<void> {
   const result = await client.query<LockedCanonicality>(
     `SELECT e.id AS ledger_entry_id,
-            CASE WHEN COALESCE(fee.held, false) THEN 'HELD'
-                 WHEN batch.status IN ('EXECUTED', 'HANDED_OFF') THEN COALESCE((
+            CASE WHEN batch.status IN ('EXECUTED', 'HANDED_OFF') THEN COALESCE((
                    SELECT later.canonicality_state FROM treasury_order_v2_entry_successors s
                    JOIN treasury_ledger_entries later ON later.id = s.successor_id
                    WHERE s.ledger_entry_id = e.id), e.canonicality_state)
@@ -508,7 +525,6 @@ export async function assertSweepBatchEntriesCanonical(
      FROM sweep_batch_entries sbe
      JOIN sweep_batches batch ON batch.id = sbe.sweep_batch_id
      JOIN treasury_ledger_entries e ON e.id = sbe.ledger_entry_id
-     LEFT JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = e.order_v2_fee_event_id
      WHERE sbe.sweep_batch_id = $1
        AND sbe.allocation_status = 'ALLOCATED'
      ORDER BY e.id

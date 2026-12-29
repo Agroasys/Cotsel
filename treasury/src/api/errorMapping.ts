@@ -34,6 +34,12 @@ export function mapValidationError(error: unknown, fallbackMessage: string): Map
     };
   }
 
+  // The database refuses every step of money that custody holds, or whose fee the chain does not have.
+  const { constraint, message } = error as { constraint?: string; message?: string };
+  if (constraint === 'treasury_order_v2_held' || constraint === 'treasury_order_v2_left_chain') {
+    return { statusCode: 409, body: failure('OrderV2Blocked', message ?? fallbackMessage) };
+  }
+
   // H-15. The losing writer of a maker-checker race is a conflict to re-read, not bad input.
   if (error instanceof TreasuryConcurrentTransitionError) {
     return { statusCode: 409, body: failure('ConcurrentTransition', error.message) };

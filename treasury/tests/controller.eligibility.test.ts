@@ -17,7 +17,8 @@ process.env.INDEXER_GRAPHQL_URL =
 
 jest.mock('../src/database/queries', () => ({
   ...jest.requireActual('../src/database/queries'),
-  getLedgerEntries: jest.fn(),
+  getLedgerEntriesForEligibilityByIds: jest.fn(),
+  listStandingEntryIds: jest.fn(),
   getLedgerEntriesForExport: jest.fn(),
   getLedgerExportSnapshot: jest.fn(),
   getLedgerEntryById: jest.fn(),
@@ -165,7 +166,10 @@ describe('TreasuryController eligibility gates', () => {
     );
 
     jest.mocked(queriesModule.getLedgerEntryById).mockResolvedValue(makeLedgerEntry(11, 'trade-1'));
-    jest.mocked(queriesModule.getLedgerEntries).mockResolvedValue([makeEntry(11)]);
+    jest.mocked(queriesModule.listStandingEntryIds).mockResolvedValue([11]);
+    jest
+      .mocked(queriesModule.getLedgerEntriesForEligibilityByIds)
+      .mockResolvedValue([makeEntry(11)]);
     jest
       .mocked(queriesModule.getLatestPayoutState)
       .mockResolvedValue(makePayoutEvent('PENDING_REVIEW'));
