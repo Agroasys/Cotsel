@@ -55,6 +55,7 @@ import { loadConfig } from './config';
 import { createIndexerAlerts } from './alerts';
 import { createQuarantinePool, QuarantineStore } from './quarantine';
 import {
+  createPoisonLogDeps,
   describeError,
   haltOnPoisonLog,
   reportPoisonLog,
@@ -62,10 +63,9 @@ import {
   type PoisonLogDeps,
   type PoisonLogInput,
 } from './poisonLog';
-import { ESCROW_ABI_FINGERPRINT, ORDER_ESCROW_V2_ABI_FINGERPRINT } from './preflight';
-import { orderEscrowV2Observation } from './orderEscrowV2Projection';
+import { ESCROW_ABI_FINGERPRINT } from './preflight';
+import { persistOrderEscrowV2Batch } from './orderEscrowV2Batch';
 import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
-import type { OrderEscrowV2Event } from './model';
 import { readProcessorCheckpoint } from './chainReadiness';
 import { reportDivergence, runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
@@ -85,15 +85,7 @@ const quarantine = new QuarantineStore(quarantinePool);
 const readCheckpoint = () => readProcessorCheckpoint(quarantinePool);
 const { alerts, dispatcher: notificationDispatcher } = createIndexerAlerts(config, quarantinePool);
 
-function poisonLogDeps(ctx: IndexerContext): PoisonLogDeps {
-  return {
-    quarantine,
-    alerts,
-    logger: {
-      error: (message, meta) => ctx.log.error(meta ?? {}, message),
-    },
-  };
-}
+const poisonLogDeps = createPoisonLogDeps(quarantine, alerts);
 
 const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -950,46 +942,7 @@ export async function processOrderEscrowV2Batch(
   ctx: IndexerContext,
   poisonDeps: PoisonLogDeps = poisonLogDeps(ctx),
 ): Promise<void> {
-  const events: OrderEscrowV2Event[] = [];
-  const logs: Omit<PoisonLogInput, 'reason' | 'error'>[] = [];
-  for (const block of ctx.blocks) {
-    for (const log of block.logs) {
-      if (log.address.toLowerCase() !== ESCROW_ADDRESS) continue;
-      const raw = {
-        abiFingerprint: ORDER_ESCROW_V2_ABI_FINGERPRINT,
-        blockNumber: block.header.height,
-        blockHash: block.header.hash,
-        txHash: safeTransactionHash(log),
-        log,
-      };
-      try {
-        const event = orderEscrowV2Observation(
-          config.chainId,
-          ESCROW_ADDRESS,
-          block.header,
-          log,
-          raw.txHash,
-        );
-        events.push(event);
-        logs.push({ ...raw, eventName: event.eventName });
-      } catch (error) {
-        return haltOnPoisonLog(poisonDeps, { ...raw, reason: 'UNDECODABLE', error });
-      }
-    }
-  }
-
-  try {
-    if (events.length) await ctx.store.upsert(events);
-  } catch (error) {
-    if (isNonRetryablePersistenceError(error)) {
-      const failure = new Error(
-        `Order escrow V2 batch persistence failed: ${describeError(error)}`,
-      );
-      for (const log of logs)
-        await reportPoisonLog(poisonDeps, { ...log, reason: 'HANDLER_FAILURE', error: failure });
-    }
-    throw error;
-  }
+  return persistOrderEscrowV2Batch(ctx, config.chainId, ESCROW_ADDRESS, poisonDeps);
 }
 
 let selectedRpcUrl: string | null = null;

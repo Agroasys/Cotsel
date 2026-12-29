@@ -1,3 +1,4 @@
+import type { IndexerContext } from './handlerContext';
 import type { PoisonLogReason, QuarantinedLogEntry } from './quarantine';
 
 /**
@@ -41,6 +42,19 @@ export interface PoisonLogDeps {
   quarantine: { recordPoisonLog(entry: QuarantinedLogEntry): Promise<void> };
   alerts: { poisonLogDetected(entry: QuarantinedLogEntry): Promise<void> };
   logger: { error(message: string, meta?: Record<string, unknown>): void };
+}
+
+export function createPoisonLogDeps(
+  quarantine: PoisonLogDeps['quarantine'],
+  alerts: PoisonLogDeps['alerts'],
+) {
+  return (ctx: IndexerContext): PoisonLogDeps => ({
+    quarantine,
+    alerts,
+    logger: {
+      error: (message, meta) => ctx.log.error(meta ?? {}, message),
+    },
+  });
 }
 
 export function describeError(error: unknown): string {
