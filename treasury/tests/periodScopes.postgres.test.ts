@@ -384,4 +384,45 @@ describePostgres('closing a period of two settlement versions', () => {
     await expect(close('user:approver')).rejects.toThrow('already closed for V1');
     expect((await queries.getAccountingPeriodById(periodId))?.status).toBe('PENDING_CLOSE');
   });
+
+  describe('an earlier release that does not know version 2', () => {
+    /** Exactly what it runs: no packet, and every ledger entry in one export. */
+    const close = () =>
+      queries.updateAccountingPeriodStatus({ periodId, status: 'CLOSED', actor: 'user:approver' });
+    const capture = async () => {
+      const job = await database.query(
+        `INSERT INTO treasury_export_jobs (id, caller_id, idempotency_key_hash, request_hash, cutoff, status, attempt,
+           access_expires_at)
+         VALUES (gen_random_uuid(), 'test', $1, $1, NOW(), 'BUILDING', 1, NOW() + INTERVAL '1 hour') RETURNING id`,
+        [String((nextLog += 1)).padStart(64, '0')],
+      );
+      return database.query(
+        `INSERT INTO treasury_export_rows (job_id, attempt, position, ledger_entry_id, captured_row, source_evidence)
+         SELECT $1, 1, row_number() OVER (ORDER BY e.id) - 1, e.id, to_jsonb(e), '{}'::jsonb
+         FROM treasury_ledger_entries e`,
+        [job.rows[0].id],
+      );
+    };
+    beforeEach(() =>
+      queries.updateAccountingPeriodStatus({
+        periodId,
+        status: 'PENDING_CLOSE',
+        actor: 'user:maker',
+      }),
+    );
+
+    it('closes and exports as before while version 2 has no money', async () => {
+      await entry('7', '100', 10);
+      expect((await capture()).rowCount).toBe(1);
+      expect((await close()).status).toBe('CLOSED');
+    });
+
+    it('cannot close a period without the evidence, or export the fees of version 2', async () => {
+      await entry('7', '100', 10);
+      await bookOrder(ORDER, '1004', 20);
+      await expect(close()).rejects.toThrow('treasury_period_close_needs_its_evidence');
+      expect((await queries.getAccountingPeriodById(periodId))?.status).toBe('PENDING_CLOSE');
+      await expect(capture()).rejects.toThrow('treasury_export_rows_are_of_one_version');
+    });
+  });
 });

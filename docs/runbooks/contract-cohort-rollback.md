@@ -299,17 +299,19 @@ Retire it only after the evidence-retention period is approved.
 ## Recovery release for order escrow V2
 
 A service refuses a database that has a migration missing from its manifest.
-The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliation, relayer and indexer databases.
+The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliation, relayer, Treasury and indexer databases.
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery source for review is commit `e14cf4139570973e9465a662e68f21c172309fe5`.
+The recovery source for review is commit `b111126ed3f526d040fd63ffbf915aa79ab0575a`.
 It uses `0b0635c8` with the nonce policy, replay evidence and rebuild hold migrations.
 It restricts database access and subscribes to all escrow logs.
 It handles unpause binding and treasury sweep events. It has no V2 behavior.
 
 Changes to this source:
 
+- The 29 December release adds the Oracle loss review, order run and Treasury fee migrations. The earlier source `e14cf413` refuses these databases.
+  The Treasury exports of this source leave the fees of version 2 out.
 - The 27 December release adds the indexer rebuild hold. Both releases must accept this migration before deployment.
 - The 26 December release added the Gateway nonce policy and indexer replay evidence. The earlier source `d5d50daf` refuses these migrations.
 
@@ -385,8 +387,12 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 20. Verify readiness, complete reconciliation and the required approval before resuming settlement.
 
 If a count is not zero, do not deploy the recovery release. It cannot service a V2 order.
+Do not return the backend to a release without V2 either. That release does not see the handover and delivery of a V2 order, so it could treat a delivered order as late.
 Keep the V2 release with intake paused and correct it forward.
 Record the observed counts even while the V2 execution hold is active.
+
+Once Treasury recorded a V2 fee event, the database refuses to close an accounting period without the evidence of a full close.
+The recovery release cannot give that evidence. Close such a period with the V2 release.
 
 ### Count V2 obligations
 
@@ -468,7 +474,7 @@ It services one funded trade in three steps on the same databases:
 3. The release under test returns and makes the final payment.
 
 After each step the test compares every finalized dispatch record with its earlier content.
-Before each step the release checks the migration history of the Gateway, Oracle, reconciliation, relayer and indexer databases.
+Before each step the release checks the migration history of the Gateway, Oracle, reconciliation, relayer, Treasury and indexer databases.
 The proof uses fixture keys and two loopback hostnames for one synthetic chain.
 It does not establish independent provider, deployed-image, custody or managed-failover acceptance.
 
