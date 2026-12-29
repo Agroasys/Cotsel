@@ -5,6 +5,7 @@ import {
   requireReviewedOrderEscrowCode,
 } from '@agroasys/sdk';
 import { keccak256, type JsonRpcProvider, type Log, type TransactionReceipt } from 'ethers';
+import { inGroups } from '../utils/inGroups';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
 /** Every event that funds an order, protects its money or moves it. */
@@ -46,6 +47,11 @@ export type ReviewScope = {
   logRange: number;
   orderKey: string;
   fundingBlock: number;
+  /**
+   * The blocks with financial events of this order, when both witnesses already gave the same complete history of
+   * the escrow. Without them the whole chain since the funding is read, which takes longer every day.
+   */
+  eventBlocks?: number[];
   originalFunding: OriginalOrderFunding;
   checkpoint: { number: number; hash: string };
 };
@@ -60,6 +66,16 @@ export type OrderChainEvent = {
   /** In the format of the indexer. */
   parameters: Record<string, unknown>;
 };
+
+/** Enough to read years of blocks within minutes, and few enough for one provider. */
+export const LOG_REQUESTS_AT_ONCE = 8;
+
+export function blockRanges(first: number, last: number, size: number) {
+  const ranges: { fromBlock: number; toBlock: number }[] = [];
+  for (let fromBlock = first; fromBlock <= last; fromBlock += size)
+    ranges.push({ fromBlock, toBlock: Math.min(fromBlock + size - 1, last) });
+  return ranges;
+}
 
 const canonical = (value: unknown) =>
   typeof value === 'bigint'
@@ -96,17 +112,18 @@ export async function collectOrderEvidence(provider: JsonRpcProvider, scope: Rev
     if (!event) throw new Error('Reviewed escrow ABI is incomplete');
     return event.topicHash;
   });
-  const logs: Log[] = [];
-  for (let fromBlock = scope.fundingBlock; fromBlock <= blockTag; fromBlock += scope.logRange) {
-    logs.push(
-      ...(await provider.getLogs({
+  const ranges = scope.eventBlocks
+    ? [...new Set(scope.eventBlocks)].map((block) => ({ fromBlock: block, toBlock: block }))
+    : blockRanges(scope.fundingBlock, blockTag, scope.logRange);
+  const logs = (
+    await inGroups(ranges, LOG_REQUESTS_AT_ONCE, (range) =>
+      provider.getLogs({
         address: scope.escrow,
         topics: [eventTopics, scope.orderKey],
-        fromBlock,
-        toBlock: Math.min(fromBlock + scope.logRange - 1, blockTag),
-      })),
-    );
-  }
+        ...range,
+      }),
+    )
+  ).flat();
   logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
   if (!logs.length) throw new Error('The chain witness has no event history of this order');
   const events = await Promise.all(logs.map((log) => readEvent(provider, scope, log)));
