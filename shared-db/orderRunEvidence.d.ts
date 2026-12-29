@@ -10,6 +10,21 @@ export const ORDER_RUN_SCHEMA: 'cotsel.order-escrow-v2-run.v1';
 export type OrderReviewResult =
   'reconciled' | 'not_reconciled' | 'missing_binding' | 'not_on_chain';
 
+/** The signed export of the application that a run compared with the chain. */
+export interface OrderFundingExportEvidence {
+  exportId: string;
+  service: string;
+  /** The key that signed the export, not the key of the run. */
+  keyId: string;
+  /** The version of the stored file. Null when an operator gave the file by hand. */
+  version: string | null;
+  createdAt: string;
+  /** Every funding that the application had recorded by then is in the export. */
+  cutoff: string;
+  recordCount: number;
+  recordsDigest: string;
+}
+
 export interface OrderRunManifest {
   schemaVersion: typeof ORDER_RUN_SCHEMA;
   runKey: string;
@@ -27,6 +42,7 @@ export interface OrderRunManifest {
   checkpointAt: string;
   /** Fees that the escrow holds for Treasury at the checkpoint, in raw units. The events explain exactly this. */
   treasuryAccrued: string;
+  fundingExport: OrderFundingExportEvidence;
   /** Every order that the chain or the application names, with its own financial review. */
   orders: Array<{ orderKey: string; result: OrderReviewResult }>;
   gaps: Array<{ kind: string; orderKey: string | null; eventName: string }>;

@@ -76,9 +76,16 @@ export async function findOrderV2ReviewIssues(
     return [
       issue('ORDER_V2_REVIEW_UNAVAILABLE', blockedReasons.join('; '), { runKey, blockedReasons }),
     ];
-  const { checkpoint, checkpointAt, treasuryAccrued } = manifest;
-  const evidence = { runKey, checkpointBlock: checkpoint.number, checkpointAt };
-  if (!(Date.parse(checkpointAt) > endsAt.getTime()))
+  const { checkpoint, checkpointAt, fundingExport, treasuryAccrued } = manifest;
+  const { exportId, cutoff } = fundingExport;
+  const evidence = {
+    runKey,
+    checkpointBlock: checkpoint.number,
+    checkpointAt,
+    fundingExportId: exportId,
+    fundingCutoff: cutoff,
+  };
+  if (![checkpointAt, cutoff].every((at) => Date.parse(at) > endsAt.getTime()))
     return [
       issue(
         'ORDER_V2_REVIEW_BEFORE_PERIOD_END',

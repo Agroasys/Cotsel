@@ -2,21 +2,20 @@ import { readFile } from 'node:fs/promises';
 import type { OrderRunManifest } from '@agroasys/shared-db/orderRunEvidence';
 import type { FindingSigner } from './core/findingSigner';
 import { RunLease, createLeaseOwner } from './core/runLease';
-import type { OrderRunResult, OrderRuns } from './database/orderRuns';
+import type { OrderRunResult, OrderRuns, OrderRunScope } from './database/orderRuns';
 import { readDeployment } from './order-v2-coverage-cli';
-import { connectWitnesses, describeError } from './order-v2-inputs';
-import { reviewAllOrders } from './orderV2DeploymentReview';
+import { describeError } from './order-v2-inputs';
 
 /** One durable, signed review. A review that cannot decide is stored as failed and is no evidence. */
 export async function recordRun(
-  deployment: { chainId: number; escrowAddress: string },
+  scope: OrderRunScope,
   review: (assertHeld: () => void) => Promise<OrderRunResult>,
   runs: OrderRuns,
   signer: FindingSigner,
   { leaseTtlMs, leaseHeartbeatMs }: { leaseTtlMs: number; leaseHeartbeatMs: number },
 ): Promise<OrderRunManifest> {
   const owner = createLeaseOwner();
-  const runKey = await runs.start(deployment, owner, leaseTtlMs);
+  const runKey = await runs.start(scope, owner, leaseTtlMs);
   if (!runKey) throw new Error('Another worker is reviewing this deployment');
   const lease = new RunLease({
     identity: { runKey, owner, epoch: 1 },
@@ -30,7 +29,7 @@ export async function recordRun(
     // A heartbeat that waits for the publishing transaction would find a finished run and report a lost lease.
     lease.stop();
     lease.assertHeld();
-    return await runs.complete(runKey, owner, result, signer);
+    return await runs.complete(runKey, owner, scope.fundingExport, result, signer);
   } catch (error) {
     // Only the kind of error is kept: a message can contain the address of an RPC provider with its key.
     const { code, name } = error as { code?: unknown; name?: unknown };
@@ -41,54 +40,44 @@ export async function recordRun(
   }
 }
 
-/** `--funding-bindings` is a JSON file with the original funding binding of every order, by order key. */
-function takeBindingsPath(args: string[]) {
-  const at = args.indexOf('--funding-bindings');
-  if (at < 0 || !args[at + 1]) throw new Error('Missing --funding-bindings');
+/** `--funding-export` is a file with one export, exactly as the application signed and stored it. */
+function takeExportPath(args: string[]) {
+  const at = args.indexOf('--funding-export');
+  if (at < 0 || !args[at + 1]) throw new Error('Missing --funding-export');
   return { path: args[at + 1], rest: [...args.slice(0, at), ...args.slice(at + 2)] };
 }
 
 if (require.main === module) {
   const run = async () => {
-    const { path, rest } = takeBindingsPath(process.argv.slice(2));
+    const { path, rest } = takeExportPath(process.argv.slice(2));
     const input = readDeployment(rest);
-    const bindings = JSON.parse(await readFile(path, 'utf8')) as unknown;
-    if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings))
-      throw new Error('The funding bindings must be a JSON object by order key');
+    const body = await readFile(path, 'utf8');
     const [
       { pool, closeConnection },
-      { createOrderContainments },
-      { createOrderRuns },
-      { generateIncidentReference },
       { configuredFindingSigner },
       { config },
+      { configuredFundingPublicKeys },
+      { reviewFundingExport },
     ] = await Promise.all([
       import('./database/connection'),
-      import('./database/orderContainments'),
-      import('./database/orderRuns'),
-      import('./core/containment'),
       import('./database/runManifest'),
       import('./config'),
+      import('./orderV2Settings'),
+      import('./orderV2Daemon'),
     ]);
-    const { chainId, escrow } = input.deployment;
-    const providers = connectWitnesses(input.endpoints, chainId);
     try {
-      return await recordRun(
-        { chainId: Number(chainId), escrowAddress: escrow },
-        (assertHeld) =>
-          reviewAllOrders(
-            providers,
-            input,
-            bindings as Record<string, unknown>,
-            createOrderContainments(pool, generateIncidentReference),
-            assertHeld,
-          ),
-        createOrderRuns(pool),
-        configuredFindingSigner(),
-        config,
-      );
+      const { leaseTtlMs, leaseHeartbeatMs } = config;
+      const settings = {
+        input,
+        publicKeys: configuredFundingPublicKeys(),
+        leaseTtlMs,
+        leaseHeartbeatMs,
+      };
+      const given = { body, version: null };
+      const manifest = await reviewFundingExport(pool, configuredFindingSigner(), settings, given);
+      if (!manifest) throw new Error('This funding export already has its finished review');
+      return manifest;
     } finally {
-      for (const provider of providers) provider.destroy();
       await closeConnection();
     }
   };

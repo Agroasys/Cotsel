@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { runVersionedMigrations } from '@agroasys/shared-db/migrate';
@@ -356,6 +356,16 @@ describePostgres('snapshot evidence publication across databases', () => {
         checkpoint: { number: 110, hash: word('c') },
         checkpointAt: finishedAt.toISOString(),
         treasuryAccrued: '40',
+        fundingExport: {
+          exportId: randomUUID(),
+          service: 'agroasys-backend',
+          keyId: 'application-key',
+          version: 'version-1',
+          createdAt: finishedAt.toISOString(),
+          cutoff: finishedAt.toISOString(),
+          recordCount: 3,
+          recordsDigest: 'f'.repeat(64),
+        },
         orders: [
           { orderKey: clear, result: 'reconciled' },
           { orderKey: refused, result: 'missing_binding' },
@@ -364,15 +374,24 @@ describePostgres('snapshot evidence publication across databases', () => {
         containedOrders: [],
         ...changes,
       };
+      const { exportId } = manifest.fundingExport;
+      await reconciliation.query(
+        `INSERT INTO reconcile_order_funding_exports
+           (export_id,chain_id,escrow_address,cutoff,records_digest,record_count,key_id)
+         VALUES ($1,84532,$2,clock_timestamp(),$3,0,'application-key')`,
+        [exportId, ESCROW, 'f'.repeat(64)],
+      );
       await reconciliation.query(
         `INSERT INTO reconcile_order_runs (run_key,chain_id,escrow_address,status,lease_owner,lease_expires_at,
-           finished_at,manifest,signature,key_id) VALUES ($1,84532,$2,'COMPLETED','test',NOW(),$3,$4,$5,'key')`,
+           finished_at,manifest,signature,key_id,export_id)
+         VALUES ($1,84532,$2,'COMPLETED','test',NOW(),$3,$4,$5,'key',$6)`,
         [
           runKey,
           ESCROW,
           finishedAt,
           JSON.stringify(manifest),
           sign('sha256', manifestBytes(manifest), orderRunKeys.privateKey).toString('base64'),
+          exportId,
         ],
       );
       return runKey;

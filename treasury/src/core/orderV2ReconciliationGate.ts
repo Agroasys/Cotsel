@@ -138,12 +138,15 @@ async function judgeRun(
   const fresh = ageMs >= 0 && ageMs <= maxAgeSeconds * 1000;
   const checkpointAgeMs = manifest ? now.getTime() - Date.parse(manifest.checkpointAt) : NaN;
   const currentView = checkpointAgeMs <= (maxAgeSeconds + CHECKPOINT_LAG_SECONDS) * 1000;
+  // A new run over an old export would miss every order that the application recorded since.
+  const exportAgeMs = manifest ? now.getTime() - Date.parse(manifest.fundingExport.cutoff) : NaN;
+  const currentExport = exportAgeMs <= maxAgeSeconds * 1000;
   const staleRunningRunCount = stuck.rows[0].count;
   return {
     runKey,
     manifest,
     completedAt,
-    freshness: fresh && currentView ? 'FRESH' : 'STALE',
+    freshness: fresh && currentView && currentExport ? 'FRESH' : 'STALE',
     staleRunningRunCount,
     blockedReasons: [
       ...(verified.ok
@@ -154,6 +157,11 @@ async function judgeRun(
         : []),
       ...(manifest && !currentView
         ? ['Latest order escrow V2 run reviewed a block that is too old']
+        : []),
+      ...(manifest && !currentExport
+        ? [
+            `Latest order escrow V2 run used a funding export that is older than ${maxAgeSeconds} seconds`,
+          ]
         : []),
       ...(manifest && !manifest.coverageComplete
         ? ['Latest order escrow V2 run found gaps between the chain and the indexer']

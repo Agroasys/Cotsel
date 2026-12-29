@@ -44,6 +44,7 @@ const PUBLIC_FIELDS = [
   'scope',
   // Correlation.
   'tradeId',
+  'feeEventId',
   'actionKey',
   'requestId',
   'correlationId',
@@ -175,6 +176,8 @@ const PUBLIC_FIELDS = [
   'inserted',
   'walked',
   'entryCount',
+  'orderCount',
+  'unreconciledOrderCount',
   'totalTrades',
   'driftCount',
   'observationCount',

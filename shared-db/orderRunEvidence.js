@@ -32,7 +32,10 @@ function verifyOrderRun(row, publicKeys, { chainId, escrowAddress, codehash }) {
   if (
     manifest.schemaVersion !== ORDER_RUN_SCHEMA ||
     manifest.keyId !== row.key_id ||
-    manifest.runKey !== row.run_key
+    manifest.runKey !== row.run_key ||
+    // A run without the export that it compared with the chain does not say whose view it confirms.
+    !manifest.fundingExport?.exportId ||
+    !Number.isFinite(Date.parse(manifest.fundingExport.cutoff))
   )
     return { ok: false, reason: 'manifest_invalid' };
   if (

@@ -17,6 +17,7 @@ const manifest = {
   chainId: '84532',
   escrowAddress: `0x${'a'.repeat(40)}`,
   codehash,
+  fundingExport: { exportId: 'export-1', cutoff: '2026-12-29T12:00:00.000Z' },
   orders: [{ orderKey: `0x${'2'.repeat(64)}`, result: 'not_reconciled' }],
 };
 const row = (signed = manifest, changes = {}) => ({
@@ -41,6 +42,8 @@ test('every other run is refused with its reason', () => {
     ['bad_signature', row(manifest, { manifest: { ...manifest, count: undefined, n: NaN } })],
     ['manifest_invalid', row({ ...manifest, schemaVersion: 'other' })],
     ['manifest_invalid', row(manifest, { run_key: 'order-v2-2' })],
+    ['manifest_invalid', row({ ...manifest, fundingExport: undefined })],
+    ['manifest_invalid', row({ ...manifest, fundingExport: { exportId: 'export-1' } })],
     ['other_deployment', row({ ...manifest, chainId: '1' })],
     ['other_deployment', row({ ...manifest, escrowAddress: `0x${'b'.repeat(40)}` })],
     ['other_deployment', row({ ...manifest, codehash: `0x${'d'.repeat(64)}` })],

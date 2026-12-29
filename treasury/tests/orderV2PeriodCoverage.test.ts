@@ -77,6 +77,7 @@ describe('whether Treasury read order escrow V2 past the end of a period', () =>
 });
 
 describe('what the signed review says against closing a period', () => {
+  const AFTER_END = new Date(END.getTime() + 1000).toISOString();
   const issues = async ({ manifest = {}, blockedReasons = [] as string[], readTo = 100 } = {}) => {
     given(readTo + 1);
     jest.mocked(sumOrderV2OutstandingFees).mockResolvedValue(1_004n);
@@ -84,8 +85,9 @@ describe('what the signed review says against closing a period', () => {
       runKey: 'run',
       manifest: {
         checkpoint: { number: 100, hash: '0xhash' },
-        checkpointAt: new Date(END.getTime() + 1000).toISOString(),
+        checkpointAt: AFTER_END,
         treasuryAccrued: '1004',
+        fundingExport: { exportId: 'export', cutoff: AFTER_END },
         ...manifest,
       } as never,
       completedAt: END,
@@ -127,6 +129,11 @@ describe('what the signed review says against closing a period', () => {
     [
       'a run without a block time',
       { manifest: { checkpointAt: undefined } },
+      'ORDER_V2_REVIEW_BEFORE_PERIOD_END',
+    ],
+    [
+      'a funding export that ends with the period, under a later block',
+      { manifest: { fundingExport: { exportId: 'export', cutoff: END.toISOString() } } },
       'ORDER_V2_REVIEW_BEFORE_PERIOD_END',
     ],
     ['books that end before the review', { readTo: 99 }, 'ORDER_V2_REVIEW_AHEAD_OF_BOOKS'],

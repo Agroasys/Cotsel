@@ -158,6 +158,7 @@ describePostgres('closing a period of two settlement versions', () => {
           checkpoint: { number: checkpoint, hash: word('f') },
           checkpointAt: at(checkpoint).toISOString(),
           treasuryAccrued: accrued,
+          fundingExport: { exportId: 'export', cutoff: at(checkpoint).toISOString() },
         } as never,
         completedAt: at(checkpoint),
         freshness: 'FRESH',

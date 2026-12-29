@@ -4,7 +4,7 @@
  * Which signed review of order escrow V2 clears an order for payout, read with the restricted identity of Treasury
  * from the real reconciliation schema.
  */
-import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { manifestBytes } from '@agroasys/shared-db/reconciliationEvidence';
@@ -97,7 +97,7 @@ describePostgres('the payout gate of order escrow V2', () => {
   beforeEach(async () => {
     // Finished runs cannot be deleted. Only a test may switch its triggers off.
     await db.query(`BEGIN; SET LOCAL session_replication_role = replica;
-      DELETE FROM reconcile_order_runs; DELETE FROM reconcile_order_containments; COMMIT`);
+      DELETE FROM reconcile_order_runs; DELETE FROM reconcile_order_funding_exports; DELETE FROM reconcile_order_containments; COMMIT`);
     await allowReader();
   });
 
@@ -118,6 +118,23 @@ describePostgres('the payout gate of order escrow V2', () => {
     });
   const assess = async (key: string, service = gate()) =>
     (await service.assessTrades([key])).get(key)!;
+  const acceptExport = (exportId: string, escrow: string) =>
+    db.query(
+      `INSERT INTO reconcile_order_funding_exports
+         (export_id, chain_id, escrow_address, cutoff, records_digest, record_count, key_id)
+       VALUES ($1, $2, $3, clock_timestamp(), $4, 0, 'application-key')`,
+      [exportId, CHAIN, escrow, 'f'.repeat(64)],
+    );
+  const fundingExport = (cutoff: Date) => ({
+    exportId: randomUUID(),
+    service: 'agroasys-backend',
+    keyId: 'application-key',
+    version: 'version-1',
+    createdAt: cutoff.toISOString(),
+    cutoff: cutoff.toISOString(),
+    recordCount: 3,
+    recordsDigest: 'f'.repeat(64),
+  });
   const publish = async (
     changes: Partial<OrderRunManifest> = {},
     { finishedAt = ago(60), alter = {}, escrow = ESCROW } = {},
@@ -136,6 +153,7 @@ describePostgres('the payout gate of order escrow V2', () => {
       checkpoint: { number: 100, hash: word('c') },
       checkpointAt: ago(1_800).toISOString(),
       treasuryAccrued: '0',
+      fundingExport: fundingExport(ago(120)),
       orders: [
         { orderKey: paid, result: 'reconciled' },
         { orderKey: wrong, result: 'not_reconciled' },
@@ -146,9 +164,12 @@ describePostgres('the payout gate of order escrow V2', () => {
       ...changes,
     };
     const signature = sign('sha256', manifestBytes(manifest), privateKey).toString('base64');
+    const { exportId } = manifest.fundingExport ?? {};
+    if (exportId) await acceptExport(exportId, escrow);
     await db.query(
       `INSERT INTO reconcile_order_runs (run_key, chain_id, escrow_address, status, lease_owner, lease_expires_at,
-         finished_at, manifest, signature, key_id) VALUES ($1, $2, $3, 'COMPLETED', 'test', NOW(), $4, $5, $6, 'key')`,
+         finished_at, manifest, signature, key_id, export_id)
+       VALUES ($1, $2, $3, 'COMPLETED', 'test', NOW(), $4, $5, $6, 'key', $7)`,
       [
         runKey,
         CHAIN,
@@ -156,6 +177,7 @@ describePostgres('the payout gate of order escrow V2', () => {
         finishedAt,
         JSON.stringify({ ...manifest, ...alter, escrowAddress: escrow }),
         signature,
+        exportId,
       ],
     );
     return runKey;
@@ -213,6 +235,12 @@ describePostgres('the payout gate of order escrow V2', () => {
     ['a run from the future', {}, { finishedAt: ago(-60) }, 'not from the last'],
     ['an old block', { checkpointAt: ago(4_501).toISOString() }, {}, 'too old'],
     ['no block time', { checkpointAt: undefined }, {}, 'too old'],
+    [
+      'a new run over an old funding export',
+      { fundingExport: fundingExport(ago(901)) },
+      {},
+      'funding export that is older',
+    ],
     ['a review of other code', { codehash: word('f') }, {}, 'other_deployment'],
     ['a changed result', {}, { alter: { coverageComplete: true, gaps: [1] } }, 'bad_signature'],
     ['an incident at the time of signing', { containedOrders: [paid] }, {}, 'open reconciliation'],

@@ -99,6 +99,13 @@
       "file": "014_order_runs.sql",
       "sha256": "7c0fdde39dd7d409020cac4ff2682ced7c33ff3f5d58bdcbbeeb29b772410732",
       "schema_sha256": "1d7a0e7774ba9896368b86cdfba2218436cbe4480637ffeeb4d779585827c3a7"
+    },
+    {
+      "version": "202612290001",
+      "name": "order_funding_exports",
+      "file": "015_order_funding_exports.sql",
+      "sha256": "e8a7522e1e464be8edc932634750c275aa8bc48ba9d044246c3ec162d8b89ddb",
+      "schema_sha256": "a1e1bdda3fa1166f1c36c507d29dd7e8e712dfe3da70af4075d86bf1df0b7bc5"
     }
   ]
 }
