@@ -33,7 +33,7 @@ export async function capturedSourcesMatch(
        FROM treasury_ledger_entries e
        LEFT JOIN LATERAL (SELECT * FROM payout_lifecycle_events WHERE ledger_entry_id=e.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON TRUE
        LEFT JOIN LATERAL (SELECT * FROM bank_payout_confirmations WHERE ledger_entry_id=e.id ORDER BY confirmed_at DESC, id DESC LIMIT 1) b ON TRUE
-       WHERE e.created_at <= $3
+       WHERE e.created_at <= $3 AND e.order_v2_fee_event_id IS NULL
      )
      SELECT COUNT(*)::text AS mismatches FROM captured c FULL JOIN current_rows s ON s.id=c.ledger_entry_id
      WHERE c.ledger_entry_id IS NULL OR s.id IS NULL OR c.eligibility IS NULL

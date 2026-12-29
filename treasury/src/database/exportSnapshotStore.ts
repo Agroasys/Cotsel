@@ -119,7 +119,7 @@ export class ExportSnapshotStore {
       if (!job) throw new ExportJobConflict('Export build lease is unavailable');
       const totals = await client.query<{ count: string; total: string }>(
         `SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
-         FROM treasury_ledger_entries WHERE created_at <= $1`,
+         FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NULL`,
         [job.cutoff],
       );
       const { count, total } = totals.rows[0];
@@ -132,7 +132,7 @@ export class ExportSnapshotStore {
          FROM treasury_ledger_entries e
          LEFT JOIN LATERAL (SELECT * FROM payout_lifecycle_events WHERE ledger_entry_id=e.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON TRUE
          LEFT JOIN LATERAL (SELECT * FROM bank_payout_confirmations WHERE ledger_entry_id=e.id ORDER BY confirmed_at DESC, id DESC LIMIT 1) b ON TRUE
-         WHERE e.created_at <= $3`,
+         WHERE e.created_at <= $3 AND e.order_v2_fee_event_id IS NULL`,
         [jobId, job.attempt, job.cutoff],
       );
       await client.query(

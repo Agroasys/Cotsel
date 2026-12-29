@@ -366,7 +366,7 @@
     {
       "component": "treasury",
       "headIdentity": "202612290013_order_v2_fee_recovery",
-      "checksumSha256": "ba9dd8d91f83c94340cc9261ef4f8f882e2cc470b4a4546e0c263903eb095bc4"
+      "checksumSha256": "25d1ee0f9101425aa31e5c5476ab9efd0ddab732033a96bcef6b9eafec0d42a4"
     }
   ],
   "chain": {

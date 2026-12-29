@@ -302,6 +302,9 @@ export async function getLedgerEntries(params: {
 }
 
 /**
+ * This release knows version 1 only. After a return to it, the fees of version 2 stay in the database, so every
+ * export leaves them out.
+ *
  * Counts and totals the candidate set at the export cutoff. Matching totals
  * do not prove row identity: a replacement row can have the same amount.
  */
@@ -314,7 +317,7 @@ export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
         COUNT(*)::text AS row_count,
         COALESCE(SUM(e.amount_raw::numeric), 0)::text AS total_amount_raw
       FROM treasury_ledger_entries e
-      WHERE e.created_at <= $1`,
+      WHERE e.created_at <= $1 AND e.order_v2_fee_event_id IS NULL`,
     [cutoff],
   );
 
@@ -366,7 +369,7 @@ export async function getLedgerEntriesForExport(params: {
         ORDER BY p.created_at DESC, p.id DESC
         LIMIT 1
       ) s ON TRUE
-      WHERE e.created_at <= $1
+      WHERE e.created_at <= $1 AND e.order_v2_fee_event_id IS NULL
       ${cursorClause}
       ORDER BY e.created_at DESC, e.id DESC
       LIMIT $${values.length}`,
