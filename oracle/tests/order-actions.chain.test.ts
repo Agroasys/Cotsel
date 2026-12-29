@@ -248,9 +248,11 @@ suite('Oracle order escrow V2 actions on a local chain and PostgreSQL', () => {
     );
     const sent = await f.chain.oracleTransactions();
     for (const action of [await handover(), hold('wrong code')])
-      expect((await service({ client: other }).execute(request(binding, action))).outcome).toBe(
-        'unsent',
-      );
+      expect(await service({ client: other }).execute(request(binding, action))).toMatchObject({
+        outcome: 'unsent',
+        // An operator must see the cause, and not a network failure.
+        reason: 'Order escrow deployment code does not match its reviewed identity',
+      });
     expect(await f.chain.oracleTransactions()).toBe(sent);
   });
 

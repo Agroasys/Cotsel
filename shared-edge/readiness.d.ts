@@ -12,7 +12,7 @@ export interface ReadinessDependencyResult {
   name: string;
   required: boolean;
   status: 'ok' | 'unavailable' | 'disabled';
-  reason?: 'failed' | 'timeout';
+  reason?: 'failed' | 'timeout' | 'mismatch';
   durationMs: number;
 }
 

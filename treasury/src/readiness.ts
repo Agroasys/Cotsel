@@ -8,6 +8,8 @@ export interface TreasuryReadinessDependencies {
   database: () => Promise<void>;
   /** Present when a reconciliation reader is configured; realization is gated on it. */
   reconciliation?: () => Promise<void>;
+  /** Present when Treasury keeps the books of version 2. Version 1 goes on without it. */
+  orderEscrow?: () => Promise<void>;
   timeoutMs?: number;
 }
 
@@ -21,6 +23,9 @@ export function createTreasuryReadinessCheck(
   const checks: ReadinessCheck[] = [{ name: 'postgres', check: dependencies.database }];
   if (dependencies.reconciliation) {
     checks.push({ name: 'reconciliation-reader', check: dependencies.reconciliation });
+  }
+  if (dependencies.orderEscrow) {
+    checks.push({ name: 'order-escrow-v2', check: dependencies.orderEscrow, required: false });
   }
 
   return () => evaluateReadiness(checks, { defaultTimeoutMs: dependencies.timeoutMs });

@@ -3,6 +3,9 @@ import { keccak256, type Provider } from 'ethers';
 
 /** The node answered, and other code is there. An outage is any other error. */
 export class OrderEscrowCodeMismatchError extends Error {
+  /** What a readiness probe reports, so that nobody takes it for an outage. */
+  readonly readinessReason = 'mismatch';
+
   constructor(message: string) {
     super(message);
     this.name = 'OrderEscrowCodeMismatchError';

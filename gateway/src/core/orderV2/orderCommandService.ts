@@ -1,7 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { keccak256, toUtf8Bytes } from 'ethers';
 import type { OrderExecutionGate, OrderFundingRequestV2 } from '@agroasys/sdk';
-import { parseOrderFundingRequestV2 } from '@agroasys/sdk';
+import { OrderEscrowCodeMismatchError, parseOrderFundingRequestV2 } from '@agroasys/sdk';
 import { GatewayError } from '../../errors';
 import { gaslessBroadcastFailureCode } from '../gaslessTransactionOutcomeStore';
 import { Logger } from '../../logging/logger';
@@ -251,7 +251,12 @@ export class OrderCommandService {
         command.ownerServiceId,
       ))!;
       return isLive(current)
-        ? this.dependencies.store.note(current, 'A required service or check is unavailable')
+        ? this.dependencies.store.note(
+            current,
+            error instanceof OrderEscrowCodeMismatchError
+              ? 'The order escrow does not run its reviewed code'
+              : 'A required service or check is unavailable',
+          )
         : current;
     }
   }

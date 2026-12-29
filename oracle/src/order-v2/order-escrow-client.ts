@@ -62,6 +62,10 @@ export class OrderEscrowClient {
       throw new ValidationError('The order belongs to a different escrow deployment');
   }
 
+  requireReviewedCode(): Promise<void> {
+    return requireReviewedOrderEscrowCode(this.provider, this.deployment);
+  }
+
   async signerScope(): Promise<string> {
     return `${this.deployment.chainId}:${(await this.signer.getAddress()).toLowerCase()}`;
   }
@@ -72,7 +76,7 @@ export class OrderEscrowClient {
    */
   async prepare(instruction: Instruction): Promise<TransactionLike<string>> {
     const { orderKey, agreementDigest, escrowAddress } = instruction.binding;
-    await requireReviewedOrderEscrowCode(this.provider, this.deployment);
+    await this.requireReviewedCode();
     const escrow = OrderEscrowV2__factory.connect(escrowAddress, this.provider);
     if ((await escrow.fundedAgreement(orderKey)) !== agreementDigest)
       throw new ValidationError('The escrow holds no order with this signed agreement');

@@ -1,8 +1,13 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { JsonRpcProvider, Wallet, type Provider } from 'ethers';
 import type { Pool } from 'pg';
-import { HELD_ORDER_EXECUTION, type OrderExecutionGate } from '@agroasys/sdk';
+import {
+  HELD_ORDER_EXECUTION,
+  requireReviewedOrderEscrowCode,
+  type OrderExecutionGate,
+} from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
+import { cacheSuccessfulCheck } from '@agroasys/shared-edge';
 import type { GatewayConfig } from '../../config/gatewayConfig';
 import type { ReconciliationEvidenceConfig } from '../../config/reconciliationEvidenceConfig';
 import { createPostgresGaslessNonceReservationStore } from '../gaslessNonceReservationStore';
@@ -18,6 +23,8 @@ import { createOrderOracleClient } from './orderOracleClient';
 import { OrderRelayer } from './orderRelayer';
 import { createLocalOrderSigner, createManagedOrderSigner, type OrderSigner } from './orderSigner';
 import { createOrderSignedTermsCheck } from './orderSignedTerms';
+
+const CODE_PROOF_MS = 60_000;
 
 /**
  * Builds the version 2 service, or returns `null` when it is not fully configured. The approved relayer
@@ -74,6 +81,20 @@ export function createOrderCommandService(
       Boolean(config.gaslessBroadcastPaused) ||
       (effect === 'fund' && Boolean(config.newTradeIntakePaused)),
   });
+}
+
+/** For readiness: whether the reviewed contract answers. Undefined when this Gateway has no version 2 escrow. */
+export function createOrderEscrowProbe(config: GatewayConfig): (() => Promise<void>) | undefined {
+  const { orderEscrowV2Address: escrowAddress, orderEscrowV2Codehash: codehash } = config;
+  if (!escrowAddress || !codehash) return undefined;
+  const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
+    chainId: config.chainId,
+    quorum: config.rpcQuorum,
+  });
+  return cacheSuccessfulCheck(
+    () => requireReviewedOrderEscrowCode(provider, { escrowAddress, codehash }),
+    CODE_PROOF_MS,
+  );
 }
 
 /** Up to two nodes of different hosts. Each one is asked by itself. */

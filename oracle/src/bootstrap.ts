@@ -221,6 +221,7 @@ export async function startOracle(orderGate: OrderExecutionGate): Promise<void> 
       signer: () => sdkClient.checkSignerReadiness(),
       indexer: () => indexerClient.checkReadiness(),
       containment: () => activeContainmentGuard.checkReadiness(),
+      orderEscrow: orderClient && (() => orderClient.requireReviewedCode()),
       // Governed profiles must enforce containment, so an unconfigured reader fails readiness there.
       containmentMode:
         isContainmentConfigured(config) || isContainmentRequired(config) ? 'required' : 'disabled',

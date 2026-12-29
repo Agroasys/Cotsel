@@ -10,6 +10,8 @@ export interface OracleReadinessDependencies {
   signer: () => Promise<void>;
   indexer: () => Promise<void>;
   containment: () => Promise<void>;
+  /** Present when this service has an order escrow of version 2. Version 1 goes on without it. */
+  orderEscrow?: () => Promise<void>;
   /**
    * Whether containment is part of this profile. `required` (the default) fails readiness unless
    * the guard can answer, including when no reader is configured; `disabled` is only for local
@@ -50,6 +52,9 @@ export function createOracleReadinessCheck(
           check: dependencies.containment,
           disabled: dependencies.containmentMode === 'disabled',
         },
+        ...(dependencies.orderEscrow
+          ? [{ name: 'order-escrow-v2', check: dependencies.orderEscrow, required: false }]
+          : []),
       ],
       { defaultTimeoutMs: dependencies.timeoutMs },
     );

@@ -4989,11 +4989,12 @@ components:
                     description: Optional dependencies are reported but never fail readiness. Absent means required.
                     type: boolean
                   reason:
-                    description: Why an unavailable dependency failed. Error text is never returned.
+                    description: Why an unavailable dependency failed. `mismatch` means that it answered and is not the reviewed one. Error text is never returned.
                     type: string
                     enum:
                       - failed
                       - timeout
+                      - mismatch
                   durationMs:
                     type: number
                   detail:

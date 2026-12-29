@@ -80,7 +80,7 @@ export class OrderV2FeeReader {
     private readonly findFunding: (orderKey: string) => Promise<OrderV2EventLocation>,
   ) {}
 
-  requireReviewedCode(blockNumber: number): Promise<void> {
+  requireReviewedCode(blockNumber?: number): Promise<void> {
     return requireReviewedOrderEscrowCode(this.chain, this.deployment, blockNumber);
   }
 

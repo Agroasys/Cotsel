@@ -122,7 +122,7 @@ export function validateOrderV2Policy(
   const scope = 'request' in instruction ? instruction.request : instruction.binding;
   if (
     scope.chainId !== String(config.chainId) ||
-    scope.escrowAddress !== config.orderEscrowV2Address?.toLowerCase() ||
+    scope.escrowAddress !== config.orderEscrowV2?.escrowAddress.toLowerCase() ||
     scope.tokenAddress !== config.usdcAddress.toLowerCase()
   )
     reject('the order belongs to a different deployment');

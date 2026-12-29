@@ -11,6 +11,7 @@ import { createInMemoryNonceStore } from '@agroasys/shared-auth';
 import type { OrderExecutionGate } from '@agroasys/sdk';
 import { createRelayerApp } from '../../../relayer/src/app';
 import type { RelayerConfig } from '../../../relayer/src/config';
+import { createOrderEscrowCodeCheck } from '../../../relayer/src/orderEscrowCode';
 import type { RelayerSigningRequest } from '../../../relayer/src/signingPolicy';
 import { createPostgresSigningRequestLedger } from '../../../relayer/src/signingRequestLedger';
 import { createRelayerServers } from '../../../relayer/src/tlsServer';
@@ -87,7 +88,11 @@ export async function startManagedRelayer(chain: OrderChain, gatewayDatabase: Po
     nodeEnv: 'test',
     chainId,
     escrowAddress: '0x1000000000000000000000000000000000000001',
-    orderEscrowV2Address: escrowAddress,
+    orderEscrowV2: {
+      escrowAddress,
+      codehash: chain.codehash,
+      rpcUrl: chain.provider._getConnection().url,
+    },
     usdcAddress: tokenAddress,
     kmsKeyId: 'local-test-key',
     kmsExpectedAddress: chain.relayerWallet.address,
@@ -107,6 +112,7 @@ export async function startManagedRelayer(chain: OrderChain, gatewayDatabase: Po
       authNonceStore: nonces,
       signingRequests: createPostgresSigningRequestLedger(runtime),
       now: () => new Date(clock),
+      orderEscrowCode: createOrderEscrowCodeCheck(config),
       ...(orderExecution ? { orderExecution } : {}),
       signer: {
         getAddress: async () => chain.relayerWallet.address,
