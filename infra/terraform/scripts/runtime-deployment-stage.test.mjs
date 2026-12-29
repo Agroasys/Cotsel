@@ -375,7 +375,7 @@ test('the protected workflow checks rendered scope before publishing and after f
   assert.match(workflow, /deployment-stage=\$DEPLOYMENT_STAGE/);
 });
 
-test('plan helper targets only the metadata task and preserves full-root arguments', async () => {
+test('plan helper isolates both target sets and preserves full-root arguments', async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
@@ -447,7 +447,26 @@ if(process.argv.includes('show'))process.stdout.write('{}');
       full.filter((arg) => arg.startsWith('-var=')),
       [`-var=account_id=${account}`],
     );
+    writeFileSync(log, '');
+    assert.equal(
+      run({ ...env, DEPLOYMENT_STAGE: 'relayer-secrets', TF_VAR_gateway_desired_count: '' }).status,
+      0,
+    );
+    const scoped = JSON.parse(readFileSync(log, 'utf8').split('\n')[0]);
+    assert.deepEqual(
+      scoped.filter((arg) => arg.startsWith('-target=')),
+      [
+        'database/relayer/migration',
+        'database/relayer/runtime',
+        'relayer-server-ca',
+        'relayer-server-tls',
+      ].map((key) => '-target=aws_secretsmanager_secret.platform["' + key + '"]'),
+    );
     const priorLog = readFileSync(log, 'utf8');
+    assert.notEqual(
+      run({ ...env, DEPLOYMENT_STAGE: 'full', TF_VAR_gateway_desired_count: '' }).status,
+      0,
+    );
     assert.notEqual(run({ ...env, ROOT: 'staging-foundation' }).status, 0);
     assert.equal(readFileSync(log, 'utf8'), priorLog);
   } finally {
