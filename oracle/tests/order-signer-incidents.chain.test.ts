@@ -238,10 +238,11 @@ suite('the report about unclear Oracle transactions', () => {
         ...{ evidence: id('e'), notice: id('n'), netGrams: GRAMS },
         ...{ deliveredAt: at, silenceAgreed: true },
       },
+      open_loss_review: { evidence: id('e'), notice: id('n'), lostAt: at, silenceAgreed: true },
       hold_correction: { correction: id('c'), raisedAt: at },
       resolve_correction: {
-        ...{ correction: id('c'), review: id('r'), correctedDelivery: ZeroHash },
-        ...{ netGrams: '0', deliveredAt: '0' },
+        ...{ correction: id('c'), review: id('r'), outcome: 'unchanged' },
+        ...{ evidence: ZeroHash, notice: ZeroHash, netGrams: '0', happenedAt: '0' },
       },
       release_accepted: { expiresAt: at, signature: never, deliveryEvidence: id('d') },
       release_expired: {},
