@@ -16,6 +16,8 @@ type ReadinessChecks = {
   indexer: () => Promise<void>;
   /** Present only when gasless execution is enabled: the gateway's local queue and policy state. */
   gaslessRelayer?: () => GaslessRelayerReadinessSnapshot;
+  /** Present when the Gateway has an order escrow of version 2. Version 1 goes on without it. */
+  orderEscrow?: () => Promise<void>;
   /** Present only when gasless signing is delegated to the standalone relayer (KMS custody). */
   gaslessRelayerService?: () => Promise<void>;
   timeoutMs?: number;
@@ -74,6 +76,13 @@ export function createReadinessCheck(checks: ReadinessChecks) {
         check: async () => assertGaslessRelayerServing(gaslessRelayer()),
       });
     }
+
+    if (checks.orderEscrow)
+      dependencyChecks.push({
+        name: 'order-escrow-v2',
+        check: checks.orderEscrow,
+        required: false,
+      });
 
     const { dependencies } = await evaluateReadiness(dependencyChecks, {
       defaultTimeoutMs: checks.timeoutMs,

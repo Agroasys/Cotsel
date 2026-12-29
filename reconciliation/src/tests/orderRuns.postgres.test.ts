@@ -8,7 +8,10 @@ import { verifyOrderRun, type OrderRunRow } from '@agroasys/shared-db/orderRunEv
 import { generateIncidentReference } from '../core/containment';
 import { createOrderContainments } from '../database/orderContainments';
 import { createOrderRuns, type OrderRunResult } from '../database/orderRuns';
+import { acceptFundingExport } from '../database/orderFundingExports';
+import { verifyFundingExport } from '../core/orderFundingExport';
 import { recordRun } from '../order-v2-run-cli';
+import { exportKeys, signedExport } from './helpers/fundingExport';
 import {
   type AdminPool,
   createAdminPool,
@@ -30,6 +33,7 @@ const result: OrderRunResult = {
   deploymentBlock: 1,
   checkpoint,
   checkpointAt: '2026-12-28T12:00:00.000Z',
+  treasuryAccrued: '0',
   orders: [{ orderKey, result: 'reconciled' }],
   gaps: [],
 };
@@ -37,6 +41,13 @@ const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime
 const keys = new Map([['local', publicKey]]);
 const signer = { keyId: 'local', sign: async (bytes: Buffer) => sign('sha256', bytes, privateKey) };
 const lease = { leaseTtlMs: 60_000, leaseHeartbeatMs: 30_000 };
+/** A run needs an accepted export of the application, and each finished run its own. */
+async function scoped(pool: Pool, one = deployment) {
+  const manifest = { chainId: String(one.chainId) };
+  const given = verifyFundingExport(signedExport({ manifest }), exportKeys, one, new Date());
+  await acceptFundingExport(pool, one, given, 'version-1');
+  return { ...one, fundingExport: { ...given.evidence, version: 'version-1' } };
+}
 const rowsOf = async (pool: Pool) =>
   (
     await pool.query<OrderRunRow & { status: string; failure: string | null }>(
@@ -64,14 +75,16 @@ test(
             { code: 'AMOUNT_MISMATCH', message: 'differs', details: '{}' },
             checkpoint,
           );
+          const scope = await scoped(pool);
           const manifest = await recordRun(
-            deployment,
+            scope,
             async () => result,
             createOrderRuns(pool),
             signer,
             lease,
           );
           assert.deepEqual(manifest.containedOrders, [orderKey]);
+          assert.deepEqual(manifest.fundingExport, scope.fundingExport);
           const [stored] = await rowsOf(pool);
           assert.deepEqual(verifyOrderRun(stored, keys, { ...deployment, codehash }), {
             ok: true,
@@ -82,20 +95,32 @@ test(
 
         await scenario('one worker at a time, and a dead one is replaced', async (pool) => {
           const runs = createOrderRuns(pool);
-          const first = await runs.start(deployment, 'a', 60_000);
+          const scope = await scoped(pool);
+          const { fundingExport } = scope;
+          const elsewhere = await scoped(pool, { ...deployment, chainId: 1 });
+          const first = await runs.start(scope, 'a', 60_000);
           assert.ok(first);
-          assert.equal(await runs.start(deployment, 'b', 60_000), null);
-          assert.ok(await runs.start({ ...deployment, chainId: 1 }, 'b', 60_000));
+          assert.equal(await runs.start(scope, 'b', 60_000), null);
+          assert.ok(await runs.start(elsewhere, 'b', 60_000));
           assert.equal(await runs.heartbeat(first, 'b', 60_000), false);
           assert.equal(await runs.heartbeat(first, 'a', 60_000), true);
           await expire(pool);
           assert.equal(await runs.heartbeat(first, 'a', 60_000), false);
-          await assert.rejects(runs.complete(first, 'a', result, signer), /Another worker/);
-          const second = await runs.start(deployment, 'b', 60_000);
+          await assert.rejects(
+            runs.complete(first, 'a', fundingExport, result, signer),
+            /Another worker/,
+          );
+          const second = await runs.start(scope, 'b', 60_000);
           assert.ok(second && second !== first);
-          await assert.rejects(runs.complete(first, 'a', result, signer), /Another worker/);
-          await assert.rejects(runs.complete(second, 'a', result, signer), /Another worker/);
-          await runs.complete(second, 'b', result, signer);
+          await assert.rejects(
+            runs.complete(first, 'a', fundingExport, result, signer),
+            /Another worker/,
+          );
+          await assert.rejects(
+            runs.complete(second, 'a', fundingExport, result, signer),
+            /Another worker/,
+          );
+          await runs.complete(second, 'b', fundingExport, result, signer);
           const status = Object.fromEntries((await rowsOf(pool)).map((r) => [r.run_key, r.status]));
           assert.equal(status[first], 'ABANDONED');
           assert.equal(status[second], 'COMPLETED');
@@ -110,20 +135,25 @@ test(
               return signer.sign(bytes);
             },
           };
-          const runKey = (await runs.start(deployment, 'a', 200)) ?? '';
-          await assert.rejects(runs.complete(runKey, 'a', result, slow), /lease of the run/);
+          const scope = await scoped(pool);
+          const runKey = (await runs.start(scope, 'a', 200)) ?? '';
+          await assert.rejects(
+            runs.complete(runKey, 'a', scope.fundingExport, result, slow),
+            /lease of the run/,
+          );
           assert.equal((await rowsOf(pool))[0].manifest, null);
         });
 
         await scenario('a failed review or signature publishes nothing', async (pool) => {
           const runs = createOrderRuns(pool);
+          const scope = await scoped(pool);
           const secret = 'https://rpc.example/key-1234';
           const failed = async () => {
             throw Object.assign(new Error(`could not reach ${secret}`), { code: 'SERVER_ERROR' });
           };
-          await assert.rejects(recordRun(deployment, failed, runs, signer, lease), /reach/);
+          await assert.rejects(recordRun(scope, failed, runs, signer, lease), /reach/);
           const noKey = { keyId: 'local', sign: failed };
-          await assert.rejects(recordRun(deployment, async () => result, runs, noKey, lease));
+          await assert.rejects(recordRun(scope, async () => result, runs, noKey, lease));
           const rows = await rowsOf(pool);
           assert.deepEqual(
             rows.map(({ status, failure, manifest }) => [status, failure, manifest]),
@@ -135,10 +165,12 @@ test(
         });
 
         await scenario('a finished run cannot change', async (pool) => {
-          await recordRun(deployment, async () => result, createOrderRuns(pool), signer, lease);
+          const scope = await scoped(pool);
+          await recordRun(scope, async () => result, createOrderRuns(pool), signer, lease);
           for (const change of [
             `UPDATE reconcile_order_runs SET manifest = manifest || '{"coverageComplete": false}'`,
             `UPDATE reconcile_order_runs SET status = 'RUNNING'`,
+            'UPDATE reconcile_order_runs SET export_id = NULL',
             'DELETE FROM reconcile_order_runs',
             'TRUNCATE reconcile_order_runs',
           ])
@@ -146,7 +178,8 @@ test(
         });
 
         await scenario('another service sees no run', async (pool) => {
-          await recordRun(deployment, async () => result, createOrderRuns(pool), signer, lease);
+          const scope = await scoped(pool);
+          await recordRun(scope, async () => result, createOrderRuns(pool), signer, lease);
           const client = await pool.connect();
           try {
             await client.query(`SET ROLE ${RUNTIME_ROLE}`);

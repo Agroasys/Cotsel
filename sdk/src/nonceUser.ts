@@ -20,18 +20,20 @@ export interface NonceUser {
 export async function findNonceUser(
   witness: Pick<Provider, 'getBlock' | 'getTransactionCount'>,
   { address, nonce }: NonceOwner,
+  /** The newest block to look at. Without it, the newest final block of this node. */
+  until?: number,
 ): Promise<NonceUser | null> {
   const isUsedAt = async (block: number) =>
     (await witness.getTransactionCount(address, block)) > nonce;
-  const head = await witness.getBlock('finalized');
-  if (!head || !(await isUsedAt(head.number))) return null;
+  const newest = until ?? (await witness.getBlock('finalized'))?.number;
+  if (newest === undefined || !(await isUsedAt(newest))) return null;
 
-  let used = head.number;
+  let used = newest;
   let unused = Math.max(0, used - 1);
   for (let step = 2; await isUsedAt(unused); step *= 2) {
     if (unused === 0) return null;
     used = unused;
-    unused = Math.max(0, head.number - step);
+    unused = Math.max(0, newest - step);
   }
   while (used - unused > 1) {
     const middle = Math.floor((used + unused) / 2);

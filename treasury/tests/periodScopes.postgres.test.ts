@@ -1,0 +1,387 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Closing a period with money of both settlement versions, with the real schema.
+ */
+jest.mock('../src/core/settlementProvider', () => ({
+  createSettlementProvider: () => ({
+    getBlock: async (number: number) => ({ timestamp: 1_800_000_000 + number }),
+    destroy() {},
+  }),
+}));
+
+import { Pool } from 'pg';
+import type { OrderV2Review } from '../src/core/orderV2ReconciliationGate';
+import type { SettlementScope } from '../src/core/settlementScope';
+import {
+  applyTreasuryTestEnv,
+  provisionTreasuryDatabase,
+  runPostgresIntegrationTests,
+} from './helpers/treasuryPostgres';
+
+const describePostgres = runPostgresIntegrationTests ? describe : describe.skip;
+const ESCROW = `0x${'e2'.repeat(20)}`;
+const word = (digit: string) => `0x${digit.repeat(64)}`;
+const at = (seconds: number) => new Date((1_800_000_000 + seconds) * 1000);
+const [ORDER, HIDDEN] = [word('1'), word('2')];
+
+describePostgres('closing a period of two settlement versions', () => {
+  jest.setTimeout(120_000);
+  let cleanup: () => Promise<void>;
+  let database: Pool;
+  let queries: typeof import('../src/database/queries');
+  let connection: typeof import('../src/database/connection');
+  let config: typeof import('../src/config').config;
+  let loadPacket: typeof import('../src/core/closeReporting').loadTreasuryAccountingPeriodClosePacket;
+  let periodId: number;
+  let nextLog = 0;
+
+  beforeAll(async () => {
+    const provisioned = await provisionTreasuryDatabase('treasury_scopes');
+    cleanup = provisioned.cleanup;
+    applyTreasuryTestEnv(provisioned.dbName);
+    connection = await import('../src/database/connection');
+    queries = await import('../src/database/queries');
+    ({ config } = await import('../src/config'));
+    ({ loadTreasuryAccountingPeriodClosePacket: loadPacket } =
+      await import('../src/core/closeReporting'));
+    database = new Pool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT),
+      database: provisioned.dbName,
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+    });
+  });
+  afterAll(async () => {
+    await database?.end();
+    await connection?.closeConnection();
+    await cleanup?.();
+  });
+  beforeEach(async () => {
+    config.chainId = 31337;
+    config.orderEscrowV2 = { escrowAddress: ESCROW } as never;
+    await database.query(`TRUNCATE treasury_order_v2_fee_events, treasury_ledger_entries, sweep_batches,
+      accounting_periods, accounting_period_scope_closes CASCADE`);
+    await database.query(
+      `INSERT INTO treasury_ingestion_state (cursor_name, next_block_number) VALUES ('order_v2_fee_events', 2001)
+       ON CONFLICT (cursor_name) DO UPDATE SET next_block_number = 2001`,
+    );
+    periodId = (
+      await queries.createAccountingPeriod({
+        periodKey: `period-${(nextLog += 1)}`,
+        startsAt: at(0),
+        endsAt: at(1000),
+        createdBy: 'user:creator',
+      })
+    ).id;
+  });
+
+  const feeEvent = async (
+    orderKey: string | null,
+    amount: string,
+    block: number,
+    orphanedAt: Date | null = null,
+  ) => {
+    const swept = orderKey === null;
+    const result = await database.query(
+      `INSERT INTO treasury_order_v2_fee_events (chain_id, escrow_address, event_name, order_key,
+         sweep_batch_reference, sweep_receiver, amount_raw, disposition, tx_hash, log_index, log_identity_hash,
+         block_number, block_hash, occurred_at, orphaned_at)
+       VALUES (31337, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+      [
+        ESCROW,
+        swept ? 'TreasurySwept' : 'OriginReleased',
+        orderKey,
+        swept ? word('b') : null,
+        swept ? `0x${'a'.repeat(40)}` : null,
+        amount,
+        swept ? 'SWEPT' : 'BOOKED',
+        word('c'),
+        (nextLog += 1),
+        'd'.repeat(64),
+        block,
+        word('f'),
+        at(block),
+        orphanedAt,
+      ],
+    );
+    return result.rows[0].id as number;
+  };
+  const entry = async (tradeId: string, amount: string, block: number, feeEventId?: number) => {
+    const result = await database.query(
+      `INSERT INTO treasury_ledger_entries (entry_key, trade_id, tx_hash, block_number, event_name, component_type,
+         amount_raw, source_timestamp, order_v2_fee_event_id, canonicality_state)
+       VALUES ($1, $2, $3, $4, 'fee', 'PLATFORM_FEE', $5, $6, $7, 'UNVERIFIED') RETURNING id`,
+      [`entry-${(nextLog += 1)}`, tradeId, word('c'), block, amount, at(block), feeEventId ?? null],
+    );
+    return result.rows[0].id as number;
+  };
+  const bookOrder = async (key: string, amount: string, block: number) =>
+    entry(key, amount, block, await feeEvent(key, amount, block));
+
+  /** The books and the review of version 2 agree unless a case says otherwise. */
+  const gate = ({
+    accrued = '1004',
+    reconciled = [ORDER],
+    checkpoint = 2000,
+    blockedReasons = [] as string[],
+  } = {}) => {
+    const assess = (ids: string[]) =>
+      new Map(
+        ids.map((tradeId) => {
+          const clear = !tradeId.startsWith('0x') || reconciled.includes(tradeId);
+          return [
+            tradeId,
+            {
+              tradeId,
+              status: clear ? 'CLEAR' : 'BLOCKED',
+              blockedReasons: clear ? [] : ['not reconciled'],
+            },
+          ];
+        }),
+      );
+    return {
+      assessTrades: async (ids: string[]) => assess(ids),
+      summarizeTrades: async (ids: string[]) => {
+        const blocked = [...assess(ids).values()].some(({ status }) => status === 'BLOCKED');
+        return {
+          status: blocked ? 'BLOCKED' : 'CLEAR',
+          freshness: 'FRESH',
+          latestCompletedRunAt: null,
+          blockedReasons: [],
+        };
+      },
+      readOrderV2Review: async (): Promise<OrderV2Review> => ({
+        runKey: 'order-run',
+        manifest: {
+          checkpoint: { number: checkpoint, hash: word('f') },
+          checkpointAt: at(checkpoint).toISOString(),
+          treasuryAccrued: accrued,
+          fundingExport: { exportId: 'export', cutoff: at(checkpoint).toISOString() },
+        } as never,
+        completedAt: at(checkpoint),
+        freshness: 'FRESH',
+        staleRunningRunCount: 0,
+        blockedReasons,
+      }),
+    } as never;
+  };
+  const codes = async (review = gate(), scope?: SettlementScope) =>
+    (await loadPacket(periodId, review, scope)).blocking_issues.map(({ code }) => code);
+
+  it('is ready when both versions agree, and shows how the fees of version 2 add up', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    await entry('7', '50', 400);
+    const packet = await loadPacket(periodId, gate());
+    expect(packet).toMatchObject({
+      scopes: ['V1', 'V2'],
+      ready_for_close: true,
+      order_v2_liability: { opening_raw: '0', accruals_raw: '1004', closing_raw: '1004' },
+    });
+    expect(await loadPacket(periodId, gate(), 'V1')).toMatchObject({
+      scopes: ['V1'],
+      order_v2_liability: null,
+      rollforward: { new_accruals_raw: '50' },
+    });
+  });
+
+  it('names an unreconciled fee that is in no batch, and closes version 1 without it', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    const packet = await loadPacket(periodId, gate({ reconciled: [] }));
+    expect(packet.ready_for_close).toBe(false);
+    expect(packet.blocking_issues).toContainEqual(
+      expect.objectContaining({ code: 'RECONCILIATION_BLOCKED', trade_id: ORDER }),
+    );
+    expect(await codes(gate({ reconciled: [] }), 'V1')).toEqual([]);
+  });
+
+  it('refuses a fee that the escrow holds and Treasury never recorded', async () => {
+    await bookOrder(ORDER, '904', 500);
+    expect(await codes()).toEqual(['ORDER_V2_FEES_DIFFER']);
+  });
+
+  it('is not held by an order of the next period', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    await bookOrder(HIDDEN, '6', 1500);
+    expect(await codes(gate({ accrued: '1010' }))).toEqual([]);
+  });
+
+  it.each([
+    ['no usable run', { blockedReasons: ['stale'] }, 'ORDER_V2_REVIEW_UNAVAILABLE'],
+    ['a run from before the end', { checkpoint: 900 }, 'ORDER_V2_REVIEW_BEFORE_PERIOD_END'],
+  ])('refuses %s, also in a period without orders', async (_, review, code) => {
+    expect(await codes(gate(review))).toEqual([code]);
+    expect(await codes(gate(review), 'V1')).toEqual([]);
+  });
+
+  it('refuses a full close when the settings of version 2 are gone but its money was recorded', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    config.orderEscrowV2 = null;
+    expect(await codes()).toEqual(['ORDER_V2_PERIOD_UNREAD']);
+    expect(await codes(gate(), 'V1')).toEqual([]);
+  });
+
+  it('is held for version 2 by its own money only, not by a batch of version 1', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    const entryId = await entry('7', '50', 400);
+    const batch = await database.query(
+      `INSERT INTO sweep_batches (batch_key, accounting_period_id, asset_symbol, expected_total_raw, status, created_by)
+       VALUES ('open', $1, 'USDC', '50', 'DRAFT', 'user:creator') RETURNING id`,
+      [periodId],
+    );
+    // Without entries nobody can say which version the batch belongs to.
+    expect(await codes(gate(), 'V2')).toEqual(['BATCH_NOT_CLOSED']);
+    await database.query(
+      `INSERT INTO sweep_batch_entries (sweep_batch_id, ledger_entry_id, allocation_status, entry_amount_raw, allocated_by)
+       VALUES ($1, $2, 'ALLOCATED', '50', 'user:creator')`,
+      [batch.rows[0].id, entryId],
+    );
+    expect(await codes(gate(), 'V2')).toEqual([]);
+    expect(await codes(gate(), 'V1')).toEqual(['BATCH_NOT_CLOSED']);
+  });
+
+  it('refuses a batch that would pay out both versions', async () => {
+    const [first, second] = [await entry('7', '50', 400), await bookOrder(ORDER, '1004', 500)];
+    await database.query(
+      "UPDATE treasury_ledger_entries SET canonicality_state = 'CANONICAL', canonicality_verified_at = NOW(), block_hash = $1, log_index = 0, log_address = $2, log_identity_hash = $3",
+      [word('f'), ESCROW, 'd'.repeat(64)],
+    );
+    const batch = await queries.createSweepBatch({
+      batchKey: 'mixed',
+      accountingPeriodId: periodId,
+      assetSymbol: 'USDC',
+      expectedTotalRaw: '1054',
+      createdBy: 'user:creator',
+    } as never);
+    const allocate = (ledgerEntryId: number) =>
+      queries.addSweepBatchEntry({
+        sweepBatchId: batch.id,
+        ledgerEntryId,
+        allocatedBy: 'user:maker',
+      });
+    await allocate(first);
+    await expect(allocate(second)).rejects.toThrow('two escrow versions');
+    expect(await queries.listSweepBatchEntries(batch.id)).toHaveLength(1);
+  });
+
+  it('reverses a fee in the period that found the reorganization, and leaves the earlier one alone', async () => {
+    await feeEvent(ORDER, '1004', 500, at(1500));
+    await feeEvent(HIDDEN, '6', 700);
+    await feeEvent(null, '4', 1200);
+    expect(await queries.readOrderV2Liability(at(0), at(1000))).toEqual({
+      opening_raw: '0',
+      accruals_raw: '1010',
+      reversals_raw: '0',
+      withdrawals_raw: '0',
+      closing_raw: '1010',
+    });
+    expect(await queries.readOrderV2Liability(at(1001), at(2000))).toEqual({
+      opening_raw: '1010',
+      accruals_raw: '0',
+      reversals_raw: '1004',
+      withdrawals_raw: '4',
+      closing_raw: '2',
+    });
+    expect(
+      await queries.sumOrderV2OutstandingFees({ chainId: 31337, escrowAddress: ESCROW }, 2000),
+    ).toBe(2n);
+  });
+
+  it('counts a fee that came back in another block when it was recorded again', async () => {
+    await feeEvent(ORDER, '1004', 500, at(1500));
+    // The new block has a time inside the closed period.
+    const again = await feeEvent(ORDER, '1004', 501);
+    await database.query('UPDATE treasury_order_v2_fee_events SET created_at = $2 WHERE id = $1', [
+      again,
+      at(1600),
+    ]);
+    expect(await queries.readOrderV2Liability(at(0), at(1000))).toMatchObject({
+      accruals_raw: '1004',
+      closing_raw: '1004',
+    });
+    expect(await queries.readOrderV2Liability(at(1001), at(2000))).toEqual({
+      opening_raw: '1004',
+      accruals_raw: '1004',
+      reversals_raw: '1004',
+      withdrawals_raw: '0',
+      closing_raw: '1004',
+    });
+  });
+
+  it('counts a fee at the moment between two periods once', async () => {
+    await feeEvent(ORDER, '1004', 1000);
+    expect(await queries.readOrderV2Liability(at(0), at(1000))).toMatchObject({
+      accruals_raw: '1004',
+      closing_raw: '1004',
+    });
+    expect(await queries.readOrderV2Liability(at(1000), at(2000))).toMatchObject({
+      opening_raw: '1004',
+      accruals_raw: '0',
+      closing_raw: '1004',
+    });
+  });
+
+  it('says when unswept fees of version 1 were never assessed', async () => {
+    await entry('7', '50', 400);
+    expect((await loadPacket(periodId, gate(), 'V1')).warning_issues).toContainEqual(
+      expect.objectContaining({
+        code: 'VERSION_1_FEES_NOT_ASSESSED',
+        details: { entryCount: 1, amountRaw: '50' },
+      }),
+    );
+  });
+
+  it('keeps the evidence of a full close, whatever is recorded later', async () => {
+    await bookOrder(ORDER, '1004', 500);
+    const closePacket = await loadPacket(periodId, gate());
+    expect(await queries.getStoredClosePacket(periodId, 'ALL')).toBeNull();
+    await queries.updateAccountingPeriodStatus({
+      periodId,
+      status: 'PENDING_CLOSE',
+      actor: 'user:maker',
+    });
+    const close = (packet: typeof closePacket) =>
+      queries.updateAccountingPeriodStatus({
+        periodId,
+        status: 'CLOSED',
+        actor: 'user:approver',
+        closePacket: packet,
+      });
+    // Without its evidence the period does not close either.
+    const { ready_for_close: _, ...incomplete } = closePacket;
+    await expect(close(incomplete as never)).rejects.toThrow('check constraint');
+    expect((await queries.getAccountingPeriodById(periodId))?.status).toBe('PENDING_CLOSE');
+    await close(closePacket);
+    await bookOrder(HIDDEN, '6', 600);
+    expect((await queries.getStoredClosePacket(periodId, 'ALL'))?.order_v2_liability).toMatchObject(
+      { closing_raw: '1004' },
+    );
+  });
+
+  it('keeps the close of one version with its evidence, once, by somebody who did not prepare it', async () => {
+    const packet = await loadPacket(periodId, gate(), 'V1');
+    const close = (actor: string, changes = {}) =>
+      queries.closeAccountingPeriodScope({
+        periodId,
+        scope: 'V1',
+        actor,
+        closeReason: null,
+        packet: { ...packet, ...changes },
+      });
+    await expect(close('user:approver')).rejects.toThrow('Invalid accounting period transition');
+    await queries.updateAccountingPeriodStatus({
+      periodId,
+      status: 'PENDING_CLOSE',
+      actor: 'user:maker',
+    });
+    await expect(close('user:maker')).rejects.toThrow('different actor');
+    await expect(close('user:creator')).rejects.toThrow('different actor');
+    await expect(close('user:approver', { ready_for_close: false })).rejects.toThrow(
+      'check constraint',
+    );
+    expect(await close('user:approver')).toMatchObject({ scope: 'V1', closed_by: 'user:approver' });
+    await expect(close('user:approver')).rejects.toThrow('already closed for V1');
+    expect((await queries.getAccountingPeriodById(periodId))?.status).toBe('PENDING_CLOSE');
+  });
+});

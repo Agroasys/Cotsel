@@ -3,6 +3,8 @@
  */
 
 export {
+  closeAccountingPeriodScope,
+  getStoredClosePacket,
   createAccountingPeriod,
   getAccountingPeriodById,
   listAccountingPeriods,
@@ -19,9 +21,25 @@ export {
   listUnmatchedOrderV2Sweeps,
   advanceOrderV2Cursor,
   readOrderV2Cursor,
+  hasOrderV2FeeEvents,
+  readOrderV2Liability,
+  findNewestOrderV2FeeEvent,
   recordOrderV2FeeEvent,
   sumOrderV2OutstandingFees,
 } from './queries/orderV2Fees';
+export {
+  decideOrderV2Resolution,
+  findBatchOfMovedSweep,
+  findOrderV2FeeEvent,
+  findOrderV2Resolution,
+  insertOrderV2Resolution,
+  listHeldOrderV2Entries,
+  listOrderV2ChainLosses,
+  listOrderV2EntriesNotCounted,
+  listOrderV2Exceptions,
+  listStandingEntryIds,
+  withSweepRebinding,
+} from './queries/orderV2Resolutions';
 export { upsertBankPayoutConfirmation } from './queries/bankPayouts';
 export {
   countLedgerEntriesByCanonicality,
@@ -29,6 +47,7 @@ export {
   listChainReorgEvents,
   markLedgerEntryCanonical,
   recordLedgerEntryOrphaned,
+  recordOrderV2FeeEventOrphaned,
 } from './queries/chainCanonicality';
 export {
   getFiatDepositByProviderEventId,
@@ -74,6 +93,7 @@ export {
   recordSweepBatchExecution,
   updateSweepBatchStatus,
 } from './queries/sweepBatchTransitions';
+export { voidOrderV2SweepBatch } from './queries/sweepBatchVoid';
 export {
   createRevenueRealization,
   upsertPartnerHandoff,

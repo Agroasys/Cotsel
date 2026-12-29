@@ -1,14 +1,23 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import { OrderEscrowV2__factory } from '@agroasys/sdk';
+import { EscrowRecoveryRegistry__factory, OrderEscrowV2__factory } from '@agroasys/sdk';
 import { id, Interface } from 'ethers';
 import { verifyOrderV2Sweep } from '../src/core/orderV2Sweep';
 
 const abi = OrderEscrowV2__factory.createInterface();
+const registryAbi = EscrowRecoveryRegistry__factory.createInterface();
 const token = new Interface([
   'event Transfer(address indexed from, address indexed to, uint256 value)',
 ]);
 const address = (byte: string) => `0x${byte.repeat(20)}`;
-const [ESCROW, USDC, TREASURY, RECEIVER, OTHER] = ['e2', 'cc', 'aa', 'bb', 'dd'].map(address);
+const [ESCROW, USDC, TREASURY, RECEIVER, OTHER, REGISTRY, ADMIN] = [
+  'e2',
+  'cc',
+  'aa',
+  'bb',
+  'dd',
+  'ee',
+  'ad',
+].map(address);
 const BATCH = id('batch');
 const expected = { batchReference: BATCH, receiver: RECEIVER, amountRaw: '5000000' };
 
@@ -24,7 +33,10 @@ const moved = (from = ESCROW, to = RECEIVER, amount = 5_000_000n) => ({
 });
 const called = (batch = BATCH, amount = 5_000_000n, receiver = RECEIVER) =>
   abi.encodeFunctionData('claimTreasuryExact', [batch, amount, receiver, 1n]);
-const verify = (logs: object[], call?: { sender: string; data: string }) =>
+const verify = (
+  logs: object[],
+  call?: { sender: string; data: string; emergencyRegistry?: string },
+) =>
   verifyOrderV2Sweep(
     {
       finalized: true,
@@ -40,6 +52,23 @@ const verify = (logs: object[], call?: { sender: string; data: string }) =>
     expected,
   );
 const genuine = { sender: TREASURY, data: called() };
+const executed = (batch = BATCH, administrator = ADMIN, emitter = REGISTRY) => ({
+  ...registryAbi.encodeEventLog('EmergencyTreasurySweepExecuted', [batch, administrator]),
+  address: emitter,
+  index: 2,
+});
+const emergencyCall = (
+  method: 'approveEmergencyTreasurySweep' | 'executeEmergencyTreasurySweep',
+  batchReference = BATCH,
+) =>
+  registryAbi.encodeFunctionData(method as 'executeEmergencyTreasurySweep', [
+    { batchReference, amount: 5_000_000n, receiver: RECEIVER, deadline: 1n, epoch: 1n },
+  ]);
+const emergency = {
+  sender: ADMIN,
+  data: emergencyCall('executeEmergencyTreasurySweep'),
+  emergencyRegistry: REGISTRY,
+};
 
 describe('the proof of an order escrow V2 sweep', () => {
   it('accepts exactly the approved sweep', () => {
@@ -81,5 +110,38 @@ describe('the proof of an order escrow V2 sweep', () => {
     ['a second payment', [moved(), moved(ESCROW, OTHER, 1n), swept()], genuine, /token movement/],
   ] as const)('refuses %s', (_name, logs, call, reason) => {
     expect(verify([...logs], call)).toMatch(reason);
+  });
+
+  it('accepts an emergency sweep that the recovery registry confirms', () => {
+    expect(verify([moved(), swept(), executed()], emergency)).toBeNull();
+  });
+
+  it.each([
+    ['without the registry event', [], emergency, /registry does not confirm/],
+    ['confirmed twice', [executed(), executed()], emergency, /registry does not confirm/],
+    ['of another batch', [executed(id('x'))], emergency, /registry does not confirm/],
+    ['by another administrator', [executed(BATCH, OTHER)], emergency, /registry does not confirm/],
+    ['confirmed elsewhere', [executed(BATCH, ADMIN, OTHER)], emergency, /registry does not/],
+    [
+      'called for another batch',
+      [executed()],
+      { ...emergency, data: emergencyCall('executeEmergencyTreasurySweep', id('x')) },
+      /call differs/,
+    ],
+    [
+      'that was only an approval',
+      [executed()],
+      { ...emergency, data: emergencyCall('approveEmergencyTreasurySweep') },
+      /call differs/,
+    ],
+    ['with the normal call', [executed()], { ...emergency, data: called() }, /call differs/],
+    [
+      'sent to the escrow itself',
+      [executed()],
+      { sender: ADMIN, data: emergency.data },
+      /call differs/,
+    ],
+  ] as const)('refuses an emergency sweep %s', (_name, logs, call, reason) => {
+    expect(verify([moved(), swept(), ...logs], call)).toMatch(reason);
   });
 });

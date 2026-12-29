@@ -44,3 +44,37 @@ test('reconciliation signs with the same foundation key, through KMS', () => {
   assert.match(foundation, /customer_master_key_spec\s+= "ECC_NIST_P256"/u);
   assert.match(foundation, /prevent_destroy = true/u);
 });
+
+test('reconciliation may read the signed order funding and nothing else there, and only when it is set', () => {
+  const reader = read(join(root, 'staging-foundation'), 'order-v2-funding-reader.tf');
+  assert.deepEqual(
+    [...reader.matchAll(/actions\s+= (\[.*\])/gu)].map(([, actions]) => actions),
+    ['["s3:GetObject"]', '["kms:Decrypt"]'],
+  );
+  assert.match(reader, /role\s+= aws_iam_role\.runtime_task\["reconciliation"\]\.name/u);
+  assert.match(reader, /variable "order_v2_funding_source"[\s\S]*?default = null/u);
+  // Nothing in the file exists without the source.
+  assert.equal(
+    reader.match(/^(?:data|resource) /gmu).length,
+    reader.match(/count = var\.order_v2_funding_source == null \? 0 : 1/gu).length,
+  );
+  assert.match(
+    read(platform, 'variables.tf'),
+    /variable "order_v2_reconciliation"[\s\S]*?default = null/u,
+  );
+});
+
+test('the version 2 review gets every setting that the service requires', () => {
+  const settings = readFileSync(
+    join(root, '..', '..', 'reconciliation', 'src', 'orderV2Settings.ts'),
+    'utf8',
+  );
+  const required = [...settings.matchAll(/required\('([A-Z_]+)'\)/gu)].map(([, name]) => name);
+  assert.ok(required.length >= 10, 'the settings file no longer names its settings');
+  const runtime = read(platform, 'runtime-oracle-reconciliation.tf');
+  const block = /order_v2_reconciliation_environment = [\s\S]*?\n {2}\}/u.exec(runtime)[0];
+  const set = [...block.matchAll(/^ {4}([A-Z_]+)\s+=/gmu)].map(([, name]) => name);
+  // The second node carries a provider key, so it comes from the secret store.
+  assert.deepEqual([...new Set(required)].sort(), [...set, 'WITNESS_RPC_URL'].sort());
+  assert.match(runtime, /name = "RECONCILIATION_ORDER_ESCROW_V2_WITNESS_RPC_URL", valueFrom = /u);
+});

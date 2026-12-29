@@ -180,7 +180,9 @@ describePostgres('order escrow V2 fees (postgres)', () => {
       new ReconciliationGateService({ pool: null }),
     );
     expect(packet.ready_for_close).toBe(false);
+    // Version 2 is not configured here. Its recorded money still holds the close.
     expect(packet.blocking_issues).toEqual([
+      expect.objectContaining({ code: 'ORDER_V2_PERIOD_UNREAD' }),
       expect.objectContaining({ code: 'ORDER_V2_FEE_QUARANTINED', trade_id: order }),
     ]);
   });

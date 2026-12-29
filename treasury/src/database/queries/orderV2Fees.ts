@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { OrderV2Deployment, OrderV2FeeEvent } from '../../core/orderV2Fees';
+import type { OrderV2Liability } from '../../types';
 import { pool } from '../connection';
 import { getIngestionWatermark } from './ingestion';
 import { writeLedgerEntry } from './ledger';
@@ -21,17 +22,21 @@ export async function recordOrderV2FeeEvent(
     // An order that earned its fees in a block that is gone may have been paid out already. The same earning in
     // a new block needs a decision, not a second entry. The lock waits for an orphaning that is not committed.
     const earlier = await client.query<{ orphaned: boolean }>(
-      `SELECT orphaned_at IS NOT NULL AS orphaned FROM treasury_order_v2_fee_events
+      `SELECT orphaned_at IS NOT NULL AND EXISTS (
+                SELECT 1 FROM treasury_ledger_entries entry WHERE entry.order_v2_fee_event_id = event.id
+              ) AS orphaned
+       FROM treasury_order_v2_fee_events event
        WHERE chain_id = $1 AND escrow_address = $2 AND order_key = $3 ORDER BY id FOR UPDATE`,
       [chainId, escrowAddress, orderKey],
     );
     const orphaned = earlier.rows.some((row: { orphaned: boolean }) => row.orphaned);
     const disposition = orphaned ? 'QUARANTINED' : effect.disposition;
-    const reason = orphaned
-      ? 'The fees of this order were recorded before in a block that left the chain'
-      : effect.disposition === 'QUARANTINED'
-        ? effect.reason
-        : null;
+    const reasons = [
+      ...(orphaned
+        ? ['The fees of this order were booked before in a block that left the chain']
+        : []),
+      ...(effect.disposition === 'QUARANTINED' ? [effect.reason] : []),
+    ];
     const stored = await client.query<{ id: number }>(
       `INSERT INTO treasury_order_v2_fee_events (
          chain_id, escrow_address, event_name, order_key, sweep_batch_reference, sweep_receiver, amount_raw,
@@ -48,7 +53,7 @@ export async function recordOrderV2FeeEvent(
         effect.disposition === 'SWEPT' ? effect.receiver : null,
         event.amountRaw,
         disposition,
-        reason,
+        reasons.join('. ') || null,
         event.txHash,
         event.logIndex,
         event.logIdentityHash,
@@ -105,6 +110,27 @@ export async function recordOrderV2FeeEvent(
   } finally {
     client.release();
   }
+}
+
+/** The last recorded event that Treasury still believes, with the identity that the chain must confirm. */
+export async function findNewestOrderV2FeeEvent({ chainId, escrowAddress }: Escrow): Promise<{
+  id: number;
+  txHash: string;
+  blockNumber: number;
+  blockHash: string;
+  logIndex: number;
+  logAddress: string;
+  logIdentityHash: string;
+} | null> {
+  const result = await pool.query(
+    `SELECT id, tx_hash AS "txHash", block_number AS "blockNumber", block_hash AS "blockHash",
+            log_index AS "logIndex", escrow_address AS "logAddress", log_identity_hash AS "logIdentityHash"
+     FROM treasury_order_v2_fee_events
+     WHERE chain_id = $1 AND escrow_address = $2 AND orphaned_at IS NULL
+     ORDER BY block_number DESC, log_index DESC LIMIT 1`,
+    [chainId, escrowAddress],
+  );
+  return result.rows[0] ?? null;
 }
 
 /** Where a run starts, and how many fees had left the chain by then. */
@@ -182,6 +208,57 @@ export async function sumOrderV2OutstandingFees(
   return BigInt(result.rows[0].outstanding);
 }
 
+export async function hasOrderV2FeeEvents(): Promise<boolean> {
+  const result = await pool.query('SELECT 1 FROM treasury_order_v2_fee_events LIMIT 1');
+  return result.rows.length > 0;
+}
+
+/**
+ * What Treasury is owed by the order escrow V2 over a period: opening + accruals - reversals - withdrawals =
+ * closing. An event that left the chain stays in the period that recorded it and is reversed in the period that
+ * found out. When the chain brings it back in another block, it counts from the moment it was recorded again. So a
+ * closed period never changes. A moment that ends one period and starts the next belongs to the first.
+ */
+export async function readOrderV2Liability(
+  startsAt: Date,
+  endsAt: Date,
+): Promise<OrderV2Liability> {
+  const result = await pool.query<OrderV2Liability>(
+    `WITH recorded AS (
+       SELECT event.disposition, event.amount_raw::numeric AS amount, event.orphaned_at,
+              CASE WHEN EXISTS (
+                SELECT 1 FROM treasury_order_v2_fee_events earlier
+                WHERE earlier.chain_id = event.chain_id AND earlier.escrow_address = event.escrow_address
+                  AND earlier.id < event.id AND earlier.orphaned_at IS NOT NULL
+                  AND (earlier.order_key = event.order_key
+                    OR earlier.sweep_batch_reference = event.sweep_batch_reference)
+              ) THEN GREATEST(event.occurred_at, event.created_at) ELSE event.occurred_at END AS counted_at
+       FROM treasury_order_v2_fee_events event
+     ), start AS (
+       SELECT EXISTS (SELECT 1 FROM accounting_periods WHERE ends_at = $1) AS belongs_to_previous
+     ), events AS (
+       SELECT disposition, amount, orphaned_at,
+              CASE WHEN disposition = 'SWEPT' THEN -amount ELSE amount END AS owed,
+              counted_at < $1 OR (counted_at = $1 AND belongs_to_previous) AS counted_before
+       FROM recorded, start
+       WHERE counted_at <= $2
+         AND (orphaned_at IS NULL OR orphaned_at > $1 OR (orphaned_at = $1 AND NOT belongs_to_previous))
+     ), totals AS (
+       SELECT COALESCE(SUM(owed) FILTER (WHERE counted_before), 0) AS opening,
+              COALESCE(SUM(amount) FILTER (WHERE NOT counted_before AND disposition <> 'SWEPT'), 0) AS accruals,
+              COALESCE(SUM(owed) FILTER (WHERE orphaned_at <= $2), 0) AS reversals,
+              COALESCE(SUM(amount) FILTER (WHERE NOT counted_before AND disposition = 'SWEPT'), 0) AS withdrawals
+       FROM events
+     )
+     SELECT opening::text AS opening_raw, accruals::text AS accruals_raw, reversals::text AS reversals_raw,
+            withdrawals::text AS withdrawals_raw,
+            (opening + accruals - reversals - withdrawals)::text AS closing_raw
+     FROM totals`,
+    [startsAt, endsAt],
+  );
+  return result.rows[0];
+}
+
 export interface QuarantinedOrderV2Fee {
   id: number;
   order_key: string;
@@ -192,9 +269,12 @@ export interface QuarantinedOrderV2Fee {
 
 export async function listQuarantinedOrderV2Fees(endsAt: Date): Promise<QuarantinedOrderV2Fee[]> {
   const result = await pool.query<QuarantinedOrderV2Fee>(
-    `SELECT id, order_key, amount_raw, quarantine_reason, tx_hash
+    `SELECT id, order_key, amount_raw, tx_hash,
+            COALESCE(quarantine_reason, 'The entries of this fee were reversed by an approved resolution')
+              AS quarantine_reason
      FROM treasury_order_v2_fee_events
-     WHERE disposition = 'QUARANTINED' AND orphaned_at IS NULL AND occurred_at <= $1
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id AND fee.standing = 'QUARANTINED'
+     WHERE occurred_at <= $1
      ORDER BY id`,
     [endsAt],
   );
@@ -217,9 +297,10 @@ const SWEEP_COLUMNS = `id, sweep_batch_reference, sweep_receiver, amount_raw, tx
 export async function findOrderV2Sweep(
   batchReference: string,
   txHash: string,
-): Promise<OrderV2Sweep | null> {
-  const result = await pool.query<OrderV2Sweep>(
-    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events
+): Promise<(OrderV2Sweep & { held: boolean }) | null> {
+  const result = await pool.query<OrderV2Sweep & { held: boolean }>(
+    `SELECT ${SWEEP_COLUMNS}, fee.held FROM treasury_order_v2_fee_events
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id
      WHERE disposition = 'SWEPT' AND orphaned_at IS NULL AND sweep_batch_reference = $1 AND tx_hash = $2`,
     [batchReference, txHash],
   );
@@ -229,11 +310,9 @@ export async function findOrderV2Sweep(
 /** Fees that left the escrow without a batch of Treasury that says why. */
 export async function listUnmatchedOrderV2Sweeps(endsAt: Date): Promise<OrderV2Sweep[]> {
   const result = await pool.query<OrderV2Sweep>(
-    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events sweep
-     WHERE disposition = 'SWEPT' AND orphaned_at IS NULL AND occurred_at <= $1
-       AND NOT EXISTS (
-         SELECT 1 FROM treasury_claim_events claim
-         WHERE claim.source_event_id = 'order_v2:' || sweep.id AND claim.matched_sweep_batch_id IS NOT NULL)
+    `SELECT ${SWEEP_COLUMNS} FROM treasury_order_v2_fee_events
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id AND fee.standing = 'UNMATCHED'
+     WHERE occurred_at <= $1
      ORDER BY id`,
     [endsAt],
   );

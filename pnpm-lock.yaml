@@ -535,6 +535,9 @@ importers:
       '@aws-sdk/client-kms':
         specifier: 3.1190.0
         version: 3.1190.0
+      '@aws-sdk/client-s3':
+        specifier: 3.1190.0
+        version: 3.1190.0
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -706,10 +709,10 @@ importers:
         version: 18.0.10
       jest:
         specifier: ^30.5.2
-        version: 30.5.2(@types/node@26.6.12)
+        version: 30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
       ts-jest:
         specifier: ^29.4.15
-        version: 29.4.15(@babel/core@7.29.6)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.6))(jest-util@30.5.1)(jest@30.5.2(@types/node@26.6.12))(typescript@6.0.3)
+        version: 29.4.15(@babel/core@7.29.6)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.6))(jest-util@30.5.1)(jest@30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3)))(typescript@6.0.3)
       typescript:
         specifier: '>=6.0.2 <6.1.0'
         version: 6.0.3
@@ -737,7 +740,7 @@ importers:
     devDependencies:
       jest:
         specifier: ^30.5.2
-        version: 30.5.2(@types/node@26.6.12)
+        version: 30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
 
   shared-http: {}
 
@@ -933,6 +936,13 @@ packages:
         integrity: sha512-xCcXpoz52rI4ksJSdOCxeOCn2DLocxwHf9dVT/Q90Pte1LX+LY+91SFtJF3KXVHH8kEin+g1KKCQPKBjZJfWNA==,
       }
 
+  '@aws-sdk/checksums@3.1003.0':
+    resolution:
+      {
+        integrity: sha512-W8qHobioYECJiH7Z6VvkFhkvpFKvN0Uup4MMYvSdWypZvHyd2bmeRwjpI/UWPHOUbYgU6RzoW39pr5YTkloj5Q==,
+      }
+    engines: { node: '>=20.0.0' }
+
   '@aws-sdk/client-cloudwatch-logs@3.1190.0':
     resolution:
       {
@@ -947,10 +957,24 @@ packages:
       }
     engines: { node: '>=20.0.0' }
 
+  '@aws-sdk/client-s3@3.1190.0':
+    resolution:
+      {
+        integrity: sha512-CwgTzWC+HDZ02EoHZlad2caiRhXHbcrjrOKq9EeXYAXMqPrmUepiX5d7S+2LxEbYOeb2GPPK/Xo31GzPl7T6aQ==,
+      }
+    engines: { node: '>=20.0.0' }
+
   '@aws-sdk/core@3.982.0':
     resolution:
       {
         integrity: sha512-Y6n7BaJCmWFsu/4iREXFi4mfoBWzSB2l0+pmRprY2zAaVggTFkBK8xAby96QEEetl8CKG5EJH0MaDd6Q8h+jAA==,
+      }
+    engines: { node: '>=20.0.0' }
+
+  '@aws-sdk/core@3.982.2':
+    resolution:
+      {
+        integrity: sha512-HfR8wRRXRAXC1/baKX3oLhTd9oky9ZRaDLSRFx8wufNH0eiOgLBbiaaJ6cInbNePQ5Udl4dlP8KqX7f4wScFQg==,
       }
     engines: { node: '>=20.0.0' }
 
@@ -1007,6 +1031,13 @@ packages:
     resolution:
       {
         integrity: sha512-wMvbYSHIyQvLtcS9Dx55lymsozuVpk9kuePufEGwrqYN0uTCwDS6BcHVRhQ4+QAi8CsfFI2sDCxeXHYqSn1NoA==,
+      }
+    engines: { node: '>=20.0.0' }
+
+  '@aws-sdk/middleware-sdk-s3@3.972.98':
+    resolution:
+      {
+        integrity: sha512-EQoNB4sJF5Wst/fPVLP3yct/p/DjpAi2VuqiNTT++XaXT+B1qRRnmx8xHvqaE7pWNnMe/mOnsVCxBhnBevJlZA==,
       }
     engines: { node: '>=20.0.0' }
 
@@ -3028,6 +3059,13 @@ packages:
     resolution:
       {
         integrity: sha512-J6IP+h0UeQw5N1Owpm0dONIrJYpEJA0MbWGrjOdx7V16U+x7z5iFKLDlqZurKFf6g7eOxl6kyPN7LmvDSbsjZA==,
+      }
+    engines: { node: '>=18.0.0' }
+
+  '@smithy/core@3.43.3':
+    resolution:
+      {
+        integrity: sha512-rCI4izVySauHo8TDsINIL/iaNoobsAG3jDJC+7+vDv7z1m5RCDaVR7kD5LbACVAG6f2Q62O6D5YOPYQsIUputw==,
       }
     engines: { node: '>=18.0.0' }
 
@@ -11345,6 +11383,14 @@ snapshots:
     dependencies:
       xss: 1.0.17
 
+  '@aws-sdk/checksums@3.1003.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-cloudwatch-logs@3.1190.0':
     dependencies:
       '@aws-sdk/core': 3.982.0
@@ -11367,12 +11413,37 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/client-s3@3.1190.0':
+    dependencies:
+      '@aws-sdk/checksums': 3.1003.0
+      '@aws-sdk/core': 3.982.0
+      '@aws-sdk/credential-provider-node': 3.973.0
+      '@aws-sdk/middleware-sdk-s3': 3.972.98
+      '@aws-sdk/signature-v4-multi-region': 3.996.53
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
   '@aws-sdk/core@3.982.0':
     dependencies:
       '@aws-sdk/types': 3.975.2
       '@aws-sdk/xml-builder': 3.972.45
       '@aws/lambda-invoke-store': 0.3.0
       '@smithy/core': 3.43.0
+      '@smithy/signature-v4': 5.7.6
+      '@smithy/types': 4.21.0
+      bowser: 2.15.1
+      tslib: 2.9.1
+
+  '@aws-sdk/core@3.982.2':
+    dependencies:
+      '@aws-sdk/types': 3.975.2
+      '@aws-sdk/xml-builder': 3.972.45
+      '@aws/lambda-invoke-store': 0.3.0
+      '@smithy/core': 3.43.3
       '@smithy/signature-v4': 5.7.6
       '@smithy/types': 4.21.0
       bowser: 2.15.1
@@ -11460,6 +11531,15 @@ snapshots:
       '@aws-sdk/nested-clients': 3.998.8
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.0
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/middleware-sdk-s3@3.972.98':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/signature-v4-multi-region': 3.996.53
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -12994,6 +13074,11 @@ snapshots:
       '@sinonjs/commons': 3.0.1
 
   '@smithy/core@3.43.0':
+    dependencies:
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@smithy/core@3.43.3':
     dependencies:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
@@ -16571,25 +16656,6 @@ snapshots:
       - babel-plugin-macros
       - supports-color
 
-  jest-cli@30.5.2(@types/node@26.6.12):
-    dependencies:
-      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
-      '@jest/test-result': 30.5.2
-      '@jest/types': 30.5.1
-      chalk: 4.1.2
-      exit-x: 0.2.2
-      import-local: 3.2.0
-      jest-config: 30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
-      jest-util: 30.5.1
-      jest-validate: 30.5.1
-      yargs: 17.7.3
-    transitivePeerDependencies:
-      - '@types/node'
-      - babel-plugin-macros
-      - esbuild-register
-      - supports-color
-      - ts-node
-
   jest-cli@30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3)):
     dependencies:
       '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
@@ -16896,19 +16962,6 @@ snapshots:
       jest-util: 30.5.1
       merge-stream: 2.0.0
       supports-color: 8.1.1
-
-  jest@30.5.2(@types/node@26.6.12):
-    dependencies:
-      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
-      '@jest/types': 30.5.1
-      import-local: 3.2.0
-      jest-cli: 30.5.2(@types/node@26.6.12)
-    transitivePeerDependencies:
-      - '@types/node'
-      - babel-plugin-macros
-      - esbuild-register
-      - supports-color
-      - ts-node
 
   jest@30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3)):
     dependencies:
@@ -18397,26 +18450,6 @@ snapshots:
       fast-json-stable-stringify: 2.1.0
       handlebars: 4.7.10
       jest: 30.5.2(@types/node@26.6.12)(ts-node@10.9.2(@types/node@26.6.12)(typescript@6.0.3))
-      json5: 2.2.3
-      lodash.memoize: 4.1.2
-      make-error: 1.3.6
-      semver: 7.8.6
-      type-fest: 4.41.0
-      typescript: 6.0.3
-      yargs-parser: 21.1.1
-    optionalDependencies:
-      '@babel/core': 7.29.6
-      '@jest/transform': 30.5.2
-      '@jest/types': 30.5.1
-      babel-jest: 30.5.2(@babel/core@7.29.6)
-      jest-util: 30.5.1
-
-  ts-jest@29.4.15(@babel/core@7.29.6)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.6))(jest-util@30.5.1)(jest@30.5.2(@types/node@26.6.12))(typescript@6.0.3):
-    dependencies:
-      bs-logger: 0.2.6
-      fast-json-stable-stringify: 2.1.0
-      handlebars: 4.7.10
-      jest: 30.5.2(@types/node@26.6.12)
       json5: 2.2.3
       lodash.memoize: 4.1.2
       make-error: 1.3.6

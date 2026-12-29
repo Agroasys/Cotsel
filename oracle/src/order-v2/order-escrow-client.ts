@@ -2,6 +2,7 @@
 import { Transaction, type Provider, type Signer, type TransactionLike } from 'ethers';
 import {
   encodeOrderInstructionV2,
+  isContractRevert,
   OrderEscrowV2__factory,
   requireReviewedOrderEscrowCode,
   verifyOrderInstructionReceiptV2,
@@ -38,9 +39,8 @@ export interface OrderEscrowDeployment {
 }
 
 function refusalOf(error: unknown): string | null {
-  const { code, data } = (error ?? {}) as { code?: unknown; data?: unknown };
-  if (code !== 'CALL_EXCEPTION') return null;
-  const parsed = typeof data === 'string' ? escrowAbi.parseError(data) : null;
+  if (!isContractRevert(error)) return null;
+  const parsed = error.data ? escrowAbi.parseError(error.data) : null;
   return parsed?.name ?? 'UnknownRefusal';
 }
 
@@ -62,6 +62,10 @@ export class OrderEscrowClient {
       throw new ValidationError('The order belongs to a different escrow deployment');
   }
 
+  requireReviewedCode(): Promise<void> {
+    return requireReviewedOrderEscrowCode(this.provider, this.deployment);
+  }
+
   async signerScope(): Promise<string> {
     return `${this.deployment.chainId}:${(await this.signer.getAddress()).toLowerCase()}`;
   }
@@ -72,7 +76,7 @@ export class OrderEscrowClient {
    */
   async prepare(instruction: Instruction): Promise<TransactionLike<string>> {
     const { orderKey, agreementDigest, escrowAddress } = instruction.binding;
-    await requireReviewedOrderEscrowCode(this.provider, this.deployment);
+    await this.requireReviewedCode();
     const escrow = OrderEscrowV2__factory.connect(escrowAddress, this.provider);
     if ((await escrow.fundedAgreement(orderKey)) !== agreementDigest)
       throw new ValidationError('The escrow holds no order with this signed agreement');

@@ -4,7 +4,7 @@
  * Which signed review of order escrow V2 clears an order for payout, read with the restricted identity of Treasury
  * from the real reconciliation schema.
  */
-import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { manifestBytes } from '@agroasys/shared-db/reconciliationEvidence';
@@ -13,6 +13,17 @@ import type { OrderRunManifest } from '@agroasys/shared-db/orderRunEvidence';
 import type { ReconciliationGateService as Gate } from '../src/core/reconciliationGate';
 import { completeAndSealRun, testRunVerifier } from './helpers/sealedReconciliationRun';
 import { applyTreasuryTestEnv } from './helpers/treasuryPostgres';
+
+// The batch itself is not the subject here: the question is which signed review lets it through.
+jest.mock('../src/database/queries', () => ({
+  ...jest.requireActual('../src/database/queries'),
+  getSweepBatchDetail: jest.fn(),
+  getLedgerEntriesForEligibilityByIds: jest.fn(),
+}));
+jest.mock('../src/database/queries/sweepBatchTransitions', () => ({
+  ...jest.requireActual('../src/database/queries/sweepBatchTransitions'),
+  authorizeSweepExecution: jest.fn(),
+}));
 
 const describePostgres = process.env.TREASURY_POSTGRES_TESTS === 'true' ? describe : describe.skip;
 const CHAIN = 31337;
@@ -86,7 +97,7 @@ describePostgres('the payout gate of order escrow V2', () => {
   beforeEach(async () => {
     // Finished runs cannot be deleted. Only a test may switch its triggers off.
     await db.query(`BEGIN; SET LOCAL session_replication_role = replica;
-      DELETE FROM reconcile_order_runs; DELETE FROM reconcile_order_containments; COMMIT`);
+      DELETE FROM reconcile_order_runs; DELETE FROM reconcile_order_funding_exports; DELETE FROM reconcile_order_containments; COMMIT`);
     await allowReader();
   });
 
@@ -107,6 +118,23 @@ describePostgres('the payout gate of order escrow V2', () => {
     });
   const assess = async (key: string, service = gate()) =>
     (await service.assessTrades([key])).get(key)!;
+  const acceptExport = (exportId: string, escrow: string) =>
+    db.query(
+      `INSERT INTO reconcile_order_funding_exports
+         (export_id, chain_id, escrow_address, cutoff, records_digest, record_count, key_id)
+       VALUES ($1, $2, $3, clock_timestamp(), $4, 0, 'application-key')`,
+      [exportId, CHAIN, escrow, 'f'.repeat(64)],
+    );
+  const fundingExport = (cutoff: Date) => ({
+    exportId: randomUUID(),
+    service: 'agroasys-backend',
+    keyId: 'application-key',
+    version: 'version-1',
+    createdAt: cutoff.toISOString(),
+    cutoff: cutoff.toISOString(),
+    recordCount: 3,
+    recordsDigest: 'f'.repeat(64),
+  });
   const publish = async (
     changes: Partial<OrderRunManifest> = {},
     { finishedAt = ago(60), alter = {}, escrow = ESCROW } = {},
@@ -124,6 +152,8 @@ describePostgres('the payout gate of order escrow V2', () => {
       deploymentBlock: 5,
       checkpoint: { number: 100, hash: word('c') },
       checkpointAt: ago(1_800).toISOString(),
+      treasuryAccrued: '0',
+      fundingExport: fundingExport(ago(120)),
       orders: [
         { orderKey: paid, result: 'reconciled' },
         { orderKey: wrong, result: 'not_reconciled' },
@@ -134,9 +164,12 @@ describePostgres('the payout gate of order escrow V2', () => {
       ...changes,
     };
     const signature = sign('sha256', manifestBytes(manifest), privateKey).toString('base64');
+    const { exportId } = manifest.fundingExport ?? {};
+    if (exportId) await acceptExport(exportId, escrow);
     await db.query(
       `INSERT INTO reconcile_order_runs (run_key, chain_id, escrow_address, status, lease_owner, lease_expires_at,
-         finished_at, manifest, signature, key_id) VALUES ($1, $2, $3, 'COMPLETED', 'test', NOW(), $4, $5, $6, 'key')`,
+         finished_at, manifest, signature, key_id, export_id)
+       VALUES ($1, $2, $3, 'COMPLETED', 'test', NOW(), $4, $5, $6, 'key', $7)`,
       [
         runKey,
         CHAIN,
@@ -144,9 +177,30 @@ describePostgres('the payout gate of order escrow V2', () => {
         finishedAt,
         JSON.stringify({ ...manifest, ...alter, escrowAddress: escrow }),
         signature,
+        exportId,
       ],
     );
     return runKey;
+  };
+
+  const payoutEligibility = async () => {
+    const { TreasuryEligibilityService } = await import('../src/core/exportEligibility');
+    return new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
+      provider: { getBlock: async () => ({ number: 500, hash: word('d') }) },
+      reconciliationGate: gate(),
+      ingestionFreshness: {
+        assess: async () => ({ status: 'FRESH', blockedReasons: [] }) as never,
+      },
+      canonicalityVerifier: {
+        resetCache: () => {},
+        verify: async () => ({ state: 'CANONICAL', blockHash: word('b') }),
+      } as never,
+      canonicalityWriter: {
+        markCanonical: async () => ({ state: 'CANONICAL' }) as never,
+        recordOrphaned: jest.fn(),
+      },
+    });
   };
 
   it('clears exactly the orders that the signed run reconciled', async () => {
@@ -181,6 +235,12 @@ describePostgres('the payout gate of order escrow V2', () => {
     ['a run from the future', {}, { finishedAt: ago(-60) }, 'not from the last'],
     ['an old block', { checkpointAt: ago(4_501).toISOString() }, {}, 'too old'],
     ['no block time', { checkpointAt: undefined }, {}, 'too old'],
+    [
+      'a new run over an old funding export',
+      { fundingExport: fundingExport(ago(901)) },
+      {},
+      'funding export that is older',
+    ],
     ['a review of other code', { codehash: word('f') }, {}, 'other_deployment'],
     ['a changed result', {}, { alter: { coverageComplete: true, gaps: [1] } }, 'bad_signature'],
     ['an incident at the time of signing', { containedOrders: [paid] }, {}, 'open reconciliation'],
@@ -266,22 +326,7 @@ describePostgres('the payout gate of order escrow V2', () => {
 
   it('clears an entry only up to the reviewed block and only from the reviewed escrow', async () => {
     await publish();
-    const { TreasuryEligibilityService } = await import('../src/core/exportEligibility');
-    const eligibility = new TreasuryEligibilityService({
-      provider: { getBlock: async () => ({ number: 500, hash: word('d') }) },
-      reconciliationGate: gate(),
-      ingestionFreshness: {
-        assess: async () => ({ status: 'FRESH', blockedReasons: [] }) as never,
-      },
-      canonicalityVerifier: {
-        resetCache: () => {},
-        verify: async () => ({ state: 'CANONICAL', blockHash: word('b') }),
-      } as never,
-      canonicalityWriter: {
-        markCanonical: async () => ({ state: 'CANONICAL' }) as never,
-        recordOrphaned: jest.fn(),
-      },
-    });
+    const eligibility = await payoutEligibility();
     const entry = (id: number, block: number, emitter: string) =>
       ({ id, trade_id: paid, block_number: block, log_address: emitter }) as never;
     const found = await eligibility.assessEntries([
@@ -293,4 +338,41 @@ describePostgres('the payout gate of order escrow V2', () => {
     expect(found.get(2)?.blockedReasons.join()).toContain('beyond reconciliation run');
     expect(found.get(3)?.blockedReasons.join()).toContain('not emitted by the reconciled escrow');
   });
+
+  const reviews: Array<[string, (() => Promise<unknown>) | null, number]> = [
+    ['a complete, recent review', () => publish(), 200],
+    ['no review', null, 409],
+    ['an old review', () => publish({}, { finishedAt: ago(901) }), 409],
+    ['a review with gaps', () => publish({ coverageComplete: false }), 409],
+    ['a review that was changed', () => publish({}, { alter: { gaps: [1] } }), 409],
+  ];
+  it.each(reviews)(
+    'answers the preparation of a withdrawal after %s',
+    async (_name, review, status) => {
+      await review?.();
+      const { TreasuryController } = await import('../src/api/controller');
+      const { SweepBatchGate } = await import('../src/api/sweepBatchGate');
+      const queries = await import('../src/database/queries');
+      const transitions = await import('../src/database/queries/sweepBatchTransitions');
+      jest.mocked(queries.getSweepBatchDetail).mockResolvedValue({
+        entries: [{ ledger_entry_id: 1, allocation_status: 'ALLOCATED' }],
+      } as never);
+      jest
+        .mocked(queries.getLedgerEntriesForEligibilityByIds)
+        .mockResolvedValue([
+          { id: 1, trade_id: paid, block_number: 100, log_address: ESCROW } as never,
+        ]);
+      const prepare = jest.mocked(transitions.authorizeSweepExecution);
+      prepare.mockReset().mockResolvedValue({ batchId: 7 } as never);
+      const controller = new TreasuryController();
+      Reflect.set(controller, 'sweepGate', new SweepBatchGate(await payoutEligibility()));
+      const response = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+      await controller.authorizeExactSweep(
+        { params: { batchId: '7' }, body: { actor: 'executor' }, headers: {} } as never,
+        response as never,
+      );
+      expect(response.status).toHaveBeenCalledWith(status);
+      expect(prepare).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
 });

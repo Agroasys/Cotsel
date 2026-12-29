@@ -1,7 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { OrderEscrowV2__factory } from '@agroasys/sdk';
 import { Contract, toBeHex, zeroPadValue, type JsonRpcProvider, type Log } from 'ethers';
+import { inGroups } from '../utils/inGroups';
 import {
+  blockRanges,
+  LOG_REQUESTS_AT_ONCE,
   requireFinalizedCheckpoint,
   requireReviewedCode,
   type ReviewScope,
@@ -50,15 +53,16 @@ export async function collectDeploymentEvidence(provider: JsonRpcProvider, scope
   if (before !== '0x' || at === '0x')
     throw new Error('The escrow was not deployed in the given block');
 
-  const events: DeploymentEvent[] = [];
-  for (let from = deploymentBlock; from <= checkpoint.number; from += scope.logRange) {
-    const to = Math.min(from + scope.logRange - 1, checkpoint.number);
-    const logs = await provider.getLogs({ address: scope.escrow, fromBlock: from, toBlock: to });
-    logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
-    if (logs.some(({ blockNumber }) => blockNumber < from || blockNumber > to))
-      throw new Error('The chain witness answered with events of another range');
-    events.push(...logs.map((log) => describeEvent(scope, log)));
-  }
+  const ranges = blockRanges(deploymentBlock, checkpoint.number, scope.logRange);
+  const events = (
+    await inGroups(ranges, LOG_REQUESTS_AT_ONCE, async ({ fromBlock, toBlock }) => {
+      const logs = await provider.getLogs({ address: scope.escrow, fromBlock, toBlock });
+      logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
+      if (logs.some(({ blockNumber }) => blockNumber < fromBlock || blockNumber > toBlock))
+        throw new Error('The chain witness answered with events of another range');
+      return logs.map((log) => describeEvent(scope, log));
+    })
+  ).flat();
 
   const blockTag = checkpoint.number;
   const token = new Contract(

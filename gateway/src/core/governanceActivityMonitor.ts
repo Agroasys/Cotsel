@@ -1,9 +1,9 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { AgroasysEscrow__factory } from '@agroasys/sdk';
+import { AgroasysEscrow__factory, OrderEscrowV2__factory } from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
-import { EventFragment, Interface, isError, ZeroAddress } from 'ethers';
+import { EventFragment, Interface, ZeroAddress } from 'ethers';
 import type { Pool } from 'pg';
 import type { GatewayConfig } from '../config/env';
 import { Logger } from '../logging/logger';
@@ -11,6 +11,7 @@ import { appendAuditLogEntry, type AuditLogEntry } from './auditLogStore';
 import { verifyObservedGovernanceTransaction } from './governanceDirectSignMonitoring';
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
 import { classifyExactSweepActivity } from './treasuryPreparationEvidence';
+import { configuredSweepRails, isMissingGetter, requireRailCode } from './treasurySweepRail';
 import type { GovernancePreparedSigningPayload } from './governanceStore';
 import {
   classifyReviewedRegistryProtection,
@@ -108,9 +109,28 @@ const registryAbi = new Interface([
   'event EmergencyTreasurySweepApproved(bytes32 indexed batchReference, bytes32 indexed intentHash, address indexed administrator, uint256 approvalCount)',
 ]);
 const emergencyApprovalEvent = registryAbi.getEvent('EmergencyTreasurySweepApproved')!;
-const registryTopics = new Set(
+const allRegistryTopics = new Set(
   registryAbi.fragments.filter(EventFragment.isFragment).map((event) => event.topicHash),
 );
+/**
+ * What the monitor watches on each version. Version 2 takes its roles from the version 1 escrow, whose own scan sees
+ * their changes. Here it watches what moves its fees, or agrees to it.
+ */
+const watched = {
+  escrow_v1: {
+    escrowTopics,
+    registryTopics: allRegistryTopics,
+    sweepTopic: abi.getEvent('TreasurySweepExecuted').topicHash,
+  },
+  order_v2: (() => {
+    const sweepTopic = OrderEscrowV2__factory.createInterface().getEvent('TreasurySwept').topicHash;
+    return {
+      escrowTopics: new Set([sweepTopic]),
+      registryTopics: new Set([emergencyApprovalEvent.topicHash]),
+      sweepTopic,
+    };
+  })(),
+};
 
 async function findRecoveryRegistry(
   provider: ReturnType<typeof createManagedRpcProvider>,
@@ -125,13 +145,7 @@ async function findRecoveryRegistry(
       blockTag,
     });
   } catch (error) {
-    // Escrows without the registry getter revert without return data. Providers report
-    // that as '0x', null or no data at all.
-    if (
-      isError(error, 'CALL_EXCEPTION') &&
-      (error.data === null || error.data === undefined || error.data === '0x')
-    )
-      return null;
+    if (isMissingGetter(error)) return null;
     throw error;
   }
   if (result === '0x') return null;
@@ -191,11 +205,15 @@ export function createGovernanceActivityMonitor(
   pool: Pool,
   config: GatewayConfig,
   startBlock: number,
+  protocol: keyof typeof watched = 'escrow_v1',
 ) {
   if (!Number.isSafeInteger(startBlock) || startBlock < 1) {
     throw new Error('Governance scan requires a positive safe starting block height');
   }
-  const address = config.escrowAddress.toLowerCase();
+  const rail = configuredSweepRails(config).find((candidate) => candidate.protocol === protocol);
+  if (!rail) throw new Error('Governance scan requires a configured escrow');
+  const address = rail.escrowAddress.toLowerCase();
+  const { escrowTopics, registryTopics, sweepTopic } = watched[protocol];
   const chainId = config.chainId;
   const scope = [chainId, address];
   const provider = createManagedRpcProvider(config.rpcUrl, config.rpcFallbackUrls, {
@@ -242,15 +260,15 @@ export function createGovernanceActivityMonitor(
       return;
     }
     const toBlock = Math.min(finalized.number, fromBlock + 499);
-    // The cohort configuration says which registry to expect, so an empty RPC answer cannot
-    // silently drop registry monitoring.
-    const expectedRegistry = config.governanceRecoveryRegistry;
-    if (expectedRegistry === undefined) {
+    // The configuration says which registry to expect, so an empty RPC answer cannot silently drop
+    // registry monitoring. The reviewed code of version 2 names its registry.
+    if (protocol === 'escrow_v1' && config.governanceRecoveryRegistry === undefined) {
       throw new GovernanceScanError(
         'REGISTRY_CONFIGURATION_MISSING',
         "Finalized governance scan requires GATEWAY_GOVERNANCE_RECOVERY_REGISTRY ('none' for an escrow without a recovery registry)",
       );
     }
+    await requireRailCode(provider, rail, toBlock);
     const [endBlock, registry] = await Promise.all([
       provider.getBlock(toBlock),
       findRecoveryRegistry(provider, address, toBlock),
@@ -260,10 +278,14 @@ export function createGovernanceActivityMonitor(
         'FINALIZED_RANGE_UNVERIFIED',
         'Finalized governance range block is unavailable',
       );
-    if (registry !== expectedRegistry) {
+    if (
+      protocol === 'escrow_v1' ? registry !== config.governanceRecoveryRegistry : registry === null
+    ) {
       throw new GovernanceScanError(
         'REGISTRY_MISMATCH',
-        'The escrow recovery registry on chain does not match GATEWAY_GOVERNANCE_RECOVERY_REGISTRY',
+        protocol === 'escrow_v1'
+          ? 'The escrow recovery registry on chain does not match GATEWAY_GOVERNANCE_RECOVERY_REGISTRY'
+          : 'The order escrow returned no recovery registry',
       );
     }
 
@@ -355,9 +377,7 @@ export function createGovernanceActivityMonitor(
         blockNumber: block.number,
       };
       const exactMarker = events.find(
-        (event) =>
-          event.address.toLowerCase() === address &&
-          event.topics[0] === abi.getEvent('TreasurySweepExecuted')?.topicHash,
+        (event) => event.address.toLowerCase() === address && event.topics[0] === sweepTopic,
       );
       const approvalMarker = exactMarker
         ? undefined

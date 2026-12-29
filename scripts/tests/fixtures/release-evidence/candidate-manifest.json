@@ -350,8 +350,8 @@
     },
     {
       "component": "reconciliation",
-      "headIdentity": "202612280001_order_runs",
-      "checksumSha256": "c2243177657183c091c1627f5e863db141a1d62b54dc3865ddffe390b3d4e1f1"
+      "headIdentity": "202612290001_order_funding_exports",
+      "checksumSha256": "9b9c31ab2ac98798fe7312b4a6177274887e4b3682b4c7ee74b94c69e05dfa58"
     },
     {
       "component": "relayer",
@@ -365,8 +365,8 @@
     },
     {
       "component": "treasury",
-      "headIdentity": "202612280011_order_v2_fee_events",
-      "checksumSha256": "9c16d7630380d904a3442ae83470cc79d4f86698ec5e0635a7c565d68cf3d11b"
+      "headIdentity": "202612290013_order_v2_fee_recovery",
+      "checksumSha256": "ba9dd8d91f83c94340cc9261ef4f8f882e2cc470b4a4546e0c263903eb095bc4"
     }
   ],
   "chain": {

@@ -20,8 +20,8 @@ that whatever routes or promotes on it stops sending financial work.
 
 ## What each service requires
 
-Every listed dependency is required: if any one is unavailable, readiness
-returns `503` with `ready: false`. A dependency that is not part of the running
+Every listed dependency is required, except `order-escrow-v2` below: if any one
+is unavailable, readiness returns `503` with `ready: false`. A dependency that is not part of the running
 profile is reported as `status: "disabled"` with `required: false`, never as `ok`.
 
 | Service  | Liveness                                | Readiness                              | Required dependencies                                                                                                                                                                          |
@@ -64,6 +64,12 @@ Dependency-specific rules:
   fails; in any other profile the dependency is reported `disabled`.
 - **Relayer `kms-signer`:** the same fresh `GetPublicKey` check against
   `RELAYER_KMS_EXPECTED_ADDRESS`, followed by a fresh signed readiness challenge.
+- **Gateway, Oracle, Treasury and Relayer `order-escrow-v2`:** listed only when
+  the service has an order escrow of version 2. It is optional (`required:
+false`), so version 1 stays ready without it. `reason: "mismatch"` means that
+  the node answered and that other code, or no code, is at the address: check the
+  address and the reviewed code hash, because waiting does not repair it. Any
+  other reason is an outage. In both cases no version 2 call is signed.
 - **Indexer `startup-preflight`:** red until every startup gate below has
   passed, so a pipeline that is still validating or about to exit is never
   reported ready.

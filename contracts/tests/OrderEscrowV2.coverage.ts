@@ -392,6 +392,38 @@ describe('OrderEscrowV2 coverage of a whole deployment', () => {
       expect(contained).to.deep.equal([paid.orderKey]);
     });
 
+    it('reads the old blocks once, and not again for every order', async () => {
+      const { local, orders } = await loadFixture(everyPath);
+      const bindings = Object.fromEntries(
+        await Promise.all(
+          orders.map(async (order) => [order.orderKey, await signedFunding(local, order)]),
+        ),
+      ) as Record<string, unknown>;
+      const rows = await observeDeployment(local);
+      for (const row of rows)
+        if (row.eventName === 'OrderProtectionChanged') row.orderKey = orders[4].orderKey;
+      const logRequests = async () => {
+        const seen: RpcCall[] = [];
+        const found = await review(local, orders, bindings, {
+          rows,
+          first: await rpc(undefined, seen),
+        });
+        expect(new Set(Object.values(found.result))).to.deep.equal(new Set(['reconciled']));
+        const ranges = seen
+          .filter(({ method }) => method === 'eth_getLogs')
+          .map(({ params }) => params[0] as { fromBlock: string; toBlock: string; topics: [] });
+        return {
+          ofOrders: ranges.filter(({ topics }) => topics?.length).length,
+          ofEscrow: ranges.filter(({ topics }) => !topics?.length).length,
+        };
+      };
+      const young = await logRequests();
+      await ethers.provider.send('hardhat_mine', [ethers.toQuantity(100_000)]);
+      const old = await logRequests();
+      expect(old.ofOrders).to.equal(young.ofOrders);
+      expect(old.ofEscrow).to.equal(young.ofEscrow + 10);
+    });
+
     it('stops between two orders when the worker lost its lease', async () => {
       const { local, orders } = await loadFixture(everyPath);
       const lost = await review(

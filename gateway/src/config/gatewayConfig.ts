@@ -67,6 +67,8 @@ export interface GatewayConfig {
   orderEscrowV2Address?: string;
   /** Reviewed runtime code at that address. Nothing is signed for other code. */
   orderEscrowV2Codehash?: string;
+  /** Where the scan for withdrawals of its fees starts. */
+  orderEscrowV2DeploymentBlock?: number;
   /** The service key of the Oracle. It can only ask whether an order payment may be sent. */
   orderV2OracleServiceId?: string;
   immediateInspectionAcceptanceEnabled?: boolean;

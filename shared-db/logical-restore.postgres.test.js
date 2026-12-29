@@ -70,7 +70,7 @@ async function rehearse(src, dst) {
       // PG16 reparses a text[] cast on a varchar literal array as one cast
       // per element. Bind the original array type before that outer cast.
       // Only schema sections from these disposable fixtures pass through here.
-      const expectedCasts = { gateway: 10, oracle: 6, reconciliation: 1, treasury: 15 };
+      const expectedCasts = { gateway: 10, oracle: 6, reconciliation: 1, treasury: 21 };
       let casts = 0;
       const schemaSection = (section, db) => {
         const sql = docker(

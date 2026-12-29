@@ -10,7 +10,17 @@ components:
         data:
           type: object
           required:
-            [batchId, batchReference, amountRaw, payoutReceiver, tokenAddress, expiresAt, txRequest]
+            [
+              batchId,
+              batchReference,
+              protocol,
+              escrowAddress,
+              amountRaw,
+              payoutReceiver,
+              tokenAddress,
+              expiresAt,
+              txRequest,
+            ]
           properties:
             batchId:
               type: integer
@@ -18,6 +28,12 @@ components:
             batchReference:
               type: string
               pattern: '^0x[0-9a-f]{64}$'
+            protocol:
+              enum: [escrow_v1, order_v2]
+              description: The version of the escrow that holds the fees of the batch.
+            escrowAddress:
+              type: string
+              description: That escrow. An emergency transaction goes to its recovery registry.
             amountRaw:
               type: string
               pattern: '^[1-9][0-9]*$'

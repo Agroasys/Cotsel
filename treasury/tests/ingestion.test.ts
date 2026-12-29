@@ -62,7 +62,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    await service.ingestOnce();
+    await service.ingestOnce('V1');
 
     expect(mockUpsertLedgerEntryWithInitialState).toHaveBeenNthCalledWith(
       1,
@@ -99,7 +99,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader({ unknownBlocks: [301] }));
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect(mockUpsertLedgerEntryWithInitialState).toHaveBeenCalledTimes(1);
@@ -141,7 +141,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(2);
     expect(result.inserted).toBe(2);
@@ -180,7 +180,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect(result.inserted).toBe(0);
@@ -202,7 +202,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect(result.inserted).toBe(0);
@@ -231,7 +231,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(2);
     expect(result.inserted).toBe(2);
@@ -272,7 +272,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, jest.fn().mockResolvedValue([]), fetchTreasuryClaimEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect((fetchTreasuryClaimEvents.mock.calls[0][0] as IndexerBlockWindow).fromBlock).toBe(40);
@@ -310,7 +310,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    await service.ingestOnce();
+    await service.ingestOnce('V1');
 
     const call = mockUpsertLedgerEntryWithInitialState.mock.calls[0][0];
     expect(call.logAddress).toBe(LOG_ADDRESS);
@@ -334,7 +334,7 @@ describe('TreasuryIngestionService', () => {
       .mockResolvedValue([]);
     attachIndexer(service, fetchTreasuryEvents);
 
-    await service.ingestOnce();
+    await service.ingestOnce('V1');
 
     const call = mockUpsertLedgerEntryWithInitialState.mock.calls[0][0];
     expect(call.logAddress).toBeNull();

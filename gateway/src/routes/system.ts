@@ -9,7 +9,7 @@ export interface DependencyStatus {
   status: 'ok' | 'degraded' | 'unavailable' | 'disabled';
   /** Optional dependencies are reported but never fail readiness. Defaults to required. */
   required?: boolean;
-  reason?: 'failed' | 'timeout';
+  reason?: 'failed' | 'timeout' | 'mismatch';
   durationMs?: number;
   detail?: string;
 }

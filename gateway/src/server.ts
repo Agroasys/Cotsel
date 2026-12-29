@@ -43,7 +43,7 @@ import {
 } from './core/settlementStore';
 import { createServiceApiKeyLookup } from './core/serviceAuth';
 import { SettlementCallbackDispatcher } from './core/settlementCallbackDispatcher';
-import { createHeldOrderRuntime } from './core/orderV2/orderCommandRuntime';
+import { createHeldOrderRuntime, createOrderEscrowProbe } from './core/orderV2/orderCommandRuntime';
 import { createConfiguredGaslessSettlementService } from './core/gaslessSettlementServiceFactory';
 import { createPostgresManagedSignerValidationRecorder } from './core/managedSignerAuditStore';
 import { createGaslessTransactionOutcomeRuntime } from './core/gaslessTransactionOutcomeRuntime';
@@ -259,6 +259,7 @@ const readinessCheck = createGatewayReadinessCheck({
   governance: () => governanceStatusService.checkReadiness(),
   indexer: () => tradeReadService.checkReadiness(),
   gaslessRelayer: gaslessSettlementService?.getRelayerReadiness.bind(gaslessSettlementService),
+  orderEscrow: createOrderEscrowProbe(config),
   config,
 });
 

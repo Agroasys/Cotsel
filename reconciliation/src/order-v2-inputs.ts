@@ -45,7 +45,8 @@ export function isIndexedEvent(
   );
 }
 
-export function safeEndpoint(value: string | undefined, name: string): URL {
+/** `internal` also accepts plain HTTP: a service of the same private network has no certificate. */
+export function safeEndpoint(value: string | undefined, name: string, internal = false): URL {
   if (!value) throw new Error(`Missing --${name}`);
   const url = new URL(value);
   if (
@@ -53,7 +54,10 @@ export function safeEndpoint(value: string | undefined, name: string): URL {
     url.password ||
     url.hash ||
     (url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
+      !(
+        url.protocol === 'http:' &&
+        (internal || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+      ))
   )
     throw new Error(`Invalid --${name} endpoint`);
   return url;

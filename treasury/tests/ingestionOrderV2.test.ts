@@ -23,10 +23,11 @@ import { ChainCanonicalityVerifier } from '../src/core/chainCanonicality';
 import { TreasuryIngestionService, type OrderV2Accounting } from '../src/core/ingestion';
 import { attachIndexer, chainReader, FINALIZED_BLOCK } from './helpers/ingestion';
 
-/** Version 2 has its own indexer and cursor, and Treasury may not call its evidence complete without it. */
+/** Version 2 has its own indexer, cursor and run. Nothing it does touches the cursors of version 1. */
 describe('TreasuryIngestionService with Order Escrow V2', () => {
   const STARTED = { blockNumber: 210, orphanedFees: 1 };
   const ingest = jest.fn();
+  const orphanMovedEvents = jest.fn();
   const fetchProcessedBlock = jest.fn();
 
   beforeEach(() => {
@@ -49,17 +50,14 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     return service;
   }
   const configured = () =>
-    makeV2Service({ indexer: { fetchProcessedBlock }, ingestion: { ingest } });
+    makeV2Service({ indexer: { fetchProcessedBlock }, ingestion: { ingest, orphanMovedEvents } });
 
-  it('reads from its own cursor to its own indexer, and bounds what the run claims', async () => {
+  it('reads only its own cursor, up to its own indexer', async () => {
     fetchProcessedBlock.mockResolvedValue(300);
-    const result = await configured().ingestOnce();
+    const result = await configured().ingestOnce('V2');
 
     expect(ingest).toHaveBeenCalledWith(210, 300);
-    expect(mockSetIngestionWatermark.mock.calls).toEqual([
-      [FINALIZED_BLOCK + 1, 'trade_events', FINALIZED_BLOCK],
-      [FINALIZED_BLOCK + 1, 'claim_events', FINALIZED_BLOCK],
-    ]);
+    expect(mockSetIngestionWatermark).not.toHaveBeenCalled();
     expect(mockAdvanceOrderV2Cursor.mock.calls).toEqual([
       ['order_v2_fee_events', STARTED, 301, 300],
     ]);
@@ -72,51 +70,74 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     });
   });
 
+  it('looks for a reorganized chain before it reads its cursor, and again before it saves it', async () => {
+    const steps: string[] = [];
+    fetchProcessedBlock.mockResolvedValue(300);
+    orphanMovedEvents.mockImplementation(async () => steps.push('check'));
+    mockReadOrderV2Cursor.mockImplementation(async () => {
+      steps.push('cursor');
+      return STARTED;
+    });
+    mockAdvanceOrderV2Cursor.mockImplementation(async () => void steps.push('save'));
+    await configured().ingestOnce('V2');
+    expect(steps).toEqual(['check', 'cursor', 'check', 'save']);
+  });
+
   it('never reads past the finalized block', async () => {
     fetchProcessedBlock.mockResolvedValue(FINALIZED_BLOCK + 50);
-    await configured().ingestOnce();
+    await configured().ingestOnce('V2');
     expect(ingest).toHaveBeenCalledWith(210, FINALIZED_BLOCK);
   });
 
   it('does not call the window exhausted while version 2 has more to read', async () => {
     fetchProcessedBlock.mockResolvedValue(300);
     ingest.mockResolvedValue({ fetched: 100, inserted: 100, nextBlockNumber: 250 });
-    expect(await configured().ingestOnce()).toMatchObject({
+    expect(await configured().ingestOnce('V2')).toMatchObject({
       windowExhausted: false,
       ingestedThroughBlockNumber: 249,
     });
   });
 
-  it.each([
-    ['its indexer reports no progress', () => fetchProcessedBlock.mockResolvedValue(null)],
-    [
-      'an event cannot be proven',
-      () => {
-        fetchProcessedBlock.mockResolvedValue(300);
-        ingest.mockRejectedValue(new Error('not proven'));
-      },
-    ],
-  ])(
-    'fails the run and keeps its cursor when %s, after version 1 is stored',
-    async (_, arrange) => {
-      arrange();
-      await expect(configured().ingestOnce()).rejects.toThrow();
-      expect(mockSetIngestionWatermark.mock.calls.map(([, cursor]) => cursor)).toEqual([
-        'trade_events',
-        'claim_events',
-      ]);
-      expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
-    },
-  );
+  it('refuses, and keeps its cursor, while its indexer reports no progress', async () => {
+    fetchProcessedBlock.mockResolvedValue(null);
+    expect(await configured().ingestOnce('V2')).toMatchObject({
+      blockedReason: expect.stringContaining('Order escrow V2 indexer'),
+      nextOrderV2BlockNumber: 210,
+      ingestedThroughBlockNumber: null,
+    });
+    expect(ingest).not.toHaveBeenCalled();
+    expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
+  });
 
-  it('changes nothing for version 1 while version 2 is not configured', async () => {
-    const result = await makeV2Service(null).ingestOnce();
-    expect(result).toMatchObject({
+  it('fails, and keeps its cursor, when an event cannot be proven', async () => {
+    fetchProcessedBlock.mockResolvedValue(300);
+    ingest.mockRejectedValue(new Error('not proven'));
+    await expect(configured().ingestOnce('V2')).rejects.toThrow('not proven');
+    expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
+  });
+
+  it('needs the finalized block, as version 1 does', async () => {
+    const service = new TreasuryIngestionService({
+      verifier: new ChainCanonicalityVerifier({ provider: null }),
+      orderV2: { indexer: { fetchProcessedBlock }, ingestion: { ingest, orphanMovedEvents } },
+    });
+    for (const scope of ['V1', 'V2'] as const)
+      expect((await service.ingestOnce(scope)).blockedReason).toContain('finalized head');
+    expect(ingest).not.toHaveBeenCalled();
+  });
+
+  it('is not read by a version 1 run', async () => {
+    expect(await configured().ingestOnce('V1')).toMatchObject({
       nextOrderV2BlockNumber: null,
       ingestedThroughBlockNumber: FINALIZED_BLOCK,
       windowExhausted: true,
     });
     expect(mockSetIngestionWatermark).toHaveBeenCalledTimes(2);
+    expect(fetchProcessedBlock).not.toHaveBeenCalled();
     expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
+  });
+
+  it('cannot be read while it is not configured', async () => {
+    await expect(makeV2Service(null).ingestOnce('V2')).rejects.toThrow('not configured');
   });
 });

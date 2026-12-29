@@ -1,0 +1,314 @@
+components:
+  schemas:
+    TreasurySettlementScope:
+      type: string
+      enum:
+        - V1
+        - V2
+    TreasuryAccountingPeriodScopeClose:
+      type: object
+      required:
+        - id
+        - accounting_period_id
+        - scope
+        - closed_by
+        - close_reason
+        - closed_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        accounting_period_id:
+          type: integer
+          minimum: 1
+        scope:
+          $ref: '#/components/schemas/TreasurySettlementScope'
+        closed_by:
+          type: string
+        close_reason:
+          type: string
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
+    TreasuryAccountingPeriodScopeCloseResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/TreasuryAccountingPeriodScopeClose'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryOrderV2FeeComponent:
+      type: object
+      required:
+        - componentType
+        - amountRaw
+      properties:
+        componentType:
+          type: string
+          enum:
+            - LOGISTICS
+            - PLATFORM_FEE
+            - SETTLEMENT_SUPPORT_FEE
+        amountRaw:
+          description: Base units of the settlement asset.
+          type: string
+          pattern: '^[1-9][0-9]*$'
+    TreasuryOrderV2ResolutionAction:
+      description: |
+        `RESTORE` books the fee by its signed agreement. `ADJUST` books it by a division that Finance decided,
+        only when no signed rule gives one. `REVERSE` takes unused entries back. `REBIND_SWEEP` accepts the same
+        signed withdrawal in another block. `ESCALATE` and `KEEP_QUARANTINE` record a finding and clear nothing.
+      type: string
+      enum:
+        - RESTORE
+        - ADJUST
+        - REVERSE
+        - REBIND_SWEEP
+        - ESCALATE
+        - KEEP_QUARANTINE
+    TreasuryOrderV2Resolution:
+      type: object
+      required:
+        - id
+        - order_v2_fee_event_id
+        - action
+        - finding
+        - components
+        - sweep_evidence
+        - reason
+        - evidence_reference
+        - proposed_by
+        - created_at
+        - decision
+        - decided_by
+        - note
+        - decided_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        order_v2_fee_event_id:
+          type: integer
+          minimum: 1
+        action:
+          $ref: '#/components/schemas/TreasuryOrderV2ResolutionAction'
+        finding:
+          type: string
+          nullable: true
+          enum:
+            - UNAUTHORIZED_WITHDRAWAL
+            - COMPROMISED_AUTHORITY
+            - UNCERTAIN_SIGNING
+            - UNKNOWN_WITHDRAWAL
+            - WRONGLY_ATTRIBUTED
+            - APPROVED_RECOVERY
+            - OTHER
+            - null
+        components:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2FeeComponent'
+        sweep_evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+        reason:
+          type: string
+        evidence_reference:
+          type: string
+        proposed_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        decision:
+          type: string
+          nullable: true
+          enum:
+            - APPROVED
+            - REJECTED
+            - null
+        decided_by:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+    TreasuryOrderV2ResolutionResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/TreasuryOrderV2Resolution'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryOrderV2Exception:
+      type: object
+      required:
+        - id
+        - chain_id
+        - escrow_address
+        - event_name
+        - order_key
+        - sweep_batch_reference
+        - sweep_receiver
+        - amount_raw
+        - disposition
+        - quarantine_reason
+        - tx_hash
+        - log_index
+        - log_identity_hash
+        - block_number
+        - block_hash
+        - occurred_at
+        - orphaned_at
+        - standing
+        - held
+        - resolutions
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        chain_id:
+          type: string
+        escrow_address:
+          type: string
+        event_name:
+          type: string
+        order_key:
+          type: string
+          nullable: true
+        sweep_batch_reference:
+          type: string
+          nullable: true
+        sweep_receiver:
+          type: string
+          nullable: true
+        amount_raw:
+          type: string
+          pattern: '^[0-9]+$'
+        disposition:
+          type: string
+          enum:
+            - BOOKED
+            - QUARANTINED
+            - SWEPT
+        quarantine_reason:
+          type: string
+          nullable: true
+        tx_hash:
+          type: string
+        log_index:
+          type: integer
+          minimum: 0
+        log_identity_hash:
+          type: string
+        block_number:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        orphaned_at:
+          type: string
+          format: date-time
+          nullable: true
+        standing:
+          type: string
+          enum:
+            - BOOKED
+            - QUARANTINED
+            - MATCHED
+            - UNMATCHED
+            - ORPHANED
+        held:
+          description: Custody and security hold this order or withdrawal. Its books cannot change.
+          type: boolean
+        resolutions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2Resolution'
+    TreasuryOrderV2ExceptionListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2Exception'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryProposeOrderV2ResolutionRequest:
+      type: object
+      required:
+        - action
+        - audit
+      properties:
+        action:
+          $ref: '#/components/schemas/TreasuryOrderV2ResolutionAction'
+        finding:
+          description: Required for `ESCALATE` and refused for every other action.
+          type: string
+          enum:
+            - UNAUTHORIZED_WITHDRAWAL
+            - COMPROMISED_AUTHORITY
+            - UNCERTAIN_SIGNING
+            - UNKNOWN_WITHDRAWAL
+            - WRONGLY_ATTRIBUTED
+            - APPROVED_RECOVERY
+            - OTHER
+        components:
+          description: Required for `ADJUST` and refused for every other action. The amounts must add up to the fee exactly.
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2FeeComponent'
+        audit:
+          description: Needs at least one evidence reference.
+          allOf:
+            - $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
+    TreasuryDecideOrderV2ResolutionRequest:
+      type: object
+      required:
+        - signerWallet
+        - decision
+        - audit
+      properties:
+        signerWallet:
+          type: string
+        decision:
+          type: string
+          enum:
+            - APPROVED
+            - REJECTED
+        audit:
+          $ref: '#/components/schemas/TreasuryWorkflowAuditInput'

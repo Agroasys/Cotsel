@@ -16,11 +16,13 @@ const job = (name) => {
 };
 
 test('the payment suites are on in the job of each service, and a skipped one fails it', () => {
-  assert.equal(chainSuites('gateway').length, 7);
-  assert.equal(chainSuites('oracle').length, 3);
+  assert.equal(chainSuites('gateway').length, 10);
+  assert.equal(chainSuites('oracle').length, 4);
+  assert.equal(chainSuites('treasury').length, 7);
   for (const [name, variable] of [
     ['gateway', 'RUN_GATEWAY_ORDER_CHAIN'],
     ['oracle', 'RUN_ORACLE_ORDER_CHAIN'],
+    ['treasury', 'RUN_TREASURY_ORDER_CHAIN'],
   ]) {
     assert.match(job(name), new RegExp(`\\n {6}${variable}: 'true'\\n`, 'u'));
     assert.match(job(name), /uses: \.\/\.github\/actions\/order-chain\n/u);
@@ -30,13 +32,21 @@ test('the payment suites are on in the job of each service, and a skipped one fa
 
 test('a change to what the payment suites run also selects them', () => {
   const none = Object.fromEntries(
-    ['full_matrix', 'shared', 'contracts', 'sdk', 'oracle', 'gateway', 'notifications'].map(
-      (name) => [name, false],
-    ),
+    [
+      'full_matrix',
+      'shared',
+      'contracts',
+      'sdk',
+      'oracle',
+      'gateway',
+      'notifications',
+      'treasury',
+    ].map((name) => [name, false]),
   );
   for (const [name, inputs] of [
     ['gateway', ['gateway', 'contracts', 'sdk', 'oracle', 'notifications']],
     ['oracle', ['oracle', 'contracts', 'sdk', 'notifications']],
+    ['treasury', ['treasury', 'contracts', 'sdk', 'oracle']],
   ]) {
     const { required } = RELEASE_GATE_CHECKS.find((check) => check.job === name);
     assert.equal(required(none), false);

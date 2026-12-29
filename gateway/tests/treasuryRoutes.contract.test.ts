@@ -306,6 +306,7 @@ async function startServer(
     getEntryAccounting: jest.fn().mockResolvedValue(entryAccountingFixture),
     getAccountingPeriodRollforward: jest.fn().mockResolvedValue(rollforwardFixture),
     getAccountingPeriodClosePacket: jest.fn().mockResolvedValue(closePacketFixture),
+    listOrderV2Exceptions: jest.fn().mockResolvedValue([]),
     getSweepBatchTrace: jest.fn().mockResolvedValue(batchTraceFixture),
     createAccountingPeriod: jest.fn().mockResolvedValue(accountingPeriodsFixture[0]),
     requestAccountingPeriodClose: jest.fn().mockResolvedValue({
@@ -318,6 +319,8 @@ async function startServer(
       closed_by: 'user:uid-admin',
       closed_at: '2026-03-31T23:59:59.000Z',
     }),
+    proposeOrderV2Resolution: jest.fn().mockResolvedValue({}),
+    decideOrderV2Resolution: jest.fn().mockResolvedValue({}),
     createSweepBatch: jest.fn().mockResolvedValue(sweepBatchFixture.batch),
     addSweepBatchEntry: jest.fn().mockResolvedValue({
       id: 21,
@@ -330,6 +333,7 @@ async function startServer(
       ...sweepBatchFixture.batch,
       status: 'PENDING_APPROVAL',
     }),
+    voidSweepBatch: jest.fn(),
     approveSweepBatch: jest.fn().mockResolvedValue({
       ...sweepBatchFixture.batch,
       status: 'APPROVED',

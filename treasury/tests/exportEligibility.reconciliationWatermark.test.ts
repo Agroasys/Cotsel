@@ -122,7 +122,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
       canonicalityWriter: recordingCanonicalityWriter().writer,
       reconciliationGate: { ...gateWith({}), assessTrades },
     });
-    const context = await service.createSnapshotContext();
+    const context = await service.createSnapshotContext('V1');
     expect(context.finalizedBlockHash).toBe(`0x${'ab'.repeat(32)}`);
     expect((await service.assessEntries([makeEntry()], context)).get(1)?.eligibleForExport).toBe(
       true,
@@ -148,7 +148,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
       canonicalityWriter: recordingCanonicalityWriter().writer,
       reconciliationGate: gateWith({}),
     });
-    const context = await service.createSnapshotContext();
+    const context = await service.createSnapshotContext('V1');
     await service.assessEntries([makeEntry()], context);
     changed = true;
     await expect(service.verifySnapshotContext(context)).rejects.toThrow(
@@ -157,7 +157,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
   });
 
   test('snapshot context refuses a finalized head without a hash', async () => {
-    await expect(serviceWith(gateWith({})).createSnapshotContext()).rejects.toThrow(
+    await expect(serviceWith(gateWith({})).createSnapshotContext('V1')).rejects.toThrow(
       'Finalized chain anchor is unavailable',
     );
   });

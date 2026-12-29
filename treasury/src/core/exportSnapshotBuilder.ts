@@ -2,19 +2,29 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { pool as defaultPool } from '../database/connection';
-import { ExportSnapshotStore } from '../database/exportSnapshotStore';
+import {
+  ExportSnapshotStore,
+  type ExportJob,
+  type OmittedOrderV2,
+  type SetAsideAmounts,
+} from '../database/exportSnapshotStore';
 import {
   captureQuiescentSourceGeneration,
   compareCapturedSourcesWithTimeout,
+  exportSourceTables,
   readSourceGeneration,
 } from '../database/exportSnapshotVerification';
 import type { LedgerEntryForExport } from '../database/queries/ledger';
 import { TreasuryEligibilityService } from './exportEligibility';
-import { sameReconciliationGate } from './exportEligibilityContext';
+import {
+  sameReconciliationGate,
+  type SnapshotEligibilityContext,
+} from './exportEligibilityContext';
 import type { TradeReconciliationGate } from './reconciliationGate';
 
 const BATCH_SIZE = 500;
 const LEASE_SECONDS = 300;
+const PUBLICATION_TRIES = 3;
 const FAILURE_CODES: Record<string, string> = {
   'Export source guard unavailable': 'SOURCE_GUARD_UNAVAILABLE',
   'Captured ledger sources changed': 'SOURCE_CHANGED',
@@ -30,6 +40,12 @@ const FAILURE_CODES: Record<string, string> = {
   'Ingestion evidence is unavailable or stale': 'INGESTION_UNAVAILABLE',
   'Export build lease was lost': 'LEASE_LOST',
 };
+
+interface PublishedStatement {
+  omittedOrderV2: OmittedOrderV2;
+  setAside: SetAsideAmounts;
+  clearedOrders: string[];
+}
 
 /** Builds a historical report. Financial actions must continue to use current eligibility. */
 export class ExportSnapshotBuilder {
@@ -47,7 +63,7 @@ export class ExportSnapshotBuilder {
     if (!job) return false;
     try {
       const omittedOrderV2 = await this.store.capture(jobId, owner, maxRows);
-      const context = await this.eligibility.createSnapshotContext();
+      const context = await this.eligibility.createSnapshotContext(job.scope);
       let position = 0;
       for (;;) {
         await this.renew(jobId, owner);
@@ -125,61 +141,16 @@ export class ExportSnapshotBuilder {
       }
       await this.eligibility.verifySnapshotContext(context);
       await this.renew(jobId, owner);
-      const generation = await captureQuiescentSourceGeneration(this.db);
-      if (!(await compareCapturedSourcesWithTimeout(this.db, jobId, job.attempt, job.cutoff)))
-        throw new Error('Captured ledger sources changed');
-      // Cross-database evidence verification never holds financial table locks.
-      const client = await this.db.connect();
-      try {
-        await this.eligibility.verifyPublicationContext(context, client);
-        await client.query('BEGIN');
-        await client.query("SET LOCAL lock_timeout = '250ms'");
-        await client.query("SET LOCAL statement_timeout = '30s'");
-        const locked = await client.query(
-          `SELECT id FROM treasury_export_jobs WHERE id=$1 AND status='BUILDING' AND attempt=$2
-           AND lease_owner=$3 AND lease_expires_at > clock_timestamp() FOR UPDATE`,
-          [jobId, job.attempt, owner],
-        );
-        if (locked.rowCount !== 1) throw new Error('Export build lease was lost');
-        const completed = await client.query(
-          `UPDATE treasury_export_jobs SET status='COMPLETE', completed_at=clock_timestamp(), lease_owner=NULL,
-           lease_expires_at=NULL, chain_context=$3::jsonb, reconciliation_context=$4::jsonb,
-           ingestion_context=$5::jsonb, updated_at=clock_timestamp()
-           WHERE id=$1 AND lease_owner=$2 AND lease_expires_at > clock_timestamp()`,
-          [
-            jobId,
-            owner,
-            JSON.stringify({
-              ...context.heads,
-              finalizedBlockHash: context.finalizedBlockHash,
-              verifiedAt: context.chainVerifiedAt ?? null,
-            }),
-            JSON.stringify({
-              runKey: context.reconciliationRunKey,
-              reconciliationRunAnchor: context.reconciliationRunAnchor ?? null,
-              omittedOrderV2,
-            }),
-            JSON.stringify(context.ingestion),
-          ],
-        );
-        if (completed.rowCount !== 1) throw new Error('Export build lease was lost');
-        // All expensive retained-row validation has finished. Completion remains
-        // uncommitted until the source fence succeeds.
-        await client.query("SET LOCAL statement_timeout = '500ms'");
-        await client.query("SET LOCAL idle_in_transaction_session_timeout = '500ms'");
-        await client.query(
-          'LOCK TABLE treasury_ledger_entries, payout_lifecycle_events, bank_payout_confirmations, treasury_ingestion_state IN SHARE MODE NOWAIT',
-        );
-        if (generation !== (await readSourceGeneration(client)))
-          throw new Error('Captured ledger sources changed');
-        if (!context.chainVerifiedAt || Date.now() - context.chainVerifiedAt.getTime() > 30_000)
-          throw new Error('Finalized chain verification expired before publication');
-        await client.query('COMMIT');
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
+      const setAside = await this.store.sumSetAside(jobId, job.attempt);
+      const clearedOrders =
+        job.scope === 'V2' ? await this.store.listClearedTradeIds(jobId, job.attempt) : [];
+      const statement = { omittedOrderV2, setAside, clearedOrders };
+      // A write to the other settlement version moves the same markers. The step is then repeated from its comparison,
+      // which still refuses every change to the rows of this export.
+      let tries = PUBLICATION_TRIES;
+      while (!(await this.publish(job, owner, context, statement))) {
+        if (--tries === 0) throw new Error('Captured ledger sources changed');
+        await this.renew(jobId, owner);
       }
       return true;
     } catch (error) {
@@ -195,6 +166,83 @@ export class ExportSnapshotBuilder {
         ],
       );
       throw error;
+    }
+  }
+
+  /** Completes the export. False when a source table was written after the comparison, so nothing was published. */
+  private async publish(
+    job: ExportJob,
+    owner: string,
+    context: SnapshotEligibilityContext,
+    statement: PublishedStatement,
+  ): Promise<boolean> {
+    const generation = await captureQuiescentSourceGeneration(this.db, job.scope);
+    if (
+      !(await compareCapturedSourcesWithTimeout(
+        this.db,
+        job.id,
+        job.attempt,
+        job.cutoff,
+        job.scope,
+      ))
+    )
+      throw new Error('Captured ledger sources changed');
+    // Cross-database evidence verification never holds financial table locks.
+    const client = await this.db.connect();
+    try {
+      await this.eligibility.verifyPublicationContext(context, client, statement.clearedOrders);
+      await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout = '250ms'");
+      await client.query("SET LOCAL statement_timeout = '30s'");
+      const locked = await client.query(
+        `SELECT id FROM treasury_export_jobs WHERE id=$1 AND status='BUILDING' AND attempt=$2
+           AND lease_owner=$3 AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+        [job.id, job.attempt, owner],
+      );
+      if (locked.rowCount !== 1) throw new Error('Export build lease was lost');
+      const completed = await client.query(
+        `UPDATE treasury_export_jobs SET status='COMPLETE', completed_at=clock_timestamp(), lease_owner=NULL,
+           lease_expires_at=NULL, chain_context=$3::jsonb, reconciliation_context=$4::jsonb,
+           ingestion_context=$5::jsonb, updated_at=clock_timestamp()
+           WHERE id=$1 AND lease_owner=$2 AND lease_expires_at > clock_timestamp()`,
+        [
+          job.id,
+          owner,
+          JSON.stringify({
+            ...context.heads,
+            finalizedBlockHash: context.finalizedBlockHash,
+            verifiedAt: context.chainVerifiedAt ?? null,
+          }),
+          JSON.stringify({
+            runKey: context.reconciliationRunKey,
+            reconciliationRunAnchor: context.reconciliationRunAnchor ?? null,
+            omittedOrderV2: statement.omittedOrderV2,
+            setAside: statement.setAside,
+          }),
+          JSON.stringify(context.ingestion),
+        ],
+      );
+      if (completed.rowCount !== 1) throw new Error('Export build lease was lost');
+      // All expensive retained-row validation has finished. Completion remains
+      // uncommitted until the source fence succeeds.
+      await client.query("SET LOCAL statement_timeout = '500ms'");
+      await client.query("SET LOCAL idle_in_transaction_session_timeout = '500ms'");
+      await client.query(
+        `LOCK TABLE ${exportSourceTables(job.scope).join(', ')} IN SHARE MODE NOWAIT`,
+      );
+      if (generation !== (await readSourceGeneration(client, job.scope))) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      if (!context.chainVerifiedAt || Date.now() - context.chainVerifiedAt.getTime() > 30_000)
+        throw new Error('Finalized chain verification expired before publication');
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
     }
   }
 

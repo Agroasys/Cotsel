@@ -1,7 +1,7 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { id } from 'ethers';
 import { encodeOrderCommand, type StoredOrderInstruction } from '../src/core/orderV2/orderCommand';
-import { findNonceUser } from '../src/core/orderV2/orderNonceUser';
+import { findNonceUser } from '@agroasys/sdk';
 import { OrderRelayer } from '../src/core/orderV2/orderRelayer';
 import { config } from './helpers/settlementRoutesFixture';
 

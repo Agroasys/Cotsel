@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { CallerSafeError } from '@agroasys/shared-http';
 import type { PoolClient } from 'pg';
 import { pool } from '../connection';
 import { assertCanonicalRawAmount } from '../../core/canonicalAmount';
@@ -217,24 +218,33 @@ export async function writeLedgerEntry(
   };
 }
 
+/** The database refuses to use one order escrow V2 fee twice. The caller can be told why. */
+export function explainFeeUsedTwice(error: unknown): unknown {
+  const { constraint, message } = error as { constraint?: string; message?: string };
+  return constraint === 'treasury_order_v2_fee_used_once' ? new CallerSafeError(message!) : error;
+}
+
 export async function appendPayoutState(data: {
   ledgerEntryId: number;
   state: PayoutState;
   note?: string;
   actor?: string;
 }): Promise<PayoutLifecycleEvent> {
-  const result = await pool.query<PayoutLifecycleEvent>(
-    `INSERT INTO payout_lifecycle_events (
+  try {
+    const result = await pool.query<PayoutLifecycleEvent>(
+      `INSERT INTO payout_lifecycle_events (
       ledger_entry_id,
       state,
       note,
       actor
     ) VALUES ($1, $2, $3, $4)
     RETURNING *`,
-    [data.ledgerEntryId, data.state, data.note || null, data.actor || null],
-  );
-
-  return result.rows[0];
+      [data.ledgerEntryId, data.state, data.note || null, data.actor || null],
+    );
+    return result.rows[0];
+  } catch (error) {
+    throw explainFeeUsedTwice(error);
+  }
 }
 
 export async function getLatestPayoutState(
@@ -317,17 +327,30 @@ export async function getLedgerEntries(params: {
 }
 
 /**
+ * The one-page export covers version 1 and states the version 2 entries that it leaves out. Those have their own
+ * snapshot export.
+ *
  * Counts and totals the candidate set at the export cutoff. Matching totals
  * do not prove row identity: a replacement row can have the same amount.
  */
 export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
   rowCount: number;
   totalAmountRaw: string;
+  omittedOrderV2: { entryCount: string; entryAmountRaw: string };
 }> {
-  const result = await pool.query<{ row_count: string; total_amount_raw: string | null }>(
+  const result = await pool.query<{
+    row_count: string;
+    total_amount_raw: string;
+    v2_count: string;
+    v2_amount_raw: string;
+  }>(
     `SELECT
-        COUNT(*)::text AS row_count,
-        COALESCE(SUM(e.amount_raw::numeric), 0)::text AS total_amount_raw
+        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NULL)::text AS row_count,
+        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NULL), 0)::text
+          AS total_amount_raw,
+        COUNT(*) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED' AND e.reversed_by_resolution_id IS NULL)::text AS v2_count,
+        COALESCE(SUM(e.amount_raw::numeric) FILTER (WHERE e.order_v2_fee_event_id IS NOT NULL AND e.canonicality_state <> 'ORPHANED' AND e.reversed_by_resolution_id IS NULL), 0)::text
+          AS v2_amount_raw
       FROM treasury_ledger_entries e
       WHERE e.created_at <= $1`,
     [cutoff],
@@ -337,6 +360,10 @@ export async function getLedgerExportSnapshot(cutoff: Date): Promise<{
   return {
     rowCount: Number(row?.row_count ?? '0'),
     totalAmountRaw: row?.total_amount_raw ?? '0',
+    omittedOrderV2: {
+      entryCount: row?.v2_count ?? '0',
+      entryAmountRaw: row?.v2_amount_raw ?? '0',
+    },
   };
 }
 
@@ -381,7 +408,7 @@ export async function getLedgerEntriesForExport(params: {
         ORDER BY p.created_at DESC, p.id DESC
         LIMIT 1
       ) s ON TRUE
-      WHERE e.created_at <= $1
+      WHERE e.created_at <= $1 AND e.order_v2_fee_event_id IS NULL
       ${cursorClause}
       ORDER BY e.created_at DESC, e.id DESC
       LIMIT $${values.length}`,

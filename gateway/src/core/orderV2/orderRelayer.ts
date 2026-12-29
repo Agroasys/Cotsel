@@ -1,10 +1,14 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { type Provider, type TransactionReceipt, type TransactionResponse } from 'ethers';
 import {
+  findNonceUser,
+  isContractRevert,
   OrderEscrowV2__factory,
   requireReviewedOrderEscrowCode,
   orderEventNameV2,
   verifyOrderEscrowV2Receipt,
+  type NonceOwner,
+  type NonceUser,
   type OrderFundingBindingV2,
 } from '@agroasys/sdk';
 import {
@@ -15,7 +19,6 @@ import {
   type StoredOrderInstruction,
 } from './orderCommand';
 import type { OrderCommand } from './orderCommandRow';
-import { findNonceUser, type NonceOwner, type NonceUser } from './orderNonceUser';
 import { OrderNotSignedError, type OrderSigner, type SignableTransaction } from './orderSigner';
 
 const escrowAbi = OrderEscrowV2__factory.createInterface();
@@ -117,9 +120,8 @@ export class OrderRelayer {
     try {
       estimate = await this.provider.estimateGas(call);
     } catch (error: unknown) {
-      const { code, data } = (error ?? {}) as { code?: unknown; data?: unknown };
-      if (code !== 'CALL_EXCEPTION') throw error;
-      const refusal = typeof data === 'string' ? escrowAbi.parseError(data)?.name : undefined;
+      if (!isContractRevert(error)) throw error;
+      const refusal = error.data ? escrowAbi.parseError(error.data)?.name : undefined;
       throw new OrderCallRefusedError(refusal ?? 'UnknownRefusal');
     }
     const gasLimit = (estimate * 12n) / 10n;

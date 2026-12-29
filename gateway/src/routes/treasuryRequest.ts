@@ -78,6 +78,12 @@ export function parsePositiveInt(raw: unknown, field: string): number {
   return value;
 }
 
+/** One settlement version, or undefined for the whole period. */
+export function parseSettlementScope(raw: unknown): 'V1' | 'V2' | undefined {
+  if (raw === undefined || raw === 'V1' || raw === 'V2') return raw;
+  throw new GatewayError(400, 'VALIDATION_ERROR', 'scope must be either V1 or V2');
+}
+
 export function parseObject(raw: unknown, field: string): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new GatewayError(400, 'VALIDATION_ERROR', `${field} must be an object`);

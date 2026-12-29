@@ -114,7 +114,14 @@ export const RELEASE_GATE_CHECKS = [
   {
     job: 'treasury',
     label: 'ci/treasury',
-    required: (selected) => selected.full_matrix || selected.shared || selected.treasury,
+    // Its payment suites run the real contracts and SDK, through Oracle's chain helper.
+    required: (selected) =>
+      selected.full_matrix ||
+      selected.shared ||
+      selected.treasury ||
+      selected.contracts ||
+      selected.sdk ||
+      selected.oracle,
   },
 ];
 

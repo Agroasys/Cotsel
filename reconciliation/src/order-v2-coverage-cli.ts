@@ -89,7 +89,7 @@ async function readIndexedEvents(
 }
 
 /** Which deployment to look at and where. The witnesses and the indexer are not contacted here. */
-export function readDeployment(args: string[]) {
+export function readDeployment(args: string[], { internalIndexer = false } = {}) {
   const { values } = parseArgs({
     args,
     options: {
@@ -128,8 +128,8 @@ export function readDeployment(args: string[]) {
     deployment,
     maxLag,
     endpoints,
-    graphql: safeEndpoint(values.graphql, 'graphql'),
-    coverage: safeEndpoint(values.coverage, 'coverage'),
+    graphql: safeEndpoint(values.graphql, 'graphql', internalIndexer),
+    coverage: safeEndpoint(values.coverage, 'coverage', internalIndexer),
   };
 }
 

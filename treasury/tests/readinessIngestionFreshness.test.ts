@@ -28,6 +28,7 @@ async function withServer(
   options: {
     readinessCheck?: () => Promise<void>;
     ingestionFreshnessCheck?: () => Promise<IngestionFreshnessAssessment>;
+    orderV2IngestionFreshnessCheck?: () => Promise<IngestionFreshnessAssessment>;
   },
   assertions: (baseUrl: string) => Promise<void>,
 ): Promise<void> {
@@ -163,6 +164,27 @@ describe('treasury readiness and ingestion freshness', () => {
         expect(response.status).toBe(503);
         expect(body.error).toBe('Dependencies not ready');
         expect(ingestionFreshnessCheck).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  const fresh = async () => freshIngestionAssessment();
+  const stale = async () => staleIngestionAssessment();
+  it.each([
+    ['only version 2 is stale', fresh, stale, 200],
+    ['only version 1 is stale', stale, fresh, 200],
+    ['both are stale', stale, stale, 503],
+  ])('answers for both versions when %s', async (_, version1, version2, status) => {
+    await withServer(
+      { ingestionFreshnessCheck: version1, orderV2IngestionFreshnessCheck: version2 },
+      async (baseUrl) => {
+        const response = await fetch(`${baseUrl}/ready`);
+        expect(response.status).toBe(status);
+        expect(await response.json()).toMatchObject({
+          ready: status === 200,
+          ingestion: { status: (await version1()).status },
+          orderV2Ingestion: { status: (await version2()).status },
+        });
       },
     );
   });

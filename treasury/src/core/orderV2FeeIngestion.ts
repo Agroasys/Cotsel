@@ -5,7 +5,15 @@
  * version 2 are different contracts with different indexers.
  */
 import { config } from '../config';
-import { recordOrderV2FeeEvent, sumOrderV2OutstandingFees } from '../database/queries';
+import {
+  findNewestOrderV2FeeEvent,
+  recordOrderV2FeeEvent,
+  recordOrderV2FeeEventOrphaned,
+  sumOrderV2OutstandingFees,
+} from '../database/queries';
+import { Logger } from '../utils/logger';
+import type { ChainCanonicalityVerifier } from './chainCanonicality';
+import { ORDER_V2_FEE_CURSOR } from './settlementScope';
 import type { OrderV2EventLocation, OrderV2IndexerClient } from '../indexer/orderV2Client';
 import type { OrderV2Deployment, OrderV2FeeReader } from './orderV2Fees';
 
@@ -21,9 +29,44 @@ export class OrderV2FeeIngestion {
     private readonly indexer: Pick<OrderV2IndexerClient, 'fetchFeeEvents'>,
     private readonly reader: Pick<
       OrderV2FeeReader,
-      'requireReviewedCode' | 'read' | 'readOutstandingFees' | 'findFeeEvents'
+      'requireReviewedCode' | 'read' | 'readBlockHash' | 'readOutstandingFees' | 'findFeeEvents'
     >,
   ) {}
+
+  /**
+   * Takes recorded events out of the books that a reorganization took off the chain, and moves the cursor back to
+   * them. Every block names the one before it, so one newest event that is still there proves all earlier ones.
+   * Returns how many events were gone.
+   */
+  async orphanMovedEvents(
+    verifier: Pick<ChainCanonicalityVerifier, 'verify'>,
+    stableBlockNumber: number,
+  ): Promise<number> {
+    for (let orphaned = 0; ; orphaned += 1) {
+      const event = await findNewestOrderV2FeeEvent(this.deployment);
+      if (!event || (await this.reader.readBlockHash(event.blockNumber)) === event.blockHash)
+        return orphaned;
+      const verdict = await verifier.verify(event, stableBlockNumber);
+      if (verdict.state !== 'ORPHANED')
+        throw new Error(
+          `The settlement RPC gives different answers about the block of order escrow V2 fee event ${event.id}`,
+        );
+      await recordOrderV2FeeEventOrphaned({
+        feeEventId: event.id,
+        verdict,
+        cursorName: ORDER_V2_FEE_CURSOR,
+        actor: 'treasury-ingestion',
+      });
+      Logger.error('Order escrow V2 fee event orphaned by chain reorganization', {
+        feeEventId: event.id,
+        mismatchReason: verdict.reason,
+        expectedBlockHash: verdict.expectedBlockHash,
+        observedBlockHash: verdict.observedBlockHash,
+        reorgDepth: verdict.depth,
+        stableBlockNumber,
+      });
+    }
+  }
 
   /**
    * An event that cannot be proven stops the run with an error and leaves the cursor where it was. Events that

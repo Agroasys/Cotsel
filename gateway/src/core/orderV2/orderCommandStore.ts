@@ -12,7 +12,7 @@ import {
   type OrderScope,
 } from './orderCommandRow';
 import { createOrderCommandIntake, FUNDED_BY } from './orderCommandIntake';
-import type { NonceUser } from './orderNonceUser';
+import type { NonceUser } from '@agroasys/sdk';
 import {
   HELD_ON_CHAIN,
   OPEN_PROTECTION,

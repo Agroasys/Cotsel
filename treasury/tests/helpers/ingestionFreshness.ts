@@ -5,6 +5,7 @@
  * judges any entry, so every eligibility suite needs an answer to that
  * question. These are the two answers worth stubbing: current, and stopped.
  */
+import type { IngestionFreshnessReader } from '../../src/core/exportEligibilityContext';
 import type { IngestionFreshnessAssessment } from '../../src/core/ingestionFreshness';
 
 export function freshIngestionAssessment(
@@ -38,18 +39,10 @@ export function staleIngestionAssessment(
   });
 }
 
-export function freshIngestion(): {
-  assess: (options?: {
-    stableBlockNumber?: number | null;
-  }) => Promise<IngestionFreshnessAssessment>;
-} {
+export function freshIngestion(): IngestionFreshnessReader {
   return { assess: async () => freshIngestionAssessment() };
 }
 
-export function staleIngestion(blockedReasons?: string[]): {
-  assess: (options?: {
-    stableBlockNumber?: number | null;
-  }) => Promise<IngestionFreshnessAssessment>;
-} {
+export function staleIngestion(blockedReasons?: string[]): IngestionFreshnessReader {
   return { assess: async () => staleIngestionAssessment(blockedReasons) };
 }

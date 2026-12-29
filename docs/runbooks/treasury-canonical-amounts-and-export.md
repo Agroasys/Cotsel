@@ -74,12 +74,17 @@ report. `exportBlockedReasons` explains each row that is not exportable. A
 completed snapshot is historical evidence. Payout and sweep actions
 must use current eligibility.
 
-Order Escrow V2 fees are not in a snapshot, because reconciliation does not cover them yet. The rows and the
-candidate totals both leave them out, so the two still agree. The entries response states what is missing in
-`omittedOrderV2`: the count and raw amount of the booked entries, and of the quarantined fees, which have no ledger
-entry. Entries that left the chain are not counted. Report these amounts next to the total. Do not call a snapshot
-the whole Treasury balance unless all four values are zero. The value is `null` for a snapshot from before this
-change. The older `GET /export` still lists version 2 entries as blocked rows, so its totals can differ.
+Each snapshot covers one settlement version, named in `scope`. A `V1` snapshot leaves Order Escrow V2 out and states
+what is missing in `omittedOrderV2`: the count and raw amount of the booked entries, and of the quarantined fees,
+which have no ledger entry. A `V2` snapshot rests on the signed Order Escrow V2 run and states its quarantined fees in
+the same field. The value is `null` for a snapshot from before this change. The older `GET /export` covers version 1
+only: read `scope` and `omittedOrderV2` in the JSON, or the `X-Treasury-Export-Scope` and
+`X-Treasury-Export-Omitted-V2-*` headers of the CSV.
+
+`GET /exports/consolidated?v1=<id>&v2=<id>` puts two completed snapshots of the same cutoff together. It gives a total
+only when nothing is missing. `incompleteReasons` names a missing or failed snapshot, entries that the evidence does
+not clear, and quarantined fees. Entries that left the chain are never in the total; `setAside` of each version shows
+their amount.
 
 The default `TREASURY_EXPORT_MAX_ROWS` is 100,000. The allowed range is 5,001 to
 1,000,000. A job above the configured limit fails with

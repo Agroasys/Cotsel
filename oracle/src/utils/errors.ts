@@ -1,3 +1,4 @@
+import { OrderEscrowCodeMismatchError } from '@agroasys/sdk';
 import { ErrorType, TriggerStatus } from '../types/trigger';
 import { Logger } from './logger';
 
@@ -101,6 +102,9 @@ export function classifyError(error: unknown): OracleError {
   if (error instanceof OracleError) {
     return error;
   }
+
+  // The node answered. This is our own text, and an operator must not read it as an outage.
+  if (error instanceof OrderEscrowCodeMismatchError) return new ContractError(message);
 
   // Terminal validation errors (business logic violations)
   if (

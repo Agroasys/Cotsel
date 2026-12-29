@@ -80,8 +80,15 @@ export class OrderV2FeeReader {
     private readonly findFunding: (orderKey: string) => Promise<OrderV2EventLocation>,
   ) {}
 
-  requireReviewedCode(blockNumber: number): Promise<void> {
+  requireReviewedCode(blockNumber?: number): Promise<void> {
     return requireReviewedOrderEscrowCode(this.chain, this.deployment, blockNumber);
+  }
+
+  /** An answer without a block is an outage, never proof of a reorganization. */
+  async readBlockHash(blockNumber: number): Promise<string> {
+    const hash = normalizeBlockHash((await this.chain.getBlock(blockNumber))?.hash);
+    if (!hash) throw new Error(`Settlement RPC did not return block ${blockNumber}`);
+    return hash;
   }
 
   /** Null when the event is genuine and moved no fees. Everything that cannot be proven is an error. */

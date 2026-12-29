@@ -50,10 +50,14 @@ import {
   loadTreasuryBatchTraceReport,
   renderTreasuryAccountingPeriodClosePacketMarkdown,
 } from '../core/closeReporting';
+import { SETTLEMENT_SCOPES, type SettlementScope } from '../core/settlementScope';
 import { assertFiatDepositState, FiatDepositConflictError } from '../core/fiatDeposit';
 import { assertValidTransition } from '../core/payout';
+import { voidOrderV2Batch } from '../core/sweepBatchVoid';
 import type { ChainCanonicalityState, LedgerChainReorgEvent } from '../core/chainCanonicality';
 import {
+  closeAccountingPeriodScope,
+  getStoredClosePacket,
   appendPayoutState,
   addSweepBatchEntry,
   appendTreasuryPartnerHandoffEvidence,
@@ -65,6 +69,8 @@ import {
   getLedgerEntryAccountingProjection,
   getLatestPayoutState,
   getLedgerEntries,
+  getLedgerEntriesForEligibilityByIds,
+  listStandingEntryIds,
   getLedgerEntryById,
   getSweepBatchDetail,
   countLedgerEntriesByCanonicality,
@@ -80,7 +86,7 @@ import {
   upsertFiatDepositReference,
   upsertTreasuryPartnerHandoff,
 } from '../database/queries';
-import { readApprovedSweepExecution } from '../database/queries/sweepBatchTransitions';
+import { authorizeSweepExecution } from '../database/queries/sweepBatchTransitions';
 import { TreasuryPartnerHandoffConflictError } from '../core/treasuryPartnerHandoff';
 import {
   AccountingPeriodStatus,
@@ -89,6 +95,7 @@ import {
   TreasuryAccountingState,
   TreasuryPartnerCode,
   TreasuryPartnerHandoffStatus,
+  TreasuryAccountingPeriodClosePacket,
 } from '../types';
 
 const PAYOUT_STATES: PayoutState[] = [
@@ -269,6 +276,22 @@ function parseEntryId(value: unknown): number {
 
 function parsePeriodId(value: unknown): number {
   return requireInteger(value, 'periodId', { min: 1 });
+}
+
+function parseScope(value: unknown): SettlementScope {
+  const scope = optionalEnum(value, SETTLEMENT_SCOPES, 'scope');
+  if (!scope) throw new HttpError(400, 'ValidationError', 'scope is required');
+  return scope;
+}
+
+function assertReadyForClose(packet: TreasuryAccountingPeriodClosePacket): void {
+  if (packet.ready_for_close) return;
+  throw new HttpError(
+    409,
+    'CloseBlocked',
+    'Accounting period cannot close while blocking treasury close issues remain',
+    { blockingIssues: packet.blocking_issues, reconciliation: packet.reconciliation },
+  );
 }
 
 function parseBatchId(value: unknown): number {
@@ -484,10 +507,11 @@ export class TreasuryController {
     try {
       const periodId = parsePeriodId(req.params.periodId);
       const format = optionalEnum(req.query.format, CLOSE_PACKET_FORMATS, 'format') ?? 'json';
-      const packet = await loadTreasuryAccountingPeriodClosePacket(
-        periodId,
-        this.reconciliationGate,
-      );
+      const scope = optionalEnum(req.query.scope, SETTLEMENT_SCOPES, 'scope');
+      // Later events must not change what a close was based on.
+      const packet =
+        (await getStoredClosePacket(periodId, scope ?? 'ALL')) ??
+        (await loadTreasuryAccountingPeriodClosePacket(periodId, this.reconciliationGate, scope));
 
       if (format === 'markdown') {
         res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
@@ -588,17 +612,7 @@ export class TreasuryController {
         this.reconciliationGate,
       );
 
-      if (!closePacket.ready_for_close) {
-        throw new HttpError(
-          409,
-          'CloseBlocked',
-          'Accounting period cannot close while blocking treasury close issues remain',
-          {
-            blockingIssues: closePacket.blocking_issues,
-            reconciliation: closePacket.reconciliation,
-          },
-        );
-      }
+      assertReadyForClose(closePacket);
 
       const period = await updateAccountingPeriodStatus({
         periodId,
@@ -606,11 +620,45 @@ export class TreasuryController {
         actor: actorFor(req, body.actor),
         closeReason: optionalNullableString(body.closeReason, 'closeReason'),
         metadata: optionalRecord(body.metadata, 'metadata'),
+        closePacket,
       });
 
       res.status(200).json(success(period));
     } catch (error: unknown) {
       sendMappedError(req, res, error, 'Failed to close accounting period');
+    }
+  }
+
+  /** Closes one settlement version while the other cannot be closed yet. The period itself stays open. */
+  async closeAccountingPeriodScope(
+    req: Request<
+      { periodId: string; scope: string },
+      Record<string, never>,
+      UpdateAccountingPeriodStatusBody
+    >,
+    res: Response,
+  ): Promise<void> {
+    try {
+      const periodId = parsePeriodId(req.params.periodId);
+      const scope = parseScope(req.params.scope);
+      const body = requireObject<UpdateAccountingPeriodStatusBody>(req.body, 'body');
+      const packet = await loadTreasuryAccountingPeriodClosePacket(
+        periodId,
+        this.reconciliationGate,
+        scope,
+      );
+      assertReadyForClose(packet);
+      const closed = await closeAccountingPeriodScope({
+        periodId,
+        scope,
+        actor: actorFor(req, body.actor),
+        closeReason: optionalNullableString(body.closeReason, 'closeReason') ?? null,
+        packet,
+      });
+
+      res.status(200).json(success(closed));
+    } catch (error: unknown) {
+      sendMappedError(req, res, error, 'Failed to close accounting period scope');
     }
   }
 
@@ -785,6 +833,21 @@ export class TreasuryController {
     }
   }
 
+  async voidSweepBatch(req: Request<{ batchId: string }>, res: Response): Promise<void> {
+    try {
+      const body = requireObject<Record<string, unknown>>(req.body, 'body');
+      const batch = await voidOrderV2Batch({
+        batchId: parseBatchId(req.params.batchId),
+        actor: actorFor(req, body.actor as string | undefined),
+        reason: requireString(body.reason, 'reason'),
+        evidenceReference: requireString(body.evidenceReference, 'evidenceReference'),
+      });
+      res.status(200).json(success(batch));
+    } catch (error: unknown) {
+      sendMappedError(req, res, error, 'Failed to void sweep batch');
+    }
+  }
+
   async authorizeExactSweep(
     req: Request<{ batchId: string }, Record<string, never>, UpdateSweepBatchStatusBody>,
     res: Response,
@@ -796,7 +859,7 @@ export class TreasuryController {
       const detail = await getSweepBatchDetail(batchId);
       if (!detail) throw new HttpError(404, 'NotFound', 'Sweep batch not found');
       await this.sweepGate.assertBatch(detail, 'PAYOUT');
-      const preparation = await readApprovedSweepExecution(batchId, actor);
+      const preparation = await authorizeSweepExecution(batchId, actor);
       res.status(200).json(success(preparation));
     } catch (error: unknown) {
       if (isCallerSafeError(error)) {
@@ -1178,8 +1241,8 @@ export class TreasuryController {
       }
 
       if (requestedState === 'READY_FOR_EXTERNAL_HANDOFF') {
-        const entries = await getLedgerEntries({ tradeId: entry.trade_id, limit: 500, offset: 0 });
-        const candidate = entries.find((item) => item.id === entryId);
+        const [standingEntryId = entryId] = await listStandingEntryIds([entryId]);
+        const [candidate] = await getLedgerEntriesForEligibilityByIds([standingEntryId]);
         if (!candidate) {
           throw new HttpError(
             404,
@@ -1189,7 +1252,7 @@ export class TreasuryController {
         }
 
         const eligibility = await this.eligibility.assessEntries([candidate]);
-        const gate = eligibility.get(entryId);
+        const gate = eligibility.get(candidate.id);
         if (!gate?.eligibleForPayout) {
           throw new HttpError(
             409,
@@ -1342,6 +1405,12 @@ export class TreasuryController {
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', 'attachment; filename="treasury-ledger.csv"');
+        res.setHeader('X-Treasury-Export-Scope', page.scope);
+        res.setHeader('X-Treasury-Export-Omitted-V2-Count', page.omittedOrderV2.entryCount);
+        res.setHeader(
+          'X-Treasury-Export-Omitted-V2-Amount-Raw',
+          page.omittedOrderV2.entryAmountRaw,
+        );
         res.setHeader('X-Treasury-Export-Cutoff', page.cutoff);
         res.setHeader('X-Treasury-Export-Row-Count', String(page.exportedRowCount));
         res.setHeader('X-Treasury-Export-Amount-Raw', page.exportedAmountRaw);

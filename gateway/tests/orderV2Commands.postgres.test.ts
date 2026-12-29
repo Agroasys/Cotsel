@@ -60,7 +60,12 @@ jest.setTimeout(90_000);
       const prepare = jest.spyOn(relayer, 'prepare');
       const waiting = await withService({ relayer: other }).fund(OWNER, operation(), request);
       // No refusal: this is a failed check and not the answer of a contract.
-      expect(waiting).toMatchObject({ state: 'waiting', refusal: null, transactionHash: null });
+      expect(waiting).toMatchObject({
+        state: 'waiting',
+        refusal: null,
+        transactionHash: null,
+        reason: 'The order escrow does not run its reviewed code',
+      });
       expect(await relayedTransactions()).toBe(sent);
       // The request is kept, so the reviewed escrow can still take it.
       await settle(await fixture.service.fund(OWNER, operation(), request));

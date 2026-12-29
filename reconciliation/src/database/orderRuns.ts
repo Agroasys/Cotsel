@@ -2,12 +2,20 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { manifestBytes } from '@agroasys/shared-db/reconciliationEvidence';
-import { ORDER_RUN_SCHEMA, type OrderRunManifest } from '@agroasys/shared-db/orderRunEvidence';
+import {
+  ORDER_RUN_SCHEMA,
+  type OrderFundingExportEvidence,
+  type OrderRunManifest,
+} from '@agroasys/shared-db/orderRunEvidence';
 import type { FindingSigner } from '../core/findingSigner';
 
 export interface OrderDeployment {
   chainId: number;
   escrowAddress: string;
+}
+/** One review of a deployment, for one accepted export of the application. */
+export interface OrderRunScope extends OrderDeployment {
+  fundingExport: OrderFundingExportEvidence;
 }
 export type OrderRunResult = Pick<
   OrderRunManifest,
@@ -16,6 +24,7 @@ export type OrderRunResult = Pick<
   | 'deploymentBlock'
   | 'checkpoint'
   | 'checkpointAt'
+  | 'treasuryAccrued'
   | 'orders'
   | 'gaps'
 >;
@@ -41,7 +50,11 @@ export function createOrderRuns(pool: Pool) {
 
   return {
     /** Starts a run, and marks one that died as abandoned. Null while another worker is still at work. */
-    start: ({ chainId, escrowAddress }: OrderDeployment, owner: string, leaseMs: number) =>
+    start: (
+      { chainId, escrowAddress, fundingExport }: OrderRunScope,
+      owner: string,
+      leaseMs: number,
+    ) =>
       inTransaction(async (client): Promise<string | null> => {
         await client.query(
           `UPDATE reconcile_order_runs SET status = 'ABANDONED', finished_at = NOW()
@@ -49,11 +62,18 @@ export function createOrderRuns(pool: Pool) {
           [chainId, escrowAddress],
         );
         const started = await client.query<{ run_key: string }>(
-          `INSERT INTO reconcile_order_runs (run_key, chain_id, escrow_address, lease_owner, lease_expires_at)
-           VALUES ($1, $2, $3, $4, NOW() + make_interval(secs => $5::double precision / 1000))
+          `INSERT INTO reconcile_order_runs (run_key, chain_id, escrow_address, lease_owner, lease_expires_at, export_id)
+           VALUES ($1, $2, $3, $4, NOW() + make_interval(secs => $5::double precision / 1000), $6)
            ON CONFLICT (chain_id, escrow_address) WHERE status = 'RUNNING' DO NOTHING
            RETURNING run_key`,
-          [`order-v2-${randomUUID()}`, chainId, escrowAddress, owner, leaseMs],
+          [
+            `order-v2-${randomUUID()}`,
+            chainId,
+            escrowAddress,
+            owner,
+            leaseMs,
+            fundingExport.exportId,
+          ],
         );
         return started.rows[0]?.run_key ?? null;
       }),
@@ -68,7 +88,13 @@ export function createOrderRuns(pool: Pool) {
     },
 
     /** Signs and stores the whole result. A lost lease or a failed signature leaves nothing published. */
-    complete: (runKey: string, owner: string, result: OrderRunResult, signer: FindingSigner) =>
+    complete: (
+      runKey: string,
+      owner: string,
+      fundingExport: OrderFundingExportEvidence,
+      result: OrderRunResult,
+      signer: FindingSigner,
+    ) =>
       inTransaction(async (client): Promise<OrderRunManifest> => {
         const held = await client.query<{ chain_id: string; escrow_address: string; now: Date }>(
           `SELECT chain_id, escrow_address, NOW() AS now FROM reconcile_order_runs WHERE ${HELD} FOR UPDATE`,
@@ -83,6 +109,7 @@ export function createOrderRuns(pool: Pool) {
         );
         const manifest: OrderRunManifest = {
           ...result,
+          fundingExport,
           schemaVersion: ORDER_RUN_SCHEMA,
           runKey,
           keyId: signer.keyId,

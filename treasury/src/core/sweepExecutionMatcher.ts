@@ -8,6 +8,7 @@ import {
   getTreasuryClaimEventByTxHash,
   listSweepBatchEntryLogAddresses,
   recordSweepBatchExecution,
+  withSweepRebinding,
 } from '../database/queries';
 import { IndexerClient } from '../indexer/client';
 import { SweepBatch } from '../types';
@@ -43,6 +44,30 @@ interface SweepExecutionMatcherDeps {
   orderV2Verifier?: ClaimTransactionVerifier;
 }
 
+function configuredWitnesses() {
+  return createTreasurySweepWitnesses(
+    [config.rpcUrl, ...config.rpcFallbackUrls].filter((url): url is string => Boolean(url)),
+  );
+}
+
+/** Without an order escrow V2 in the configuration it proves nothing. */
+export function createOrderV2SweepVerifier(
+  witnesses = configuredWitnesses(),
+): FinalizedTransactionVerifier {
+  return new FinalizedTransactionVerifier({
+    witnesses,
+    rail:
+      config.orderEscrowV2 && config.chainId && config.usdcAddress
+        ? {
+            chainId: config.chainId,
+            escrowAddress: config.orderEscrowV2.escrowAddress,
+            usdcAddress: config.usdcAddress,
+            protocol: 'order_v2',
+          }
+        : null,
+  });
+}
+
 export class SweepExecutionMatcherService {
   private readonly indexerClient: Pick<IndexerClient, 'fetchTreasuryClaimEventByTxHash'>;
   private readonly claimVerifier: ClaimTransactionVerifier;
@@ -50,23 +75,8 @@ export class SweepExecutionMatcherService {
 
   constructor(deps?: SweepExecutionMatcherDeps) {
     this.indexerClient = deps?.indexerClient ?? new IndexerClient(config.indexerGraphqlUrl);
-    const witnesses = createTreasurySweepWitnesses(
-      [config.rpcUrl, ...config.rpcFallbackUrls].filter((url): url is string => Boolean(url)),
-    );
-    this.orderV2Verifier =
-      deps?.orderV2Verifier ??
-      new FinalizedTransactionVerifier({
-        witnesses,
-        rail:
-          config.orderEscrowV2 && config.chainId && config.usdcAddress
-            ? {
-                chainId: config.chainId,
-                escrowAddress: config.orderEscrowV2.escrowAddress,
-                usdcAddress: config.usdcAddress,
-                protocol: 'order_v2',
-              }
-            : null,
-      });
+    const witnesses = configuredWitnesses();
+    this.orderV2Verifier = deps?.orderV2Verifier ?? createOrderV2SweepVerifier(witnesses);
     this.claimVerifier =
       deps?.claimVerifier ??
       new FinalizedTransactionVerifier({
@@ -291,17 +301,19 @@ export class SweepExecutionMatcherService {
     detail: NonNullable<Awaited<ReturnType<typeof getSweepBatchDetail>>>,
     previouslyExecuted: boolean,
   ): Promise<MatchedSweep> {
-    const { batch } = detail;
+    const batch = previouslyExecuted ? await withSweepRebinding(detail.batch) : detail.batch;
     const batchReference = treasurySweepBatchReference(params.batchId, batch.batch_key);
     const exactPreparation = previouslyExecuted
       ? (batch.metadata.exactSweepPreparation as Record<string, unknown> | undefined)
       : params.exactPreparation;
-    if (exactPreparation?.emergencyExecution !== undefined)
-      throw new CallerSafeError('Emergency sweeps of order escrow V2 cannot be matched yet');
     const observed = await findOrderV2Sweep(batchReference, params.txHash);
     if (!observed)
       throw new CallerSafeError(
         'Treasury has not read this sweep from the finalized chain yet. Try again after the next ingestion',
+      );
+    if (observed.held)
+      throw new CallerSafeError(
+        'This withdrawal is held for custody and security, so its batch cannot move on',
       );
     assertBatchExecutionMatchable({
       batchStatus: batch.status,
@@ -328,6 +340,7 @@ export class SweepExecutionMatcherService {
     if (refusal)
       throw new CallerSafeError(`TreasurySwept transaction does not prove this sweep: ${refusal}`);
     requirePreparedSweep(batch, exactPreparation, batchReference, params.txHash, verdict);
+    requireSameEmergency(exactPreparation?.emergencyExecution, verdict);
     const recorded = requireSameRecordedEvidence(batch, previouslyExecuted, params.txHash, verdict);
     if (previouslyExecuted) return { batch, evidence: verdict.finalizedEvidence };
 
@@ -343,7 +356,7 @@ export class SweepExecutionMatcherService {
           treasuryIdentity: verdict.treasuryIdentity,
           payoutReceiver: observed.sweep_receiver,
           amountRaw: observed.amount_raw,
-          triggeredBy: verdict.treasuryIdentity,
+          triggeredBy: verdict.call!.sender,
         },
         actor: params.actor,
         metadata: {
@@ -396,6 +409,25 @@ function requirePreparedSweep(
   ) {
     throw new CallerSafeError('Exact sweep must execute after the independent batch approval');
   }
+}
+
+/** An emergency withdrawal needs its own preparation, by the administrator who sent it. A normal one has none. */
+function requireSameEmergency(prepared: unknown, { call }: FinalizedClaim): void {
+  const { registry, administrator } = (prepared ?? {}) as {
+    registry?: unknown;
+    administrator?: unknown;
+  };
+  const expected = call?.emergencyRegistry
+    ? [call.emergencyRegistry, call.sender]
+    : [undefined, undefined];
+  if (
+    (prepared !== undefined) !== Boolean(call?.emergencyRegistry) ||
+    registry !== expected[0] ||
+    administrator !== expected[1]
+  )
+    throw new CallerSafeError(
+      'The emergency execution of this sweep differs from its Gateway preparation',
+    );
 }
 
 function requireSameRecordedEvidence(

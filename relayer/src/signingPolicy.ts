@@ -171,7 +171,7 @@ export function validateSigningRequest(
   }
   const recipient = canonicalAddress(transaction.to, 'transaction.to');
   const expectedRecipient = orderV2
-    ? config.orderEscrowV2Address
+    ? config.orderEscrowV2?.escrowAddress
     : approvedOperation === 'wallet_usdc_transfer'
       ? config.usdcAddress
       : config.escrowAddress;
