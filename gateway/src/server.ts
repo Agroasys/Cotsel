@@ -42,6 +42,7 @@ import {
 } from './core/settlementStore';
 import { createServiceApiKeyLookup } from './core/serviceAuth';
 import { SettlementCallbackDispatcher } from './core/settlementCallbackDispatcher';
+import { createHeldOrderRuntime } from './core/orderV2/orderCommandRuntime';
 import { createConfiguredGaslessSettlementService } from './core/gaslessSettlementServiceFactory';
 import { createPostgresManagedSignerValidationRecorder } from './core/managedSignerAuditStore';
 import { createGaslessTransactionOutcomeRuntime } from './core/gaslessTransactionOutcomeRuntime';
@@ -56,9 +57,7 @@ import { OverviewService } from './core/overviewService';
 import { TreasuryReadService } from './core/treasuryReadService';
 import { TreasuryWorkflowService } from './core/treasuryWorkflowService';
 import { ReconciliationReadService } from './core/reconciliationReadService';
-import { RicardianClient } from './core/ricardianClient';
-import { createConfiguredDownstreamServiceRegistry } from './core/configuredServiceRegistry';
-import { ServiceOrchestrator } from './core/serviceOrchestrator';
+import { createDownstreamClients } from './core/downstreamClients';
 import { OracleSettlementProgressionService } from './core/oracleSettlementProgressionService';
 import { Logger } from './logging/logger';
 import { createAccessLogRouter } from './routes/accessLogs';
@@ -137,6 +136,7 @@ if (
     reason: 'user_action_retirement_dependency_unavailable',
   });
 }
+const { orchestrator, ricardianClient, requireVersionOneTerms } = createDownstreamClients(config);
 const gaslessSettlementService = createConfiguredGaslessSettlementService(
   config,
   pool,
@@ -144,6 +144,7 @@ const gaslessSettlementService = createConfiguredGaslessSettlementService(
   settlementStore,
   managedSignerValidationRecorder,
   gaslessTransactionOutcomeRuntime.recorder,
+  requireVersionOneTerms,
   retirementEvidence,
 );
 const settlementCallbackDispatcher = new SettlementCallbackDispatcher(config, settlementStore, {
@@ -156,8 +157,6 @@ const failedOperationReplayer = new GatewayFailedOperationReplayer(
 );
 const treasuryReadService = new TreasuryReadService(governanceStatusService);
 const reconciliationReadService = new ReconciliationReadService(settlementStore);
-const downstreamServiceRegistry = createConfiguredDownstreamServiceRegistry(config);
-const orchestrator = new ServiceOrchestrator(downstreamServiceRegistry);
 const oracleSettlementProgressionService = new OracleSettlementProgressionService(
   settlementStore,
   orchestrator,
@@ -185,7 +184,6 @@ const overviewService = new OverviewService(
   complianceStore,
 );
 const settingsReadService = new OperatorSettingsReadService(roleAssignmentStore, auditFeedStore);
-const ricardianClient = new RicardianClient(orchestrator);
 const evidenceReadService = new EvidenceReadService(
   tradeReadService,
   settlementStore,
@@ -305,6 +303,12 @@ async function bootstrap(): Promise<void> {
       readUserActionInventory: createUserActionInventoryReader(pool),
       oracleSettlementProgressionService,
       ricardianClient,
+      orderV2: createHeldOrderRuntime(config, {
+        pool,
+        orchestrator,
+        ricardian: ricardianClient,
+        reconciliation: reconciliationEvidenceConfig,
+      }),
       nonceStore: settlementNonceStore,
       idempotencyStore,
       lookupServiceApiKey: settlementServiceApiKeyLookup,

@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createServer, type Server } from 'node:https';
+import type { RequestHandler } from 'express';
 import { FeeData, JsonRpcProvider, Wallet } from 'ethers';
 import { createInMemoryNonceStore } from '@agroasys/shared-auth';
 import { createHttpRateLimiter } from '@agroasys/shared-edge';
@@ -18,6 +19,8 @@ import { createManagedSignerGaslessSettlementExecutor } from '../../src/core/gas
 import { createPostgresGaslessNonceReservationStore } from '../../src/core/gaslessNonceReservationStore';
 import { createPostgresGaslessTransactionOutcomeRecorder } from '../../src/core/gaslessTransactionOutcomeStore';
 import { createPostgresGaslessRelayerBroadcastLock } from '../../src/core/gaslessRelayerBroadcastLock';
+import { createVersionOneTermsCheck } from '../../src/core/versionOneTerms';
+import { createRicardianService } from './ricardianServiceProcess';
 import { createUserActionEnginePostgres } from './userActionEnginePostgres';
 import { config } from './gaslessManagedSignerFixtures';
 let db: Awaited<ReturnType<typeof createUserActionEnginePostgres>> | undefined;
@@ -26,6 +29,48 @@ let limiter: Awaited<ReturnType<typeof createHttpRateLimiter>> | undefined;
 const providers: JsonRpcProvider[] = [];
 let signatures = 0,
   broadcasts = 0;
+let registry: Awaited<ReturnType<typeof createRicardianService>> | undefined;
+/** Every document the registry stored or found again, in order. */
+const registered: { documentRef: string; hash: string }[] = [];
+let loseAnswer = false;
+let held: { reached: Promise<void>; arrive: () => void; go: Promise<void>; release: () => void };
+const gate = () => {
+  let arrive!: () => void, release!: () => void;
+  const reached = new Promise<void>((resolve) => (arrive = resolve));
+  const go = new Promise<void>((resolve) => (release = resolve));
+  return { reached, arrive, go, release };
+};
+let holding = false;
+
+/** The registry has stored the document when this waits, and the Gateway has not answered yet. */
+function registryClient() {
+  const { client } = registry!;
+  const register = client.registerDocument.bind(client);
+  client.registerDocument = async (input) => {
+    const document = await register(input);
+    registered.push({ documentRef: document.documentRef, hash: document.hash });
+    if (holding) {
+      holding = false;
+      held.arrive();
+      await held.go;
+    }
+    return document;
+  };
+  return client;
+}
+
+/** The Gateway stores its answer first. Only the caller learns nothing. */
+const loseRegistrationAnswer: RequestHandler = (req, res, next) => {
+  if (loseAnswer && req.path.endsWith('/settlement/ricardian-documents')) {
+    loseAnswer = false;
+    res.json = () => {
+      req.socket.destroy();
+      return res;
+    };
+  }
+  next();
+};
+
 async function close() {
   if (server) {
     server.closeAllConnections();
@@ -35,6 +80,8 @@ async function close() {
   await limiter?.close();
   limiter = undefined;
   providers.forEach((provider) => provider.destroy());
+  await registry?.close();
+  registry = undefined;
   await db?.close();
   db = undefined;
 }
@@ -43,6 +90,8 @@ async function start(input: {
   escrowAddress: string;
   tokenAddress: string;
   secret: string;
+  /** Starts the real Ricardian service, so that funding needs terms registered there. */
+  withRegistry?: boolean;
 }) {
   if (
     !process.send ||
@@ -52,6 +101,8 @@ async function start(input: {
   )
     throw new Error('Explicit loopback paired fixture required');
   db = await createUserActionEnginePostgres();
+  if (input.withRegistry) registry = await createRicardianService();
+  const ricardianClient = registry && registryClient();
   providers.push(
     ...input.rpcUrls.map(
       (url) => new JsonRpcProvider(url, 84532, { cacheTimeout: -1, staticNetwork: true }),
@@ -129,6 +180,7 @@ async function start(input: {
     usdcAddress: c.usdcAddress,
     requestMaxTtlSeconds: 900,
     broadcastLock: createPostgresGaslessRelayerBroadcastLock(db.runtime),
+    requireVersionOneTerms: ricardianClient && createVersionOneTermsCheck(ricardianClient),
   });
   const nonces = createInMemoryNonceStore();
   const lookup = createServiceApiKeyLookup(
@@ -139,6 +191,7 @@ async function start(input: {
     settlementService: settlement,
     settlementStore: store,
     gaslessSettlementService: service,
+    ricardianClient,
     nonceStore: nonces,
     idempotencyStore: createPostgresIdempotencyStore(db.runtime),
     lookupServiceApiKey: lookup,
@@ -154,7 +207,8 @@ async function start(input: {
     commitSha: 'fixture',
     buildTime: 'fixture',
     readinessCheck: async () => [],
-    requestRateLimitMiddleware: limiter.middleware,
+    requestRateLimitMiddleware: (req, res, next) =>
+      loseRegistrationAnswer(req, res, () => limiter!.middleware(req, res, next)),
     extraRouter: router,
   });
   const tls = process.env.PAIRED_TEST_TLS_DIRECTORY!;
@@ -180,6 +234,21 @@ process.on('message', (input: { command: string } & Parameters<typeof start>[0])
           'SELECT transaction_hash,calldata_hash FROM gasless_transaction_outcomes ORDER BY created_at',
         );
         process.send!({ event: 'inventory', signatures, broadcasts, records: records.rows });
+      } else if (input.command === 'loseNextRegistrationAnswer') {
+        loseAnswer = true;
+        process.send!({ event: 'done' });
+      } else if (input.command === 'holdNextRegistration') {
+        held = gate();
+        holding = true;
+        process.send!({ event: 'done' });
+      } else if (input.command === 'waitForHeldRegistration') {
+        await held.reached;
+        process.send!({ event: 'done' });
+      } else if (input.command === 'releaseRegistration') {
+        held.release();
+        process.send!({ event: 'done' });
+      } else if (input.command === 'registrations') {
+        process.send!({ event: 'registrations', registered });
       } else if (input.command === 'close') {
         await close();
         process.send!({ event: 'closed' });

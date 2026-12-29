@@ -7,6 +7,7 @@ Deterministic canonicalization and SHA-256 hashing service for Ricardian payload
 - `POST /api/ricardian/v1/hash` (optional `tenantId`, bound to the authenticated principal)
 - `GET /api/ricardian/v1/hash/:hash` (minimal public attestation)
 - `GET /api/ricardian/v1/hash/:hash/document[?tenantId=<tenant>]` (complete document, owning tenant only)
+- `GET /api/ricardian/v1/hash/:hash/untenanted-reference` (delegating services only; name and section names of a pre-tenant registration)
 - `GET /api/ricardian/v1/health`
 - `GET /api/ricardian/v1/ready`
 

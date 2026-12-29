@@ -100,7 +100,8 @@ describe('Reconciliation recovery consumer', () => {
             const accepted = evaluateGovernedUnpause(facts, {
               tradeId: '0',
               incidentReference,
-              openedAt: new Date(opened.timestamp * 1000),
+              lastDivergenceAt: new Date(opened.timestamp * 1000),
+              pauseObservedBlock: opened.number,
             });
             assert.equal(accepted.txHash, receipt.hash);
             assert.equal(accepted.contractAddress, await f.escrow.getAddress());

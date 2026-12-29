@@ -5,59 +5,36 @@ import { GatewayError } from '../errors';
 import type { GaslessCreateTradeExecutionInput } from './gaslessExecutionTypes';
 import type { SettlementHandoffRecord } from './settlementStoreTypes';
 import { assertHandoffMatchesExecution } from './gaslessExecutionValidation';
+import { priorExecution, readCreateTradeNeverSigned } from './createTradeSigningHistory';
+import type {
+  CommandEvent,
+  CreateTradeCommandClaim,
+  CreateTradeCommandDraft,
+  CreateTradeCommandObservation,
+  CreateTradeRedriveRequest,
+  PreSigningFailure,
+} from './createTradeCommandTypes';
+
+export type {
+  CreateTradeCommandClaim,
+  CreateTradeCommandDraft,
+  CreateTradeCommandObservation,
+  CreateTradeRedriveRequest,
+  PreSigningFailure,
+} from './createTradeCommandTypes';
+
 const SIGNING_CLAIM_LOCK = 'gasless-create-trade:signing-claim';
 
-type CommandState =
-  'pending' | 'leased' | 'signing' | 'unknown' | 'completed' | 'observed' | 'dead_letter';
-type CommandEvent =
-  | 'accepted'
-  | 'claimed'
-  | 'retry_scheduled'
-  | 'signing'
-  | 'unknown'
-  | 'completed'
-  | 'observed'
-  | 'dead_letter'
-  | 'redriven';
-
-export interface CreateTradeCommandDraft {
-  commandId: string;
-  fingerprint: string;
-  input: GaslessCreateTradeExecutionInput;
-  tokenAddress: string;
-}
-
-export interface CreateTradeCommandClaim {
-  commandId: string;
-  token: string;
-  generation: string;
-  input: GaslessCreateTradeExecutionInput;
-}
-
-export interface CreateTradeCommandObservation {
-  commandId: string;
-  handoffId: string;
-  requestId: string;
-  state: CommandState;
-  generation: string;
-  attempts: number;
-  transactionHash: string | null;
-  outcomeStatus: string | null;
-  currentOutcomeHash: string | null;
-  currentOutcomeFailure: string | null;
-  failureCode: string | null;
-  updatedAt: Date;
-}
-
-export interface CreateTradeRedriveRequest {
-  commandId: string;
-  generation: string;
-  actor: string;
-  reason: string;
-  evidenceReference: string;
-}
-
 export const CREATE_TRADE_MAXIMUM_PENDING = 100;
+/** Change this name when the rule changes, so verdicts reached under an older rule are not reused. */
+const TERMS_VERDICT = 'version_one_terms_v1';
+// The accepted event is append-only and the command payload is immutable, so together they prove which
+// terms were checked.
+const TERMS_VERIFIED = `EXISTS (
+  SELECT 1 FROM gasless_create_trade_attempts e
+  WHERE e.command_id = c.command_id AND e.event_type = 'accepted' AND e.reason = '${TERMS_VERDICT}'
+    AND e.evidence_reference = lower(c.request_payload->>'ricardianHash')
+)`;
 const COLUMNS = `c.command_id AS "commandId", c.handoff_id AS "handoffId", c.application_request_id AS "requestId", c.state,
   c.generation::text, c.attempt_count AS attempts, c.transaction_hash AS "transactionHash",
   o.outcome_status AS "outcomeStatus", o.transaction_hash AS "currentOutcomeHash",
@@ -69,15 +46,7 @@ const SIGNER_BLOCKED = `EXISTS (
 )`;
 const COMMAND_OUTCOME = `o.application_request_id=c.application_request_id AND o.resource_id=c.handoff_id
   AND o.resource_type='settlement_handoff' AND o.operation='create_trade'`;
-const PRIOR_EXECUTION = `EXISTS (
-  SELECT 1 FROM gasless_transaction_outcomes o
-  WHERE o.resource_type = 'settlement_handoff' AND o.resource_id = c.handoff_id
-    AND o.operation = 'create_trade'
-) OR EXISTS (
-  SELECT 1 FROM gasless_nonce_reservations n
-  WHERE n.resource_type = 'settlement_handoff' AND n.resource_id = c.handoff_id
-    AND n.operation = 'create_trade' AND n.reservation_status IN ('signing', 'signed')
-)`;
+const PRIOR_EXECUTION = priorExecution('c.handoff_id');
 
 export { createTradeCommandDraft } from './createTradeCommandIdentity';
 
@@ -93,11 +62,12 @@ async function recordAttempt(
   event: CommandEvent,
   generation: string,
   reason?: string,
+  evidenceReference?: string,
 ): Promise<void> {
   await client.query(
-    `INSERT INTO gasless_create_trade_attempts(command_id,event_type,generation,reason)
-     VALUES($1,$2,$3,$4)`,
-    [commandId, event, generation, reason ?? null],
+    `INSERT INTO gasless_create_trade_attempts(command_id,event_type,generation,reason,evidence_reference)
+     VALUES($1,$2,$3,$4,$5)`,
+    [commandId, event, generation, reason ?? null, evidenceReference ?? null],
   );
 }
 
@@ -153,7 +123,13 @@ export async function enqueueCreateTradeCommand(
       draft.input.requestId,
     ],
   );
-  await recordAttempt(client, draft.commandId, 'accepted', '0');
+  await recordAttempt(
+    client,
+    draft.commandId,
+    'accepted',
+    '0',
+    ...(draft.termsVerified ? [TERMS_VERDICT, draft.input.ricardianHash.toLowerCase()] : []),
+  );
   return draft.input.requestId;
 }
 
@@ -258,6 +234,9 @@ export function createPostgresCreateTradeCommandStore(
       return observation;
     },
 
+    neverSigned: (handoffId: string, owner: string) =>
+      readCreateTradeNeverSigned(pool, handoffId, owner),
+
     async queueStatus() {
       const result = await pool.query<{
         pending: number;
@@ -292,7 +271,7 @@ export function createPostgresCreateTradeCommandStore(
              generation=generation+1, attempt_count=attempt_count+1, updated_at=clock_timestamp()
            FROM candidate WHERE c.command_id=candidate.command_id
            RETURNING c.command_id AS "commandId", c.lease_token AS token, c.generation::text,
-             c.request_payload AS input`,
+             c.request_payload AS input, ${TERMS_VERIFIED} AS "termsVerified"`,
           [maximumAttempts, randomUUID(), leaseSeconds],
         );
         const row = result.rows[0];
@@ -339,16 +318,18 @@ export function createPostgresCreateTradeCommandStore(
 
     async preSigningFailure(
       claim: CreateTradeCommandClaim,
-      reason: 'pre_signing_validation' | 'pre_signing_unavailable',
+      reason: PreSigningFailure,
       state: 'leased' | 'signing' = 'leased',
     ): Promise<void> {
       await transaction(async (client) => {
         const result = await client.query<{ state: 'pending' | 'dead_letter' }>(
           `UPDATE gasless_create_trade_commands c
-           SET state=CASE WHEN $4='pre_signing_validation' OR attempt_count >= $5
+           SET state=CASE WHEN $4='pre_signing_validation' OR (attempt_count >= $5 AND $4<>'terms_unavailable')
                  THEN 'dead_letter' ELSE 'pending' END,
+             attempt_count=attempt_count-CASE WHEN $4='terms_unavailable' THEN 1 ELSE 0 END,
              lease_token=NULL, lease_expires_at=NULL, signing_started_at=NULL, failure_code=$4,
-             available_at=clock_timestamp()+(attempt_count*interval '5 seconds'),
+             available_at=clock_timestamp()+CASE WHEN $4='terms_unavailable'
+               THEN interval '30 seconds' ELSE attempt_count*interval '5 seconds' END,
              updated_at=clock_timestamp()
            WHERE command_id=$1 AND lease_token=$2 AND generation=$3 AND state=$6
              AND lease_expires_at>clock_timestamp()
@@ -441,7 +422,7 @@ export function createPostgresCreateTradeCommandStore(
 
     async redrive(
       input: CreateTradeRedriveRequest,
-      verify: (input: GaslessCreateTradeExecutionInput) => Promise<void>,
+      verify: (input: GaslessCreateTradeExecutionInput, termsVerified: boolean) => Promise<void>,
     ): Promise<void> {
       if (
         !/^[a-z0-9_-]{1,64}$/i.test(input.reason) ||
@@ -452,13 +433,16 @@ export function createPostgresCreateTradeCommandStore(
         throw new GatewayError(400, 'VALIDATION_ERROR', 'Redrive audit evidence is invalid');
       }
       // Verification is read-only and runs outside a transaction. The final update rechecks all fences.
-      const candidate = await pool.query<{ input: GaslessCreateTradeExecutionInput }>(
-        `SELECT request_payload AS input FROM gasless_create_trade_commands c
+      const candidate = await pool.query<{
+        input: GaslessCreateTradeExecutionInput;
+        termsVerified: boolean;
+      }>(
+        `SELECT request_payload AS input, ${TERMS_VERIFIED} AS "termsVerified" FROM gasless_create_trade_commands c
          WHERE command_id=$1 AND generation=$2 AND state='dead_letter' AND NOT (${PRIOR_EXECUTION})`,
         [input.commandId, input.generation],
       );
       if (!candidate.rows[0]) deny('command_redrive_precondition');
-      await verify(candidate.rows[0].input);
+      await verify(candidate.rows[0].input, candidate.rows[0].termsVerified);
       await transaction(async (client) => {
         await assertAdmission(client);
         const result = await client.query(

@@ -5,6 +5,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, hmacMiddleware } from '../middleware/middleware';
 import type { ReadinessResult } from '@agroasys/shared-edge';
 import { OracleController } from './controller';
+import { OrderActionController } from '../order-v2/order-routes';
 
 function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -15,6 +16,7 @@ function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => P
 export function createRouter(
   controller: OracleController,
   readinessCheck?: () => Promise<ReadinessResult>,
+  orderActions: OrderActionController = new OrderActionController(null),
 ): Router {
   const router = Router();
 
@@ -30,6 +32,15 @@ export function createRouter(
   router.get('/version', versionLimiter, authMiddleware, hmacMiddleware, (_req, res) =>
     res.status(200).json(serviceVersion('oracle')),
   );
+
+  // Order instructions move money, so they stay bounded in this process as well.
+  const orderPolicy = oracleRateLimitPolicy({ path: '/order-v2/actions' })!;
+  const orderLimiter = rateLimit({
+    windowMs: orderPolicy.sustained.windowSeconds * 1000,
+    limit: orderPolicy.sustained.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
 
   router.get('/health', (_req, res) => {
     res.json({
@@ -116,6 +127,30 @@ export function createRouter(
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.redriveTrigger(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions',
+    orderLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.execute(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions/status',
+    orderLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.observe(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions/cancel',
+    orderLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.cancel(req, res)),
   );
 
   router.post(

@@ -14,6 +14,7 @@ export interface ProbeServerOptions {
   readiness: () => Promise<IndexerReadinessResult>;
   coverage?: (verified?: ProcessorCheckpoint) => Promise<{
     chainId: string;
+    protocolVersion?: 'order_v2';
     escrowAddress: string;
     blockNumber: string;
     blockHash: string;
@@ -96,7 +97,11 @@ export function startProbeServer(options: ProbeServerOptions): Promise<Server> {
 
 /** The retained processor checkpoint is the sole indexing coverage authority. */
 export function createIndexerCoverageRead(
-  config: { chainId: number; contractAddress: string },
+  config: {
+    chainId: number;
+    contractAddress: string;
+    protocolVersion?: IndexerConfig['protocolVersion'];
+  },
   read: () => Promise<{ height: number; hash: string } | null>,
 ): NonNullable<ProbeServerOptions['coverage']> {
   return async (verified) => {
@@ -104,6 +109,9 @@ export function createIndexerCoverageRead(
     return checkpoint && checkpoint.height >= 0 && /^0x[0-9a-f]{64}$/i.test(checkpoint.hash)
       ? {
           chainId: String(config.chainId),
+          ...(config.protocolVersion === 'order_v2'
+            ? { protocolVersion: 'order_v2' as const }
+            : {}),
           escrowAddress: config.contractAddress,
           blockNumber: String(checkpoint.height),
           blockHash: checkpoint.hash.toLowerCase(),

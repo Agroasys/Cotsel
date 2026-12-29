@@ -53,6 +53,7 @@ function guard(containment: OracleContainmentFact): ContainmentGuard {
             `(${containment.containmentState}) and must not progress until it is released`,
         );
     },
+    async assertOrderMayProgress() {},
     async checkReadiness() {},
     async close() {},
   };

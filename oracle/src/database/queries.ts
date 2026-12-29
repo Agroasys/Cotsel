@@ -244,7 +244,10 @@ export async function rejectTrigger(
 }
 
 export {
+  ABANDONED_SIGNING_SECONDS,
   claimTriggerDispatch,
+  endDispatchesWithSameNonce,
+  endUnsignedOrderDispatch,
   getUnresolvedSignerDispatch,
   resolveSignerDispatch,
 } from './oracle-dispatch-reservation';

@@ -55,6 +55,7 @@ import { loadConfig } from './config';
 import { createIndexerAlerts } from './alerts';
 import { createQuarantinePool, QuarantineStore } from './quarantine';
 import {
+  createPoisonLogDeps,
   describeError,
   haltOnPoisonLog,
   reportPoisonLog,
@@ -62,6 +63,8 @@ import {
   type PoisonLogDeps,
   type PoisonLogInput,
 } from './poisonLog';
+import { persistOrderEscrowV2Batch } from './orderEscrowV2Batch';
+import { assertIndexerDeploymentIdentity } from './deploymentIdentity';
 import { readProcessorCheckpoint } from './chainReadiness';
 import { reportDivergence, runConfirmedBlocks } from './confirmedBlocks';
 import { createIndexerProbeOptions, startProbeServer } from './probeServer';
@@ -82,15 +85,7 @@ const quarantine = new QuarantineStore(quarantinePool);
 const readCheckpoint = () => readProcessorCheckpoint(quarantinePool);
 const { alerts, dispatcher: notificationDispatcher } = createIndexerAlerts(config, quarantinePool);
 
-function poisonLogDeps(ctx: IndexerContext): PoisonLogDeps {
-  return {
-    quarantine,
-    alerts,
-    logger: {
-      error: (message, meta) => ctx.log.error(meta ?? {}, message),
-    },
-  };
-}
+const poisonLogDeps = createPoisonLogDeps(quarantine, alerts);
 
 const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -943,6 +938,13 @@ export async function processBatch(
   );
 }
 
+export async function processOrderEscrowV2Batch(
+  ctx: IndexerContext,
+  poisonDeps: PoisonLogDeps = poisonLogDeps(ctx),
+): Promise<void> {
+  return persistOrderEscrowV2Batch(ctx, config.chainId, ESCROW_ADDRESS, poisonDeps);
+}
+
 let selectedRpcUrl: string | null = null;
 let startupComplete = false;
 
@@ -963,6 +965,7 @@ export async function bootstrap(
       await runStartupGates({ config, rpcUrl, quarantine, alerts, readCheckpoint });
     }).catch((error: unknown) => reportDivergence(alerts, error, quarantinePool))
   ).url;
+  await assertIndexerDeploymentIdentity(quarantinePool, config);
   startupComplete = true;
 
   await runConfirmedBlocks({
@@ -973,7 +976,7 @@ export async function bootstrap(
     readCheckpoint,
     alerts,
     evidence: quarantinePool,
-    handler: processBatch,
+    handler: config.protocolVersion === 'order_v2' ? processOrderEscrowV2Batch : processBatch,
   });
 }
 

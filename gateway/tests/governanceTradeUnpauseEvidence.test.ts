@@ -57,6 +57,7 @@ const TRADE_PROPOSAL: UnpauseProposalState = {
   hasActiveProposal: true,
   proposalNonce: '1',
   proposalHash: '0x' + '1'.repeat(64),
+  createdAt: new Date().toISOString(),
   expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   approvalCount: 0,
   executed: false,
@@ -106,6 +107,23 @@ describe('trade-scoped unpause approval is decided from signed reconciliation ev
       server.close();
     }
   });
+
+  it.each([null, new Date(Date.now() - 86_400_000).toISOString()])(
+    'refuses a proposal that was made before the last divergence (%s)',
+    async (createdAt) => {
+      const { server, baseUrl } = await startServer(
+        { ...TRADE_PROPOSAL, createdAt },
+        evidence('cleared'),
+      );
+      try {
+        const result = await approve(baseUrl, 'trade-unpause-old-proposal');
+        expect(result.status).toBe(409);
+        expect(result.body.error.details.reason).toBe('proposal_predates_divergence');
+      } finally {
+        server.close();
+      }
+    },
+  );
 
   it('Q1: prepares the normal quorum unpause when reconciliation positively has no containment', async () => {
     const { server, baseUrl } = await startServer(

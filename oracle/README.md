@@ -29,6 +29,8 @@ Secure oracle service that automates blockchain transactions in the Agroasys eco
 │   │   └── schema.sql
 │   ├── middleware
 │   │   └── middleware.ts
+│   ├── bootstrap.ts
+│   ├── order-v2
 │   ├── server.ts
 │   ├── types
 │   │   ├── api.ts
@@ -54,6 +56,29 @@ record inspection availability, and finalize the protected 40%) while ensuring:
 - Idempotency - No double execution
 - Resilience - Automatic retries with exponential backoff
 - Verification - Execution safety checks use on-chain state; indexer is for confirmation/observability
+
+## Order escrow V2
+
+`POST /order-v2/actions` takes one signed-order binding and one action, for example the origin release or
+a correction hold. `server.ts` always starts the service with the held gate, so every V2 action answers
+`409 ORDER_EXECUTION_HELD`. No setting changes that.
+
+The V2 path uses the same table, signer and nonce as V1. One unresolved transaction of either protocol
+blocks new sends of both. The only exception is a V2 payment that no node knows. The next V2 instruction
+takes its nonce, so at most one of the two can run. A request that was not sent returns `unsent` with the
+contract's own error name, and the caller may ask again. After a signature, the service never sends again
+until two RPC endpoints prove the outcome. A finalized revert returns `reverted`, and only then may a new
+request id try again. `reverted` without a transaction hash means that the signing stopped before anything
+was sent.
+
+`POST /order-v2/actions/status` answers the same question for one instruction and never sends anything.
+`unsent` in that answer is no proof, because an earlier request can still be at work.
+`POST /order-v2/actions/cancel` waits for that work. It then answers `rejected` when the request can never
+run, also when the request has not arrived yet, or it returns what was sent.
+
+`tests/order-*.chain.test.ts` run this against PostgreSQL and a local `anvil` with the real
+contracts. Compile the contracts first, then set `RUN_ORACLE_ORDER_CHAIN=true` and
+`ORACLE_DISPATCH_POSTGRES_ADMIN_URL`. It is skipped without that flag.
 
 ## Main Flow
 
@@ -157,6 +182,7 @@ Copy `oracle/.env.example` to `.env` and fill in the values for each section bel
 | `ORACLE_MANAGED_SIGNER_URL`, `ORACLE_MANAGED_SIGNER_API_KEY`, `ORACLE_MANAGED_SIGNER_REQUEST_TIMEOUT_MS` | Managed signer endpoint, bearer token, and request timeout — required only when custody mode is `mpc`                |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`                                                | Postgres configuration                                                                                               |
 | `INDEXER_GRAPHQL_URL`                                                                                    | Read-only backend indexer endpoint                                                                                   |
+| `ORACLE_GATEWAY_BASE_URL`, `ORACLE_GATEWAY_API_KEY`, `ORACLE_GATEWAY_API_SECRET`                         | Gateway that permits version 2 order payments. Set all three or none. Without them no version 2 payment is sent      |
 | `RETRY_ATTEMPTS`, `RETRY_DELAY`                                                                          | Retry configuration for failed blockchain calls                                                                      |
 | `NOTIFICATIONS_*`                                                                                        | Optional notification webhooks & cooldowns listed in `.env.example`                                                  |
 

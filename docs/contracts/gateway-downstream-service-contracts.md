@@ -79,6 +79,19 @@ Required successful document fields:
 Gateway preserves `404` as not-found and fails closed on invalid successful
 payloads.
 
+Documents registered before Ricardian recorded tenants have no owner, so the lookup above answers
+`404`. For a create-trade request only, Gateway then calls
+`/api/ricardian/v1/hash/:hash/untenanted-reference`, which returns the hash, `documentRef` and
+`termKeys` and never the terms. The document counts as the order's terms only when the caller's own
+handoff holds the same hash and its `metadata.orderId` matches `agroasys-order:<id>:terms:<version>`.
+Otherwise the command stops with `legacy_terms_unattributed` until a person reconciles it. No tenant
+is written to the old row.
+
+Gateway checks the terms before it accepts a create-trade command and stores the result with the
+accepted event. The worker reuses that result, so a later Ricardian outage does not stop the command.
+A command stored before this rule waits for Ricardian without using up its attempts. It ends when its
+signed authorization expires.
+
 Validation:
 
 - `gateway/tests/ricardianClient.test.ts`

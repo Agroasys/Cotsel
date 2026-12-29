@@ -141,3 +141,16 @@ for (const profile of ['staging', 'production', 'Staging']) {
     );
   });
 }
+
+test('V2 uses explicit pinned deployment and ABI configuration', () => {
+  assert.equal(loadConfig().config.protocolVersion, 'legacy_v1');
+  assert.equal(loadConfig({ ESCROW_PROTOCOL_VERSION: 'unexpected' }).status, 1);
+  assert.equal(loadConfig({ ESCROW_PROTOCOL_VERSION: 'order_v2' }).status, 1);
+  const { status, config } = loadConfig({
+    ESCROW_PROTOCOL_VERSION: 'order_v2',
+    EXPECTED_CONTRACT_CODEHASH: '0x' + '1'.repeat(64),
+    EXPECTED_ABI_FINGERPRINT: '2'.repeat(64),
+  });
+  assert.equal(status, 0);
+  assert.equal(config.protocolVersion, 'order_v2');
+});

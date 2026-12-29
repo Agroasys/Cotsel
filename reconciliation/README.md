@@ -56,3 +56,28 @@ See `docs/cotsel-cli.md` and `docs/runbooks/reconciliation.md`.
 
 Licensed under Apache-2.0.
 See the repository root `LICENSE` file.
+
+## Review one V2 commercial order
+
+Run `pnpm run reconcile:order-v2` against a V2 indexer and two independently operated RPC
+endpoints.
+Supply these arguments with the recorded values for the order.
+
+| Argument                         | Source                                      |
+| -------------------------------- | ------------------------------------------- |
+| `--rpc`                          | First RPC endpoint on the reviewed chain    |
+| `--witness-rpc`                  | Second endpoint, on a different origin      |
+| `--graphql`                      | V2 indexer GraphQL endpoint                 |
+| `--coverage`                     | V2 indexer coverage endpoint                |
+| `--chain`, `--escrow`, `--asset` | Funded order's deployment and asset         |
+| `--code-hash`                    | Reviewed runtime code hash                  |
+| `--order-key`, `--funding-block` | Original funding record                     |
+| `--funding-binding`              | JSON file with the original funding binding |
+
+The command compares the indexed financial events with finalized escrow events and token
+transfers. It checks payouts, refunds, accrued fees, and the remaining protected balance in
+integer asset units. A missing event, wrong deployment, or inconsistent amount returns a failure.
+Both RPC witnesses must agree, or the command returns no report. If both prove the same difference, the command records an
+incident that stops the payments of this order. Run `pnpm run reconcile:order-containment list` to see open incidents.
+See [Incidents of one order](../docs/contracts/order-escrow-v2.md#incidents-of-one-order). Production coverage and ledger
+posting require the separately approved reconciliation path.

@@ -169,7 +169,8 @@ export function approval(
     chainId: 84532,
     contractAddress: '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
     tradeId: '7',
-    blockNumber: 4200,
+    // After the block in which `pausedAt` saw the pause.
+    blockNumber: 4300,
     blockHash: '0x' + 'cd'.repeat(32),
     logIndex: 3,
     incidentRef: '0x' + 'ef'.repeat(32),
@@ -202,6 +203,7 @@ export function openIncident(
   pool: Pool,
   runKey = 'daemon-1',
   codes = ['AMOUNT_MISMATCH'],
+  boundaryBlock = 10,
 ): Promise<{ row: TradeContainmentRow; opened: boolean }> {
   return openContainment(
     {
@@ -209,7 +211,7 @@ export function openIncident(
       incidentReference: `RECON-20260912-${runKey.replace(/[^0-9a-z]/giu, '').toUpperCase()}`,
       runKey,
       qualifyingCodes: codes,
-      evidence: { runKey, boundaryBlock: 10 },
+      evidence: { runKey, boundaryBlock },
     },
     pool,
   );
@@ -219,7 +221,10 @@ export function openIncident(
 export async function readyForRelease(pool: Pool): Promise<void> {
   await openIncident(pool, 'daemon-1');
   await recordPauseObservation(pausedAt('7'), pool);
-  await recordCleanReconciliation({ tradeId: '7', runKey: 'daemon-2' }, pool);
+  await recordCleanReconciliation(
+    { tradeId: '7', runKey: 'daemon-2', boundaryBlock: BOUNDARY.blockNumber },
+    pool,
+  );
 }
 
 /** Release using the state this caller has just read; race tests pass an older snapshot explicitly. */

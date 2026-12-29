@@ -2,6 +2,7 @@ import {
   createRicardianHash as dbCreateHash,
   getRicardianHash as dbGetHash,
   getTenantRicardianHash as dbGetTenantHash,
+  getUntenantedRicardianHash as dbGetUntenantedHash,
 } from './queries';
 import { RicardianHashRow } from '../types';
 import {
@@ -163,4 +164,9 @@ export async function getDocument(hash: string): Promise<RicardianHashRow> {
  */
 export async function getTenantDocument(hash: string, tenantId: string): Promise<RicardianHashRow> {
   return getVerifiedRow(hash, 'getTenantDocument', () => dbGetTenantHash(hash, tenantId));
+}
+
+/** A pre-tenant registration that no tenant owns. Callers get a reference, never the terms. */
+export async function getUntenantedDocument(hash: string): Promise<RicardianHashRow> {
+  return getVerifiedRow(hash, 'getUntenantedDocument', () => dbGetUntenantedHash(hash));
 }

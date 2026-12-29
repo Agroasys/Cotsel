@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { selectEscrowDecoder } from '../lib/escrowDecoder.js';
-import { contractInterface } from '../lib/abi.js';
-import { ESCROW_ABI_FINGERPRINT } from '../lib/preflight.js';
+import { contractInterface, orderEscrowV2Interface } from '../lib/abi.js';
+import { ESCROW_ABI_FINGERPRINT, ORDER_ESCROW_V2_ABI_FINGERPRINT } from '../lib/preflight.js';
 
 const demo = JSON.parse(
   readFileSync(new URL('../../integration/base-sepolia-demo-contract.json', import.meta.url)),
@@ -33,6 +33,7 @@ test('the pinned staging decoder uses the 49 original event layouts and rejects 
 test('staging cannot substitute another identity, disable historical verification or use a newer ABI', () => {
   for (const change of [
     { cotselEnvironment: 'production' },
+    { protocolVersion: 'order_v2' },
     { cotselEnvironment: 'local' },
     { chainId: 1 },
     { startBlock: config.startBlock + 1 },
@@ -111,4 +112,15 @@ test('a newer contract event halts projection and records the demo fingerprint',
   assert.equal(retained[0].reason, 'UNDECODABLE');
   assert.equal(retained[0].abiFingerprint, config.expectedAbiFingerprint);
   assert.deepEqual(retained[0].topics, raw.topics);
+});
+
+test('an order V2 deployment selects its own decoder and startup fingerprint', () => {
+  const selected = selectEscrowDecoder({
+    ...config,
+    protocolVersion: 'order_v2',
+    contractAddress: '0x' + '11'.repeat(20),
+    expectedAbiFingerprint: ORDER_ESCROW_V2_ABI_FINGERPRINT,
+  });
+  assert.equal(selected.decoder, orderEscrowV2Interface);
+  assert.equal(selected.fingerprint, ORDER_ESCROW_V2_ABI_FINGERPRINT);
 });

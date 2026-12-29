@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
 import { Interface } from 'ethers';
-import { contractInterface } from './abi';
+import { contractInterface, orderEscrowV2Interface } from './abi';
 import type { IndexerConfig } from './config';
-import { ESCROW_ABI_FINGERPRINT, DEMO_ESCROW_ADDRESS } from './preflight';
+import {
+  ESCROW_ABI_FINGERPRINT,
+  ORDER_ESCROW_V2_ABI_FINGERPRINT,
+  DEMO_ESCROW_ADDRESS,
+} from './preflight';
 
 // The staging demo predates the two reference events. Pin the complete event
 // layouts from 7904a777 as well as the signatures to catch indexed-field drift.
@@ -11,9 +15,12 @@ const demoLayouts = '4d00364fdea63d2937e31c73eed972c8bb14e886250a5d3a1a40a976b7c
 
 export function selectEscrowDecoder(config: IndexerConfig) {
   if (config.contractAddress.toLowerCase() !== DEMO_ESCROW_ADDRESS) {
+    if (config.protocolVersion === 'order_v2')
+      return { decoder: orderEscrowV2Interface, fingerprint: ORDER_ESCROW_V2_ABI_FINGERPRINT };
     return { decoder: contractInterface, fingerprint: ESCROW_ABI_FINGERPRINT };
   }
   if (
+    config.protocolVersion === 'order_v2' ||
     config.cotselEnvironment !== 'staging' ||
     config.chainId !== 84532 ||
     config.startBlock !== 53907534 ||
