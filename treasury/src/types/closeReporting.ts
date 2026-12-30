@@ -41,6 +41,16 @@ export interface TreasuryPeriodRollforwardReport {
   warning_issues: TreasuryCloseIssue[];
 }
 
+/** Where Treasury stood with order escrow V2 before the evidence of a close was read. */
+export interface OrderV2EvidenceMarks {
+  next_block: number;
+  /** Fees and withdrawals of the period or earlier, with those that left the chain. */
+  events: number;
+  orphaned_events: number;
+  /** Decided resolutions of those events. */
+  decisions: number;
+}
+
 /** Fees that the order escrow V2 owes Treasury: opening + accruals - reversals - withdrawals = closing. */
 export interface OrderV2Liability {
   opening_raw: string;
@@ -93,6 +103,8 @@ export interface TreasuryAccountingPeriodClosePacket {
   rollforward: TreasuryPeriodRollforwardReport;
   /** Null when the packet leaves order escrow V2 out. */
   order_v2_liability: OrderV2Liability | null;
+  /** The close is refused when one of these changed since. Null when the packet leaves order escrow V2 out. */
+  order_v2_marks: OrderV2EvidenceMarks | null;
   reconciliation: {
     status: 'CLEAR' | 'BLOCKED' | 'STALE' | 'MISSING' | 'UNKNOWN';
     freshness: 'FRESH' | 'STALE' | 'MISSING';

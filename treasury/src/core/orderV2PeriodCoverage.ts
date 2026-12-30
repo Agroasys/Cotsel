@@ -7,7 +7,8 @@ import {
 } from '../database/queries';
 import type { TreasuryCloseIssue } from '../types';
 import type { OrderV2Review } from './orderV2ReconciliationGate';
-import { configuredScopes, ORDER_V2_FEE_CURSOR, type SettlementScope } from './settlementScope';
+import { ORDER_V2_FEE_CURSOR } from './ingestionCursors';
+import { configuredScopes, type SettlementScope } from './settlementScope';
 import { createSettlementProvider } from './settlementProvider';
 
 /**
@@ -26,18 +27,20 @@ async function readThroughBlock(): Promise<number> {
 
 /**
  * Why Treasury cannot know yet which order escrow V2 fees and sweeps happened until a moment, or null when it read the
- * final chain past it. Read this before the events: later runs only add later events.
+ * final chain past it. Read this before the events: later runs only add later events. A caller that read the cursor
+ * already gives it, so that both say the same.
  */
 export async function findUnreadOrderV2(
   until: Date,
   moment = 'the end of the period',
+  nextBlock?: number,
 ): Promise<{ reason: string; isOutage: boolean } | null> {
   const unread = (reason: string, isOutage = false) => ({ reason, isOutage });
   if (!config.orderEscrowV2)
     return unread(
       'Treasury recorded order escrow V2 fees, but the order escrow V2 is not configured',
     );
-  const readThrough = await readThroughBlock();
+  const readThrough = nextBlock === undefined ? await readThroughBlock() : nextBlock - 1;
   if (readThrough < 0) return unread('Treasury has not read any block of the order escrow V2');
   const provider = createSettlementProvider();
   try {

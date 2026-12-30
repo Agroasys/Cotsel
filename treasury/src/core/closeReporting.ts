@@ -16,6 +16,7 @@ import {
   listUnmatchedOrderV2Sweeps,
   listLedgerEntryAccountingProjections,
   listSweepBatches,
+  readOrderV2EvidenceMarks,
   readOrderV2Liability,
 } from '../database/queries';
 import type { OrderV2ChainLoss } from '../database/queries/orderV2Resolutions';
@@ -500,9 +501,11 @@ export async function loadTreasuryAccountingPeriodClosePacket(
 
   const scopes = onlyScope ? [onlyScope] : await requiredScopes();
   const withOrderV2 = scopes.includes('V2');
-  // Before the events are read: a later run only adds later events.
-  const unreadOrderV2 = withOrderV2
-    ? ((await findUnreadOrderV2(period.ends_at))?.reason ?? null)
+  // Before the events are read, so that the close sees whatever changed since.
+  const orderV2Marks = withOrderV2 ? await readOrderV2EvidenceMarks(period.ends_at) : null;
+  const unreadOrderV2 = orderV2Marks
+    ? ((await findUnreadOrderV2(period.ends_at, undefined, orderV2Marks.next_block))?.reason ??
+      null)
     : null;
   const [allEntries, batches, sharedFindings, orderV2Issues, orderV2Liability, notCounted] =
     await Promise.all([
@@ -630,6 +633,7 @@ export async function loadTreasuryAccountingPeriodClosePacket(
     ready_for_close: blockingIssues.length === 0,
     rollforward,
     order_v2_liability: orderV2Liability,
+    order_v2_marks: orderV2Marks,
     reconciliation: {
       status: reconciliationSummary.status,
       freshness: reconciliationSummary.freshness,

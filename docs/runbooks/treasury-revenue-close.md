@@ -296,8 +296,9 @@ stops both: every batch step, payout, handoff and realization, and the close of 
 period (`SHARED_AUTHORITY_UNDER_INVESTIGATION`). `UNAUTHORIZED_WITHDRAWAL` and `UNCERTAIN_SIGNING` are about one order or
 withdrawal, so version 1 continues. Use `COMPROMISED_AUTHORITY` as soon as the doubt is about a signer or a role itself.
 
-A close reads findings, quarantined fees, unmatched withdrawals and lost blocks again in its own transaction. If
-something new appeared after the packet was read, Treasury refuses the close. Read the packet again.
+A close reads findings, quarantined fees, unmatched withdrawals and lost blocks again in its own transaction. For version
+2 it also compares `order_v2_marks` of the packet: how far the blocks were read, and how many fees, lost blocks and
+decisions the period has. If something changed after the packet was read, Treasury refuses the close. Read the packet again.
 
 There is no action that marks an exception as reconciled.
 

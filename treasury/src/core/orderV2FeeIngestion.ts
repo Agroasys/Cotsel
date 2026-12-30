@@ -13,7 +13,7 @@ import {
 } from '../database/queries';
 import { Logger } from '../utils/logger';
 import type { ChainCanonicalityVerifier } from './chainCanonicality';
-import { ORDER_V2_FEE_CURSOR } from './settlementScope';
+import { ORDER_V2_FEE_CURSOR } from './ingestionCursors';
 import type { OrderV2EventLocation, OrderV2IndexerClient } from '../indexer/orderV2Client';
 import type { OrderV2Deployment, OrderV2FeeReader } from './orderV2Fees';
 

@@ -160,7 +160,8 @@ export class ExportSnapshotStore {
 
   /**
    * An export holds the entries of one settlement version, because each version has its own reconciliation run. It
-   * states the order escrow V2 money that it left out: all of it for version 1, the quarantined fees for version 2.
+   * states the order escrow V2 money that it left out. Version 1 leaves out all of it. Version 2 leaves out the fees
+   * that were not in the books at the cutoff, also when an approved resolution booked them later.
    */
   async capture(jobId: string, owner: string, maxRows: number): Promise<OmittedOrderV2> {
     if (!Number.isSafeInteger(maxRows) || maxRows <= 5000 || maxRows > 1000000)
@@ -188,9 +189,15 @@ export class ExportSnapshotStore {
                FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NOT NULL
                  AND canonicality_state <> 'ORPHANED' AND reversed_by_resolution_id IS NULL AND $2 = 'V1') e,
               (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
-               FROM treasury_order_v2_fee_events
-               JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = id AND fee.standing = 'QUARANTINED'
-               WHERE created_at <= $1) q`,
+               FROM treasury_order_v2_fee_events fee
+               WHERE disposition <> 'SWEPT' AND orphaned_at IS NULL
+                 -- The fee was known at the cutoff, if only in a block that was replaced afterwards.
+                 AND EXISTS (SELECT 1 FROM treasury_order_v2_fee_events known
+                   WHERE known.chain_id = fee.chain_id AND known.escrow_address = fee.escrow_address
+                     AND known.order_key = fee.order_key AND known.created_at <= $1)
+                 AND NOT EXISTS (SELECT 1 FROM treasury_ledger_entries entry
+                   WHERE entry.order_v2_fee_event_id = fee.id AND entry.reversed_by_resolution_id IS NULL
+                     AND entry.created_at <= $1)) q`,
         [job.cutoff, job.scope],
       );
       if (BigInt(count) > BigInt(maxRows)) throw new Error('Export job size limit exceeded');

@@ -303,7 +303,7 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery source for review is commit `44f3cb5fe89e28241d5d772561a9f3d5b3d0c7ad`.
+The recovery source for review is commit `adff74a1b6b54afddccbdfe48e5569e856d26fdd`.
 It uses `0b0635c8` with the nonce policy, replay evidence and rebuild hold migrations.
 It restricts database access and subscribes to all escrow logs.
 It handles unpause binding and treasury sweep events. It has no V2 behavior.
@@ -312,6 +312,8 @@ Changes to this source:
 
 - The 29 December release adds the Oracle loss review, order run and Treasury fee migrations. The earlier source `e14cf413` refuses these databases.
   The Treasury exports of this source leave the fees of version 2 out, and it records no chain verdict about them.
+  It refuses a new withdrawal, payout step or partner handoff of these fees, and it still records what a bank reports.
+  A hold of custody and security stops the fees of version 1 here as well.
 - The 27 December release adds the indexer rebuild hold. Both releases must accept this migration before deployment.
 - The 26 December release added the Gateway nonce policy and indexer replay evidence. The earlier source `d5d50daf` refuses these migrations.
 

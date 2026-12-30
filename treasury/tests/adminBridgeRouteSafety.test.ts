@@ -922,6 +922,7 @@ describe('admin bridge route safety — state guard tests', () => {
     jest.mocked(closeReportingModule.loadTreasuryAccountingPeriodClosePacket).mockResolvedValue({
       scopes: ['V1'],
       order_v2_liability: null,
+      order_v2_marks: null,
       period: {
         id: 7,
         period_key: '2026-Q1',
@@ -1017,6 +1018,7 @@ describe('admin bridge route safety — state guard tests', () => {
     jest.mocked(closeReportingModule.loadTreasuryAccountingPeriodClosePacket).mockResolvedValue({
       scopes: ['V1'],
       order_v2_liability: null,
+      order_v2_marks: null,
       period: {
         id: 7,
         period_key: '2026-Q1',

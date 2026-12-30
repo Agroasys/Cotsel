@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { config } from '../config';
+import { CLAIM_EVENT_CURSOR, ORDER_V2_FEE_CURSOR, TRADE_EVENT_CURSOR } from './ingestionCursors';
 
 /**
  * The two escrow deployments that Treasury accounts for. Each has its own indexer, cursors, reconciliation run and
@@ -7,10 +8,6 @@ import { config } from '../config';
  */
 export const SETTLEMENT_SCOPES = ['V1', 'V2'] as const;
 export type SettlementScope = (typeof SETTLEMENT_SCOPES)[number];
-
-export const TRADE_EVENT_CURSOR = 'trade_events';
-export const CLAIM_EVENT_CURSOR = 'claim_events';
-export const ORDER_V2_FEE_CURSOR = 'order_v2_fee_events';
 
 /** The cursors of one scope advance in the same run, so its freshness is judged across all of them. */
 export const SCOPE_CURSORS: Readonly<Record<SettlementScope, string[]>> = {

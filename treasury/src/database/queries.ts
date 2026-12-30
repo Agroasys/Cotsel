@@ -22,6 +22,7 @@ export {
   advanceOrderV2Cursor,
   readOrderV2Cursor,
   hasOrderV2FeeEvents,
+  readOrderV2EvidenceMarks,
   readOrderV2Liability,
   findNewestOrderV2FeeEvent,
   recordOrderV2FeeEvent,

@@ -24,6 +24,7 @@ jest.mock('../src/database/queries', () => ({
   listUnmatchedOrderV2Sweeps: jest.fn().mockResolvedValue([]),
   listSweepBatches: jest.fn(),
   readOrderV2Liability: jest.fn().mockResolvedValue(null),
+  readOrderV2EvidenceMarks: jest.fn().mockResolvedValue({ next_block: 1 }),
 }));
 
 import {

@@ -14,12 +14,8 @@ import { ChainCanonicalityVerifier } from './chainCanonicality';
 import { OrderV2FeeIngestion } from './orderV2FeeIngestion';
 import { OrderV2FeeReader } from './orderV2Fees';
 import { createSettlementProvider } from './settlementProvider';
-import {
-  CLAIM_EVENT_CURSOR,
-  ORDER_V2_FEE_CURSOR,
-  TRADE_EVENT_CURSOR,
-  type SettlementScope,
-} from './settlementScope';
+import { CLAIM_EVENT_CURSOR, ORDER_V2_FEE_CURSOR, TRADE_EVENT_CURSOR } from './ingestionCursors';
+import type { SettlementScope } from './settlementScope';
 import { Logger } from '../utils/logger';
 import type { IndexerTradeEvent } from '../indexer/types';
 import type { TreasuryComponent } from '../types';

@@ -83,4 +83,22 @@ test('the version 2 review gets every setting that the service requires', () => 
     block,
     /INDEXER_COVERAGE_URL\s+= var\.order_v2_reconciliation\.indexer_coverage_url/u,
   );
+  const refused = new RegExp(
+    /!can\(regex\("(.*?)", lower\(value\)\)\)/u
+      .exec(read(platform, 'variables.tf'))[1]
+      .replaceAll('\\\\', '\\'),
+    'u',
+  );
+  const version1 = 'indexer-graphql.cotsel-staging.internal';
+  for (const url of [
+    `http://${version1}:4350/graphql`,
+    `https://${version1}/`,
+    `http://${version1}./x`,
+  ])
+    assert.match(url, refused);
+  for (const url of [
+    'http://indexer-graphql-v2.cotsel-staging.internal:4350/graphql',
+    `http://v2.example/${version1}`,
+  ])
+    assert.doesNotMatch(url, refused);
 });

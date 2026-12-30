@@ -2,7 +2,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { OrderV2Deployment, OrderV2FeeEvent } from '../../core/orderV2Fees';
-import type { OrderV2Liability } from '../../types';
+import { ORDER_V2_FEE_CURSOR } from '../../core/ingestionCursors';
+import type { OrderV2EvidenceMarks, OrderV2Liability } from '../../types';
+import type { PoolClient } from 'pg';
 import { pool } from '../connection';
 import { getIngestionWatermark } from './ingestion';
 import { writeLedgerEntry } from './ledger';
@@ -191,6 +193,29 @@ export async function advanceOrderV2Cursor(
   } finally {
     client.release();
   }
+}
+
+/**
+ * What the evidence of a period stood on. These numbers only grow, except for the cursor, which goes back when blocks
+ * must be read again. A cursor that went back can come forward again, so the cursor alone does not show a change.
+ */
+export async function readOrderV2EvidenceMarks(
+  endsAt: Date,
+  db: Pick<PoolClient, 'query'> = pool,
+): Promise<OrderV2EvidenceMarks> {
+  const result = await db.query<OrderV2EvidenceMarks>(
+    `SELECT COALESCE((SELECT next_block_number FROM treasury_ingestion_state WHERE cursor_name = $2), 0)::int
+              AS next_block,
+            count(DISTINCT event.id)::int AS events,
+            count(DISTINCT event.id) FILTER (WHERE event.orphaned_at IS NOT NULL)::int AS orphaned_events,
+            count(d.resolution_id)::int AS decisions
+     FROM treasury_order_v2_fee_events event
+     LEFT JOIN treasury_order_v2_resolutions r ON r.order_v2_fee_event_id = event.id
+     LEFT JOIN treasury_order_v2_resolution_decisions d ON d.resolution_id = r.id
+     WHERE event.occurred_at <= $1`,
+    [endsAt, ORDER_V2_FEE_CURSOR],
+  );
+  return result.rows[0];
 }
 
 /** Recorded fees that were not swept yet. A quarantined fee counts, because the escrow holds it as well. */

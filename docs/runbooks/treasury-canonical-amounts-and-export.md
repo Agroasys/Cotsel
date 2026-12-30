@@ -83,7 +83,8 @@ only: read `scope` and `omittedOrderV2` in the JSON, or the `X-Treasury-Export-S
 
 `GET /exports/consolidated?v1=<id>&v2=<id>` puts two completed snapshots of the same cutoff together. It gives a total
 only when nothing is missing. `incompleteReasons` names a missing or failed snapshot, entries that the evidence does
-not clear, and quarantined fees. Entries that left the chain are never in the total; `setAside` of each version shows
+not clear, and quarantined fees. A fee that was known at the cutoff and booked only after it counts as quarantined: use
+a later cutoff to include it. Entries that left the chain are never in the total; `setAside` of each version shows
 their amount.
 
 The default `TREASURY_EXPORT_MAX_ROWS` is 100,000. The allowed range is 5,001 to
