@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createTestSigningRequestLedger } from './helpers';
 import type { AddressInfo } from 'net';
 import { GetPublicKeyCommand, KeySpec, KeyUsageType, SignCommand } from '@aws-sdk/client-kms';
@@ -175,7 +176,8 @@ describe('relayer readiness', () => {
     ];
 
     for (const app of apps) {
-      const server = app.listen(0);
+      const server = app.listen(0, '127.0.0.1');
+      await once(server, 'listening');
       try {
         const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/relayer`;
         expect((await fetch(`${base}/health`)).status).toBe(200);
