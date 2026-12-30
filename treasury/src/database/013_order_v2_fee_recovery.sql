@@ -107,6 +107,14 @@ JOIN treasury_order_v2_fee_events event
 WHERE r.finding::text IN ('UNAUTHORIZED_WITHDRAWAL', 'COMPROMISED_AUTHORITY', 'UNCERTAIN_SIGNING')
   AND d.decision IS DISTINCT FROM 'REJECTED';
 
+-- Both versions take their administrators, treasury and signers from one contract. A finding that this shared authority
+-- is compromised therefore stops the money of both, until another person rejects it.
+CREATE VIEW treasury_shared_authority_findings WITH (security_invoker = true) AS
+SELECT r.id AS resolution_id, r.order_v2_fee_event_id AS fee_event_id
+FROM treasury_order_v2_resolutions r
+LEFT JOIN treasury_order_v2_resolution_decisions d ON d.resolution_id = r.id
+WHERE r.finding::text = 'COMPROMISED_AUTHORITY' AND d.decision IS DISTINCT FROM 'REJECTED';
+
 -- Where each fee event stands now. Every reader uses this one answer.
 CREATE VIEW treasury_order_v2_fee_standing WITH (security_invoker = true) AS
 SELECT event.id AS fee_event_id,
@@ -182,11 +190,13 @@ UNION SELECT batch.id, withdrawal.id
 FROM sweep_batches batch
 JOIN treasury_order_v2_fee_events withdrawal ON withdrawal.sweep_batch_reference = batch.order_v2_reference;
 
--- An entry is held with its own order, and with everything else in its batch: one withdrawal pays them all.
+-- An entry is held with its own order, and with everything else in its batch: one withdrawal pays them all. While the
+-- shared authority is in doubt, every entry of both versions is held.
 CREATE VIEW treasury_order_v2_held_entries WITH (security_invoker = true) AS
 SELECT entry.id AS ledger_entry_id
 FROM treasury_ledger_entries entry
 WHERE entry.order_v2_fee_event_id IN (SELECT fee_event_id FROM treasury_order_v2_held_events)
+   OR EXISTS (SELECT 1 FROM treasury_shared_authority_findings)
 UNION SELECT a.ledger_entry_id
 FROM sweep_batch_entries a
 WHERE a.allocation_status = 'ALLOCATED' AND a.sweep_batch_id IN (
@@ -195,9 +205,13 @@ WHERE a.allocation_status = 'ALLOCATED' AND a.sweep_batch_id IN (
 
 -- Whether custody holds one of these entries. It first waits for every decision that is being written about them, so
 -- the answer stays true until the transaction of the caller ends. Entries come before events, as in every other write.
+-- A finding about the shared authority counts from its commit: a step that is written at that moment came before it.
 CREATE FUNCTION treasury_order_v2_held(entry_ids INT[]) RETURNS BOOLEAN
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF EXISTS (SELECT 1 FROM treasury_shared_authority_findings) THEN
+        RETURN true;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM treasury_ledger_entries
                    WHERE id = ANY(entry_ids) AND order_v2_fee_event_id IS NOT NULL) THEN
         RETURN false;
@@ -352,6 +366,28 @@ CREATE TRIGGER sweep_batch_entries_order_v2_once
     BEFORE INSERT OR UPDATE ON sweep_batch_entries FOR EACH ROW
     WHEN (NEW.allocation_status = 'ALLOCATED')
     EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
+-- One batch is one withdrawal from one escrow. Also for a release that does not know version 2.
+CREATE FUNCTION treasury_require_one_version_in_batch() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM 1 FROM sweep_batches WHERE id = NEW.sweep_batch_id FOR UPDATE;
+    IF EXISTS (
+        SELECT 1 FROM sweep_batch_entries other
+        JOIN treasury_ledger_entries theirs ON theirs.id = other.ledger_entry_id
+        JOIN treasury_ledger_entries own ON own.id = NEW.ledger_entry_id
+        WHERE other.sweep_batch_id = NEW.sweep_batch_id AND other.allocation_status = 'ALLOCATED'
+          AND other.id <> NEW.id
+          AND (theirs.order_v2_fee_event_id IS NULL) <> (own.order_v2_fee_event_id IS NULL)
+    ) THEN
+        RAISE EXCEPTION 'A sweep batch cannot hold fees of two escrow versions' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER sweep_batch_entries_one_version
+    BEFORE INSERT OR UPDATE ON sweep_batch_entries FOR EACH ROW
+    WHEN (NEW.allocation_status = 'ALLOCATED')
+    EXECUTE FUNCTION treasury_require_one_version_in_batch();
 CREATE TRIGGER payout_lifecycle_order_v2_once
     BEFORE INSERT ON payout_lifecycle_events FOR EACH ROW
     WHEN (NEW.state::text IN ('READY_FOR_EXTERNAL_HANDOFF', 'AWAITING_EXTERNAL_CONFIRMATION'))
@@ -374,6 +410,28 @@ $$;
 CREATE TRIGGER payout_lifecycle_order_v2_append_only
     BEFORE UPDATE ON payout_lifecycle_events FOR EACH ROW
     EXECUTE FUNCTION treasury_protect_order_v2_payout_history();
+
+-- A fee leaves the chain as a whole: its event and every entry of it, in one transaction. A fee that is only partly
+-- marked could never be restored or reversed.
+CREATE FUNCTION treasury_require_whole_order_v2_orphan() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM treasury_order_v2_fee_events
+               WHERE id = NEW.order_v2_fee_event_id AND orphaned_at IS NULL)
+       OR EXISTS (SELECT 1 FROM treasury_ledger_entries
+                  WHERE order_v2_fee_event_id = NEW.order_v2_fee_event_id AND canonicality_state::text <> 'ORPHANED')
+    THEN
+        RAISE EXCEPTION 'The fee of ledger entry % can only leave the chain as a whole', NEW.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER treasury_ledger_entries_whole_orphan AFTER UPDATE ON treasury_ledger_entries
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    WHEN (NEW.order_v2_fee_event_id IS NOT NULL AND NEW.canonicality_state = 'ORPHANED'
+          AND OLD.canonicality_state IS DISTINCT FROM NEW.canonicality_state)
+    EXECUTE FUNCTION treasury_require_whole_order_v2_orphan();
 
 -- A decision changes what an export of version 2 may contain. Exports of version 1 do not look at this fence.
 CREATE SEQUENCE treasury_export_resolution_generation CACHE 1;
@@ -434,7 +492,7 @@ BEGIN
         -- UPDATE is only for the lock that an export takes. The triggers above refuse every update.
         EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE treasury_order_v2_resolutions, treasury_order_v2_resolution_decisions TO %I', runtime_user);
         EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE treasury_order_v2_resolutions_id_seq TO %I', runtime_user);
-        EXECUTE format('GRANT SELECT ON treasury_order_v2_held_events, treasury_order_v2_fee_standing, treasury_order_v2_entry_successors, treasury_order_v2_handed_entries, treasury_order_v2_used_entries, treasury_order_v2_batch_events, treasury_order_v2_held_entries TO %I', runtime_user);
+        EXECUTE format('GRANT SELECT ON treasury_order_v2_held_events, treasury_shared_authority_findings, treasury_order_v2_fee_standing, treasury_order_v2_entry_successors, treasury_order_v2_handed_entries, treasury_order_v2_used_entries, treasury_order_v2_batch_events, treasury_order_v2_held_entries TO %I', runtime_user);
         -- The service never deletes money records.
         EXECUTE format('REVOKE DELETE ON TABLE treasury_ledger_entries, payout_lifecycle_events, sweep_batch_entries, treasury_partner_handoffs FROM %I', runtime_user);
         EXECUTE format('GRANT SELECT ON SEQUENCE treasury_export_resolution_generation TO %I', runtime_user);

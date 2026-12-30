@@ -346,6 +346,38 @@ describe('TreasuryEligibilityService chain canonicality', () => {
     expect(canonicality.orphaned).toHaveLength(0);
   });
 
+  test.each([
+    ['stands', TEST_BLOCK_HASH],
+    ['is gone', TEST_REORGED_BLOCK_HASH],
+  ])(
+    'records nothing about a fee of version 2 whose block %s, and never pays it',
+    async (_, blockHash) => {
+      const canonicality = recordingCanonicalityWriter();
+      const service = eligibilityServiceWithFreshIngestion({
+        provider: { getBlock: async () => ({ number: 150n }) },
+        reconciliationGate: clearReconciliation,
+        canonicalityVerifier: stubVerifier({
+          finalizedBlockNumber: 150,
+          receipts: [{ txHash: '0xtx-1', blockNumber: 100, blockHash, logIndex: 0 }],
+        }),
+        canonicalityWriter: canonicality.writer,
+      });
+
+      const gate = (
+        await service.assessEntries([{ ...orphanedEntry(), order_v2_fee_event_id: 7 }])
+      ).get(1);
+
+      expect(gate).toMatchObject({
+        canonicalityState: 'UNVERIFIED',
+        eligibleForPayout: false,
+        eligibleForExport: false,
+        blockedReasons: [expect.stringContaining('order escrow V2')],
+      });
+      expect(canonicality.marked).toEqual([]);
+      expect(canonicality.orphaned).toEqual([]);
+    },
+  );
+
   test('revokes eligibility when the block at the entry height is no longer the ingested block', async () => {
     const canonicality = recordingCanonicalityWriter();
     const service = eligibilityServiceWithFreshIngestion({

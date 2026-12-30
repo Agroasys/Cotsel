@@ -226,6 +226,17 @@ export class TreasuryEligibilityService {
     entry: LedgerEntryForExport,
     stableBlockNumber: number | null,
   ): Promise<CanonicalityOutcome> {
+    // This release knows version 1 only. A fee of version 2 changes together with its event, which only a release that
+    // knows version 2 can do, so nothing is read or recorded about it here.
+    if (typeof entry.order_v2_fee_event_id === 'number') {
+      return {
+        state: entry.canonicality_state,
+        depth: entry.canonicality_depth,
+        stableBlockNumber: entry.canonicality_stable_block_number,
+        blockedReason: 'Entry belongs to order escrow V2, which this release does not service.',
+      };
+    }
+
     if (entry.canonicality_state === 'ORPHANED') {
       return {
         state: 'ORPHANED',

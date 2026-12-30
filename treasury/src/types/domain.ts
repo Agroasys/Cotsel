@@ -61,6 +61,8 @@ export interface LedgerEntry {
   log_index: number | null;
   log_address: string | null;
   log_identity_hash: string | null;
+  /** Set for a fee of order escrow V2. */
+  order_v2_fee_event_id?: number | null;
   canonicality_state: ChainCanonicalityState;
   canonicality_verified_at: Date | null;
   canonicality_observed_block_hash: string | null;

@@ -3,12 +3,12 @@
   "candidateId": "cotsel-2026-08-05-fixture",
   "manifest": {
     "path": "scripts/tests/fixtures/release-evidence/candidate-manifest.json",
-    "sha256": "461cf56dded7768a3a436b7f7aa0aa007b976bd24d68a116005c48dfbfc01683"
+    "sha256": "f9b0a9e33f09b4ab9b1355882b5de102ac809e6a29efc16a9bc5ecd01f7f9fc4"
   },
   "environmentReport": {
     "path": "ci-reports/environment-report.json",
     "sha256": "66d51889f1ac4eeee3064c44ab784d5039216adf53c0b1ae073f1c61a5f4e2e1",
-    "manifestSha256": "461cf56dded7768a3a436b7f7aa0aa007b976bd24d68a116005c48dfbfc01683",
+    "manifestSha256": "f9b0a9e33f09b4ab9b1355882b5de102ac809e6a29efc16a9bc5ecd01f7f9fc4",
     "configDigestSha256": "ec9d52dbc40c92b82e4610bcf07d164b31e92da0f59717f9fd5bc1ebbc24a517"
   },
   "generatedAt": "2026-08-05T10:00:00.000Z",
@@ -56,7 +56,7 @@
           "reconciliation@202612290001_order_funding_exports#sha256:9b9c31ab2ac98798fe7312b4a6177274887e4b3682b4c7ee74b94c69e05dfa58",
           "relayer@202612230002_order_v2_operations#sha256:e61d983709d98728ad1cd6b0271483b17337185a1a4916d6576bb695d4c8a30a",
           "ricardian@202609290002_tenant_binding#sha256:ddb8c28133c8f5efb6d4afb32a14777967c30908c860501a097781e8898c96d6",
-          "treasury@202612290013_order_v2_fee_recovery#sha256:25d1ee0f9101425aa31e5c5476ab9efd0ddab732033a96bcef6b9eafec0d42a4"
+          "treasury@202612290013_order_v2_fee_recovery#sha256:576e142acd3b9a75ac39b3f9272bdc6dd8a0a211d82fcc9a68e6fcd670f155bc"
         ],
         "providerMode": {
           "fiatOffRamp": "disabled",
@@ -115,7 +115,7 @@
           "reconciliation@202612290001_order_funding_exports#sha256:9b9c31ab2ac98798fe7312b4a6177274887e4b3682b4c7ee74b94c69e05dfa58",
           "relayer@202612230002_order_v2_operations#sha256:e61d983709d98728ad1cd6b0271483b17337185a1a4916d6576bb695d4c8a30a",
           "ricardian@202609290002_tenant_binding#sha256:ddb8c28133c8f5efb6d4afb32a14777967c30908c860501a097781e8898c96d6",
-          "treasury@202612290013_order_v2_fee_recovery#sha256:25d1ee0f9101425aa31e5c5476ab9efd0ddab732033a96bcef6b9eafec0d42a4"
+          "treasury@202612290013_order_v2_fee_recovery#sha256:576e142acd3b9a75ac39b3f9272bdc6dd8a0a211d82fcc9a68e6fcd670f155bc"
         ],
         "providerMode": {
           "fiatOffRamp": "disabled",

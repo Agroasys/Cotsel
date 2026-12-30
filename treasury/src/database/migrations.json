@@ -83,15 +83,15 @@
       "version": "202612280012",
       "name": "settlement_scopes",
       "file": "012_settlement_scopes.sql",
-      "sha256": "d26560e3b21814c95903a48a04dbfb2f2103437c78b17250258e463ee8225cc4",
-      "schema_sha256": "6047cf9ff261028c03b8cde89e2bc3d5f45a56d2af6bd7a427319afe9f5e5547"
+      "sha256": "973aca7aa7edab289805ffd499681ebbd511812782982b36be8c1fa7abd355a1",
+      "schema_sha256": "3080dc71caf1887bd777be806c8962b890f42e50ded229d50afb7535c33cafe6"
     },
     {
       "version": "202612290013",
       "name": "order_v2_fee_recovery",
       "file": "013_order_v2_fee_recovery.sql",
-      "sha256": "f332d43ff15dd242ec5bef2bab64b4f3bad18fcaa6665bd11f8943ec1b1eeddb",
-      "schema_sha256": "7e2b2e4ded20be06229ecab811b1735d17272d95dacdc87c1dd0ceac4009406c"
+      "sha256": "b03ce47b0a19337050ea10836d7f4585340478f5cfe58602742dda981e0517a1",
+      "schema_sha256": "7f06814620707a00b55fe4e3fa6e5b6360914387a0e76ec424a13e5a79d00ad2"
     }
   ]
 }
