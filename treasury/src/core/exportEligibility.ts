@@ -13,10 +13,11 @@ import {
   type ChainCanonicalityVerdict,
 } from './chainCanonicality';
 import { TreasuryIngestionFreshnessService } from './ingestionFreshness';
-import { canTransition } from './payout';
+import { canTransition, ORDER_V2_NOT_SERVICED } from './payout';
 import { createSettlementProvider } from './settlementProvider';
 import {
   getLatestBankPayoutConfirmation,
+  listHeldLedgerEntries,
   markLedgerEntryCanonical,
   recordLedgerEntryOrphaned,
 } from '../database/queries';
@@ -151,6 +152,7 @@ export class TreasuryEligibilityService {
   private readonly canonicalityVerifier: ChainCanonicalityVerifier;
   private readonly canonicalityWriter: CanonicalityWriter;
   private readonly ingestionFreshness: IngestionFreshnessReader;
+  private readonly listHeldEntries: typeof listHeldLedgerEntries;
 
   constructor(deps?: {
     provider?: SettlementHeadProvider | null;
@@ -159,6 +161,7 @@ export class TreasuryEligibilityService {
     canonicalityVerifier?: ChainCanonicalityVerifier;
     canonicalityWriter?: CanonicalityWriter;
     ingestionFreshness?: IngestionFreshnessReader;
+    listHeldEntries?: typeof listHeldLedgerEntries;
   }) {
     this.provider = deps?.provider !== undefined ? deps.provider : createSettlementProvider();
     this.reconciliationGate = deps?.reconciliationGate ?? new ReconciliationGateService();
@@ -175,6 +178,7 @@ export class TreasuryEligibilityService {
       recordOrphaned: recordLedgerEntryOrphaned,
     };
     this.ingestionFreshness = deps?.ingestionFreshness ?? new TreasuryIngestionFreshnessService();
+    this.listHeldEntries = deps?.listHeldEntries ?? listHeldLedgerEntries;
   }
 
   async createSnapshotContext(): Promise<SnapshotEligibilityContext> {
@@ -226,6 +230,17 @@ export class TreasuryEligibilityService {
     entry: LedgerEntryForExport,
     stableBlockNumber: number | null,
   ): Promise<CanonicalityOutcome> {
+    // This release knows version 1 only. A fee of version 2 changes together with its event, which only a release that
+    // knows version 2 can do, so nothing is read or recorded about it here.
+    if (typeof entry.order_v2_fee_event_id === 'number') {
+      return {
+        state: entry.canonicality_state,
+        depth: entry.canonicality_depth,
+        stableBlockNumber: entry.canonicality_stable_block_number,
+        blockedReason: ORDER_V2_NOT_SERVICED,
+      };
+    }
+
     if (entry.canonicality_state === 'ORPHANED') {
       return {
         state: 'ORPHANED',
@@ -426,6 +441,7 @@ export class TreasuryEligibilityService {
       }
     }
 
+    const held = await this.listHeldEntries(entries.map(({ id }) => id));
     for (const entry of entries) {
       const confirmationState = heads
         ? resolveSettlementConfirmationStage(entry.block_number, heads)
@@ -463,6 +479,7 @@ export class TreasuryEligibilityService {
         ingestionBlockedReasons: ingestion.blockedReasons,
         reconciliationCoverageBlockedReason,
       });
+      if (held.has(entry.id)) blockedReasons.push('Entry is held for custody and security.');
       const eligibleForPayout = blockedReasons.length === 0;
       const eligibleForExport = eligibleForPayout && isExportableState(entry.latest_state);
 

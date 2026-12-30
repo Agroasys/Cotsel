@@ -68,6 +68,8 @@ test(
               ['202611240004', 'governance_freeze_requests'],
               ['202611290001', 'run_alert_envelope'],
               ['202612230001', 'order_containments'],
+              ['202612280001', 'order_runs'],
+              ['202612290001', 'order_funding_exports'],
             ],
           );
         });

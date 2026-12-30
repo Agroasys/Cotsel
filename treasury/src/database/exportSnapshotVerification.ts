@@ -11,7 +11,9 @@ export async function readSourceGeneration(client: Pool | PoolClient): Promise<s
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ledger_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_payout_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_bank_generation),
-    (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation)) AS generation`);
+    (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation),
+    (SELECT 'findings/' || string_agg(resolution_id::text, ',' ORDER BY resolution_id)
+     FROM treasury_shared_authority_findings)) AS generation`);
   return result.rows[0].generation;
 }
 
@@ -33,7 +35,7 @@ export async function capturedSourcesMatch(
        FROM treasury_ledger_entries e
        LEFT JOIN LATERAL (SELECT * FROM payout_lifecycle_events WHERE ledger_entry_id=e.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON TRUE
        LEFT JOIN LATERAL (SELECT * FROM bank_payout_confirmations WHERE ledger_entry_id=e.id ORDER BY confirmed_at DESC, id DESC LIMIT 1) b ON TRUE
-       WHERE e.created_at <= $3
+       WHERE e.created_at <= $3 AND e.order_v2_fee_event_id IS NULL
      )
      SELECT COUNT(*)::text AS mismatches FROM captured c FULL JOIN current_rows s ON s.id=c.ledger_entry_id
      WHERE c.ledger_entry_id IS NULL OR s.id IS NULL OR c.eligibility IS NULL
@@ -41,7 +43,9 @@ export async function capturedSourcesMatch(
           IS DISTINCT FROM (c.captured_row - ARRAY['latest_state','latest_state_at','canonicality_state','canonicality_verified_at','canonicality_observed_block_hash','canonicality_depth','canonicality_stable_block_number'])
        OR COALESCE(s.payout, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'payout'
        OR COALESCE(s.bank, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'bank'
-       OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'`,
+       OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'
+       OR (c.eligibility->>'eligibleForPayout' = 'true'
+           AND s.id IN (SELECT ledger_entry_id FROM treasury_order_v2_held_entries))`,
     [jobId, attempt, cutoff],
   );
   return result.rows[0]?.mismatches === '0';

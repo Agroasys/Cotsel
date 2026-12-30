@@ -84,6 +84,7 @@ function serviceWith(ingestionFreshness: {
   }) => Promise<IngestionFreshnessAssessment>;
 }): TreasuryEligibilityService {
   return new TreasuryEligibilityService({
+    listHeldEntries: async () => new Set(),
     ingestionFreshness,
     canonicalityVerifier: alwaysCanonicalVerifier(),
     canonicalityWriter: recordingCanonicalityWriter().writer,

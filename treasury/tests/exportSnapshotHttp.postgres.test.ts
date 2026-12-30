@@ -76,7 +76,7 @@ describePostgres('snapshot exports over signed HTTP', () => {
       );
       app.use('/api/treasury/v1', createRouter(new TreasuryController(), { authMiddleware: auth }));
       server = await new Promise<Server>((resolve) => {
-        const listener = app.listen(0, () => resolve(listener));
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
       });
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const request = async (

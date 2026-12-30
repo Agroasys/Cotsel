@@ -91,6 +91,7 @@ function makeEntry(): LedgerEntryWithState {
  */
 function serviceWith(reconciliationGate: ReturnType<typeof gateWith>): TreasuryEligibilityService {
   return new TreasuryEligibilityService({
+    listHeldEntries: async () => new Set(),
     ingestionFreshness: freshIngestion(),
     canonicalityVerifier: alwaysCanonicalVerifier(),
     canonicalityWriter: recordingCanonicalityWriter().writer,
@@ -116,6 +117,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
       .mockImplementationOnce(gateWith({ runKey: 'run-1' }).assessTrades)
       .mockImplementationOnce(gateWith({ runKey: 'run-2' }).assessTrades);
     const service = new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
       provider: { getBlock },
       ingestionFreshness: freshIngestion(),
       canonicalityVerifier: alwaysCanonicalVerifier(),
@@ -137,6 +139,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
   test('snapshot verification refuses a changed finalized block hash', async () => {
     let changed = false;
     const service = new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
       provider: {
         getBlock: async (tag) => ({
           number: tag === 'latest' ? 120n : tag === 'safe' ? 115n : 110n,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
@@ -42,11 +43,13 @@ describePostgres('treasury ledger export coverage', () => {
       process.env.INDEXER_GRAPHQL_URL || 'http://127.0.0.1:3100/graphql';
 
     pool = new Pool({ host, port, database: dbName, user, password });
-    const databaseDir = resolve(__dirname, '../src/database');
-    await pool.query(readFileSync(resolve(databaseDir, 'schema.sql'), 'utf8'));
-    await pool.query(
-      readFileSync(resolve(databaseDir, '002_canonical_monetary_amounts.sql'), 'utf8'),
-    );
+    const { migrations } = JSON.parse(
+      readFileSync(resolve(__dirname, '../src/database/migrations.json'), 'utf8'),
+    ) as { migrations: Array<{ file: string }> };
+    for (const { file } of migrations)
+      await pool.query(
+        `BEGIN; ${readFileSync(resolve(__dirname, '../src/database', file), 'utf8')}; COMMIT`,
+      );
 
     jest.resetModules();
     queries = await import('../src/database/queries/ledger');
@@ -107,6 +110,58 @@ describePostgres('treasury ledger export coverage', () => {
     // It is enumerated so the pages reconcile, but carries no state, so the
     // eligibility gate can never mark it exportable.
     expect(orphan?.latest_state).toBeNull();
+  });
+
+  it('leaves the fees of version 2 out of every export of version 1', async () => {
+    const before = await queries.getLedgerExportSnapshot(cutoff);
+    const event = await pool.query<{ id: number }>(
+      `INSERT INTO treasury_order_v2_fee_events (chain_id, escrow_address, event_name, order_key, amount_raw,
+         disposition, tx_hash, log_index, log_identity_hash, block_number, block_hash, occurred_at)
+       VALUES (31337, '0x' || repeat('e', 40), 'OriginReleased', '0x' || repeat('1', 64), '1004', 'BOOKED',
+         '0x' || repeat('2', 64), 0, repeat('3', 64), 100, '0x' || repeat('4', 64), $1) RETURNING id`,
+      [cutoff],
+    );
+    const entryId = await insertEntry('version-2', true);
+    await pool.query(
+      'UPDATE treasury_ledger_entries SET order_v2_fee_event_id = $2 WHERE id = $1',
+      [entryId, event.rows[0].id],
+    );
+    expect(await queries.getLedgerExportSnapshot(cutoff)).toEqual(before);
+    const { entries } = await queries.getLedgerEntriesForExport({
+      cutoff,
+      cursor: null,
+      limit: 100,
+    });
+    expect(entries.map(({ id }) => id)).not.toContain(entryId);
+
+    const { ExportSnapshotStore } = await import('../src/database/exportSnapshotStore');
+    const { capturedSourcesMatch } = await import('../src/database/exportSnapshotVerification');
+    const jobId = randomUUID();
+    const owner = randomUUID();
+    await pool.query(
+      `INSERT INTO treasury_export_jobs (id, caller_id, idempotency_key_hash, request_hash, cutoff, status, attempt,
+         access_expires_at, lease_owner, lease_expires_at)
+       VALUES ($1, 'test', repeat('5', 64), repeat('6', 64), $2, 'BUILDING', 1, NOW() + INTERVAL '1 hour', $3,
+         NOW() + INTERVAL '1 hour')`,
+      [jobId, cutoff, owner],
+    );
+    await new ExportSnapshotStore(pool).capture(jobId, owner, 10_000);
+    const job = await pool.query(
+      'SELECT candidate_count, candidate_amount_raw FROM treasury_export_jobs WHERE id = $1',
+      [jobId],
+    );
+    expect(job.rows).toEqual([
+      {
+        candidate_count: String(before.rowCount),
+        candidate_amount_raw: before.totalAmountRaw,
+      },
+    ]);
+    await pool.query(
+      `UPDATE treasury_export_rows row SET eligibility = jsonb_build_object('canonicalityState', entry.canonicality_state)
+       FROM treasury_ledger_entries entry WHERE entry.id = row.ledger_entry_id AND row.job_id = $1`,
+      [jobId],
+    );
+    expect(await capturedSourcesMatch(pool, jobId, 1, cutoff)).toBe(true);
   });
 
   it('scans every candidate exactly once across keyset pages', async () => {

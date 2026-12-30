@@ -9,6 +9,7 @@ import {
   resolveCompletionEvidenceFailure,
   type ProviderHandoffDisposition,
 } from '../../core/providerHandoffAuthority';
+import { ORDER_V2_NOT_SERVICED } from '../../core/payout';
 import { PartnerHandoffConflictError } from '../../core/treasuryPartnerHandoff';
 import { recordPartnerHandoffConflict } from './partnerHandoffConflicts';
 import type {
@@ -149,6 +150,19 @@ export async function upsertTreasuryClaimEventWith(
   return result.rows[0];
 }
 
+/** Why this release must not act on a report about the batch. The report itself is always recorded. */
+async function holdOf(client: PoolClient, batchId: number): Promise<string | null> {
+  const result = await client.query<{ held: boolean; order_v2: boolean }>(
+    `SELECT treasury_sweep_batch_held($1) AS held,
+            EXISTS (SELECT 1 FROM sweep_batch_entries a JOIN treasury_ledger_entries e ON e.id = a.ledger_entry_id
+                    WHERE a.sweep_batch_id = $1 AND e.order_v2_fee_event_id IS NOT NULL) AS order_v2`,
+    [batchId],
+  );
+  if (result.rows[0]?.held)
+    return 'This batch is held for custody and security. Its report was recorded; send it again after the hold';
+  return result.rows[0]?.order_v2 ? ORDER_V2_NOT_SERVICED : null;
+}
+
 export async function upsertPartnerHandoff(data: {
   sweepBatchId: number;
   partnerName: string;
@@ -205,7 +219,7 @@ export async function upsertPartnerHandoff(data: {
     // the delivery is recorded under it; refusing comes afterwards.
     const frozenReason = current?.frozen_at
       ? `External handoff for this batch is frozen pending an approved correction: ${current.frozen_reason ?? 'contradictory provider evidence'}`
-      : null;
+      : await holdOf(client, data.sweepBatchId);
     const evidenceFailure = frozenReason
       ? null
       : resolveCompletionEvidenceFailure(data.handoffStatus, {

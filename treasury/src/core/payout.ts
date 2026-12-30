@@ -23,3 +23,7 @@ export function assertValidTransition(current: PayoutState, next: PayoutState): 
 export function canTransition(current: PayoutState | null, next: PayoutState): boolean {
   return current !== null && ALLOWED_TRANSITIONS[current].includes(next);
 }
+
+/** A fee of order escrow V2 is paid out only by a release that knows version 2. */
+export const ORDER_V2_NOT_SERVICED =
+  'Entry belongs to order escrow V2, which this release does not service.';

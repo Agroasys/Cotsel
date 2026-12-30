@@ -47,6 +47,7 @@ export {
   getLedgerEntryByTradeId,
   getLedgerExportSnapshot,
   listDistinctLedgerTradeIds,
+  listHeldLedgerEntries,
   upsertLedgerEntryWithInitialState,
 } from './queries/ledger';
 export {

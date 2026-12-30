@@ -117,6 +117,7 @@ describe('Ledger Abstraction Proof', () => {
     });
     const tradeGate = await gate.assessTrades(['trade-1']);
     const eligibility = new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
       ingestionFreshness: freshIngestion(),
       provider: {
         getBlock: async () => ({ number: 150n }),
@@ -171,6 +172,7 @@ describe('Ledger Abstraction Proof', () => {
     });
 
     const eligibility = new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
       ingestionFreshness: freshIngestion(),
       provider: {
         getBlock: async () => ({ number: 150n }),
@@ -249,6 +251,7 @@ describe('Ledger Abstraction Proof', () => {
     const tradeGate = await gate.assessTrades(['trade-404']);
     const summary = await gate.summarizeTrades(['trade-404']);
     const eligibility = new TreasuryEligibilityService({
+      listHeldEntries: async () => new Set(),
       ingestionFreshness: freshIngestion(),
       provider: {
         getBlock: async () => ({ number: 150n }),
