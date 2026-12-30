@@ -25,11 +25,13 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
   const STARTED = { blockNumber: 210, losses: 1 };
   const ingest = jest.fn();
   const orphanMovedEvents = jest.fn();
+  const orphanEveryMovedEvent = jest.fn();
   const fetchProcessedBlock = jest.fn();
 
   beforeEach(() => {
     jest.resetAllMocks();
     mockReadIngestionCursor.mockResolvedValue(STARTED);
+    orphanEveryMovedEvent.mockResolvedValue(undefined);
     ingest.mockImplementation(async (_from: number, to: number) => ({
       fetched: 3,
       inserted: 2,
@@ -46,7 +48,10 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     return service;
   }
   const configured = () =>
-    makeV2Service({ indexer: { fetchProcessedBlock }, ingestion: { ingest, orphanMovedEvents } });
+    makeV2Service({
+      indexer: { fetchProcessedBlock },
+      ingestion: { ingest, orphanMovedEvents, orphanEveryMovedEvent },
+    });
 
   it('reads only its own cursor, up to its own indexer', async () => {
     fetchProcessedBlock.mockResolvedValue(300);
@@ -109,12 +114,20 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     ingest.mockRejectedValue(new Error('not proven'));
     await expect(configured().ingestOnce('V2')).rejects.toThrow('not proven');
     expect(mockAdvanceIngestionCursor).not.toHaveBeenCalled();
+    expect(orphanEveryMovedEvent).toHaveBeenCalledTimes(1);
+
+    // The first error says what is wrong, also when the check after it fails as well.
+    orphanEveryMovedEvent.mockRejectedValue(new Error('no answer'));
+    await expect(configured().ingestOnce('V2')).rejects.toThrow('not proven');
   });
 
   it('needs the finalized block, as version 1 does', async () => {
     const service = new TreasuryIngestionService({
       verifier: new ChainCanonicalityVerifier({ provider: null }),
-      orderV2: { indexer: { fetchProcessedBlock }, ingestion: { ingest, orphanMovedEvents } },
+      orderV2: {
+        indexer: { fetchProcessedBlock },
+        ingestion: { ingest, orphanMovedEvents, orphanEveryMovedEvent },
+      },
     });
     for (const scope of ['V1', 'V2'] as const)
       expect((await service.ingestOnce(scope)).blockedReason).toContain('finalized head');

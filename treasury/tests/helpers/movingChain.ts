@@ -16,18 +16,29 @@ interface ChainFee {
   hash: string;
   amount: string;
   logIndex: number;
+  isQuarantined: boolean;
 }
 
 export class MovingChain {
   /** How far the indexer came. */
   indexed = HEAD;
   readonly fees: ChainFee[] = [];
+  /** Runs once in the next run of the worker, after it checked its recorded events and before it reads. */
+  duringRun?: () => void;
 
   constructor(private readonly escrowAddress: string) {}
 
-  add(orderKey: string, block: number, amount: string): void {
+  add(orderKey: string, block: number, amount: string, isQuarantined = false): void {
     const logIndex = this.fees.length + 1;
-    this.fees.push({ orderKey, block, hash: word('f'), amount, logIndex });
+    this.fees.push({ orderKey, block, hash: word('f'), amount, logIndex, isQuarantined });
+  }
+
+  /** The block of the fee is replaced, and its transaction is in no other one. */
+  remove(orderKey: string): void {
+    this.fees.splice(
+      this.fees.findIndex((fee) => fee.orderKey === orderKey),
+      1,
+    );
   }
 
   /** The block of the fee is replaced, and its transaction is now in another one. */
@@ -68,7 +79,11 @@ export class MovingChain {
           .slice(0, limit),
     };
     const reader = {
-      requireReviewedCode: async () => undefined,
+      requireReviewedCode: async () => {
+        const change = this.duringRun;
+        this.duringRun = undefined;
+        change?.();
+      },
       readBlockHash: async (block: number) =>
         this.fees.find((fee) => fee.block === block)?.hash ?? word('9'),
       findFeeEvents: async (from: number, to: number) => this.between(from, to).map(locate),
@@ -80,11 +95,15 @@ export class MovingChain {
         )!;
         return {
           eventName: 'OriginReleased',
-          effect: {
-            orderKey: fee.orderKey,
-            disposition: 'BOOKED',
-            components: [{ componentType: 'PLATFORM_FEE', amountRaw: fee.amount, metadata: {} }],
-          },
+          effect: fee.isQuarantined
+            ? { orderKey: fee.orderKey, disposition: 'QUARANTINED', reason: 'test' }
+            : {
+                orderKey: fee.orderKey,
+                disposition: 'BOOKED',
+                components: [
+                  { componentType: 'PLATFORM_FEE', amountRaw: fee.amount, metadata: {} },
+                ],
+              },
           amountRaw: fee.amount,
           txHash: word('c'),
           logIndex: fee.logIndex,

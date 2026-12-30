@@ -13,6 +13,7 @@ import {
   provenCoverage,
   type TreasuryIngestionResult,
   type WindowOutcome,
+  resolveNextBlock,
 } from './ingestionResult';
 import { createOrderV2Accounting, type OrderV2Accounting } from './orderV2Accounting';
 import { createSettlementProvider } from './settlementProvider';
@@ -198,10 +199,18 @@ export class TreasuryIngestionService {
         indexerProcessed,
       });
     const toBlock = Math.min(stableBlockNumber, indexerProcessed);
-    const { fetched, inserted, nextBlockNumber } = await ingestion.ingest(
-      started.blockNumber,
-      toBlock,
-    );
+    const { fetched, inserted, nextBlockNumber } = await ingestion
+      .ingest(started.blockNumber, toBlock)
+      .catch(async (error: unknown) => {
+        await ingestion
+          .orphanEveryMovedEvent(this.verifier, stableBlockNumber)
+          .catch((checkError: unknown) =>
+            Logger.error('The recorded fees could not be checked after a failed run', {
+              error: checkError instanceof Error ? checkError.message : checkError,
+            }),
+          );
+        throw error;
+      });
     // The chain can also change during the run. The cursor then stays where the orphaning put it.
     await ingestion.orphanMovedEvents(this.verifier, stableBlockNumber);
     const coverage = provenCoverage(nextBlockNumber);
@@ -297,7 +306,7 @@ export class TreasuryIngestionService {
     return {
       fetched,
       inserted,
-      nextBlockNumber: this.resolveNextBlock({
+      nextBlockNumber: resolveNextBlock({
         fromBlock,
         toBlock,
         lastBlockNumber,
@@ -465,7 +474,7 @@ export class TreasuryIngestionService {
     return {
       fetched,
       inserted: 0,
-      nextBlockNumber: this.resolveNextBlock({
+      nextBlockNumber: resolveNextBlock({
         fromBlock,
         toBlock,
         lastBlockNumber,
@@ -473,28 +482,5 @@ export class TreasuryIngestionService {
         stoppedAtBlock: null,
       }),
     };
-  }
-
-  /**
-   * A partly consumed block is re-read rather than stepped over. Re-reading is
-   * free of consequence because `entry_key` makes every upsert idempotent,
-   * whereas stepping over loses whatever the run did not reach.
-   */
-  private resolveNextBlock(input: {
-    fromBlock: number;
-    toBlock: number;
-    lastBlockNumber: number | null;
-    exhausted: boolean;
-    stoppedAtBlock: number | null;
-  }): number {
-    if (input.stoppedAtBlock !== null) {
-      return input.stoppedAtBlock;
-    }
-
-    if (input.exhausted) {
-      return Math.max(input.fromBlock, input.toBlock + 1);
-    }
-
-    return input.lastBlockNumber ?? input.fromBlock;
   }
 }
