@@ -73,7 +73,21 @@ function createServicePool({
   });
 }
 
+/** Runs one query in a transaction that PostgreSQL itself keeps from writing. */
+async function readOnlyQuery(pool, text, values = []) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN READ ONLY');
+    const { rows } = await client.query(text, values);
+    return rows;
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
+}
+
 module.exports = {
+  readOnlyQuery,
   buildSessionOptions,
   parsePostgresSslMode,
   resolvePostgresSslConfig,

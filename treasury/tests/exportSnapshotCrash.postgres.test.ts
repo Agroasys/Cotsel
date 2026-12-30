@@ -9,7 +9,7 @@ import type { LedgerEntryForExport } from '../src/database/queries/ledger';
 import type { TreasuryEntryEligibility } from '../src/types';
 import type { TreasuryEligibilityService } from '../src/core/exportEligibility';
 import type { SnapshotEligibilityContext } from '../src/core/exportEligibilityContext';
-import type { TradeReconciliationGate } from '../src/core/reconciliationGate';
+import type { TradeReconciliationGate } from '../src/core/reconciliationGateTypes';
 
 const describePostgres = process.env.TREASURY_POSTGRES_TESTS === 'true' ? describe : describe.skip;
 describePostgres('treasury export crash recovery', () => {

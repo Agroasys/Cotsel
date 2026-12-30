@@ -1,4 +1,5 @@
 import { parseRetainedSettlementRails } from './retainedSettlementRails';
+import { readRicardianHistoricalOwners } from './ricardianHistoricalOwners';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -404,6 +405,7 @@ export function loadConfig(): GatewayConfig {
     retainedSettlementRails: parseRetainedSettlementRails(
       process.env.GATEWAY_RETAINED_SETTLEMENT_RAILS_JSON,
     ),
+    ricardianHistoricalOwners: readRicardianHistoricalOwners(settlementServiceAuthApiKeysJson),
     reconciliationCoverageUrl,
     indexerRequestTimeoutMs: envNumber('GATEWAY_INDEXER_REQUEST_TIMEOUT_MS', 5000),
     rpcUrl,

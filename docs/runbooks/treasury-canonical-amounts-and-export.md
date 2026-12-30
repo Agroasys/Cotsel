@@ -74,6 +74,26 @@ report. `exportBlockedReasons` explains each row that is not exportable. A
 completed snapshot is historical evidence. Payout and sweep actions
 must use current eligibility.
 
+Each snapshot covers one settlement version, named in `scope`. A `V1` snapshot leaves Order Escrow V2 out and states
+what is missing in `omittedOrderV2`: the count and raw amount of the booked entries, and of the quarantined fees,
+which have no ledger entry. A `V2` snapshot rests on the signed Order Escrow V2 run and states its quarantined fees in
+the same field. The value is `null` for a snapshot from before this change. The older `GET /export` covers version 1
+only: read `scope` and `omittedOrderV2` in the JSON, or the `X-Treasury-Export-Scope` and
+`X-Treasury-Export-Omitted-V2-*` headers of the CSV.
+
+`GET /exports/consolidated?v1=<id>&v2=<id>` puts two completed snapshots of the same cutoff together. It gives a total
+only when nothing is missing. `incompleteReasons` names a missing or failed snapshot, entries that the evidence does
+not clear, and quarantined fees. A fee that was known at the cutoff and booked only after it counts as quarantined: use
+a later cutoff to include it. Entries that left the chain are never in the total; `setAside` of each version shows
+their amount.
+
+When Treasury finds that a fee left the chain, it goes back to the fee before it and reads the blocks again, because
+the fee can be back in another block. Until it has read past the height at which it found the loss, a new snapshot of
+that settlement version fails with an ingestion error. That can take several ingestion runs, for example when the
+indexer is behind. The other version is not held. A snapshot that was completed before the loss was found stays as it
+is. The older `GET /export` does not wait: do not use it for a total in that time. Version 1 does not record whether such a fee came back. So `VERSION_1_ENTRIES_LEFT_CHAIN` keeps the combined total away as long as
+a version 1 snapshot has one. Compare the two snapshots by hand in that case.
+
 The default `TREASURY_EXPORT_MAX_ROWS` is 100,000. The allowed range is 5,001 to
 1,000,000. A job above the configured limit fails with
 `JOB_SIZE_LIMIT_EXCEEDED`; it does not publish a truncated report. If the

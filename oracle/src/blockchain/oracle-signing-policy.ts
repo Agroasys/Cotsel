@@ -2,7 +2,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { Interface, getAddress, type TransactionRequest } from 'ethers';
-import { buildManagedSignerIntentHash, type ManagedSignerTransactionIntent } from '@agroasys/sdk';
+import {
+  buildManagedSignerIntentHash,
+  encodeOrderInstructionV2,
+  type ManagedSignerTransactionIntent,
+  type OrderInstructionV2,
+  type OrderOracleActionV2,
+} from '@agroasys/sdk';
 import { parseOracleSigningPolicy, type OracleSigningPolicy } from './oracle-policy-config';
 import { TriggerType } from '../types/trigger';
 import { serializeOracleSigningTransaction } from './managed-signer';
@@ -11,8 +17,10 @@ export { parseOracleSigningPolicy, type OracleSigningPolicy } from './oracle-pol
 
 export interface OracleSigningCommand {
   commandId: string;
-  triggerType: TriggerType;
+  /** A V1 `TriggerType`, or an `ORDER_V2_` type when `orderInstruction` is present. */
+  triggerType: string;
   tradeId: string;
+  orderInstruction?: OrderInstructionV2<OrderOracleActionV2>;
 }
 export interface OracleSigningClaim {
   command: OracleSigningCommand;
@@ -42,6 +50,7 @@ const abi = new Interface([
   'function finalizeAfterDisputeWindow(uint256)',
 ]);
 function approvedCalldata(command: OracleSigningCommand): string {
+  if (command.orderInstruction) return encodeOrderInstructionV2(command.orderInstruction);
   if (!/^(0|[1-9][0-9]*)$/.test(command.tradeId) || BigInt(command.tradeId) >= 2n ** 256n)
     throw new Error('Oracle signing command has an invalid trade identity');
   switch (command.triggerType) {

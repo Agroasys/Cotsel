@@ -7,6 +7,7 @@ import {
   createContainmentEvidenceService,
   UNCONFIGURED_CONTAINMENT_EVIDENCE,
 } from './core/containmentEvidence';
+import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
 import { createReconciliationContainmentRouter } from './routes/reconciliationContainments';
 import { createPostgresFreezeReviewStore } from './core/freezeReviewStore';
 /**
@@ -42,6 +43,7 @@ import {
 } from './core/settlementStore';
 import { createServiceApiKeyLookup } from './core/serviceAuth';
 import { SettlementCallbackDispatcher } from './core/settlementCallbackDispatcher';
+import { createHeldOrderRuntime, createOrderEscrowProbe } from './core/orderV2/orderCommandRuntime';
 import { createConfiguredGaslessSettlementService } from './core/gaslessSettlementServiceFactory';
 import { createPostgresManagedSignerValidationRecorder } from './core/managedSignerAuditStore';
 import { createGaslessTransactionOutcomeRuntime } from './core/gaslessTransactionOutcomeRuntime';
@@ -50,15 +52,13 @@ import { TradeReadService } from './core/tradeReadService';
 import { IndexerGraphqlClient } from './core/indexerGraphqlClient';
 import { createGovernanceRuntime } from './governanceRuntime';
 import { EvidenceReadService } from './core/evidenceReadService';
-import { OperationsSummaryService } from './core/operationsSummaryService';
+import { createOperationsSummaryService } from './core/operationsSummarySources';
 import { OperationsDiagnosticsService } from './core/operationsDiagnosticsService';
 import { OverviewService } from './core/overviewService';
 import { TreasuryReadService } from './core/treasuryReadService';
 import { TreasuryWorkflowService } from './core/treasuryWorkflowService';
 import { ReconciliationReadService } from './core/reconciliationReadService';
-import { RicardianClient } from './core/ricardianClient';
-import { createConfiguredDownstreamServiceRegistry } from './core/configuredServiceRegistry';
-import { ServiceOrchestrator } from './core/serviceOrchestrator';
+import { createDownstreamClients } from './core/downstreamClients';
 import { OracleSettlementProgressionService } from './core/oracleSettlementProgressionService';
 import { Logger } from './logging/logger';
 import { createAccessLogRouter } from './routes/accessLogs';
@@ -137,6 +137,7 @@ if (
     reason: 'user_action_retirement_dependency_unavailable',
   });
 }
+const { orchestrator, ricardianClient, requireVersionOneTerms } = createDownstreamClients(config);
 const gaslessSettlementService = createConfiguredGaslessSettlementService(
   config,
   pool,
@@ -144,6 +145,7 @@ const gaslessSettlementService = createConfiguredGaslessSettlementService(
   settlementStore,
   managedSignerValidationRecorder,
   gaslessTransactionOutcomeRuntime.recorder,
+  requireVersionOneTerms,
   retirementEvidence,
 );
 const settlementCallbackDispatcher = new SettlementCallbackDispatcher(config, settlementStore, {
@@ -155,13 +157,12 @@ const failedOperationReplayer = new GatewayFailedOperationReplayer(
   settlementCallbackDispatcher,
 );
 const treasuryReadService = new TreasuryReadService(governanceStatusService);
-const reconciliationReadService = new ReconciliationReadService(settlementStore);
-const downstreamServiceRegistry = createConfiguredDownstreamServiceRegistry(config);
-const orchestrator = new ServiceOrchestrator(downstreamServiceRegistry);
+const reconciliationReadService = ReconciliationReadService.fromPostgres(settlementStore, pool);
 const oracleSettlementProgressionService = new OracleSettlementProgressionService(
   settlementStore,
   orchestrator,
   settlementService,
+  complianceStore,
   () => new Date(),
   config,
 );
@@ -185,7 +186,6 @@ const overviewService = new OverviewService(
   complianceStore,
 );
 const settingsReadService = new OperatorSettingsReadService(roleAssignmentStore, auditFeedStore);
-const ricardianClient = new RicardianClient(orchestrator);
 const evidenceReadService = new EvidenceReadService(
   tradeReadService,
   settlementStore,
@@ -199,60 +199,11 @@ const evidenceBundleService = new GatewayEvidenceBundleService(
   config.ricardianBaseUrl,
 );
 
-const operationsSummaryService = new OperationsSummaryService([
-  {
-    key: 'oracle',
-    name: 'Oracle',
-    source: 'oracle_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.oracleBaseUrl ? async () => orchestrator.probeHealth('oracle') : undefined,
-  },
-  {
-    key: 'indexer',
-    name: 'Indexer',
-    source: 'indexer_graphql',
-    staleAfterMs: 120_000,
-    timeoutMs: config.indexerRequestTimeoutMs,
-    check: async () => indexerClient.checkHealth(120_000),
-  },
-  {
-    key: 'reconciliation',
-    name: 'Reconciliation',
-    source: 'reconciliation_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.reconciliationBaseUrl
-      ? async () => orchestrator.probeHealth('reconciliation')
-      : undefined,
-  },
-  {
-    key: 'treasury',
-    name: 'Treasury',
-    source: 'treasury_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.treasuryBaseUrl ? async () => orchestrator.probeHealth('treasury') : undefined,
-  },
-  {
-    key: 'ricardian',
-    name: 'Ricardian Engine',
-    source: 'ricardian_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.ricardianBaseUrl ? async () => orchestrator.probeHealth('ricardian') : undefined,
-  },
-  {
-    key: 'notifications',
-    name: 'Notifications',
-    source: 'notifications_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.notificationsBaseUrl
-      ? async () => orchestrator.probeHealth('notifications')
-      : undefined,
-  },
-]);
+const operationsSummaryService = createOperationsSummaryService(
+  config,
+  orchestrator,
+  indexerClient,
+);
 
 const readinessCheck = createGatewayReadinessCheck({
   auth: (requestId) => authSessionClient.checkReadiness(requestId),
@@ -260,6 +211,7 @@ const readinessCheck = createGatewayReadinessCheck({
   governance: () => governanceStatusService.checkReadiness(),
   indexer: () => tradeReadService.checkReadiness(),
   gaslessRelayer: gaslessSettlementService?.getRelayerReadiness.bind(gaslessSettlementService),
+  orderEscrow: createOrderEscrowProbe(config),
   config,
 });
 
@@ -305,6 +257,12 @@ async function bootstrap(): Promise<void> {
       readUserActionInventory: createUserActionInventoryReader(pool),
       oracleSettlementProgressionService,
       ricardianClient,
+      orderV2: createHeldOrderRuntime(config, {
+        pool,
+        orchestrator,
+        ricardian: ricardianClient,
+        reconciliation: reconciliationEvidenceConfig,
+      }),
       nonceStore: settlementNonceStore,
       idempotencyStore,
       lookupServiceApiKey: settlementServiceApiKeyLookup,
@@ -357,6 +315,7 @@ async function bootstrap(): Promise<void> {
   );
   extraRouter.use(
     createReconciliationContainmentRouter({
+      governanceActionStore: createPostgresGovernanceActionStore(pool),
       authSessionClient,
       config,
       containmentEvidence,

@@ -84,6 +84,9 @@ describe('treasury router auth scope', () => {
       closeAccountingPeriod: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { closed: true } });
       },
+      closeAccountingPeriodScope: (_req: Request, res: Response) => {
+        res.status(200).json({ success: true, data: { closed: true } });
+      },
       listSweepBatches: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: [] });
       },
@@ -104,6 +107,9 @@ describe('treasury router auth scope', () => {
       },
       approveSweepBatch: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { approved: true } });
+      },
+      voidSweepBatch: (_req: Request, res: Response) => {
+        res.status(200).json({ success: true });
       },
       authorizeExactSweep: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { authorized: true } });
@@ -140,7 +146,7 @@ describe('treasury router auth scope', () => {
     );
 
     await new Promise<void>((resolve) => {
-      server = app.listen(0, () => resolve());
+      server = app.listen(0, '127.0.0.1', () => resolve());
     });
 
     const address = server.address() as AddressInfo;
@@ -172,6 +178,11 @@ describe('treasury router auth scope', () => {
 
   test.each([
     ['POST', '/exports'],
+    ['GET', '/exports/consolidated'],
+    ['GET', '/order-v2/exceptions'],
+    ['POST', '/internal/order-v2/fee-events/1/resolutions'],
+    ['POST', '/internal/order-v2/resolutions/1/decision'],
+    ['GET', '/accounting-periods/1/close-packet'],
     ['GET', '/exports/8f8b1320-e081-4887-8c3b-87497d39c483'],
     ['GET', '/exports/8f8b1320-e081-4887-8c3b-87497d39c483/entries'],
   ])('snapshot route %s %s rejects unauthenticated requests', async (method, route) => {

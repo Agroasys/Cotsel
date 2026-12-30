@@ -6,7 +6,7 @@
  * reconciliation use it so their cases do not block for a reason they are not
  * testing; suites about the watermark build their own gate instead.
  */
-import type { TradeReconciliationGate } from '../../src/core/reconciliationGate';
+import type { TradeReconciliationGate } from '../../src/core/reconciliationGateTypes';
 
 export function clearReconciliationGate(
   overrides: Partial<TradeReconciliationGate> = {},

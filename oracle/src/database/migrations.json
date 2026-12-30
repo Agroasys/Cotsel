@@ -57,6 +57,13 @@
       "file": "schema/008_order_v2_instructions.sql",
       "sha256": "afc4783d6be53d08c9f90c8cbaa2540fc3bec2440ccfed6a9377488e83ba7253",
       "schema_sha256": "57e8cc072ef04a94cb4313bc96b6b082b136ce89178ae0f763fcdc9671609c17"
+    },
+    {
+      "version": "202612250001",
+      "name": "order_v2_loss_review",
+      "file": "schema/009_order_v2_loss_review.sql",
+      "sha256": "b41de1211065230839923745f396aad24d4dd9067916c7d5ff31bb3badc3088e",
+      "schema_sha256": "d2cb39d2228db24a3c080aed2100c29359f1dc90a37ab71bda6243057db705d7"
     }
   ]
 }

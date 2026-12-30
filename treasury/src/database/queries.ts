@@ -3,6 +3,8 @@
  */
 
 export {
+  closeAccountingPeriodScope,
+  getStoredClosePacket,
   createAccountingPeriod,
   getAccountingPeriodById,
   listAccountingPeriods,
@@ -13,6 +15,31 @@ export {
   getLedgerEntryAccountingProjection,
   listLedgerEntryAccountingProjections,
 } from './queries/accountingProjections';
+export {
+  findOrderV2Sweep,
+  listQuarantinedOrderV2Fees,
+  listUnmatchedOrderV2Sweeps,
+  hasOrderV2FeeEvents,
+  readOrderV2EvidenceMarks,
+  readOrderV2Liability,
+  listStandingOrderV2FeeEvents,
+  recordOrderV2FeeEvent,
+  sumOrderV2OutstandingFees,
+} from './queries/orderV2Fees';
+export {
+  decideOrderV2Resolution,
+  findBatchOfMovedSweep,
+  findOrderV2FeeEvent,
+  findOrderV2Resolution,
+  insertOrderV2Resolution,
+  listHeldOrderV2Entries,
+  listOrderV2ChainLosses,
+  listSharedAuthorityFindings,
+  listOrderV2EntriesNotCounted,
+  listOrderV2Exceptions,
+  listStandingEntryIds,
+  withSweepRebinding,
+} from './queries/orderV2Resolutions';
 export { upsertBankPayoutConfirmation } from './queries/bankPayouts';
 export {
   countLedgerEntriesByCanonicality,
@@ -20,6 +47,7 @@ export {
   listChainReorgEvents,
   markLedgerEntryCanonical,
   recordLedgerEntryOrphaned,
+  recordOrderV2FeeEventOrphaned,
 } from './queries/chainCanonicality';
 export {
   getFiatDepositByProviderEventId,
@@ -27,6 +55,7 @@ export {
 } from './queries/fiatDeposits';
 export {
   consumeServiceAuthNonce,
+  advanceIngestionCursor,
   getIngestionWatermark,
   listIngestionCursorStates,
   markIngestionAttemptStarted,
@@ -34,7 +63,7 @@ export {
   markIngestionRunPartial,
   markIngestionRunUnsuccessful,
   recordIngestionRun,
-  setIngestionWatermark,
+  readIngestionCursor,
 } from './queries/ingestion';
 export {
   appendPayoutState,
@@ -65,6 +94,7 @@ export {
   recordSweepBatchExecution,
   updateSweepBatchStatus,
 } from './queries/sweepBatchTransitions';
+export { voidOrderV2SweepBatch } from './queries/sweepBatchVoid';
 export {
   createRevenueRealization,
   upsertPartnerHandoff,

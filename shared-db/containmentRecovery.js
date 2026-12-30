@@ -231,6 +231,7 @@ function verifyRecovery(bundle, options) {
       episode: entry.episode,
       clearedRunKey: entry.clearedRunKey,
       citedFindings: entry.citedFindings.length,
+      lastDivergenceAt: new Date(lastDivergence).toISOString(),
       // Binds an approval to exactly the evidence it was prepared on.
       manifestDigest: createHash('sha256').update(canonicalJson(latest)).digest('hex'),
     },

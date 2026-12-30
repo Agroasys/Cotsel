@@ -40,8 +40,11 @@ const PUBLIC_FIELDS = [
   'ns',
   'metric',
   'value',
+  // A settlement version: V1 or V2.
+  'scope',
   // Correlation.
   'tradeId',
+  'feeEventId',
   'actionKey',
   'requestId',
   'correlationId',
@@ -173,6 +176,8 @@ const PUBLIC_FIELDS = [
   'inserted',
   'walked',
   'entryCount',
+  'orderCount',
+  'unreconciledOrderCount',
   'totalTrades',
   'driftCount',
   'observationCount',
@@ -214,6 +219,7 @@ const PUBLIC_FIELDS = [
   'indexerProcessedBlockNumber',
   'ingestedThroughBlockNumber',
   'nextTradeBlockNumber',
+  'nextOrderV2BlockNumber',
   'nextClaimBlockNumber',
   'tradeWatermark',
   'claimWatermark',

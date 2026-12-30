@@ -26,6 +26,8 @@ export type ContainmentRecoveryDecision =
         episode: number;
         clearedRunKey: string;
         citedFindings: number;
+        /** When the latest run that found the trade wrong was completed. */
+        lastDivergenceAt: string;
         manifestDigest: string;
       };
     }

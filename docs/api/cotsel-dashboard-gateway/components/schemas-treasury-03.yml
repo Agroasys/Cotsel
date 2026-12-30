@@ -245,6 +245,11 @@ components:
         - blocking_issues
         - warning_issues
       properties:
+        scopes:
+          description: The settlement versions that this packet covers. Only a packet with every version closes the period.
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasurySettlementScope'
         period:
           $ref: '#/components/schemas/TreasuryAccountingPeriod'
         generated_at:

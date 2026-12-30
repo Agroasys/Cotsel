@@ -72,6 +72,8 @@ export interface OnchainUnpauseProposal {
   scope: number;
   tradeId: string;
   incidentRef: string;
+  /** Block timestamp of the proposal in seconds. */
+  createdAt: number;
   executed: boolean;
   legacyApprovalOrder?: true;
 }
@@ -98,7 +100,10 @@ export interface GovernedUnpauseFacts {
 export interface ContainmentUnderRelease {
   tradeId: string;
   incidentReference: string;
-  openedAt: Date;
+  /** When the incident last found the trade wrong. An older decision answers an older state. */
+  lastDivergenceAt: Date;
+  /** The latest final block in which a review saw the pause. */
+  pauseObservedBlock: number;
 }
 
 function sameAddress(left: string, right: string): boolean {
@@ -220,15 +225,31 @@ export function evaluateGovernedUnpause(
     );
   }
 
-  // An unpause that predates the incident cannot be the recovery from it. This
-  // is what stops an old, genuine governance receipt being presented against a
-  // containment opened afterwards.
+  // An unpause that predates the last divergence cannot be the recovery from it.
+  // This is what stops an old, genuine governance receipt being presented against
+  // a containment opened, or found wrong again, afterwards.
   const executedAt = new Date(facts.blockTimestamp * 1000);
-  if (executedAt.getTime() <= containment.openedAt.getTime()) {
+  const lastDivergence = containment.lastDivergenceAt.getTime();
+  if (!(executedAt.getTime() > lastDivergence)) {
     throw new GovernedApprovalError(
-      `Transaction ${facts.txHash} executed at ${executedAt.toISOString()}, at or before incident ` +
-        `${containment.incidentReference} was opened at ${containment.openedAt.toISOString()}; an ` +
-        'earlier approval cannot release a later containment',
+      `Transaction ${facts.txHash} executed at ${executedAt.toISOString()}, not after incident ` +
+        `${containment.incidentReference} was last found at ` +
+        `${containment.lastDivergenceAt.toISOString()}; an earlier approval cannot release a later ` +
+        'containment',
+    );
+  }
+  if (!(proposal.createdAt * 1000 > lastDivergence)) {
+    throw new GovernedApprovalError(
+      `The proposal executed by ${facts.txHash} was made before incident ` +
+        `${containment.incidentReference} was last found at ` +
+        `${containment.lastDivergenceAt.toISOString()}; make a new proposal`,
+    );
+  }
+  // A trade that was seen paused later was paused again after this unpause.
+  if (!(facts.blockNumber > containment.pauseObservedBlock)) {
+    throw new GovernedApprovalError(
+      `Transaction ${facts.txHash} is in block ${facts.blockNumber}, and the trade was still paused ` +
+        `in block ${containment.pauseObservedBlock}; it did not lift the current pause`,
     );
   }
 

@@ -10,7 +10,7 @@
  */
 import { HttpError } from '@agroasys/shared-http';
 import type { TreasuryEligibilityService } from '../core/exportEligibility';
-import { getLedgerEntriesForEligibilityByIds } from '../database/queries';
+import { getLedgerEntriesForEligibilityByIds, listStandingEntryIds } from '../database/queries';
 import type { SweepBatchDetail } from '../types';
 
 export type SweepEligibilityRequirement = 'PAYOUT' | 'CANONICAL';
@@ -23,12 +23,12 @@ export class SweepBatchGate {
     detail: SweepBatchDetail,
     requirement: SweepEligibilityRequirement,
   ): Promise<void> {
-    await this.assertEntries(
-      detail.entries
-        .filter((entry) => entry.allocation_status === 'ALLOCATED')
-        .map((entry) => entry.ledger_entry_id),
-      requirement,
-    );
+    const allocated = detail.entries
+      .filter((entry) => entry.allocation_status === 'ALLOCATED')
+      .map((entry) => entry.ledger_entry_id);
+    // What was paid out already is proven by the entry that an approved resolution booked in its place.
+    const proven = requirement === 'CANONICAL' ? await listStandingEntryIds(allocated) : allocated;
+    await this.assertEntries(proven, requirement);
   }
 
   async assertEntries(

@@ -105,6 +105,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         assetSymbol:

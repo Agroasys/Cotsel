@@ -4,7 +4,7 @@ import { parsePublicKeys } from '@agroasys/shared-db/reconciliationEvidence';
 import { strict as assert } from 'assert';
 import { deploymentProfile, parseAllowedOrigins } from '@agroasys/shared-edge';
 import { parsePostgresSslMode, type PostgresSslMode } from '@agroasys/shared-db';
-import { resolveSettlementRuntime, type SettlementRuntimeKey } from '@agroasys/sdk';
+import { isCodehash, resolveSettlementRuntime, type SettlementRuntimeKey } from '@agroasys/sdk';
 import { parseServiceApiKeys, ServiceApiKey } from './auth/serviceAuth';
 import {
   parseProviderWebhookSecrets,
@@ -57,6 +57,13 @@ export interface TreasuryConfig {
   rpcStallTimeoutMs?: number;
   chainId?: number;
   escrowAddress?: string;
+  /** The Order Escrow V2 deployment and its own indexer. Null until version 2 is accounted for. */
+  orderEscrowV2: {
+    escrowAddress: string;
+    indexerGraphqlUrl: string;
+    deploymentBlock: number;
+    codehash: string;
+  } | null;
   usdcAddress?: string;
   explorerBaseUrl?: string | null;
   reconciliationDb: {
@@ -181,6 +188,41 @@ function resolveNonceStoreMode(nodeEnv: string): NonceStoreMode {
   }
 
   throw new Error('NONCE_STORE must be one of: redis, postgres, inmemory');
+}
+
+/** Fees of version 2 are read only when its escrow, its first block, its indexer and the chain are all named. */
+function resolveOrderEscrowV2(
+  runtime: { chainId?: number; escrowAddress?: string | null; usdcAddress?: string | null } | null,
+): TreasuryConfig['orderEscrowV2'] {
+  const escrowAddress = optionalEnv('TREASURY_ORDER_ESCROW_V2_ADDRESS')?.toLowerCase();
+  const indexer = optionalEnv('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL');
+  const deploymentBlock = optionalEnv('TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK');
+  const codehash = optionalEnv('TREASURY_ORDER_ESCROW_V2_CODEHASH')?.toLowerCase();
+  if (!escrowAddress && !indexer && !deploymentBlock && !codehash) return null;
+  assert(
+    escrowAddress && indexer && deploymentBlock && codehash,
+    'TREASURY_ORDER_ESCROW_V2_ADDRESS, TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL, TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK and TREASURY_ORDER_ESCROW_V2_CODEHASH must be set together',
+  );
+  assert(isCodehash(codehash), 'TREASURY_ORDER_ESCROW_V2_CODEHASH must be a 32-byte hash');
+  assert(
+    /^\d{1,9}$/.test(deploymentBlock),
+    'TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK must be a block number',
+  );
+  assert(
+    /^0x[0-9a-f]{40}$/.test(escrowAddress) &&
+      escrowAddress !== runtime?.escrowAddress?.toLowerCase(),
+    'TREASURY_ORDER_ESCROW_V2_ADDRESS must be the address of a separate escrow',
+  );
+  assert(
+    runtime?.chainId && runtime.usdcAddress,
+    'Order Escrow V2 accounting requires the settlement chain and TREASURY_USDC_ADDRESS',
+  );
+  return {
+    escrowAddress,
+    indexerGraphqlUrl: envUrl('TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL'),
+    deploymentBlock: Number(deploymentBlock),
+    codehash,
+  };
 }
 
 export function loadConfig(): TreasuryConfig {
@@ -366,6 +408,7 @@ export function loadConfig(): TreasuryConfig {
       : undefined,
     chainId: runtime?.chainId,
     escrowAddress: runtime?.escrowAddress ?? undefined,
+    orderEscrowV2: resolveOrderEscrowV2(runtime),
     usdcAddress: runtime?.usdcAddress ?? undefined,
     explorerBaseUrl: runtime?.explorerBaseUrl ?? null,
     reconciliationDb: reconciliationDbName

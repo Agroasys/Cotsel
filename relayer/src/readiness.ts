@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { OrderEscrowCodeMismatchError } from '@agroasys/sdk';
 import type { NonceStore } from '@agroasys/shared-auth';
 
 export interface RelayerReadinessDependency {
   name: string;
-  required: true;
+  /** Only version 2 is optional: without its contract the relayer still signs for version 1. */
+  required: boolean;
   status: 'ok' | 'unavailable';
-  reason?: 'failed' | 'timeout';
+  reason?: 'failed' | 'timeout' | 'mismatch';
 }
 
 export interface RelayerReadinessResult {
@@ -18,6 +20,8 @@ export interface RelayerReadinessOptions {
   /** Shared replay store; probed only when it is an external dependency (Redis). */
   replayStore?: NonceStore;
   ledgerProbe: () => Promise<void>;
+  /** Present when the relayer has an order escrow of version 2. */
+  orderEscrowProbe?: () => Promise<void>;
   timeoutMs?: number;
   /** A signer success is reused this long so readiness does not call KMS on every probe. */
   signerSuccessTtlMs?: number;
@@ -31,6 +35,7 @@ async function runCheck(
   name: string,
   check: () => Promise<void>,
   timeoutMs: number,
+  required = true,
 ): Promise<RelayerReadinessDependency> {
   let timer: NodeJS.Timeout | undefined;
   let timedOut = false;
@@ -44,10 +49,11 @@ async function runCheck(
         }, timeoutMs);
       }),
     ]);
-    return { name, required: true, status: 'ok' };
-  } catch {
+    return { name, required, status: 'ok' };
+  } catch (error) {
     // Error text is never returned: KMS and Redis errors can name keys, hosts, or accounts.
-    return { name, required: true, status: 'unavailable', reason: timedOut ? 'timeout' : 'failed' };
+    const failure = error instanceof OrderEscrowCodeMismatchError ? 'mismatch' : 'failed';
+    return { name, required, status: 'unavailable', reason: timedOut ? 'timeout' : failure };
   } finally {
     clearTimeout(timer);
   }
@@ -73,7 +79,7 @@ export function createRelayerReadinessCheck(
     signerOkUntil = now() + ttlMs;
   };
 
-  const replayStore = options.replayStore;
+  const { replayStore, orderEscrowProbe } = options;
   const replay = async () => {
     if (!(await replayStore!.consume('readiness', randomUUID(), 5))) {
       throw new Error('replay store refused a fresh readiness nonce');
@@ -85,9 +91,12 @@ export function createRelayerReadinessCheck(
       runCheck('kms-signer', signer, timeoutMs),
       runCheck('signing-ledger', options.ledgerProbe, timeoutMs),
       ...(replayStore ? [runCheck('replay-store', replay, timeoutMs)] : []),
+      ...(orderEscrowProbe
+        ? [runCheck('order-escrow-v2', orderEscrowProbe, timeoutMs, false)]
+        : []),
     ]);
     return {
-      ready: dependencies.every((dependency) => dependency.status === 'ok'),
+      ready: dependencies.every(({ required, status }) => !required || status === 'ok'),
       dependencies,
     };
   };

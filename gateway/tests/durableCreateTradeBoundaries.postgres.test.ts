@@ -12,7 +12,7 @@ import { makeDurableTrade, recordLocalTransaction } from './helpers/durableCreat
 import { createUserActionEnginePostgres } from './helpers/userActionEnginePostgres';
 import { createPostgresGaslessNonceReservationStore } from '../src/core/gaslessNonceReservationStore';
 
-async function accept(pool: Pool, label: string) {
+async function accept(pool: Pool, label: string, termsVerified?: boolean) {
   const input = await makeDurableTrade(pool, label);
   const draft = createTradeCommandDraft(input, config.usdcAddress);
   const settlement = new SettlementService(config, createPostgresSettlementStore(pool));
@@ -27,7 +27,7 @@ async function accept(pool: Pool, label: string) {
         requestId: input.requestId,
         sourceApiKeyId: input.sourceApiKeyId,
       },
-      draft,
+      { ...draft, termsVerified },
     );
   return { input, draft, admit };
 }
@@ -62,6 +62,95 @@ suite('durable create-trade queue boundaries', () => {
       await database.close();
     }
   }, 60_000);
+
+  test('keeps the accepted terms verdict, and an outage never uses up attempts', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const commands = createPostgresCreateTradeCommandStore(pool);
+      const verified = await accept(pool, 'a-verified', true);
+      await verified.admit();
+      const first = (await commands.claim())!;
+      expect(first).toMatchObject({ commandId: verified.draft.commandId, termsVerified: true });
+      await commands.preSigningFailure(first, 'pre_signing_validation');
+
+      const older = await accept(pool, 'a-older');
+      await older.admit();
+      for (let outage = 0; outage < 6; outage++) {
+        const claim = (await commands.claim())!;
+        expect(claim).toMatchObject({ commandId: older.draft.commandId, termsVerified: false });
+        await commands.preSigningFailure(claim, 'terms_unavailable');
+        expect(await commands.inspect(claim.commandId)).toMatchObject({
+          state: 'pending',
+          attempts: 0,
+          failureCode: 'terms_unavailable',
+        });
+        // It is not due again at once, so an outage cannot become a busy loop.
+        expect(await commands.claim()).toBeNull();
+        await pool.query(
+          'UPDATE gasless_create_trade_commands SET available_at=clock_timestamp() WHERE command_id=$1',
+          [claim.commandId],
+        );
+      }
+      const expired = (await commands.claim())!;
+      await commands.preSigningFailure(expired, 'pre_signing_validation');
+      expect(await commands.inspect(expired.commandId)).toMatchObject({ state: 'dead_letter' });
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+
+  test('says it never signed only for its owner, after expiry, and never once signing began', async () => {
+    const database = await createUserActionEnginePostgres();
+    try {
+      const pool = database.runtime!;
+      const commands = createPostgresCreateTradeCommandStore(pool);
+      const item = await accept(pool, 'a-renewal');
+      await item.admit();
+      const { handoffId, sourceApiKeyId } = item.draft.input;
+      const answer = () => commands.neverSigned(handoffId, sourceApiKeyId!);
+      const deadline = (seconds: number) =>
+        database.owner!.query(
+          `ALTER TABLE gasless_create_trade_commands DISABLE TRIGGER create_trade_command_guard;
+           UPDATE gasless_create_trade_commands SET request_payload=jsonb_set(request_payload,
+             '{buyerAuthorization,deadline}',
+             to_jsonb(floor(extract(epoch FROM clock_timestamp())+${seconds})::text));
+           ALTER TABLE gasless_create_trade_commands ENABLE TRIGGER create_trade_command_guard;`,
+        );
+      await deadline(600);
+      expect(await answer()).toBe(false);
+      await deadline(-600);
+      expect(await answer()).toBe(true);
+      expect(await commands.neverSigned(handoffId, 'another-service')).toBeNull();
+      expect(await commands.neverSigned('missing-handoff', sourceApiKeyId!)).toBeNull();
+
+      // Signing was fenced, but the signer was never called. The authorization stays replaceable.
+      const refused = (await commands.claim())!;
+      await commands.beginSigning(refused);
+      expect(await answer()).toBe(false);
+      await commands.preSigningFailure(refused, 'pre_signing_validation', 'signing');
+      expect(await answer()).toBe(true);
+      await commands.redrive(
+        {
+          commandId: refused.commandId,
+          generation: refused.generation,
+          actor: 'operator-1',
+          reason: 'signer_restored',
+          evidenceReference: 'case-1',
+        },
+        async () => undefined,
+      );
+
+      const claim = (await commands.claim())!;
+      expect(await answer()).toBe(false);
+      await commands.beginSigning(claim);
+      expect(await answer()).toBe(false);
+      await commands.unknown(claim);
+      expect(await answer()).toBe(false);
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
 
   test('an expired pre-signing lease is reassigned once and fences its former owner', async () => {
     const database = await createUserActionEnginePostgres();

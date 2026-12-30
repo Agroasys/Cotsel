@@ -6,7 +6,7 @@ import {
   resolveTreasuryCapabilities,
   type AuthorizedSignerBinding,
 } from '../middleware/auth';
-import type { TreasuryWorkflowMutationContext } from './treasuryWorkflowService';
+import type { TreasuryWorkflowMutationContext } from './treasuryWorkflowTypes';
 
 interface TreasuryEnvelope<T> {
   success?: boolean;

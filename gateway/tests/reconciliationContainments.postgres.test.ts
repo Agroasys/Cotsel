@@ -95,7 +95,7 @@ async function serve(
     extraRouter: router,
   });
   const server = await new Promise<Server>((resolve) => {
-    const instance = app.listen(0, () => resolve(instance));
+    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('no server address');
@@ -227,7 +227,7 @@ describePostgres('reconciliation containments with verified evidence (Cotsel#951
         res.end(JSON.stringify(body ? alterReply(body) : { error: 'containment_not_found' }));
       })();
     });
-    await new Promise<void>((resolve) => reconciliation.listen(0, resolve));
+    await new Promise<void>((resolve) => reconciliation.listen(0, '127.0.0.1', resolve));
     const address = reconciliation.address();
     if (!address || typeof address === 'string') throw new Error('no reconciliation address');
     service = createContainmentEvidenceService({
@@ -309,7 +309,7 @@ describePostgres('reconciliation containments with verified evidence (Cotsel#951
       res.writeHead(404);
       res.end();
     });
-    await new Promise<void>((resolve) => legacy.listen(0, resolve));
+    await new Promise<void>((resolve) => legacy.listen(0, '127.0.0.1', resolve));
     const address = legacy.address();
     if (!address || typeof address === 'string') throw new Error('no legacy address');
     try {

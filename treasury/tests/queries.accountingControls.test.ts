@@ -320,6 +320,8 @@ describe('treasury accounting control queries', () => {
         ],
       })
       .mockResolvedValueOnce({ rows: [] })
+      // No approved resolution moved the sweep to another block.
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({
         rows: [{ id: 10, status: 'HANDED_OFF', executed_by: 'executor-3' }],
         rowCount: 1,
@@ -334,7 +336,7 @@ describe('treasury accounting control queries', () => {
       actor: 'handoff-operator-4',
     });
 
-    expect(mockClientQuery.mock.calls[3][1][9]).toBe('executor-3');
+    expect(mockClientQuery.mock.calls[4][1][9]).toBe('executor-3');
     expect(result.executed_by).toBe('executor-3');
   });
 

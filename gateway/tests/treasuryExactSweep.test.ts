@@ -15,8 +15,9 @@ import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
 } from '../src/core/treasuryPreparationEvidence';
-import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
+import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowTypes';
 import { baseTestGatewayConfig } from './support/testConfig';
+import { requireRailCode } from '../src/core/treasurySweepRail';
 import { parseAudit } from '../src/routes/treasuryRequest';
 
 jest.mock('@agroasys/sdk', () => ({
@@ -258,11 +259,25 @@ test.each(['0x', null, undefined])(
       Object.assign(new Error('missing getter'), {
         code: 'CALL_EXCEPTION',
         ...(data === undefined ? {} : { data }),
+        info: { error: { code: -32000, message: 'execution reverted' } },
       }),
     );
     await expect(exactTreasurySweepAvailable(config)).resolves.toBe(false);
   },
 );
+
+test('does not treat an error of the node as a legacy cohort', async () => {
+  providerFor().call.mockRejectedValueOnce(
+    Object.assign(new Error('missing revert data'), {
+      code: 'CALL_EXCEPTION',
+      data: null,
+      info: { error: { code: -32005, message: 'limit exceeded' } },
+    }),
+  );
+  await expect(exactTreasurySweepAvailable(config)).rejects.toMatchObject({
+    code: 'UPSTREAM_UNAVAILABLE',
+  });
+});
 
 test('does not treat a wrong chain or a nonempty revert as a legacy cohort', async () => {
   const wrongChain = providerFor({ chainId: 1n });
@@ -390,14 +405,18 @@ test.each([
     const reference = treasurySweepBatchReference(3, 'approved-3');
     const query = jest.fn().mockResolvedValue({
       rows: [
-        { expires_at: new Date((now - 20) * 1000).toISOString() },
-        { expires_at: new Date(expiry * 1000).toISOString() },
+        ...[now - 20, expiry].map((seconds) => ({
+          expires_at: new Date(seconds * 1000).toISOString(),
+          escrow_address: config.escrowAddress.toLowerCase(),
+        })),
       ],
     });
     await expect(
       readExactSweepResolution({ query } as never, config, 3, reference),
     ).resolves.toEqual({
       status,
+      protocol: 'escrow_v1',
+      escrowAddress: config.escrowAddress,
       blockNumber: block.number,
       blockHash: block.hash,
     });
@@ -432,7 +451,12 @@ test.each([
     return baseCall({ data });
   });
   const query = jest.fn().mockResolvedValue({
-    rows: [{ expires_at: new Date((now - 20) * 1000).toISOString() }],
+    rows: [
+      {
+        expires_at: new Date((now - 20) * 1000).toISOString(),
+        escrow_address: config.escrowAddress.toLowerCase(),
+      },
+    ],
   });
   await expect(
     readExactSweepResolution({ query } as never, config, batch.batchId, reference, {
@@ -444,7 +468,6 @@ test.each([
     reference,
     String(batch.batchId),
     String(config.chainId),
-    config.escrowAddress.toLowerCase(),
     'treasury.sweep_batch.emergency_approval_prepared',
     intentHash,
     signer,
@@ -453,5 +476,16 @@ test.each([
     to: registry,
     data: getApproval,
     blockTag: block.number,
+  });
+});
+
+test.each([
+  ['other code', async () => '0x6001', 409],
+  ['no code', async () => '0x', 409],
+  ['a node that does not answer', async () => Promise.reject(new Error('timeout')), 503],
+])('separates %s at the order escrow from the other failures', async (_case, getCode, status) => {
+  const rail = { protocol: 'order_v2', escrowAddress: receiver, codehash: hash } as const;
+  await expect(requireRailCode({ getCode }, rail, block.number)).rejects.toMatchObject({
+    statusCode: status,
   });
 });

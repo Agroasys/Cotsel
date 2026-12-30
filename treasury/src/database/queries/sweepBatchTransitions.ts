@@ -20,7 +20,8 @@ import { sweepTransitionRequiresCanonicalEntries } from '../../core/sweepCanonic
 import { assertTransitionApplied } from '../../core/transitionConcurrency';
 import type { SweepBatch, SweepBatchStatus } from '../../types';
 import { pool } from '../connection';
-import { assertSweepBatchEntriesCanonical } from './chainCanonicality';
+import { assertSweepBatchEntriesCanonical } from './canonicalityLocks';
+import { isSweepBatchHeld, withSweepRebinding } from './orderV2Resolutions';
 import { listTransitionActors, recordTransitionActor } from './transitionActors';
 import { upsertTreasuryClaimEventWith, type TreasuryClaimEventUpsert } from './treasuryClaims';
 
@@ -51,7 +52,8 @@ export async function updateSweepBatchStatus(data: SweepBatchStatusUpdate): Prom
   }
 }
 
-export async function readApprovedSweepExecution(
+/** Clears an approved batch for the preparation of its withdrawal, and records when. */
+export async function authorizeSweepExecution(
   batchId: number,
   actor: string,
 ): Promise<{
@@ -90,6 +92,8 @@ export async function readApprovedSweepExecution(
       transitionChain: await listTransitionActors(client, 'SWEEP_BATCH', batchId),
     });
     await assertSweepBatchEntriesCanonical(client, batchId);
+    if (await isSweepBatchHeld(client, batchId))
+      throw new CallerSafeError(`Sweep batch ${batchId} is held for custody and security`);
     const allocation = await client.query<{ amount: string; emitters: Array<string | null> }>(
       `SELECT COALESCE(SUM(sbe.entry_amount_raw::numeric), 0)::text AS amount,
               ARRAY_AGG(DISTINCT LOWER(e.log_address)) AS emitters
@@ -110,6 +114,10 @@ export async function readApprovedSweepExecution(
         'Sweep batch must allocate its exact amount from one approved escrow',
       );
     }
+    await client.query(
+      'UPDATE sweep_batches SET exact_execution_authorized_at = clock_timestamp() WHERE id = $1',
+      [batchId],
+    );
     await client.query('COMMIT');
     return {
       batchId,
@@ -127,7 +135,7 @@ export async function readApprovedSweepExecution(
 }
 
 /** The status update inside a caller's transaction, with the batch row locked. */
-async function applySweepBatchStatusUpdate(
+export async function applySweepBatchStatusUpdate(
   client: PoolClient,
   data: SweepBatchStatusUpdate,
 ): Promise<SweepBatch> {
@@ -165,7 +173,10 @@ async function applySweepBatchStatusUpdate(
   }
 
   if (data.status === 'HANDED_OFF' || data.status === 'CLOSED')
-    assertSweepFinalityForProgression(existing, data.finalizedSweepEvidence);
+    assertSweepFinalityForProgression(
+      await withSweepRebinding(existing, client),
+      data.finalizedSweepEvidence,
+    );
 
   const approvalRequestedAt =
     data.status === 'PENDING_APPROVAL' ? new Date() : existing.approval_requested_at;
@@ -294,6 +305,13 @@ export async function recordSweepBatchExecution(data: {
         settlementFinalizedEvidence: recorded ?? data.finalizedEvidence,
       },
     });
+    // The status change waited for everything that was being written about this withdrawal.
+    const lost = await client.query(
+      `SELECT 1 FROM treasury_order_v2_fee_events
+       WHERE 'order_v2:' || id = $1 AND orphaned_at IS NOT NULL`,
+      [data.claim.sourceEventId],
+    );
+    if (lost.rows[0]) throw new CallerSafeError('The block of this withdrawal left the chain');
 
     await client.query('COMMIT');
     return batch;

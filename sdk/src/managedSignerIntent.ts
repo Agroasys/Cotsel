@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { getAddress, isAddress, keccak256, toUtf8Bytes, Transaction } from 'ethers';
+import type { OrderRelayRequestV2 } from './modules/orderFundingRequestV2';
 
 export interface ManagedSignerTransactionIntent {
   requestId: string;
@@ -48,6 +49,15 @@ export type ManagedSignerPolicyContext =
       validBefore: string;
       authorizationNonce: string;
       authorizationDomainName: string;
+    }
+  | {
+      kind: 'order_v2';
+      resourceId: string;
+      /** The signer refuses after this time, in seconds. */
+      signBefore: string;
+      instruction: OrderRelayRequestV2;
+      /** Part of what a buyer signs to accept, but not of the transaction. */
+      inspectionOpenedAt?: string;
     };
 
 export interface ManagedSignerValidationEvidence {

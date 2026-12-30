@@ -3,7 +3,10 @@ paths:
     get:
       tags:
         - Treasury
-      summary: Check whether the configured cohort supports exact sweeps
+      summary: Check whether an exact sweep can be prepared for the batch
+      description: |
+        Reads the escrow that holds the fees of the batch. For fees of the order escrow it is false
+        while those withdrawals are held.
       operationId: getTreasurySweepExecutionCapability
       parameters:
         - $ref: '#/components/parameters/BatchId'
@@ -45,6 +48,9 @@ paths:
         Returns a simulated transaction on the configured exact-sweep cohort.
         The immutable protocol verifies the Treasury caller, current receiver, eligible
         balance, amount, expiry and single use of the batch reference.
+        For fees of the order escrow the Gateway also checks the reviewed contract code and both
+        pauses. `error.details.reason` is `ORDER_V2_WITHDRAWALS_HELD`, `ORDER_V2_CLAIMS_PAUSED` or
+        `ORDER_V2_GLOBALLY_PAUSED` when one of these stops it.
       operationId: prepareExactTreasurySweep
       parameters:
         - $ref: '#/components/parameters/BatchId'
@@ -115,10 +121,15 @@ paths:
                     const: true
                   data:
                     type: object
-                    required: [status, blockNumber, blockHash]
+                    required: [status, protocol, escrowAddress, blockNumber, blockHash]
                     properties:
                       status:
                         enum: [pending, approved, executed, expired_unexecuted]
+                      protocol:
+                        enum: [escrow_v1, order_v2]
+                      escrowAddress:
+                        type: string
+                        description: The escrow that the sweep was prepared for and that was read.
                       blockNumber:
                         type: integer
                         minimum: 0

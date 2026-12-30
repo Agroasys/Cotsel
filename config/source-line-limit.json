@@ -36,7 +36,6 @@
     "gateway/src/core/complianceService.ts": 810,
     "gateway/src/core/complianceStore.ts": 820,
     "gateway/src/core/failedOperationStore.ts": 565,
-    "gateway/src/core/governanceStatusService.ts": 595,
     "gateway/src/core/settlementStore.ts": 1046,
     "gateway/src/core/tradeReadService.ts": 788,
     "gateway/src/core/treasuryWorkflowService.ts": 752,
@@ -60,7 +59,6 @@
     "scripts/trusted-dashboard-session.mjs": 563,
     "sdk/src/modules/adminSDK.ts": 832,
     "treasury/src/api/controller.ts": 1383,
-    "treasury/src/core/closeReporting.ts": 562,
     "treasury/src/database/schema.sql": 528,
     "treasury/tests/adminBridgeRouteSafety.test.ts": 1208
   }

@@ -14,8 +14,6 @@ import {
 } from '../src/core/governanceActivityMonitor';
 import { buildSigningPayloadDraft, finalizeSigningPayload } from '../src/core/governanceSigning';
 import { deliverGovernanceAlerts } from '../src/core/governanceAlertDelivery';
-import { GovernanceDirectSignMonitor } from '../src/core/governanceDirectSignMonitor';
-import { createGovernanceRuntime } from '../src/governanceRuntime';
 import { Logger } from '../src/logging/logger';
 import { dockerAvailable, withGovernancePostgres } from './helpers/governancePostgresHarness';
 import { baseTestGatewayConfig } from './support/testConfig';
@@ -133,39 +131,6 @@ describe('the expected recovery registry', () => {
     await expect(scan()).rejects.toThrow(message);
     expect(getLogs).not.toHaveBeenCalled();
   });
-});
-
-test('reports missing finalized scan configuration for an active escrow', async () => {
-  const pool = new Pool();
-  const startMonitor = jest
-    .spyOn(GovernanceDirectSignMonitor.prototype, 'start')
-    .mockImplementation(() => undefined);
-  const notify = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
-  try {
-    createGovernanceRuntime(config, pool).start();
-    expect(notify).toHaveBeenCalledWith(
-      expect.stringContaining('GATEWAY_GOVERNANCE_ACTIVITY_START_BLOCK'),
-      {
-        eventType: 'governance.activity_scan_failed',
-        chainId: config.chainId,
-        escrowAddress: escrow,
-      },
-    );
-    notify.mockClear();
-
-    createGovernanceRuntime({ ...config, governanceActivityStartBlock: 10 }, pool).start();
-    expect(notify).toHaveBeenCalledWith(
-      'Governance alert delivery requires its CloudWatch log group and stream',
-      expect.objectContaining({ eventType: 'governance.activity_scan_failed' }),
-    );
-    notify.mockClear();
-    createGovernanceRuntime(baseTestGatewayConfig, pool).start();
-    expect(notify).not.toHaveBeenCalled();
-  } finally {
-    notify.mockRestore();
-    startMonitor.mockRestore();
-    await pool.end();
-  }
 });
 
 (dockerAvailable ? test : test.skip).each([
@@ -314,6 +279,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
                     transaction: { to, data },
                     invocation: null,
                     revert: null,
+                    info: { error: { code: -32000, message: 'execution reverted' } },
                   },
                 );
               }

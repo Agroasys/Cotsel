@@ -1,11 +1,11 @@
-const mockGetIngestionWatermark = jest.fn();
-const mockSetIngestionWatermark = jest.fn();
+const mockReadIngestionCursor = jest.fn();
+const mockAdvanceIngestionCursor = jest.fn();
 const mockUpsertLedgerEntryWithInitialState = jest.fn();
 const mockUpsertTreasuryClaimEvent = jest.fn();
 
 jest.mock('../src/database/queries', () => ({
-  getIngestionWatermark: mockGetIngestionWatermark,
-  setIngestionWatermark: mockSetIngestionWatermark,
+  readIngestionCursor: mockReadIngestionCursor,
+  advanceIngestionCursor: mockAdvanceIngestionCursor,
   upsertLedgerEntryWithInitialState: mockUpsertLedgerEntryWithInitialState,
   upsertTreasuryClaimEvent: mockUpsertTreasuryClaimEvent,
 }));
@@ -39,11 +39,13 @@ import type { IndexerBlockWindow } from '../src/indexer/client';
  * reorganizable evidence out, and indexer progress keeps an unindexed range
  * from being mistaken for an empty one.
  */
+const STARTED = { blockNumber: 0, losses: 0 };
+
 describe('TreasuryIngestionService read window', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetIngestionWatermark.mockResolvedValue(0);
-    mockSetIngestionWatermark.mockResolvedValue(undefined);
+    mockReadIngestionCursor.mockResolvedValue(STARTED);
+    mockAdvanceIngestionCursor.mockResolvedValue(undefined);
     mockUpsertLedgerEntryWithInitialState.mockResolvedValue({
       entry: { id: 1 },
       initialStateCreated: true,
@@ -51,9 +53,10 @@ describe('TreasuryIngestionService read window', () => {
   });
 
   it('bounds the read window by the finalized head and resumes from the block watermark', async () => {
-    mockGetIngestionWatermark.mockImplementation(async (cursor: string) =>
-      cursor === 'trade_events' ? 120 : 0,
-    );
+    mockReadIngestionCursor.mockImplementation(async (cursor: string) => ({
+      losses: 0,
+      blockNumber: cursor === 'trade_events' ? 120 : 0,
+    }));
 
     const fetchTreasuryEvents = jest
       .fn()
@@ -71,7 +74,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     const window = fetchTreasuryEvents.mock.calls[0][0] as IndexerBlockWindow;
     expect(window.fromBlock).toBe(120);
@@ -81,10 +84,11 @@ describe('TreasuryIngestionService read window', () => {
     expect(result.blockedReason).toBeNull();
     // The window was exhausted, so the next run starts past the finalized head
     // it was bounded by rather than re-reading it.
-    expect(mockSetIngestionWatermark).toHaveBeenNthCalledWith(
+    expect(mockAdvanceIngestionCursor).toHaveBeenNthCalledWith(
       1,
-      FINALIZED_BLOCK + 1,
       'trade_events',
+      expect.objectContaining({ losses: 0 }),
+      FINALIZED_BLOCK + 1,
       FINALIZED_BLOCK,
     );
   });
@@ -94,13 +98,13 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader({ finalized: null }));
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(0);
     expect(result.stableBlockNumber).toBeNull();
     expect(result.blockedReason).toMatch(/finalized head/);
     expect(fetchTreasuryEvents).not.toHaveBeenCalled();
-    expect(mockSetIngestionWatermark).not.toHaveBeenCalled();
+    expect(mockAdvanceIngestionCursor).not.toHaveBeenCalled();
   });
 
   it('bounds the window by indexer progress when the indexer lags the finalized head', async () => {
@@ -124,7 +128,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents, undefined, jest.fn().mockResolvedValue(300));
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect((fetchTreasuryEvents.mock.calls[0][0] as IndexerBlockWindow).toBlock).toBe(300);
     expect(result.stableBlockNumber).toBe(FINALIZED_BLOCK);
@@ -132,7 +136,13 @@ describe('TreasuryIngestionService read window', () => {
     expect(result.ingestedThroughBlockNumber).toBe(300);
     // Resume at 301, not past the finalized head the indexer never reached.
     expect(result.nextTradeBlockNumber).toBe(301);
-    expect(mockSetIngestionWatermark).toHaveBeenNthCalledWith(1, 301, 'trade_events', 300);
+    expect(mockAdvanceIngestionCursor).toHaveBeenNthCalledWith(
+      1,
+      'trade_events',
+      expect.objectContaining({ losses: 0 }),
+      301,
+      300,
+    );
   });
 
   it('refuses to ingest when the indexer cannot report its processed height', async () => {
@@ -140,12 +150,12 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents, undefined, jest.fn().mockResolvedValue(null));
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(0);
     expect(result.blockedReason).toMatch(/processed block height/);
     expect(fetchTreasuryEvents).not.toHaveBeenCalled();
-    expect(mockSetIngestionWatermark).not.toHaveBeenCalled();
+    expect(mockAdvanceIngestionCursor).not.toHaveBeenCalled();
   });
 
   it('uses the finalized head when the indexer has run ahead of it', async () => {
@@ -153,7 +163,7 @@ describe('TreasuryIngestionService read window', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents, undefined, jest.fn().mockResolvedValue(9_999_999));
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect((fetchTreasuryEvents.mock.calls[0][0] as IndexerBlockWindow).toBlock).toBe(
       FINALIZED_BLOCK,

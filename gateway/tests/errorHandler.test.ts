@@ -57,7 +57,7 @@ async function withServer(extraRouter: Router) {
   });
 
   const server = await new Promise<Server>((resolve) => {
-    const instance = app.listen(0, () => resolve(instance));
+    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
 
   const address = server.address();

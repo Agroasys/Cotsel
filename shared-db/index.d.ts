@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, QueryResultRow } from 'pg';
 
 export type PostgresConnectionRole = 'runtime' | 'migration';
 export type PostgresSslMode = 'disable' | 'require' | 'verify-full';
@@ -30,3 +30,9 @@ export function resolvePostgresSslConfig(
   mode?: PostgresSslMode,
 ): false | { rejectUnauthorized: boolean };
 export function createServicePool(config: ServicePoolConfig): Pool;
+/** Runs one query in a transaction that PostgreSQL itself keeps from writing. */
+export function readOnlyQuery<Row extends QueryResultRow = QueryResultRow>(
+  pool: Pick<Pool, 'connect'>,
+  text: string,
+  values?: unknown[],
+): Promise<Row[]>;

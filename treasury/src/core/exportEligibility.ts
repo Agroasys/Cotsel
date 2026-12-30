@@ -1,22 +1,25 @@
 import type { PoolClient } from 'pg';
-import {
-  isTreasuryConfirmationStage,
-  resolveSettlementConfirmationStage,
-  SettlementConfirmationState,
-} from '@agroasys/sdk';
+import { resolveSettlementConfirmationStage } from '@agroasys/sdk';
 import { PayoutState, TreasuryEntryEligibility } from '../types';
 import type { LedgerEntryForExport } from '../database/queries/ledger';
-import { ReconciliationGateService, type TradeReconciliationGate } from './reconciliationGate';
+import { ReconciliationGateService } from './reconciliationGate';
+
 import {
   ChainCanonicalityVerifier,
   type ChainCanonicalityState,
   type ChainCanonicalityVerdict,
 } from './chainCanonicality';
-import { TreasuryIngestionFreshnessService } from './ingestionFreshness';
+import {
+  TreasuryIngestionFreshnessService,
+  type IngestionFreshnessAssessment,
+} from './ingestionFreshness';
+import { scopeOfTrade, type SettlementScope } from './settlementScope';
+import { buildBlockedReasons, resolveCoverageBlockedReason } from './eligibilityBlockedReasons';
 import { canTransition } from './payout';
 import { createSettlementProvider } from './settlementProvider';
 import {
   getLatestBankPayoutConfirmation,
+  listHeldOrderV2Entries,
   markLedgerEntryCanonical,
   recordLedgerEntryOrphaned,
 } from '../database/queries';
@@ -60,86 +63,6 @@ interface CanonicalityOutcome {
   blockedReason: string | null;
 }
 
-function buildBlockedReasons(input: {
-  latestState: PayoutState | null;
-  confirmationState: SettlementConfirmationState | null;
-  reconciliationStatus: TreasuryEntryEligibility['reconciliationStatus'];
-  confirmationFailureReason: string | null;
-  reconciliationBlockedReasons: string[];
-  bankConfirmationState: 'PENDING' | 'CONFIRMED' | 'REJECTED' | null;
-  canonicalityBlockedReason: string | null;
-  ingestionBlockedReasons: string[];
-  reconciliationCoverageBlockedReason: string | null;
-}): string[] {
-  const reasons: string[] = [];
-
-  // WP-4 B-09 / FAIL-10. This is a property of the whole assessment, not of the
-  // entry: stale ingestion does not make any one entry wrong, it makes the
-  // absence of a *later* entry meaningless. Every entry therefore carries the
-  // reason, so a blocked export names the outage rather than looking like a set
-  // of individually unlucky rows.
-  reasons.push(...input.ingestionBlockedReasons);
-
-  if (input.confirmationFailureReason) {
-    reasons.push(input.confirmationFailureReason);
-  } else if (
-    !input.confirmationState ||
-    !isTreasuryConfirmationStage(input.confirmationState.stage)
-  ) {
-    reasons.push(
-      `Entry has not reached Base finalized stage${input.confirmationState ? ` (current stage: ${input.confirmationState.stage})` : ''}`,
-    );
-  }
-
-  // Depth alone never clears an entry, so the canonicality reason is kept
-  // separate from the confirmation stage above it. Reaching the finalized head
-  // says the entry is old enough; only this says it is still on the chain.
-  if (input.canonicalityBlockedReason) {
-    reasons.push(input.canonicalityBlockedReason);
-  }
-
-  if (input.reconciliationStatus !== 'CLEAR') {
-    reasons.push(...input.reconciliationBlockedReasons);
-  }
-
-  // WP-4 H-25. Kept separate from the status above: a run can be accepted,
-  // fresh and drift-free and still be evidence about a range that stops below
-  // this entry. "The run was clean" and "the run reached here" are different
-  // claims, and only the second one clears this entry.
-  if (input.reconciliationCoverageBlockedReason) {
-    reasons.push(input.reconciliationCoverageBlockedReason);
-  }
-
-  if (
-    input.latestState === 'EXTERNAL_EXECUTION_CONFIRMED' &&
-    input.bankConfirmationState !== 'CONFIRMED'
-  ) {
-    reasons.push('Confirmed external execution evidence is required before completion export.');
-  }
-
-  return Array.from(new Set(reasons));
-}
-
-/**
- * WP-4 H-25. The run's watermark is compared against the entry's own block, not
- * against the head: what matters is whether the reconciliation actually reached
- * the evidence being paid out on.
- */
-function resolveCoverageBlockedReason(
-  entryBlockNumber: number,
-  gate: TradeReconciliationGate,
-): string | null {
-  if (gate.coverageToBlock === null) {
-    return 'Reconciliation run has no chain coverage watermark, so it cannot be bound to this entry.';
-  }
-
-  if (entryBlockNumber > gate.coverageToBlock) {
-    return `Entry block ${entryBlockNumber} is beyond reconciliation run ${gate.runKey ?? 'unknown'} coverage watermark ${gate.coverageToBlock}.`;
-  }
-
-  return null;
-}
-
 function isExportableState(state: PayoutState | null): boolean {
   return state !== null && EXPORTABLE_STATES.has(state);
 }
@@ -151,6 +74,7 @@ export class TreasuryEligibilityService {
   private readonly canonicalityVerifier: ChainCanonicalityVerifier;
   private readonly canonicalityWriter: CanonicalityWriter;
   private readonly ingestionFreshness: IngestionFreshnessReader;
+  private readonly listHeldEntries: typeof listHeldOrderV2Entries;
 
   constructor(deps?: {
     provider?: SettlementHeadProvider | null;
@@ -159,6 +83,7 @@ export class TreasuryEligibilityService {
     canonicalityVerifier?: ChainCanonicalityVerifier;
     canonicalityWriter?: CanonicalityWriter;
     ingestionFreshness?: IngestionFreshnessReader;
+    listHeldEntries?: typeof listHeldOrderV2Entries;
   }) {
     this.provider = deps?.provider !== undefined ? deps.provider : createSettlementProvider();
     this.reconciliationGate = deps?.reconciliationGate ?? new ReconciliationGateService();
@@ -175,10 +100,15 @@ export class TreasuryEligibilityService {
       recordOrphaned: recordLedgerEntryOrphaned,
     };
     this.ingestionFreshness = deps?.ingestionFreshness ?? new TreasuryIngestionFreshnessService();
+    this.listHeldEntries = deps?.listHeldEntries ?? listHeldOrderV2Entries;
   }
 
-  async createSnapshotContext(): Promise<SnapshotEligibilityContext> {
-    const context = await createEligibilitySnapshotContext(this.provider, this.ingestionFreshness);
+  async createSnapshotContext(scope: SettlementScope): Promise<SnapshotEligibilityContext> {
+    const context = await createEligibilitySnapshotContext(
+      this.provider,
+      this.ingestionFreshness,
+      scope,
+    );
     await this.establishSnapshotRunAnchor(context);
     return context;
   }
@@ -195,7 +125,10 @@ export class TreasuryEligibilityService {
   async establishSnapshotRunAnchor(context: SnapshotEligibilityContext): Promise<void> {
     if (!this.reconciliationGate.snapshotRunAnchor)
       throw new Error('Reconciliation evidence is unavailable or incomplete');
-    const anchor = await this.reconciliationGate.snapshotRunAnchor({ requireImmutable: true });
+    const anchor = await this.reconciliationGate.snapshotRunAnchor({
+      scope: context.scope,
+      requireImmutable: true,
+    });
     if (anchor.evidenceVersion !== 1)
       throw new Error('Reconciliation evidence is unavailable or incomplete');
     context.reconciliationRunKey = anchor.runKey;
@@ -205,6 +138,7 @@ export class TreasuryEligibilityService {
   async verifyPublicationContext(
     context: SnapshotEligibilityContext,
     client: PoolClient,
+    clearedOrders: string[],
   ): Promise<void> {
     await verifyPublicationEvidence(
       context,
@@ -212,6 +146,15 @@ export class TreasuryEligibilityService {
       this.ingestionFreshness,
       this.reconciliationGate,
     );
+    if (clearedOrders.length === 0) return;
+    // The run cannot change, but an incident can be opened for an order after its rows were judged.
+    const gates = await this.reconciliationGate.assessTrades(clearedOrders, {
+      scope: context.scope,
+      runKey: context.reconciliationRunKey ?? undefined,
+      requireImmutable: true,
+    });
+    if (clearedOrders.some((orderKey) => gates.get(orderKey)?.status !== 'CLEAR'))
+      throw new Error('Reconciliation evidence changed during export construction');
   }
 
   /**
@@ -353,6 +296,42 @@ export class TreasuryEligibilityService {
     };
   }
 
+  /** Freshness of every scope that the entries belong to. One scope never decides about the other. */
+  private async assessIngestion(
+    entries: LedgerEntryForExport[],
+    stableBlockNumber: number | null,
+    context?: SnapshotEligibilityContext,
+  ): Promise<Map<SettlementScope, IngestionFreshnessAssessment>> {
+    const byScope = new Map<SettlementScope, IngestionFreshnessAssessment>();
+    for (const scope of new Set(entries.map((entry) => scopeOfTrade(entry.trade_id)))) {
+      if (context && context.scope !== scope)
+        throw new Error('An export cannot hold entries of another settlement scope');
+      const ingestion =
+        context?.ingestion ?? (await this.ingestionFreshness.assess(scope, { stableBlockNumber }));
+      byScope.set(scope, ingestion);
+      recordIngestionFreshness({
+        scope,
+        status: ingestion.status,
+        ageSeconds: ingestion.ageSeconds,
+        maxAgeSeconds: ingestion.maxAgeSeconds,
+        lagBlocks: ingestion.lagBlocks,
+        maxLagBlocks: ingestion.maxLagBlocks,
+        consecutiveFailureCount: ingestion.consecutiveFailureCount,
+      });
+      if (ingestion.blockedReasons.length > 0) {
+        Logger.error('Treasury eligibility blocked by stale chain-evidence ingestion', {
+          scope,
+          status: ingestion.status,
+          ageSeconds: ingestion.ageSeconds,
+          lagBlocks: ingestion.lagBlocks,
+          entryCount: entries.length,
+          blockedReasons: ingestion.blockedReasons,
+        });
+      }
+    }
+    return byScope;
+  }
+
   async assessEntries(
     entries: LedgerEntryForExport[],
     context?: SnapshotEligibilityContext,
@@ -372,31 +351,16 @@ export class TreasuryEligibilityService {
     // freshness check costs nothing extra. Readiness cannot do this -- it must
     // not depend on the settlement RPC -- which is why the assessment takes the
     // head as an option rather than reading it itself.
-    const ingestion =
-      context?.ingestion ?? (await this.ingestionFreshness.assess({ stableBlockNumber }));
-    recordIngestionFreshness({
-      status: ingestion.status,
-      ageSeconds: ingestion.ageSeconds,
-      maxAgeSeconds: ingestion.maxAgeSeconds,
-      lagBlocks: ingestion.lagBlocks,
-      maxLagBlocks: ingestion.maxLagBlocks,
-      consecutiveFailureCount: ingestion.consecutiveFailureCount,
-    });
-
-    if (ingestion.blockedReasons.length > 0) {
-      Logger.error('Treasury eligibility blocked by stale chain-evidence ingestion', {
-        status: ingestion.status,
-        ageSeconds: ingestion.ageSeconds,
-        lagBlocks: ingestion.lagBlocks,
-        entryCount: entries.length,
-        blockedReasons: ingestion.blockedReasons,
-      });
-    }
+    const ingestionByScope = await this.assessIngestion(entries, stableBlockNumber, context);
 
     const reconciliationByTradeId = await this.reconciliationGate.assessTrades(
       entries.map((entry) => entry.trade_id),
       context
-        ? { runKey: context.reconciliationRunKey ?? undefined, requireImmutable: true }
+        ? {
+            scope: context.scope,
+            runKey: context.reconciliationRunKey ?? undefined,
+            requireImmutable: true,
+          }
         : undefined,
     );
 
@@ -411,7 +375,9 @@ export class TreasuryEligibilityService {
           gate.coverageToBlock === null ||
           entry.block_number > gate.coverageToBlock ||
           gate.staleRunningRunCount > 0 ||
-          gate.status === 'UNKNOWN'
+          // The signed run of version 2 covers the whole deployment. An order that it could not decide is a
+          // finding that the export shows, not missing evidence.
+          (gate.status === 'UNKNOWN' && context.scope === 'V1')
         ) {
           throw new Error('Reconciliation evidence is unavailable or incomplete');
         }
@@ -426,6 +392,8 @@ export class TreasuryEligibilityService {
       }
     }
 
+    // Entries of version 1 too: a finding about the shared authority holds both versions.
+    const held = await this.listHeldEntries(entries.map(({ id }) => id));
     for (const entry of entries) {
       const confirmationState = heads
         ? resolveSettlementConfirmationStage(entry.block_number, heads)
@@ -449,7 +417,7 @@ export class TreasuryEligibilityService {
         blockedReasons: ['Reconciliation status could not be determined'],
       };
       const reconciliationCoverageBlockedReason = resolveCoverageBlockedReason(
-        entry.block_number,
+        entry,
         reconciliationGate,
       );
       const blockedReasons = buildBlockedReasons({
@@ -460,8 +428,17 @@ export class TreasuryEligibilityService {
         reconciliationBlockedReasons: reconciliationGate.blockedReasons,
         bankConfirmationState: latestBankConfirmation?.bank_state ?? null,
         canonicalityBlockedReason: canonicality.blockedReason,
-        ingestionBlockedReasons: ingestion.blockedReasons,
+        ingestionBlockedReasons:
+          ingestionByScope.get(scopeOfTrade(entry.trade_id))?.blockedReasons ?? [],
         reconciliationCoverageBlockedReason,
+        resolutionBlockedReasons: [
+          ...(entry.reversed_by_resolution_id
+            ? [`Entry was reversed by approved resolution ${entry.reversed_by_resolution_id}.`]
+            : []),
+          ...(held.has(entry.id)
+            ? ['The order of this entry is held for custody and security.']
+            : []),
+        ],
       });
       const eligibleForPayout = blockedReasons.length === 0;
       const eligibleForExport = eligibleForPayout && isExportableState(entry.latest_state);

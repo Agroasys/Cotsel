@@ -62,6 +62,76 @@ export type { Eip1193ProviderLike, Eip1193RequestArguments } from './wallet/eip1
 export { web3Wallet } from './wallet/wallet-provider';
 export { AgroasysEscrow__factory } from './types/typechain-types/factories/src/AgroasysEscrow.sol/AgroasysEscrow__factory';
 export { EscrowRecoveryRegistry__factory } from './types/typechain-types/factories/src/EscrowRecoveryRegistry.sol/EscrowRecoveryRegistry__factory';
+export { OrderEscrowV2__factory } from './types/typechain-types/factories/src/OrderEscrowV2.sol/OrderEscrowV2__factory';
+export type { OrderEscrowV2 } from './types/typechain-types/src/OrderEscrowV2.sol/OrderEscrowV2';
+export {
+  escrowPolicyV2,
+  ORDER_DELIVERY_TERMS_V2,
+  buildOrderAcceptanceTypedDataV2,
+  buildOrderDisputeTypedDataV2,
+  buildOrderFundingTypedDataV2,
+  hashOrderFundingV2,
+  hashOrderSettlementPolicyV2,
+  orderKeyV2,
+} from './modules/orderEscrowV2';
+export { isContractRefusal, isContractRevert } from './contractRevert';
+export { findNonceUser } from './nonceUser';
+export type { NonceOwner, NonceUser } from './nonceUser';
+export { investigateSignerAttempt } from './signerIncident';
+export type {
+  SignerAttempt,
+  SignerIncidentEvidence,
+  SignerIncidentFinding,
+  SignerIncidentWitness,
+} from './signerIncident';
+export { reportSignerIncidents, SIGNER_UNRESOLVED_AFTER_SECONDS } from './signerIncidentReport';
+export type {
+  SignerIncident,
+  SignerIncidentRecord,
+  SignerIncidentReport,
+  UnresolvedVersion1Dispatch,
+} from './signerIncidentReport';
+export { orderEventNameV2, verifyOrderEscrowV2Receipt } from './modules/orderEscrowV2Receipt';
+export {
+  encodeOrderInstructionV2,
+  hashOrderInstructionV2,
+  orderActionKeyV2,
+  parseOrderFundingBindingV2,
+  parseOrderOracleInstructionV2,
+  parseOrderRelayInstructionV2,
+} from './modules/orderInstructionV2';
+export { verifyOrderInstructionReceiptV2 } from './modules/orderInstructionReceiptV2';
+export { orderPolicyOfBindingV2 } from './modules/orderPolicyRecordV2';
+export type { OrderPolicyRecordV2 } from './modules/orderPolicyRecordV2';
+export type {
+  OrderCorrectionOutcomeV2,
+  OrderFundingBindingV2,
+  OrderInstructionV2,
+  OrderOracleActionV2,
+  OrderRelayActionV2,
+} from './modules/orderInstructionV2';
+export {
+  encodeOrderEnrollmentV2,
+  encodeOrderFundingV2,
+  orderFundingIdentityV2,
+  orderRelayExpiriesV2,
+  parseOrderFundingRequestV2,
+  verifyOrderFundingReceiptV2,
+} from './modules/orderFundingRequestV2';
+export type { OrderFundingRequestV2, OrderRelayRequestV2 } from './modules/orderFundingRequestV2';
+export { HELD_ORDER_EXECUTION, OrderExecutionHeldError } from './modules/orderExecutionGate';
+export type { OrderExecutionGate } from './modules/orderExecutionGate';
+export {
+  isCodehash,
+  OrderEscrowCodeMismatchError,
+  requireReviewedOrderEscrowCode,
+} from './modules/orderEscrowCode';
+export type {
+  OrderEscrowDomainV2,
+  OrderFundingAgreementV2,
+  OrderSettlementPolicyV2,
+} from './modules/orderEscrowV2';
+
 export { resolveRecoveryRegistry } from './modules/adminRecovery';
 export {
   encodeClearanceCertificate,

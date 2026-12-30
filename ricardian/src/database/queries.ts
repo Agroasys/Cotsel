@@ -97,6 +97,26 @@ export async function getTenantRicardianHash(
   return result.rows[0] || null;
 }
 
+/**
+ * A registration made before tenants were recorded. A hash that any tenant has since registered is
+ * not returned, because that tenant's own registration then decides who owns it.
+ */
+export async function getUntenantedRicardianHash(hash: string): Promise<RicardianHashRow | null> {
+  const result = await pool.query<RicardianHashRow>(
+    `SELECT *
+     FROM ricardian_hashes r
+     WHERE r.hash = $1 AND r.tenant_id IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM ricardian_hashes owned WHERE owned.hash = r.hash AND owned.tenant_id IS NOT NULL
+       )
+     ORDER BY r.created_at ASC, r.id ASC
+     LIMIT 1`,
+    [hash],
+  );
+
+  return result.rows[0] || null;
+}
+
 export async function consumeServiceAuthNonce(
   apiKey: string,
   nonce: string,

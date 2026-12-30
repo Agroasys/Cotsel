@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { treasurySweepBatchReference } from '@agroasys/sdk';
 import { CallerSafeError } from '@agroasys/shared-http';
 import { assertBatchAllocationAllowed } from '../../core/accountingPolicy';
 import {
@@ -23,7 +24,8 @@ import type {
 } from '../../types';
 import { pool } from '../connection';
 import { getLedgerEntryAccountingProjection } from './accountingProjections';
-import { assertLedgerEntryCanonical } from './chainCanonicality';
+import { assertLedgerEntryCanonical } from './canonicalityLocks';
+import { explainFeeUsedTwice } from './ledger';
 
 export async function createSweepBatch(data: {
   batchKey: string;
@@ -296,6 +298,11 @@ export async function addSweepBatchEntry(data: {
       throw new CallerSafeError('Ledger entry not found');
     }
     await assertLedgerEntryCanonical(client, data.ledgerEntryId);
+    if (ledgerEntry.order_v2_fee_event_id)
+      await client.query('UPDATE sweep_batches SET order_v2_reference = $2 WHERE id = $1', [
+        batch.id,
+        treasurySweepBatchReference(batch.id, batch.batch_key),
+      ]);
 
     const existingAllocation = await client.query<SweepBatchEntry>(
       `SELECT *
@@ -307,6 +314,20 @@ export async function addSweepBatchEntry(data: {
 
     if (existingAllocation.rows[0]) {
       throw new CallerSafeError('Ledger entry is already allocated to an active sweep batch');
+    }
+
+    // One batch is one withdrawal from one escrow, so it cannot pay out entries of both versions.
+    const otherVersion = await client.query(
+      `SELECT 1 FROM sweep_batch_entries allocated
+       JOIN treasury_ledger_entries entry ON entry.id = allocated.ledger_entry_id
+       WHERE allocated.sweep_batch_id = $1 AND allocated.allocation_status = 'ALLOCATED'
+         AND (entry.order_v2_fee_event_id IS NULL) <>
+             (SELECT order_v2_fee_event_id IS NULL FROM treasury_ledger_entries WHERE id = $2)
+       LIMIT 1`,
+      [data.sweepBatchId, data.ledgerEntryId],
+    );
+    if (otherVersion.rows[0]) {
+      throw new CallerSafeError('A sweep batch cannot hold fees of two escrow versions');
     }
 
     // Both rows are read inside this transaction, so the bound is checked
@@ -342,7 +363,7 @@ export async function addSweepBatchEntry(data: {
     return result.rows[0];
   } catch (error) {
     await client.query('ROLLBACK');
-    throw error;
+    throw explainFeeUsedTwice(error);
   } finally {
     client.release();
   }

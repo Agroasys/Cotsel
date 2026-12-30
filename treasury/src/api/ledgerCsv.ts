@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { LedgerEntryForExport } from '../database/queries/ledger';
-import type { EligibilitySummary } from './controller';
+import type { EligibilitySummary } from './responseSerializers';
 
 export function toCsv(entries: Array<LedgerEntryForExport & EligibilitySummary>): string {
   const headers = [

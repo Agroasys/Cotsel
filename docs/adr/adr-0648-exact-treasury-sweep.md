@@ -66,6 +66,20 @@ The replay key is the batch reference. Ordinary and emergency sweeps use the sam
 
 Recovery: Finance and Security record the incident and reconcile the swept amount. Treasury moves the batch from `APPROVED` to `VOID` and approves a replacement batch with a new batch key, which gives a new batch reference. A replay key that includes the amount would not prevent this: the early sweep reduces the available accrual.
 
+### Order escrow V2
+
+`OrderEscrowV2` has the same `claimTreasuryExact`, the same replay guard and its own recovery registry. It emits `TreasurySwept(batch, receiver, amount)`. The version 1 escrow that it names as its governance source supplies the Treasury identity and the payout receiver.
+
+The entries of a batch name one escrow. The Gateway uses that escrow for the preparation, the capability check, the resolution and the execution evidence, and it returns the address and the version. A resolution on the other escrow would report a paid batch as not executed.
+
+Before it reads or prepares anything on version 2, the Gateway compares the code at the block with `GATEWAY_ORDER_ESCROW_V2_CODEHASH`. Different code gives `409`. A node that does not answer gives `503`.
+
+Version 2 preparations are held in the code. No setting opens them. Resolution, matching and monitoring work while they are held.
+
+**The two pauses.** The claims pause stops a withdrawal in the contract. The global pause does not: it stops only payments of orders. The Gateway prepares no withdrawal during either pause. During a global pause that is a control of the Gateway only. The Treasury key, or the quorum of administrators, can still call the contract. To stop withdrawals on chain, use the claims pause. The owner must decide before activation whether a global pause has to stop withdrawals. A rule in the contract needs a new deployment.
+
+The finalized activity monitor scans version 2 separately, from `GATEWAY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK`, with its own cursor. It watches `TreasurySwept` and `EmergencyTreasurySweepApproved`. A failure of one scan does not stop the other. It does not watch the pauses and recovery proposals of version 2.
+
 ## Consequences
 
 - The exact sweep is available only on a new immutable deployment. Prior bytecode keeps its original behavior. The Gateway refuses new legacy sweep preparations. The independent matcher still supports existing eligible legacy receipts.

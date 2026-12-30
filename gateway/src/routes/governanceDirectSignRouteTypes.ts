@@ -6,7 +6,7 @@ import type { FreezeReviewStore } from '../core/freezeReviewStore';
 import type { ContainmentEvidenceService } from '../core/containmentEvidence';
 import type { AuthSessionClient } from '../core/authSessionClient';
 import type { GovernanceMutationService } from '../core/governanceMutationService';
-import type { GovernanceMutationPreflightReader } from '../core/governanceStatusService';
+import type { GovernanceMutationPreflightReader } from '../core/governanceStatusTypes';
 import type { ClearanceEpisodeReader } from '../core/governanceClearanceReview';
 import type { RegistryProtectionService } from '../core/governanceRegistryProtection';
 

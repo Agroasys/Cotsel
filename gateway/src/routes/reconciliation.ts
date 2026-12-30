@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { queues } from '../core/settlementQueue';
 import { Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
@@ -105,6 +106,7 @@ export function createReconciliationRouter(options: ReconciliationRouterOptions)
   router.get('/reconciliation', async (req, res, next) => {
     try {
       const snapshot = await options.reconciliationReadService.listReconciliation({
+        queue: parseEnum(req.query.queue, queues, 'queue'),
         tradeId: parseTradeId(req.query.tradeId),
         reconciliationStatus: parseEnum(
           req.query.reconciliationStatus,

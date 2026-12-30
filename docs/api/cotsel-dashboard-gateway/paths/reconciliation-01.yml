@@ -11,6 +11,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: queue
+          in: query
+          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group.
+          schema:
+            type: string
+            enum: [attention, delivery, execution]
         - name: tradeId
           in: query
           schema:

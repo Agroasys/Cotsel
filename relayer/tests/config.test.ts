@@ -81,3 +81,25 @@ test('new-trade signing starts stopped, preserves an explicit open policy, and r
     expect(() => loadRelayerConfig()).toThrow('must be true or false');
   });
 });
+
+test('the order escrow of version 2 is optional and differs from the other contracts', () => {
+  withEnv({}, () => expect(loadRelayerConfig().orderEscrowV2).toBeUndefined());
+  const escrowAddress = '0x3000000000000000000000000000000000000003';
+  const codehash = `0x${'c'.repeat(64)}`;
+  const complete = {
+    RELAYER_ORDER_ESCROW_V2_ADDRESS: escrowAddress,
+    RELAYER_ORDER_ESCROW_V2_CODEHASH: `0x${'C'.repeat(64)}`,
+    RELAYER_ORDER_ESCROW_V2_RPC_URL: 'https://rpc.example.test',
+  };
+  const { RELAYER_ORDER_ESCROW_V2_RPC_URL: rpcUrl } = complete;
+  withEnv(complete, () =>
+    expect(loadRelayerConfig().orderEscrowV2).toEqual({ escrowAddress, codehash, rpcUrl }),
+  );
+  const refused = (changes: Record<string, string>, message: string) =>
+    withEnv({ ...complete, ...changes }, () => expect(() => loadRelayerConfig()).toThrow(message));
+  refused({ RELAYER_ORDER_ESCROW_V2_ADDRESS: BASE_ENV.RELAYER_USDC_ADDRESS }, 'must differ');
+  // An address without its code hash or its node would be trusted without a check.
+  for (const name of Object.keys(complete)) refused({ [name]: '' }, `${name} is required`);
+  refused({ RELAYER_ORDER_ESCROW_V2_CODEHASH: '0xabc' }, '32-byte hash');
+  refused({ RELAYER_ORDER_ESCROW_V2_RPC_URL: 'http://rpc.example.test' }, 'https://');
+});

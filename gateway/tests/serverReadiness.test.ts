@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'net';
+import { OrderEscrowCodeMismatchError } from '@agroasys/sdk';
 import {
   assertGaslessRelayerServing,
   createGatewayReadinessCheck,
@@ -42,6 +43,20 @@ describe('gateway readiness', () => {
       'indexer-graphql',
     ]);
     expect(dependencies.every((dependency) => dependency.status === 'ok')).toBe(true);
+  });
+
+  test('names a wrong order escrow of version 2 as optional, because version 1 goes on', async () => {
+    const orderEscrow = async () => {
+      throw new OrderEscrowCodeMismatchError('other code');
+    };
+    const checks = { auth: ok, database: ok, governance: ok, indexer: ok };
+    const dependencies = await createReadinessCheck({ ...checks, orderEscrow })();
+
+    expect(byName(dependencies, 'order-escrow-v2')).toMatchObject({
+      status: 'unavailable',
+      required: false,
+      reason: 'mismatch',
+    });
   });
 
   test('marks a failed RPC unavailable without echoing the provider error', async () => {
@@ -162,7 +177,7 @@ describe('gasless relayer service probe', () => {
       paths.push(req.url ?? '');
       respond(res);
     });
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `https://localhost:${(server.address() as AddressInfo).port}`;
   });
 

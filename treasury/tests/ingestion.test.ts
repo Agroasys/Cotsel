@@ -1,11 +1,11 @@
-const mockGetIngestionWatermark = jest.fn();
-const mockSetIngestionWatermark = jest.fn();
+const mockReadIngestionCursor = jest.fn();
+const mockAdvanceIngestionCursor = jest.fn();
 const mockUpsertLedgerEntryWithInitialState = jest.fn();
 const mockUpsertTreasuryClaimEvent = jest.fn();
 
 jest.mock('../src/database/queries', () => ({
-  getIngestionWatermark: mockGetIngestionWatermark,
-  setIngestionWatermark: mockSetIngestionWatermark,
+  readIngestionCursor: mockReadIngestionCursor,
+  advanceIngestionCursor: mockAdvanceIngestionCursor,
   upsertLedgerEntryWithInitialState: mockUpsertLedgerEntryWithInitialState,
   upsertTreasuryClaimEvent: mockUpsertTreasuryClaimEvent,
 }));
@@ -33,11 +33,13 @@ import {
 
 import type { IndexerBlockWindow } from '../src/indexer/client';
 
+const STARTED = { blockNumber: 0, losses: 0 };
+
 describe('TreasuryIngestionService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetIngestionWatermark.mockResolvedValue(0);
-    mockSetIngestionWatermark.mockResolvedValue(undefined);
+    mockReadIngestionCursor.mockResolvedValue(STARTED);
+    mockAdvanceIngestionCursor.mockResolvedValue(undefined);
     mockUpsertLedgerEntryWithInitialState.mockResolvedValue({
       entry: { id: 1 },
       initialStateCreated: true,
@@ -62,7 +64,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    await service.ingestOnce();
+    await service.ingestOnce('V1');
 
     expect(mockUpsertLedgerEntryWithInitialState).toHaveBeenNthCalledWith(
       1,
@@ -99,7 +101,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader({ unknownBlocks: [301] }));
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect(mockUpsertLedgerEntryWithInitialState).toHaveBeenCalledTimes(1);
@@ -108,7 +110,13 @@ describe('TreasuryIngestionService', () => {
     // And claim coverage only through the last block read whole. This used to
     // record the window's target (500) regardless of where the run stopped,
     // which reported a range nothing had read as covered.
-    expect(mockSetIngestionWatermark).toHaveBeenNthCalledWith(1, 301, 'trade_events', 300);
+    expect(mockAdvanceIngestionCursor).toHaveBeenNthCalledWith(
+      1,
+      'trade_events',
+      expect.objectContaining({ losses: 0 }),
+      301,
+      300,
+    );
     expect(result.ingestedThroughBlockNumber).toBe(300);
     expect(result.windowExhausted).toBe(false);
   });
@@ -141,7 +149,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(2);
     expect(result.inserted).toBe(2);
@@ -180,7 +188,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect(result.inserted).toBe(0);
@@ -202,7 +210,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect(result.inserted).toBe(0);
@@ -231,7 +239,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(2);
     expect(result.inserted).toBe(2);
@@ -242,9 +250,10 @@ describe('TreasuryIngestionService', () => {
   });
 
   it('persists treasury claim events on their own block watermark', async () => {
-    mockGetIngestionWatermark.mockImplementation(async (cursor: string) =>
-      cursor === 'claim_events' ? 40 : 0,
-    );
+    mockReadIngestionCursor.mockImplementation(async (cursor: string) => ({
+      losses: 0,
+      blockNumber: cursor === 'claim_events' ? 40 : 0,
+    }));
     mockUpsertTreasuryClaimEvent.mockResolvedValue({
       id: 1,
       matched_sweep_batch_id: null,
@@ -272,7 +281,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, jest.fn().mockResolvedValue([]), fetchTreasuryClaimEvents);
 
-    const result = await service.ingestOnce();
+    const result = await service.ingestOnce('V1');
 
     expect(result.fetched).toBe(1);
     expect((fetchTreasuryClaimEvents.mock.calls[0][0] as IndexerBlockWindow).fromBlock).toBe(40);
@@ -284,10 +293,11 @@ describe('TreasuryIngestionService', () => {
         amountRaw: '150',
       }),
     );
-    expect(mockSetIngestionWatermark).toHaveBeenNthCalledWith(
+    expect(mockAdvanceIngestionCursor).toHaveBeenNthCalledWith(
       2,
-      FINALIZED_BLOCK + 1,
       'claim_events',
+      expect.objectContaining({ losses: 0 }),
+      FINALIZED_BLOCK + 1,
       FINALIZED_BLOCK,
     );
   });
@@ -310,7 +320,7 @@ describe('TreasuryIngestionService', () => {
     const service = makeService(chainReader());
     attachIndexer(service, fetchTreasuryEvents);
 
-    await service.ingestOnce();
+    await service.ingestOnce('V1');
 
     const call = mockUpsertLedgerEntryWithInitialState.mock.calls[0][0];
     expect(call.logAddress).toBe(LOG_ADDRESS);
@@ -334,7 +344,7 @@ describe('TreasuryIngestionService', () => {
       .mockResolvedValue([]);
     attachIndexer(service, fetchTreasuryEvents);
 
-    await service.ingestOnce();
+    await service.ingestOnce('V1');
 
     const call = mockUpsertLedgerEntryWithInitialState.mock.calls[0][0];
     expect(call.logAddress).toBeNull();
