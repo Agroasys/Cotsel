@@ -8,7 +8,7 @@ import type { Request, Router } from 'express';
 import type {
   TreasurySignerPolicyContext,
   TreasuryWorkflowClient,
-} from '../core/treasuryWorkflowService';
+} from '../core/treasuryWorkflowTypes';
 import { GatewayError } from '../errors';
 import { successResponse } from '../responses';
 import type { TreasuryWriteGuards } from './treasuryGuards';

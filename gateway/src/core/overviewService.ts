@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { ComplianceStore } from './complianceStore';
-import { EscrowGovernanceReader } from './governanceStatusService';
+import type { EscrowGovernanceReader } from './governanceStatusTypes';
 import {
   deriveIndexerFreshnessState,
   INDEXER_STALE_THRESHOLD_MS,

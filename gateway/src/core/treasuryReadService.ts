@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { formatUnits } from 'ethers';
-import type { GovernanceMutationPreflightReader } from './governanceStatusService';
+import type { GovernanceMutationPreflightReader } from './governanceStatusTypes';
 
 export interface TreasuryFreshness {
   source: 'chain_rpc';

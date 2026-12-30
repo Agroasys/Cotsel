@@ -15,7 +15,7 @@ import {
   type RegistryProtectionReviewActor,
 } from '../src/core/governanceRegistryProtection';
 import type { GovernanceTransactionVerifier } from '../src/core/governanceMutationTypes';
-import type { GovernanceMutationPreflightReader } from '../src/core/governanceStatusService';
+import type { GovernanceMutationPreflightReader } from '../src/core/governanceStatusTypes';
 import { createInMemoryIdempotencyStore } from '../src/core/idempotencyStore';
 import { createGovernanceRouter } from '../src/routes/governance';
 import { dockerAvailable, withGovernancePostgres } from './helpers/governancePostgresHarness';

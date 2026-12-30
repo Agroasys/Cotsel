@@ -14,7 +14,7 @@ import {
   requireOperatorActionCapability,
 } from '../middleware/auth';
 import { successResponse } from '../responses';
-import { GovernanceMutationPreflightReader } from '../core/governanceStatusService';
+import type { GovernanceMutationPreflightReader } from '../core/governanceStatusTypes';
 import { GovernanceMutationService } from '../core/governanceMutationService';
 import {
   GOVERNANCE_ACTION_CATEGORIES,

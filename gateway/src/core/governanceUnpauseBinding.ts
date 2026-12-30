@@ -1,6 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { GatewayError } from '../errors';
-import type { UnpauseProposalState } from './governanceStatusService';
+import type { UnpauseProposalState } from './governanceStatusTypes';
 
 export const UNPAUSE_SCOPES = ['GLOBAL', 'CLAIMS', 'TRADE'] as const;
 export interface GovernanceUnpauseBinding {

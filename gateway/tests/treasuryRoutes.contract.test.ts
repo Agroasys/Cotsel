@@ -9,7 +9,7 @@ import { createSchemaValidator, hasOperation } from '../src/openapi/contract';
 import { createTreasuryRouter } from '../src/routes/treasury';
 import type { AuthSessionClient } from '../src/core/authSessionClient';
 import type { TreasuryReadReader } from '../src/core/treasuryReadService';
-import type { TreasuryWorkflowClient } from '../src/core/treasuryWorkflowService';
+import type { TreasuryWorkflowClient } from '../src/core/treasuryWorkflowTypes';
 import { sendInProcessRequest } from './support/inProcessHttp';
 import { freshStepUp } from './support/stepUp';
 import { createTreasurySessionClient } from './support/treasurySessions';
