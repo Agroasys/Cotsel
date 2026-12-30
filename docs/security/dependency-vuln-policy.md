@@ -129,7 +129,7 @@ The dependency gate recognizes the following exact-source repairs. New findings 
 
 - `ws` resolves to patched 7.5.14 or 8.23.0 within its existing major version.
 - `cross-spawn` resolves to 7.1.1 for GHSA-w3gc-668g-rf8f.
-- The affected `minimatch` 11.x toolchain resolves to 11.0.10 for GHSA-3924-r96c-gp9w.
+- The affected `minimatch` 11.x toolchain resolves to 11.0.25 for GHSA-3924-r96c-gp9w and GHSA-p9q2-3w37-w9wr.
 - `minimatch` 9.0.9, 10.2.5 and 10.2.6 retain their public APIs. Their patches backport literal escaping from published 11.0.8 for GHSA-c859-jr93-m5j4.
 - Pattern preprocessing rejects amplification beyond its configured bound. It does not silently truncate matching alternatives.
 - `glob` 13.0.6 bounds ignore expansion at 10,000 alternatives for GHSA-qxr8-q827-836c.
