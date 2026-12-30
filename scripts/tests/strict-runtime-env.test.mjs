@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -184,6 +184,19 @@ test('safe runtime evidence masks nested key collections and preserves public fi
     loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv: {} }).redactedConfigSha256,
     result.redactedConfigSha256,
   );
+});
+
+test('an environment from before order escrow V2 still loads, with every setting of it empty', () => {
+  const root = path.resolve(import.meta.dirname, '..', '..');
+  const schemaFile = path.join(root, '.env.runtime.example');
+  const envFile = path.join(root, 'scripts/tests/fixtures/runtime.env');
+  const orderKeys = [...parseStrictEnv(readFileSync(schemaFile, 'utf8'), schemaFile).keys()].filter(
+    (key) => key.includes('_ORDER_ESCROW_V2_'),
+  );
+  assert.ok(orderKeys.length > 20);
+  assert.doesNotMatch(readFileSync(envFile, 'utf8'), /_ORDER_ESCROW_V2_/);
+  const { values } = loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv: {} });
+  for (const key of orderKeys) assert.equal(values.get(key), '', key);
 });
 
 test('historical configuration evidence never permits secret-bearing digest preimages', () => {
