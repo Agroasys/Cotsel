@@ -8,7 +8,7 @@ import {
 } from '@agroasys/shared-db/orderRunEvidence';
 import { config } from '../config';
 import { Logger } from '../utils/logger';
-import type { TradeReconciliationGate } from './reconciliationGate';
+import type { TradeReconciliationGate } from './reconciliationGateTypes';
 
 /**
  * How far the reviewed block may lie behind the clock, on top of the allowed age of a run. Finality and the indexer

@@ -17,7 +17,7 @@ import { createTreasuryReadinessCheck } from './readiness';
 import { createServiceAuthMiddleware } from './auth/serviceAuth';
 import { createProviderCallbackMiddleware } from './auth/providerCallback';
 import { createTreasuryNonceStore } from './auth/nonceStore';
-import { createOrderV2Rail } from './core/ingestion';
+import { createOrderV2Rail } from './core/orderV2Accounting';
 import { createSettlementProvider } from './core/settlementProvider';
 import { incrementAuthFailure } from './metrics/counters';
 import { treasuryRateLimitPolicy } from './httpSecurity';

@@ -1,283 +1,32 @@
-import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
-import path from 'node:path';
+import { randomBytes, randomUUID, sign } from 'node:crypto';
 import { Pool } from 'pg';
-import { runVersionedMigrations } from '@agroasys/shared-db/migrate';
 import { manifestBytes } from '@agroasys/shared-db/reconciliationEvidence';
 import type { OrderRunManifest } from '@agroasys/shared-db/orderRunEvidence';
-import type { SettlementScope } from '../src/core/settlementScope';
-import { alwaysCanonicalVerifier, recordingCanonicalityWriter } from './helpers/chainCanonicality';
-import { completeAndSealRun, testRunVerifier } from './helpers/sealedReconciliationRun';
+import {
+  ESCROW,
+  orderRunKeys,
+  startExportPublication,
+  word,
+  type ExportPublication,
+} from './helpers/exportPublication';
 
 const describePostgres = process.env.TREASURY_POSTGRES_TESTS === 'true' ? describe : describe.skip;
-const ESCROW = `0x${'e2'.repeat(20)}`;
-const word = (digit: string) => `0x${digit.repeat(64)}`;
-const orderRunKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 describePostgres('snapshot evidence publication across databases', () => {
-  const suffix = randomBytes(6).toString('hex');
-  const treasuryName = `publication_t_${suffix}`;
-  const reconciliationName = `publication_r_${suffix}`;
-  const readerRole = `publication_reader_${suffix}`;
-  const runtimeRole = `publication_runtime_${suffix}`;
-  const connection = {
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: Number(process.env.DB_PORT || 5432),
-    user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD || 'postgres',
-  };
-  const admin = new Pool({ ...connection, database: 'postgres' });
+  let publication: ExportPublication;
   let treasury: Pool;
-  /** The exports are built with exactly the rights of the running service. */
-  let runtime: Pool;
   let reconciliation: Pool;
-  let reader: Pool;
-  let closeService: () => Promise<void>;
-  let service: import('../src/core/reconciliationGate').ReconciliationGateService;
-  let build: (
-    key: string,
-    mode?:
-      | 'incident'
-      | 'rewind'
-      | 'hold'
-      | 'shared-hold'
-      | 'drift'
-      | 'disabled'
-      | 'ingestion'
-      | 'ingestion-expiry'
-      | 'reconciliation-expiry'
-      | 'marker-once'
-      | 'marker-always'
-      | 'source-race',
-    scope?: SettlementScope,
-  ) => Promise<boolean>;
-  let nowOffset = 0;
-  let reconciliationOffset = 0;
-  const ingestionMaxAge = 900;
-  let mutationRejected = false;
-  let publications = 0;
-  /** What an orphaning does to the cursor. The run before it stays recorded as a success. */
-  const moveCursorBack = (scope: SettlementScope) =>
-    treasury.query(
-      'UPDATE treasury_ingestion_state SET next_block_number=100 WHERE cursor_name=$1',
-      [scope === 'V2' ? 'order_v2_fee_events' : 'trade_events'],
-    );
-
+  let build: ExportPublication['build'];
+  let loseFee: ExportPublication['loseFee'];
+  let state: ExportPublication['state'];
   beforeAll(async () => {
-    await admin.query(`CREATE DATABASE "${treasuryName}"`);
-    await admin.query(`CREATE DATABASE "${reconciliationName}"`);
-    await admin.query(
-      `CREATE ROLE "${readerRole}" LOGIN PASSWORD 'fixture-password' NOSUPERUSER NOBYPASSRLS`,
-    );
-    await admin.query(
-      `CREATE ROLE "${runtimeRole}" LOGIN PASSWORD 'fixture-password' NOSUPERUSER NOBYPASSRLS`,
-    );
-    treasury = new Pool({
-      ...connection,
-      database: treasuryName,
-      options: '-c app.service_name=treasury',
-    });
-    runtime = new Pool({
-      ...connection,
-      database: treasuryName,
-      user: runtimeRole,
-      password: 'fixture-password',
-      application_name: 'snapshot-publication-test',
-      options: '-c app.service_name=treasury',
-    });
-    reconciliation = new Pool({
-      ...connection,
-      database: reconciliationName,
-      options: '-c app.service_name=reconciliation',
-    });
-    for (const [pool, name] of [
-      [treasury, 'treasury'],
-      [reconciliation, 'reconciliation'],
-    ] as const) {
-      await runVersionedMigrations({
-        pool,
-        serviceName: name,
-        manifestPath: path.resolve(__dirname, `../../${name}/src/database/migrations.json`),
-        runtimeDbUser: name === 'treasury' ? runtimeRole : 'postgres',
-      });
-    }
-    await reconciliation.query(`GRANT USAGE ON SCHEMA public TO "${readerRole}"`);
-    await reconciliation.query(
-      `GRANT SELECT ON reconcile_runs, reconcile_run_trades, reconcile_drifts, reconcile_run_manifests,
-        reconcile_order_runs, reconcile_order_containments TO "${readerRole}"`,
-    );
-    reader = new Pool({
-      ...connection,
-      database: reconciliationName,
-      user: readerRole,
-      password: 'fixture-password',
-      options: '-c app.service_name=reconciliation',
-    });
-    await treasury.query(`INSERT INTO treasury_ledger_entries (entry_key,trade_id,tx_hash,block_number,event_name,component_type,amount_raw,source_timestamp,created_at,canonicality_state)
-      SELECT 'race-'||n,'trade-'||n,'tx-'||n,100,'fee','PLATFORM_FEE','42',TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01','ORPHANED' FROM generate_series(1,501) n`);
-    await treasury.query(
-      `UPDATE treasury_ingestion_state SET next_block_number=111,last_ingested_through_block_number=110,last_success_at=NOW() WHERE cursor_name IN ('trade_events','claim_events')`,
-    );
-    const run = await reconciliation.query(
-      "INSERT INTO reconcile_runs (run_key,mode,status) VALUES ('published','ONCE','RUNNING') RETURNING id",
-    );
-    await reconciliation.query(
-      "INSERT INTO reconcile_run_trades (run_id,run_key,trade_id) SELECT $1,'published','trade-'||n FROM generate_series(1,501) n",
-      [run.rows[0].id],
-    );
-    await completeAndSealRun(
-      reconciliation,
-      'published',
-      "UPDATE reconcile_runs SET status='COMPLETED',completed_at=NOW() AT TIME ZONE 'UTC',coverage_from_block=0,coverage_to_block=110,coverage_complete=true WHERE run_key='published'",
-    );
-    Object.assign(process.env, {
-      PORT: '3200',
-      DB_HOST: connection.host,
-      DB_PORT: String(connection.port),
-      DB_NAME: treasuryName,
-      DB_USER: connection.user,
-      DB_PASSWORD: connection.password,
-      INDEXER_GRAPHQL_URL: 'http://127.0.0.1:3100/graphql',
-    });
-    const { ReconciliationGateService } = await import('../src/core/reconciliationGate');
-    const { TreasuryEligibilityService } = await import('../src/core/exportEligibility');
-    const { TreasuryIngestionFreshnessService } = await import('../src/core/ingestionFreshness');
-    const { listIngestionCursorStates } = await import('../src/database/queries/ingestion');
-    const { ExportSnapshotStore } = await import('../src/database/exportSnapshotStore');
-    const { ExportSnapshotBuilder } = await import('../src/core/exportSnapshotBuilder');
-    closeService = (await import('../src/database/connection')).closeConnection;
-    service = new ReconciliationGateService({
-      pool: reader,
-      verifyRun: testRunVerifier,
-      orderV2: {
-        chainId: 84532,
-        escrowAddress: ESCROW,
-        codehash: word('e'),
-        publicKeys: new Map([['key', orderRunKeys.publicKey]]),
-      },
-      now: () => new Date(Date.now() + reconciliationOffset),
-    });
-    build = async (key, mode, scope = 'V1') => {
-      let reads = 0;
-      const freshness = new TreasuryIngestionFreshnessService({
-        reader: { listStates: (names) => listIngestionCursorStates(names, runtime) },
-        now: () => new Date(Date.now() + nowOffset),
-        maxAgeSeconds: ingestionMaxAge,
-      });
-      const eligibility = new TreasuryEligibilityService({
-        ...(scope === 'V2'
-          ? {
-              canonicalityVerifier: alwaysCanonicalVerifier(),
-              canonicalityWriter: recordingCanonicalityWriter().writer,
-            }
-          : {}),
-        provider: {
-          getBlock: async (tag) => {
-            const transactions = await treasury.query(
-              "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='snapshot-publication-test' AND state='idle in transaction'",
-            );
-            expect(transactions.rows[0].count).toBe('0');
-            return {
-              number: tag === 'latest' ? 120 : tag === 'safe' ? 115 : 110,
-              hash: `0x${'ab'.repeat(32)}`,
-            };
-          },
-        },
-        reconciliationGate: {
-          snapshotRunAnchor: (selection) => service.snapshotRunAnchor(selection),
-          assessTrades: async (ids, selection) => {
-            const result = await service.assessTrades(ids, selection);
-            if (++reads === 4) {
-              if (mode === 'drift' || mode === 'disabled') {
-                if (mode === 'disabled')
-                  await reconciliation.query(
-                    'ALTER TABLE reconcile_drifts DISABLE TRIGGER reconcile_published_child_guard',
-                  );
-                try {
-                  await reconciliation.query(
-                    "INSERT INTO reconcile_drifts (run_id,run_key,trade_id,severity,mismatch_code) SELECT id,run_key,'trade-501','CRITICAL','AMOUNT_MISMATCH' FROM reconcile_runs WHERE run_key='published'",
-                  );
-                } catch (error) {
-                  mutationRejected =
-                    (error as Error).message === 'reconcile_published_evidence_is_immutable';
-                }
-              }
-              if (mode === 'ingestion')
-                await treasury.query(
-                  'UPDATE treasury_ingestion_state SET consecutive_failure_count=1',
-                );
-            }
-            return result;
-          },
-        },
-        ingestionFreshness: {
-          assess: async (scope, options) => {
-            // Only the last check before publication reads through the publishing connection.
-            if ((mode === 'hold' || mode === 'shared-hold') && options?.executor)
-              await treasury.query(
-                `INSERT INTO treasury_order_v2_resolutions
-                   (order_v2_fee_event_id,action,finding,reason,evidence_reference,proposed_by)
-                 SELECT id,'ESCALATE',$2,'test','test','maker'
-                 FROM treasury_order_v2_fee_events WHERE order_key=$1`,
-                [
-                  word(scope === 'V2' ? '7' : '8'),
-                  mode === 'hold' ? 'UNCERTAIN_SIGNING' : 'COMPROMISED_AUTHORITY',
-                ],
-              );
-            if (mode === 'rewind' && options?.executor) await moveCursorBack(scope);
-            if (mode === 'incident' && options?.executor)
-              await reconciliation.query(
-                `INSERT INTO reconcile_order_containments (incident_reference,chain_id,escrow_address,order_key,
-                   episode,state,codes,findings,last_reviewed_block)
-                 VALUES ('RECON-20261228-0A0B0C0D',84532,$1,$2,1,'CONTAINED','{TEST}','[]',110)`,
-                [ESCROW, word('7')],
-              );
-            return freshness.assess(scope, options);
-          },
-        },
-      });
-      const verifyPublication = eligibility.verifyPublicationContext.bind(eligibility);
-      eligibility.verifyPublicationContext = async (context, client, clearedOrders) => {
-        if (mode === 'ingestion-expiry') nowOffset = 901000;
-        if (mode === 'reconciliation-expiry') reconciliationOffset = 901000;
-        if (mode === 'source-race')
-          await treasury.query('UPDATE treasury_ledger_entries SET trade_id=trade_id||$1', [
-            '-moved',
-          ]);
-        if (mode === 'marker-once' || mode === 'marker-always') {
-          publications += 1;
-          if (publications === 1 || mode === 'marker-always')
-            await treasury.query('UPDATE payout_lifecycle_events SET note=note WHERE FALSE');
-        }
-        await verifyPublication(context, client, clearedOrders);
-      };
-      // One caller may keep ten exports.
-      const caller = `publication-review-${scope}-${mode ?? 'plain'}`;
-      const store = new ExportSnapshotStore(runtime);
-      const job = await store.create(caller, key, new Date('2001-01-01'), scope);
-      try {
-        return await new ExportSnapshotBuilder(runtime, eligibility).build(job.id, 6000);
-      } catch (error) {
-        expect((await store.get(caller, job.id))?.status).toBe('FAILED');
-        throw error;
-      }
-    };
+    publication = await startExportPublication();
+    ({ treasury, reconciliation, build, loseFee, state } = publication);
   }, 60000);
-
-  afterAll(async () => {
-    await closeService?.();
-    await reader?.end();
-    await runtime?.end();
-    await treasury?.end();
-    await reconciliation?.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${treasuryName}"`);
-    await admin.query(`DROP DATABASE IF EXISTS "${reconciliationName}"`);
-    await admin.query(`DROP ROLE IF EXISTS "${readerRole}"`);
-    await admin.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
-    await admin.end();
-  });
+  afterAll(() => publication?.stop());
 
   test('blocks a first-batch drift mutation while publishing 501 retained decisions', async () => {
     expect(await build('immutable', 'drift')).toBe(true);
-    expect(mutationRejected).toBe(true);
+    expect(state.mutationRejected).toBe(true);
     const result = await treasury.query(
       "SELECT count(*) FROM treasury_export_rows WHERE eligibility->'reconciliationEvidence'->>'status'='CLEAR'",
     );
@@ -461,7 +210,7 @@ describePostgres('snapshot evidence publication across databases', () => {
 
       const runKey = await publish();
       // A fee left the chain, and its blocks were not read again yet. Payouts are judged entry by entry and go on.
-      await moveCursorBack('V2');
+      await loseFee();
       await expect(build('v2-lost', undefined, 'V2')).rejects.toThrow('Ingestion evidence');
       await setCursor('0 seconds');
       await expect(build('v2-loses', 'rewind', 'V2')).rejects.toThrow('Ingestion evidence');
@@ -542,7 +291,10 @@ describePostgres('snapshot evidence publication across databases', () => {
   });
 
   test('never waits on a financial writer during publication', async () => {
-    const writerPool = new Pool({ ...connection, database: treasuryName });
+    const writerPool = new Pool({
+      ...publication.connection,
+      database: publication.treasuryName,
+    });
     const blocker = await writerPool.connect();
     try {
       await blocker.query('BEGIN');
@@ -558,7 +310,7 @@ describePostgres('snapshot evidence publication across databases', () => {
     try {
       await expect(build('ingestion-expiry', 'ingestion-expiry')).rejects.toThrow(/stale/);
     } finally {
-      nowOffset = 0;
+      state.nowOffset = 0;
     }
   });
   test('rechecks reconciliation age after the full source comparison', async () => {
@@ -567,18 +319,18 @@ describePostgres('snapshot evidence publication across databases', () => {
         /stale|unavailable or incomplete/,
       );
     } finally {
-      reconciliationOffset = 0;
+      state.reconciliationOffset = 0;
     }
   });
   test('publishes beside one write that does not change its rows, and gives up when they never stop', async () => {
-    publications = 0;
+    state.publications = 0;
     expect(await build('marker-once', 'marker-once')).toBe(true);
-    expect(publications).toBe(2);
-    publications = 0;
+    expect(state.publications).toBe(2);
+    state.publications = 0;
     await expect(build('marker-always', 'marker-always')).rejects.toThrow(
       'Captured ledger sources changed',
     );
-    expect(publications).toBe(3);
+    expect(state.publications).toBe(3);
   });
   test('rejects a source write between the comparison and publication locks', async () => {
     await expect(build('source-race', 'source-race')).rejects.toThrow(

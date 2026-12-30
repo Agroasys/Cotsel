@@ -12,7 +12,7 @@ import { TreasuryEligibilityService } from '../src/core/exportEligibility';
 import type {
   ReconciliationRunAnchor,
   TradeReconciliationGate,
-} from '../src/core/reconciliationGate';
+} from '../src/core/reconciliationGateTypes';
 import {
   alwaysCanonicalVerifier,
   recordingCanonicalityWriter,

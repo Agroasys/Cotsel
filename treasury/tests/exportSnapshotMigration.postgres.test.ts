@@ -8,7 +8,7 @@ import type { LedgerEntryForExport } from '../src/database/queries/ledger';
 import type { TreasuryEntryEligibility } from '../src/types';
 import type { TreasuryEligibilityService } from '../src/core/exportEligibility';
 import type { SnapshotEligibilityContext } from '../src/core/exportEligibilityContext';
-import type { TradeReconciliationGate } from '../src/core/reconciliationGate';
+import type { TradeReconciliationGate } from '../src/core/reconciliationGateTypes';
 import type { ChainCanonicalityVerifier } from '../src/core/chainCanonicality';
 import { freshIngestion } from './helpers/ingestionFreshness';
 import { assertEligibleSnapshotPages } from './helpers/assertSnapshotPages';

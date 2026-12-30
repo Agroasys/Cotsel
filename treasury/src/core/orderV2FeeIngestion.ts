@@ -13,7 +13,6 @@ import {
 } from '../database/queries';
 import { Logger } from '../utils/logger';
 import type { ChainCanonicalityVerifier } from './chainCanonicality';
-import { ORDER_V2_FEE_CURSOR } from './ingestionCursors';
 import type { OrderV2EventLocation, OrderV2IndexerClient } from '../indexer/orderV2Client';
 import type { OrderV2Deployment, OrderV2FeeReader } from './orderV2Fees';
 
@@ -54,7 +53,6 @@ export class OrderV2FeeIngestion {
       await recordOrderV2FeeEventOrphaned({
         feeEventId: event.id,
         verdict,
-        cursorName: ORDER_V2_FEE_CURSOR,
         actor: 'treasury-ingestion',
       });
       Logger.error('Order escrow V2 fee event orphaned by chain reorganization', {

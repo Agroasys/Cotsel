@@ -32,7 +32,8 @@ import {
 } from '../database/queries/ingestion';
 import { recordIngestionFreshness, recordIngestionRunOutcome } from '../metrics/counters';
 import { Logger } from '../utils/logger';
-import { TreasuryIngestionService, type TreasuryIngestionResult } from './ingestion';
+import { TreasuryIngestionService } from './ingestion';
+import { type TreasuryIngestionResult } from './ingestionResult';
 import { TreasuryIngestionFreshnessService } from './ingestionFreshness';
 import type { IngestionFreshnessReader } from './exportEligibilityContext';
 import { configuredScopes, SCOPE_CURSORS, type SettlementScope } from './settlementScope';

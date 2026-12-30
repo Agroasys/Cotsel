@@ -6,7 +6,6 @@ import { ORDER_V2_FEE_CURSOR } from '../../core/ingestionCursors';
 import type { OrderV2EvidenceMarks, OrderV2Liability } from '../../types';
 import type { PoolClient } from 'pg';
 import { pool } from '../connection';
-import { getIngestionWatermark } from './ingestion';
 import { writeLedgerEntry } from './ledger';
 
 type Escrow = Pick<OrderV2Deployment, 'chainId' | 'escrowAddress'>;
@@ -133,66 +132,6 @@ export async function findNewestOrderV2FeeEvent({ chainId, escrowAddress }: Escr
     [chainId, escrowAddress],
   );
   return result.rows[0] ?? null;
-}
-
-/** Where a run starts, and how many fees had left the chain by then. */
-export interface OrderV2Cursor {
-  blockNumber: number;
-  orphanedFees: number;
-}
-
-const COUNT_ORPHANED =
-  'SELECT count(*)::int AS count FROM treasury_order_v2_fee_events WHERE orphaned_at IS NOT NULL';
-
-export async function readOrderV2Cursor(cursorName: string): Promise<OrderV2Cursor> {
-  // Counted first. An orphaning between the two reads then stops the run, which is safe.
-  const orphaned = await pool.query<{ count: number }>(COUNT_ORPHANED);
-  return {
-    orphanedFees: orphaned.rows[0].count,
-    blockNumber: await getIngestionWatermark(cursorName),
-  };
-}
-
-/**
- * Saves how far a run came, unless a fee was orphaned since it started: that fee must be read again, and the run
- * may have passed it. An orphaning writes the cursor as its last step, so it and this function wait for each other.
- */
-export async function advanceOrderV2Cursor(
-  cursorName: string,
-  started: OrderV2Cursor,
-  nextBlockNumber: number,
-  lastIngestedThroughBlockNumber: number | null,
-): Promise<void> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const cursor = await client.query<{ next_block_number: number }>(
-      'SELECT next_block_number FROM treasury_ingestion_state WHERE cursor_name = $1 FOR UPDATE',
-      [cursorName],
-    );
-    const orphaned = await client.query<{ count: number }>(COUNT_ORPHANED);
-    if (
-      cursor.rows[0]?.next_block_number !== started.blockNumber ||
-      orphaned.rows[0].count !== started.orphanedFees
-    )
-      throw new Error(
-        'Order escrow V2 blocks must be read again, because the chain or the cursor changed',
-      );
-    await client.query(
-      `UPDATE treasury_ingestion_state
-       SET next_block_number = $2,
-           last_ingested_through_block_number = COALESCE($3, last_ingested_through_block_number),
-           updated_at = NOW()
-       WHERE cursor_name = $1`,
-      [cursorName, nextBlockNumber, lastIngestedThroughBlockNumber],
-    );
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 /**

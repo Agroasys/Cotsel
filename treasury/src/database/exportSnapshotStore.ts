@@ -163,7 +163,7 @@ export class ExportSnapshotStore {
    * states the order escrow V2 money that it left out. Version 1 leaves out all of it. Version 2 leaves out the fees
    * that were not in the books at the cutoff, also when an approved resolution booked them later.
    */
-  async capture(jobId: string, owner: string, maxRows: number): Promise<OmittedOrderV2> {
+  async capture(jobId: string, owner: string, maxRows: number): Promise<void> {
     if (!Number.isSafeInteger(maxRows) || maxRows <= 5000 || maxRows > 1000000)
       throw new Error('Export job limit must be between 5001 and 1000000');
     const client = await this.db.connect();
@@ -182,24 +182,6 @@ export class ExportSnapshotStore {
         [job.cutoff, job.scope],
       );
       const { count, total } = totals.rows[0];
-      const omitted = await client.query<OmittedOrderV2>(
-        `SELECT e.count AS "entryCount", e.total AS "entryAmountRaw",
-                q.count AS "quarantinedFeeCount", q.total AS "quarantinedFeeAmountRaw"
-         FROM (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
-               FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NOT NULL
-                 AND canonicality_state <> 'ORPHANED' AND reversed_by_resolution_id IS NULL AND $2 = 'V1') e,
-              (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
-               FROM treasury_order_v2_fee_events fee
-               WHERE disposition <> 'SWEPT' AND orphaned_at IS NULL
-                 -- The fee was known at the cutoff, if only in a block that was replaced afterwards.
-                 AND EXISTS (SELECT 1 FROM treasury_order_v2_fee_events known
-                   WHERE known.chain_id = fee.chain_id AND known.escrow_address = fee.escrow_address
-                     AND known.order_key = fee.order_key AND known.created_at <= $1)
-                 AND NOT EXISTS (SELECT 1 FROM treasury_ledger_entries entry
-                   WHERE entry.order_v2_fee_event_id = fee.id AND entry.reversed_by_resolution_id IS NULL
-                     AND entry.created_at <= $1)) q`,
-        [job.cutoff, job.scope],
-      );
       if (BigInt(count) > BigInt(maxRows)) throw new Error('Export job size limit exceeded');
       await client.query(
         `INSERT INTO treasury_export_rows (job_id, attempt, position, ledger_entry_id, captured_row, source_evidence)
@@ -217,7 +199,6 @@ export class ExportSnapshotStore {
         [jobId, count, total],
       );
       await client.query('COMMIT');
-      return omitted.rows[0];
     } catch (error) {
       await client.query('ROLLBACK');
       await client.query(
@@ -235,5 +216,28 @@ export class ExportSnapshotStore {
     } finally {
       client.release();
     }
+  }
+
+  /** Money of version 2 that was known at the cutoff and that the rows of this export do not have. */
+  async readOmittedOrderV2(cutoff: Date, scope: SettlementScope): Promise<OmittedOrderV2> {
+    const omitted = await this.db.query<OmittedOrderV2>(
+      `SELECT e.count AS "entryCount", e.total AS "entryAmountRaw",
+                q.count AS "quarantinedFeeCount", q.total AS "quarantinedFeeAmountRaw"
+         FROM (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
+               FROM treasury_ledger_entries WHERE created_at <= $1 AND order_v2_fee_event_id IS NOT NULL
+                 AND canonicality_state <> 'ORPHANED' AND reversed_by_resolution_id IS NULL AND $2 = 'V1') e,
+              (SELECT COUNT(*)::text AS count, COALESCE(SUM(amount_raw::numeric), 0)::text AS total
+               FROM treasury_order_v2_fee_events fee
+               WHERE disposition <> 'SWEPT' AND orphaned_at IS NULL
+                 -- The fee was known at the cutoff, if only in a block that was replaced afterwards.
+                 AND EXISTS (SELECT 1 FROM treasury_order_v2_fee_events known
+                   WHERE known.chain_id = fee.chain_id AND known.escrow_address = fee.escrow_address
+                     AND known.order_key = fee.order_key AND known.created_at <= $1)
+                 AND NOT EXISTS (SELECT 1 FROM treasury_ledger_entries entry
+                   WHERE entry.order_v2_fee_event_id = fee.id AND entry.reversed_by_resolution_id IS NULL
+                     AND entry.created_at <= $1)) q`,
+      [cutoff, scope],
+    );
+    return omitted.rows[0];
   }
 }

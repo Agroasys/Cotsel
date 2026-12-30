@@ -326,7 +326,7 @@ describePostgres('order escrow V2 fees (postgres)', () => {
   describe('when a fee is orphaned during a run', () => {
     const CURSOR = 'order_v2_fee_events';
     const setCursor = async (block: number) => {
-      await queries.readOrderV2Cursor(CURSOR);
+      await queries.readIngestionCursor(CURSOR);
       await database.query(
         'UPDATE treasury_ingestion_state SET next_block_number = $2 WHERE cursor_name = $1',
         [CURSOR, block],
@@ -349,16 +349,16 @@ describePostgres('order escrow V2 fees (postgres)', () => {
         chain.fund(order, 5, FEES);
         chain.releaseOrigin(order, 20, TOTAL);
         await setCursor(startedAt);
-        const started = await queries.readOrderV2Cursor(CURSOR);
+        const started = await queries.readIngestionCursor(CURSOR);
         await ingest();
         await orphanFirst();
-        await expect(queries.advanceOrderV2Cursor(CURSOR, started, 501, 500)).rejects.toThrow(
+        await expect(queries.advanceIngestionCursor(CURSOR, started, 501, 500)).rejects.toThrow(
           /must be read again/,
         );
-        const next = await queries.readOrderV2Cursor(CURSOR);
+        const next = await queries.readIngestionCursor(CURSOR);
         expect(next.blockNumber).toBeLessThanOrEqual(20);
-        await queries.advanceOrderV2Cursor(CURSOR, next, 501, 500);
-        expect((await queries.readOrderV2Cursor(CURSOR)).blockNumber).toBe(501);
+        await queries.advanceIngestionCursor(CURSOR, next, 501, 500);
+        expect((await queries.readIngestionCursor(CURSOR)).blockNumber).toBe(501);
       },
     );
 
@@ -393,7 +393,8 @@ describePostgres('order escrow V2 fees (postgres)', () => {
         );
       });
       await orphaned;
-      expect((await queries.readOrderV2Cursor(CURSOR)).blockNumber).toBe(20);
+      // No earlier fee proves where the chains part, so everything is read again.
+      expect((await queries.readIngestionCursor(CURSOR)).blockNumber).toBe(0);
     });
 
     it('waits for a worker that locks the cursors in another order', async () => {
@@ -426,7 +427,8 @@ describePostgres('order escrow V2 fees (postgres)', () => {
         worker.release();
       }
       expect(await orphaned).toMatchObject({ evidenceId: expect.any(Number) });
-      expect((await queries.readOrderV2Cursor(CURSOR)).orphanedFees).toBe(1);
+      // One piece of evidence for each component of the fee.
+      expect((await queries.readIngestionCursor(CURSOR)).losses).toBe(3);
     });
 
     it('sets the same earning apart when it is read again before the orphaning is committed', async () => {

@@ -16,6 +16,7 @@ function cursor(overrides: Partial<IngestionCursorState> & { cursorName: string 
   return {
     nextBlockNumber: 900,
     lastIngestedThroughBlockNumber: 880,
+    lossSeenAtBlockNumber: null,
     lastAttemptAt: NOW,
     lastSuccessAt: NOW,
     lastBlockedReason: null,
@@ -69,21 +70,14 @@ describe('TreasuryIngestionFreshnessService', () => {
   });
 
   it('says when blocks must be read again, and still lets payouts go on', async () => {
-    const wentBack = { nextBlockNumber: 500, lastIngestedThroughBlockNumber: 880 };
-    const assess = (scope: 'V1' | 'V2', state: Partial<IngestionCursorState>) =>
+    const assess = (nextBlockNumber: number) =>
       makeService(
-        (scope === 'V1' ? ['trade_events', 'claim_events'] : ['order_v2_fee_events']).map(
-          (cursorName) => cursor({ cursorName, ...state }),
+        ['trade_events', 'claim_events'].map((cursorName) =>
+          cursor({ cursorName, nextBlockNumber, lossSeenAtBlockNumber: 880 }),
         ),
-      ).assess(scope, { stableBlockNumber: 900 });
-    for (const scope of ['V1', 'V2'] as const) {
-      expect(await assess(scope, {})).toMatchObject({ status: 'FRESH', isCatchingUp: false });
-      expect(await assess(scope, wentBack)).toMatchObject({ status: 'FRESH', isCatchingUp: true });
-    }
-    // The first part of a second reading moves the coverage back as well, so only the partial run shows it.
-    const partial = { lastPartialReason: 'limit' };
-    expect(await assess('V2', partial)).toMatchObject({ isCatchingUp: true });
-    expect(await assess('V1', partial)).toMatchObject({ isCatchingUp: false });
+      ).assess('V1', { stableBlockNumber: 900 });
+    expect(await assess(880)).toMatchObject({ status: 'FRESH', isCatchingUp: true });
+    expect(await assess(881)).toMatchObject({ status: 'FRESH', isCatchingUp: false });
   });
 
   it('blocks when the last completed run is older than the freshness threshold', async () => {

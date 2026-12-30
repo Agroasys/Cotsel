@@ -90,7 +90,7 @@
       "version": "202612290013",
       "name": "order_v2_fee_recovery",
       "file": "013_order_v2_fee_recovery.sql",
-      "sha256": "b03ce47b0a19337050ea10836d7f4585340478f5cfe58602742dda981e0517a1",
+      "sha256": "a8c21d7fa043b1e9a8d18497368c15d911ff1c1ca13ad071474f1733c986a786",
       "schema_sha256": "7f06814620707a00b55fe4e3fa6e5b6360914387a0e76ec424a13e5a79d00ad2"
     }
   ]

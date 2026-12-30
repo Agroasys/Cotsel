@@ -1,7 +1,7 @@
 import type {
   ReconciliationRunAnchor,
   TradeReconciliationGate,
-} from '../../src/core/reconciliationGate';
+} from '../../src/core/reconciliationGateTypes';
 
 export function snapshotReconciliationFixture(): {
   snapshotRunAnchor(): Promise<ReconciliationRunAnchor>;

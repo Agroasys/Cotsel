@@ -313,7 +313,8 @@ Changes to this source:
 - The 29 December release adds the Oracle loss review, order run and Treasury fee migrations. The earlier source `e14cf413` refuses these databases.
   The Treasury exports of this source leave the fees of version 2 out, and it records no chain verdict about them.
   It refuses a new withdrawal, payout step or partner handoff of these fees, and it still records what a bank or a
-  partner reports.
+  partner reports about a handoff that exists. A report without a matched withdrawal, or with a reference that is used
+  already, is refused and not kept. Keep such a report outside the service.
   A hold of custody and security stops the fees of version 1 here as well.
 - The 27 December release adds the indexer rebuild hold. Both releases must accept this migration before deployment.
 - The 26 December release added the Gateway nonce policy and indexer replay evidence. The earlier source `d5d50daf` refuses these migrations.

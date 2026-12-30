@@ -32,7 +32,7 @@ process.env.INDEXER_GRAPHQL_URL =
   process.env.INDEXER_GRAPHQL_URL || 'http://127.0.0.1:3100/graphql';
 
 import { TreasuryIngestionWorker } from '../src/core/ingestionWorker';
-import type { TreasuryIngestionResult } from '../src/core/ingestion';
+import type { TreasuryIngestionResult } from '../src/core/ingestionResult';
 import type { IngestionFreshnessAssessment } from '../src/core/ingestionFreshness';
 
 const WORKER_IDENTITY = 'treasury-test:1';

@@ -3,7 +3,6 @@
  *
  * What an export says about order escrow V2 fees that were known at its cutoff and booked only after it.
  */
-import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import {
   applyTreasuryTestEnv,
@@ -98,16 +97,10 @@ describePostgres('order escrow V2 fees at the cutoff of an export', () => {
     return result.rows[0].now as Date;
   };
   /** What the exports of both versions say that they leave out at this cutoff. */
-  const omittedAt = async (cutoff: Date) => {
-    const omitted = [];
-    for (const scope of ['V1', 'V2'] as const) {
-      const job = await store.create(`cutoff-${(next += 1)}`, 'key', cutoff, scope);
-      const owner = randomUUID();
-      await store.claim(job.id, owner, 60);
-      omitted.push(await store.capture(job.id, owner, 6000));
-    }
-    return { V1: omitted[0], V2: omitted[1] };
-  };
+  const omittedAt = async (cutoff: Date) => ({
+    V1: await store.readOmittedOrderV2(cutoff, 'V1'),
+    V2: await store.readOmittedOrderV2(cutoff, 'V2'),
+  });
   const NOTHING = {
     entryCount: '0',
     entryAmountRaw: '0',

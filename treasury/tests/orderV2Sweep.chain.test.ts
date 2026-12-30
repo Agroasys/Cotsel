@@ -325,7 +325,7 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
       metadata: {},
     });
     expect(await unread(endsWithLast)).toBe(1);
-    await queries.readOrderV2Cursor(cursor);
+    await queries.readIngestionCursor(cursor);
     // Another event can still come in the same second.
     await readThrough(last.number);
     expect(await unread(endsWithLast)).toBe(1);
@@ -347,7 +347,7 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
       send: (from: Wallet, emergencyAction?: 'approve' | 'execute') => Promise<TransactionReceipt>;
       operator: (
         from: Wallet,
-      ) => import('../../gateway/src/core/treasuryWorkflowService').TreasuryWorkflowMutationContext;
+      ) => import('../../gateway/src/core/treasuryWorkflowTypes').TreasuryWorkflowMutationContext;
       prepareAgain: () => Promise<unknown>;
     }) => Promise<void>,
   ) => {
