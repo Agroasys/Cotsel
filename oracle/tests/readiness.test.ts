@@ -1,7 +1,8 @@
+import { once } from 'node:events';
 import express from 'express';
 import type { AddressInfo } from 'net';
 import { getBytes, hexlify, Wallet } from 'ethers';
-import type { KmsSigningClient } from '@agroasys/sdk';
+import { OrderEscrowCodeMismatchError, type KmsSigningClient } from '@agroasys/sdk';
 
 jest.mock('../src/config', () => ({
   config: { apiKey: 'test-api-key', hmacSecret: 'test-hmac-secret', hmacNonceTtlSeconds: 600 },
@@ -82,6 +83,22 @@ describe('oracle readiness', () => {
     },
   );
 
+  test('names a wrong order escrow of version 2, and stays ready for version 1', async () => {
+    const result = await readiness({
+      orderEscrow: async () => {
+        throw new OrderEscrowCodeMismatchError('other code');
+      },
+    })();
+
+    expect(result.ready).toBe(true);
+    expect(result.dependencies[5]).toMatchObject({
+      name: 'order-escrow-v2',
+      required: false,
+      status: 'unavailable',
+      reason: 'mismatch',
+    });
+  });
+
   test('reuses a signer success within the ttl but re-probes after a failure', async () => {
     let clock = 0;
     const signer = jest
@@ -149,7 +166,8 @@ describe('oracle /ready route', () => {
   async function getReady(check: ReturnType<typeof readiness>) {
     const app = express();
     app.use('/api/oracle', createRouter({} as never, check));
-    const server = app.listen(0);
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
     try {
       const { port } = server.address() as AddressInfo;
       const response = await fetch(`http://127.0.0.1:${port}/api/oracle/ready`);
@@ -191,7 +209,8 @@ describe('oracle /ready route', () => {
         }),
       ),
     );
-    const server = app.listen(0);
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
     try {
       const { port } = server.address() as AddressInfo;
       const health = await fetch(`http://127.0.0.1:${port}/api/oracle/health`);

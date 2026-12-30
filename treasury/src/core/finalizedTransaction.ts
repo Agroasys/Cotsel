@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { createHash } from 'node:crypto';
+import { isContractRefusal } from '@agroasys/sdk';
 import {
   Interface,
   JsonRpcProvider,
@@ -16,9 +17,17 @@ const escrow = new Interface([
   'function treasuryAddress() view returns(address)',
   'function usdcToken() view returns(address)',
 ]);
+const orderEscrow = new Interface([
+  'function governanceSource() view returns(address)',
+  'function asset() view returns(address)',
+  'function recoveryRegistry() view returns(address)',
+]);
 export type TreasurySweepWitness = {
   id: string;
-  provider: Pick<Provider, 'getNetwork' | 'getBlock' | 'getTransactionReceipt' | 'call'>;
+  provider: Pick<
+    Provider,
+    'getNetwork' | 'getBlock' | 'getTransactionReceipt' | 'getTransaction' | 'call'
+  >;
 };
 export type TreasuryFinalizedEvidence = {
   policyVersion: 'treasury_dual_rpc_finalized_v1';
@@ -30,7 +39,13 @@ export type TreasuryFinalizedEvidence = {
   finalizedHeads: Array<{ number: string; hash: string }>;
   verifiedAt: string;
 };
-export type TreasurySweepRail = { chainId: number; escrowAddress: string; usdcAddress: string };
+export type TreasurySweepRail = {
+  chainId: number;
+  escrowAddress: string;
+  usdcAddress: string;
+  /** Order escrow V2 names its roles in another contract and does not emit who called it. */
+  protocol?: 'order_v2';
+};
 export type FinalizedTransactionVerdict =
   | {
       finalized: true;
@@ -40,6 +55,11 @@ export type FinalizedTransactionVerdict =
       escrowAddress: string;
       tokenAddress: string;
       treasuryIdentity: string;
+      /**
+       * Order escrow V2 only: who sent the transaction and what it called. `emergencyRegistry` is set when it
+       * called the recovery registry of the escrow instead of the escrow itself.
+       */
+      call?: { sender: string; data: string; emergencyRegistry?: string };
       finalizedEvidence: TreasuryFinalizedEvidence;
       logs: ReadonlyArray<SettlementLog>;
     }
@@ -121,28 +141,49 @@ export class FinalizedTransactionVerifier {
               );
             if (
               receipt.hash.toLowerCase() !== txHash.toLowerCase() ||
-              receipt.to?.toLowerCase() !== getAddress(rail.escrowAddress).toLowerCase() ||
               !block?.hash ||
               block.hash.toLowerCase() !== receipt.blockHash.toLowerCase()
             )
               throw new TreasuryReceiptEvidenceError(
                 'Treasury claim receipt does not match its approved escrow and canonical block',
               );
-            const [identity, token] = await Promise.all(
-              ['treasuryAddress', 'usdcToken'].map((method) =>
-                provider.call({
-                  to: rail.escrowAddress,
-                  data: escrow.encodeFunctionData(method),
-                  blockTag: blockNumber,
-                }),
-              ),
-            );
-            const treasuryIdentity = getAddress(
-              escrow.decodeFunctionResult('treasuryAddress', identity)[0],
-            ).toLowerCase();
-            const tokenAddress = getAddress(
-              escrow.decodeFunctionResult('usdcToken', token)[0],
-            ).toLowerCase();
+            const readAddress = async (abi: Interface, method: string, to: string) => {
+              const data = abi.encodeFunctionData(method);
+              const answer = await provider.call({ to, data, blockTag: blockNumber });
+              return getAddress(abi.decodeFunctionResult(method, answer)[0]).toLowerCase();
+            };
+            const isOrderV2 = rail.protocol === 'order_v2';
+            // Administrators withdraw in an emergency through the registry that this escrow names itself.
+            const calledTo = receipt.to?.toLowerCase();
+            const isEmergency =
+              isOrderV2 &&
+              calledTo !== getAddress(rail.escrowAddress).toLowerCase() &&
+              calledTo === (await readAddress(orderEscrow, 'recoveryRegistry', rail.escrowAddress));
+            if (!isEmergency && calledTo !== getAddress(rail.escrowAddress).toLowerCase())
+              throw new TreasuryReceiptEvidenceError(
+                'Treasury claim receipt does not match its approved escrow and canonical block',
+              );
+            const [roles, tokenAddress, transaction] = isOrderV2
+              ? await Promise.all([
+                  readAddress(orderEscrow, 'governanceSource', rail.escrowAddress),
+                  readAddress(orderEscrow, 'asset', rail.escrowAddress),
+                  provider.getTransaction(txHash),
+                ])
+              : [
+                  rail.escrowAddress,
+                  await readAddress(escrow, 'usdcToken', rail.escrowAddress),
+                  null,
+                ];
+            const treasuryIdentity = await readAddress(escrow, 'treasuryAddress', roles);
+            if (isOrderV2 && !transaction)
+              throw new TreasuryReceiptEvidenceError('Treasury sweep call is not available');
+            const call = transaction
+              ? {
+                  sender: transaction.from.toLowerCase(),
+                  data: transaction.data.toLowerCase(),
+                  ...(isEmergency ? { emergencyRegistry: calledTo } : {}),
+                }
+              : undefined;
             if (tokenAddress !== getAddress(rail.usdcAddress).toLowerCase())
               throw new TreasuryReceiptEvidenceError(
                 'Treasury escrow token differs from the approved settlement token',
@@ -154,6 +195,7 @@ export class FinalizedTransactionVerifier {
                   block.timestamp,
                   treasuryIdentity,
                   tokenAddress,
+                  call,
                   receipt.logs.map((log) => [
                     log.address.toLowerCase(),
                     log.topics.map((topic) => topic.toLowerCase()),
@@ -170,6 +212,7 @@ export class FinalizedTransactionVerifier {
               blockTimestamp: block.timestamp,
               treasuryIdentity,
               tokenAddress,
+              call,
               logs: receipt.logs,
               fingerprint,
             };
@@ -194,6 +237,7 @@ export class FinalizedTransactionVerifier {
         escrowAddress: getAddress(rail.escrowAddress).toLowerCase(),
         tokenAddress: first.tokenAddress,
         treasuryIdentity: first.treasuryIdentity,
+        ...(first.call ? { call: first.call } : {}),
         finalizedEvidence: {
           policyVersion: 'treasury_dual_rpc_finalized_v1',
           chainId: String(rail.chainId),
@@ -210,12 +254,13 @@ export class FinalizedTransactionVerifier {
         logs: first.logs,
       };
     } catch (error) {
+      if (error instanceof TreasuryReceiptEvidenceError)
+        return { finalized: false, detail: error.message };
       return {
         finalized: false,
-        detail:
-          error instanceof TreasuryReceiptEvidenceError
-            ? error.message
-            : 'Independent treasury receipt verification is unavailable',
+        detail: 'Independent treasury receipt verification is unavailable',
+        // An answer that is a revert, or that cannot be decoded, says something about the contract. No answer does not.
+        ...(isContractRefusal(error) ? {} : { unavailable: true as const }),
       };
     } finally {
       if (timer) clearTimeout(timer);

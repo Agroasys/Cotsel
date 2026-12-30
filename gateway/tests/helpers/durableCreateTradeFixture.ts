@@ -7,6 +7,7 @@ import { createPostgresSettlementStore } from '../../src/core/settlementStore';
 import { SettlementService } from '../../src/core/settlementService';
 import { createGaslessPayloadHash } from '../../src/core/gaslessRequestNormalization';
 import { createPostgresGaslessTransactionOutcomeRecorder } from '../../src/core/gaslessTransactionOutcomeStore';
+import type { VersionOneTermsCheck } from '../../src/core/versionOneTerms';
 import type {
   GaslessCreateTradeExecutionInput,
   GaslessSettlementExecutor,
@@ -16,9 +17,31 @@ import { executionBindingFixture } from './settlementExecutionBindingFixtures';
 
 export const localTransactionHash = `0x${'45'.repeat(32)}`;
 
-export async function makeDurableTrade(pool: Pool, label = 'a', tradeId = 'pending') {
+export async function makeDurableTrade(
+  pool: Pool,
+  label = 'a',
+  tradeId = 'pending',
+  terms: {
+    ricardianHash?: string;
+    orderId?: number;
+    owner?: string;
+    /** Seconds until both signed windows close. */
+    expiresIn?: number;
+  } = {},
+) {
   const store = createPostgresSettlementStore(pool);
-  const input = { ...buildCreateTradeInput('pending', label), sourceApiKeyId: 'service-test' };
+  const base = buildCreateTradeInput('pending', label);
+  const deadline = terms.expiresIn && String(Math.floor(Date.now() / 1000) + terms.expiresIn);
+  const input = {
+    ...base,
+    sourceApiKeyId: terms.owner ?? 'service-test',
+    ricardianHash: terms.ricardianHash ?? base.ricardianHash,
+    ...(deadline && {
+      expiresAt: new Date(Number(deadline) * 1000).toISOString(),
+      buyerAuthorization: { ...base.buyerAuthorization, deadline },
+      usdcAuthorization: { ...base.usdcAuthorization, validBefore: deadline },
+    }),
+  };
   const handoff = await store.createHandoff({
     sourceApiKeyId: input.sourceApiKeyId,
     executionBinding: executionBindingFixture(input, input.sourceApiKeyId, config.usdcAddress),
@@ -32,6 +55,7 @@ export async function makeDurableTrade(pool: Pool, label = 'a', tradeId = 'pendi
     displayCurrency: 'USD',
     displayAmount: 1000,
     requestId: 'first',
+    ...(terms.orderId && { metadata: { orderId: terms.orderId } }),
   });
   const { requestId: _requestId, sourceApiKeyId: _owner, payloadHash: _hash, ...payload } = input;
   return {
@@ -50,6 +74,7 @@ export function localQueue(
     drainTimeoutMs?: number;
     leaseSeconds?: number;
     checkSignerReadiness?: () => Promise<void>;
+    requireVersionOneTerms?: VersionOneTermsCheck;
   } = {},
 ) {
   const store = createPostgresSettlementStore(pool);
@@ -81,6 +106,7 @@ export function localQueue(
       createTradeRequestWaitMs: requestWaitMs,
       createTradeDrainTimeoutMs: options.drainTimeoutMs,
       createTradeSignerReadiness: options.checkSignerReadiness,
+      requireVersionOneTerms: options.requireVersionOneTerms,
     },
   );
   return { service, runtime: service.createTradeCommands!, commands, settlement };

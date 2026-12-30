@@ -27,6 +27,12 @@ function withTimeout(promiseFactory, timeoutMs) {
   );
 }
 
+/** `mismatch` means that the dependency answered and is not the reviewed one. Waiting does not repair it. */
+function failureReason(error) {
+  if (error?.readinessTimeout) return 'timeout';
+  return error?.readinessReason === 'mismatch' ? 'mismatch' : 'failed';
+}
+
 async function runCheck(check, defaultTimeoutMs, now) {
   // A disabled dependency is not part of this profile: it is reported, never probed, and never
   // shown as ok, so a control nobody is enforcing cannot look like one that is passing.
@@ -44,7 +50,7 @@ async function runCheck(check, defaultTimeoutMs, now) {
       name: check.name,
       required,
       status: 'unavailable',
-      reason: error && error.readinessTimeout ? 'timeout' : 'failed',
+      reason: failureReason(error),
       durationMs: now() - startedAt,
     };
   }

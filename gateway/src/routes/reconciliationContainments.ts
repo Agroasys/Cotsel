@@ -4,6 +4,8 @@
  * Contained trades with their signed reconciliation evidence verified by the
  * gateway (Cotsel#951). Read-only; governance acts through the unpause routes.
  */
+import { incidentActions } from '../core/incidentActions';
+import type { GovernanceActionStore } from '../core/governanceStore';
 import { Router } from 'express';
 import type { GatewayConfig } from '../config/env';
 import type { AuthSessionClient } from '../core/authSessionClient';
@@ -14,6 +16,7 @@ import { createAuthenticationMiddleware, requireGatewayRole } from '../middlewar
 import { successResponse } from '../responses';
 
 export interface ReconciliationContainmentRouterOptions {
+  governanceActionStore?: GovernanceActionStore;
   freezeReviewStore?: FreezeReviewStore;
   authSessionClient: AuthSessionClient;
   config: GatewayConfig;
@@ -74,7 +77,17 @@ export function createReconciliationContainmentRouter(
           tradeId,
         });
       }
-      res.status(200).json(successResponse(containment));
+      const id = containment.evidence.status === 'verified' ? containment.freezeRequestId : null;
+      const [recoveryActions, freezeReview] = await Promise.all([
+        incidentActions(containment, options.governanceActionStore),
+        id && options.freezeReviewStore
+          ? options.freezeReviewStore
+              .statuses([id])
+              .then((statuses) => statuses[id] ?? null)
+              .catch(() => null)
+          : null,
+      ]);
+      res.status(200).json(successResponse({ ...containment, freezeReview, recoveryActions }));
     } catch (error) {
       next(error);
     }

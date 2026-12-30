@@ -22,6 +22,35 @@ const OPTIONAL_EMPTY_RUNTIME_KEYS = new Set([
   'RELAYER_DB_MIGRATION_USER',
   'RELAYER_DB_MIGRATION_PASSWORD',
 
+  'TREASURY_ORDER_ESCROW_V2_ADDRESS',
+  'TREASURY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK',
+  'TREASURY_ORDER_ESCROW_V2_CODEHASH',
+  'TREASURY_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL',
+  'GATEWAY_ORDER_ESCROW_V2_ADDRESS',
+  'GATEWAY_ORDER_ESCROW_V2_CODEHASH',
+  'GATEWAY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK',
+  'GATEWAY_ORDER_V2_ORACLE_SERVICE_ID',
+  'ORACLE_ORDER_ESCROW_V2_ADDRESS',
+  'ORACLE_ORDER_ESCROW_V2_CODEHASH',
+  'ORACLE_GATEWAY_BASE_URL',
+  'ORACLE_GATEWAY_API_KEY',
+  'ORACLE_GATEWAY_API_SECRET',
+  'RELAYER_ORDER_ESCROW_V2_ADDRESS',
+  'RELAYER_ORDER_ESCROW_V2_CODEHASH',
+  'RELAYER_ORDER_ESCROW_V2_RPC_URL',
+  'RECONCILIATION_ORDER_ESCROW_V2_ADDRESS',
+  'RECONCILIATION_ORDER_ESCROW_V2_CODEHASH',
+  'RECONCILIATION_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK',
+  'RECONCILIATION_ORDER_ESCROW_V2_GOVERNANCE_SOURCE',
+  'RECONCILIATION_ORDER_ESCROW_V2_GOVERNANCE_CODEHASH',
+  'RECONCILIATION_ORDER_ESCROW_V2_WITNESS_RPC_URL',
+  'RECONCILIATION_ORDER_ESCROW_V2_INDEXER_GRAPHQL_URL',
+  'RECONCILIATION_ORDER_ESCROW_V2_INDEXER_COVERAGE_URL',
+  'RECONCILIATION_ORDER_ESCROW_V2_FUNDING_BUCKET',
+  'RECONCILIATION_ORDER_ESCROW_V2_FUNDING_REGION',
+  'RECONCILIATION_ORDER_ESCROW_V2_FUNDING_ENDPOINT',
+  'RECONCILIATION_ORDER_ESCROW_V2_FUNDING_PUBLIC_KEYS',
+
   'ORACLE_SIGNING_POLICY_JSON',
   'GATEWAY_GASLESS_MANAGED_SIGNER_CA_PEM',
   'GATEWAY_USER_ACTION_RETIREMENT_EVIDENCE_URL',
@@ -38,7 +67,10 @@ const SENSITIVE_KEY_PATTERN =
 export function assertRedactedRuntimeConfiguration(text) {
   const values = parseStrictEnv(text, 'Archived redacted configuration');
   for (const [key, value] of values) {
-    if (SENSITIVE_KEY_PATTERN.test(key) && !['<redacted:empty>', '<redacted:present>'].includes(value)) {
+    if (
+      SENSITIVE_KEY_PATTERN.test(key) &&
+      !['<redacted:empty>', '<redacted:present>'].includes(value)
+    ) {
       fail(`archived sensitive setting ${key} is not redacted`);
     }
   }
@@ -151,10 +183,7 @@ export function loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv = proce
   }
 
   for (const [key, value] of values) {
-    if (
-      Object.prototype.hasOwnProperty.call(inheritedEnv, key) &&
-      inheritedEnv[key] !== value
-    ) {
+    if (Object.prototype.hasOwnProperty.call(inheritedEnv, key) && inheritedEnv[key] !== value) {
       fail(`${envFile}: inherited override for ${key} is prohibited`);
     }
   }
@@ -168,9 +197,7 @@ export function loadStrictRuntimeEnv({ envFile, schemaFile, inheritedEnv = proce
       return `${key}=<redacted:${value === '' ? 'empty' : 'present'}>`;
     });
   const redactedConfig = `${redactedEntries.join('\n')}\n`;
-  const redactedConfigSha256 = createHash('sha256')
-    .update(redactedConfig)
-    .digest('hex');
+  const redactedConfigSha256 = createHash('sha256').update(redactedConfig).digest('hex');
 
   return { values, redactedConfig, redactedConfigSha256 };
 }
@@ -194,7 +221,8 @@ function parseArguments(argv) {
   if (!args.envFile || !args.schemaFile) {
     fail('--env-file and --schema require paths');
   }
-  if (args.emitHex && args.redactedConfig) fail('--emit-hex and --redacted-config cannot be combined');
+  if (args.emitHex && args.redactedConfig)
+    fail('--emit-hex and --redacted-config cannot be combined');
   return args;
 }
 
@@ -202,7 +230,10 @@ function main() {
   const args = parseArguments(process.argv.slice(2));
   const envFile = path.resolve(args.envFile);
   const schemaFile = path.resolve(args.schemaFile);
-  const { values, redactedConfig, redactedConfigSha256 } = loadStrictRuntimeEnv({ envFile, schemaFile });
+  const { values, redactedConfig, redactedConfigSha256 } = loadStrictRuntimeEnv({
+    envFile,
+    schemaFile,
+  });
 
   if (args.redactedConfig) {
     process.stdout.write(redactedConfig);
@@ -213,7 +244,9 @@ function main() {
     for (const [key, value] of values) {
       process.stdout.write(`${key}\t${Buffer.from(value, 'utf8').toString('hex')}\n`);
     }
-    process.stdout.write(`COTSEL_REDACTED_CONFIG_SHA256\t${Buffer.from(redactedConfigSha256).toString('hex')}\n`);
+    process.stdout.write(
+      `COTSEL_REDACTED_CONFIG_SHA256\t${Buffer.from(redactedConfigSha256).toString('hex')}\n`,
+    );
     return;
   }
 

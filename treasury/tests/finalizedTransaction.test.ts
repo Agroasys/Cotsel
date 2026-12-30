@@ -92,6 +92,55 @@ describe('independent finalized treasury sweep receipts', () => {
     });
     expect(await verifier.verify(hash, 100)).toMatchObject({ finalized: false });
   });
+  describe('order escrow V2', () => {
+    const roles = `0x${'4'.repeat(40)}`;
+    const abi = new Interface([
+      'function governanceSource() view returns(address)',
+      'function asset() view returns(address)',
+      'function treasuryAddress() view returns(address)',
+    ]);
+    const answers: Record<string, string> = {
+      governanceSource: roles,
+      asset: usdcAddress,
+      treasuryAddress: treasury,
+    };
+    const orderWitness = (transaction: object | null) => ({
+      ...witness(),
+      getTransaction: jest.fn().mockResolvedValue(transaction),
+      call: jest.fn(async (request: { to: string; data: string }) => {
+        const { name } = abi.parseTransaction(request)!;
+        expect(request.to).toBe(name === 'treasuryAddress' ? roles : escrowAddress);
+        return abi.encodeFunctionResult(name, [answers[name]]);
+      }),
+    });
+    const genuine = { from: treasury, data: '0x1234' };
+    const verify = (other: object | null) =>
+      new FinalizedTransactionVerifier({
+        rail: { chainId, escrowAddress, usdcAddress, protocol: 'order_v2' },
+        witnesses: [
+          { id: 'a'.repeat(64), provider: orderWitness(genuine) },
+          { id: 'b'.repeat(64), provider: orderWitness(other) },
+        ] as never,
+      }).verify(hash, 100);
+
+    it('reads the role from the contract of the roles, and the call from both witnesses', async () => {
+      expect(await verify(genuine)).toMatchObject({
+        finalized: true,
+        treasuryIdentity: treasury,
+        call: { sender: treasury, data: '0x1234' },
+      });
+    });
+    it.each([
+      ['another caller', { ...genuine, from: roles }, /disagree/],
+      ['another call', { ...genuine, data: '0x5678' }, /disagree/],
+      ['no transaction', null, /not available/],
+    ] as const)('refuses when the second witness reports %s', async (_name, other, detail) => {
+      expect(await verify(other)).toMatchObject({
+        finalized: false,
+        detail: expect.stringMatching(detail),
+      });
+    });
+  });
   it('requires both distinct configured witness identities', async () => {
     for (const witnesses of [
       [],
@@ -126,6 +175,7 @@ describe('independent finalized treasury sweep receipts', () => {
     expect(result).toEqual({
       finalized: false,
       detail: 'Independent treasury receipt verification is unavailable',
+      unavailable: true,
     });
   });
 });

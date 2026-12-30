@@ -4,10 +4,17 @@ import {
   EscrowRecoveryRegistry__factory,
   createManagedRpcProvider,
 } from '@agroasys/sdk';
+import type { Provider } from 'ethers';
 import type { Pool } from 'pg';
 import type { GatewayConfig } from '../config/gatewayConfig';
 import type { GovernanceObservedTransaction } from './governanceMutationTypes';
 import { GatewayError } from '../errors';
+import {
+  configuredSweepRails,
+  findSweepRail,
+  isMissingGetter,
+  requireRailCode,
+} from './treasurySweepRail';
 
 export type EmergencyApprovalResolution = { intentHash: string; signerWallet: string };
 
@@ -80,20 +87,20 @@ export async function readExactSweepResolution(
   batchReference: string,
   approval?: EmergencyApprovalResolution,
 ) {
-  const result = await pool.query<{ expires_at: string }>(
-    `SELECT metadata->'preparation'->>'expiresAt' AS expires_at
+  const result = await pool.query<{ expires_at: string; escrow_address: string }>(
+    `SELECT metadata->'preparation'->>'expiresAt' AS expires_at,
+            lower(COALESCE(metadata->'preparation'->>'escrowAddress', metadata->'preparation'->'txRequest'->>'to'))
+              AS escrow_address
      FROM audit_log
-     WHERE event_type = $5 AND action_id = $1
+     WHERE event_type = $4 AND action_id = $1
        AND status = 'success' AND metadata->'preparation'->>'batchId' = $2
        AND metadata->'preparation'->'txRequest'->>'chainId' = $3
-       AND lower(COALESCE(metadata->'preparation'->>'escrowAddress', metadata->'preparation'->'txRequest'->>'to')) = $4
-       AND ($6::text IS NULL OR (metadata->'preparation'->'emergency'->>'intentHash' = $6
-         AND lower(metadata->'preparation'->'txRequest'->>'from') = $7))`,
+       AND ($5::text IS NULL OR (metadata->'preparation'->'emergency'->>'intentHash' = $5
+         AND lower(metadata->'preparation'->'txRequest'->>'from') = $6))`,
     [
       batchReference,
       String(batchId),
       String(config.chainId),
-      config.escrowAddress.toLowerCase(),
       approval
         ? 'treasury.sweep_batch.emergency_approval_prepared'
         : 'treasury.sweep_batch.execution_prepared',
@@ -103,6 +110,16 @@ export async function readExactSweepResolution(
   );
   if (!result.rows.length) {
     throw new GatewayError(409, 'CONFLICT', 'The Gateway has no matching sweep preparation');
+  }
+  // The recorded escrow decides where to look. The replay guard of another escrow would say "not executed".
+  const [{ escrow_address: escrowAddress }] = result.rows;
+  const rail = findSweepRail(config, escrowAddress);
+  if (!rail || result.rows.some(({ escrow_address }) => escrow_address !== escrowAddress)) {
+    throw new GatewayError(
+      409,
+      'CONFLICT',
+      'The sweep was prepared for an escrow that this Gateway does not serve',
+    );
   }
   const deadlines = result.rows.map(({ expires_at }) => Date.parse(expires_at));
   if (deadlines.some((deadline) => !Number.isFinite(deadline))) {
@@ -128,9 +145,10 @@ export async function readExactSweepResolution(
       'A finalized Treasury block could not be verified',
     );
   }
+  await requireRailCode(provider, rail, finalized.number);
   const data = abi.encodeFunctionData('treasurySweepExecuted', [batchReference]);
   const resultData = await provider.call({
-    to: config.escrowAddress,
+    to: rail.escrowAddress,
     data,
     blockTag: finalized.number,
   });
@@ -138,7 +156,7 @@ export async function readExactSweepResolution(
   let approved = false;
   if (approval && !executed) {
     const registryData = await provider.call({
-      to: config.escrowAddress,
+      to: rail.escrowAddress,
       data: abi.encodeFunctionData('recoveryRegistry'),
       blockTag: finalized.number,
     });
@@ -168,7 +186,34 @@ export async function readExactSweepResolution(
       : deadlines.every((deadline) => finalized.timestamp * 1000 >= deadline)
         ? 'expired_unexecuted'
         : 'pending';
-  return { status, blockNumber: finalized.number, blockHash: finalized.hash } as const;
+  return {
+    status,
+    protocol: rail.protocol,
+    escrowAddress: rail.escrowAddress,
+    blockNumber: finalized.number,
+    blockHash: finalized.hash,
+  } as const;
+}
+
+/** The address again, when it is the recovery registry of an escrow that this Gateway serves. */
+async function findServedRegistry(
+  provider: Pick<Provider, 'call'>,
+  config: GatewayConfig,
+  address: string,
+  blockTag: number,
+): Promise<string | undefined> {
+  for (const { escrowAddress } of configuredSweepRails(config)) {
+    const result = await provider
+      .call({ to: escrowAddress, data: abi.encodeFunctionData('recoveryRegistry'), blockTag })
+      .catch((error: unknown) => {
+        if (isMissingGetter(error)) return '0x';
+        throw error;
+      });
+    if (result === '0x') continue;
+    const [registry] = abi.decodeFunctionResult('recoveryRegistry', result);
+    if (registry.toLowerCase() === address.toLowerCase()) return registry.toLowerCase();
+  }
+  return undefined;
 }
 
 export async function readExactTreasuryExecutionEvidence(
@@ -197,26 +242,23 @@ export async function readExactTreasuryExecutionEvidence(
   }
   let batchReference: string;
   let emergencyExecution: { registry: string; administrator: string } | undefined;
-  if (
-    transaction.data.startsWith(claimSelector) &&
-    transaction.to.toLowerCase() === config.escrowAddress.toLowerCase()
-  ) {
+  if (transaction.data.startsWith(claimSelector) && findSweepRail(config, transaction.to)) {
     [batchReference] = abi.decodeFunctionData('claimTreasuryExact', transaction.data);
   } else if (transaction.data.startsWith(emergencySelector)) {
-    const result = await provider.call({
-      to: config.escrowAddress,
-      data: abi.encodeFunctionData('recoveryRegistry'),
-      blockTag: transaction.blockNumber,
-    });
-    const [registry] = abi.decodeFunctionResult('recoveryRegistry', result);
-    if (transaction.to.toLowerCase() !== registry.toLowerCase()) return undefined;
+    const registry = await findServedRegistry(
+      provider,
+      config,
+      transaction.to,
+      transaction.blockNumber,
+    );
+    if (!registry) return undefined;
     const [sweep] = registryAbi.decodeFunctionData(
       'executeEmergencyTreasurySweep',
       transaction.data,
     );
     batchReference = sweep.batchReference;
     emergencyExecution = {
-      registry: registry.toLowerCase(),
+      registry,
       administrator: transaction.from.toLowerCase(),
     };
   } else {

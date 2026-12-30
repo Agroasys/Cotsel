@@ -38,6 +38,7 @@ function commandStatus(record: CreateTradeCommandObservation | null) {
     updatedAt,
   } = record;
   return {
+    redriveEligible: record.redriveEligible === true,
     commandId,
     handoffId,
     requestId,

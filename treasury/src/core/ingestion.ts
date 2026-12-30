@@ -1,14 +1,21 @@
 import { splitPlatformFeeComponents } from '@agroasys/sdk';
 import { config } from '../config';
 import { IndexerClient } from '../indexer/client';
+import { OrderV2IndexerClient } from '../indexer/orderV2Client';
 import {
+  advanceOrderV2Cursor,
   getIngestionWatermark,
+  readOrderV2Cursor,
   setIngestionWatermark,
   upsertLedgerEntryWithInitialState,
   upsertTreasuryClaimEvent,
 } from '../database/queries';
 import { ChainCanonicalityVerifier } from './chainCanonicality';
+import { OrderV2FeeIngestion } from './orderV2FeeIngestion';
+import { OrderV2FeeReader } from './orderV2Fees';
 import { createSettlementProvider } from './settlementProvider';
+import { CLAIM_EVENT_CURSOR, ORDER_V2_FEE_CURSOR, TRADE_EVENT_CURSOR } from './ingestionCursors';
+import type { SettlementScope } from './settlementScope';
 import { Logger } from '../utils/logger';
 import type { IndexerTradeEvent } from '../indexer/types';
 import type { TreasuryComponent } from '../types';
@@ -32,11 +39,7 @@ function resolvePlatformFeeSplit(event: {
   return splitPlatformFeeComponents(BigInt(event.paidPlatformFees));
 }
 
-export const TRADE_EVENT_CURSOR = 'trade_events';
-export const CLAIM_EVENT_CURSOR = 'claim_events';
-/** Both cursors advance in the same run, so freshness is judged across both. */
-export const INGESTION_CURSORS = [TRADE_EVENT_CURSOR, CLAIM_EVENT_CURSOR];
-
+/** The result of one run, which reads one scope. */
 export interface TreasuryIngestionResult {
   fetched: number;
   inserted: number;
@@ -45,20 +48,22 @@ export interface TreasuryIngestionResult {
   /** The highest block the indexer had processed when the run started. */
   indexerProcessedBlockNumber: number | null;
   /**
-   * The height this run actually read through -- the lower of the two cursors,
+   * The height this run actually read through -- the lowest of its cursors,
    * not the window it was aiming at. A run capped by `TREASURY_INGEST_MAX_EVENTS`
    * stops below `toBlock`, and reporting the target here would claim coverage of
    * a range nothing read.
    */
   ingestedThroughBlockNumber: number | null;
   /**
-   * Whether both cursors reached the end of the bounded window. A run can
+   * Whether every cursor of the run reached the end of the bounded window. A run can
    * succeed without exhausting it, which is progress but not coverage: only an
    * exhausted window may advance the freshness watermark.
    */
   windowExhausted: boolean;
-  nextTradeBlockNumber: number;
-  nextClaimBlockNumber: number;
+  /** The next blocks of the scope that was read. Those of the other scope are null. */
+  nextTradeBlockNumber: number | null;
+  nextClaimBlockNumber: number | null;
+  nextOrderV2BlockNumber: number | null;
   /** Set when the run refused to ingest; `fetched` is then 0 by construction. */
   blockedReason: string | null;
 }
@@ -72,19 +77,44 @@ function provenCoverage(nextBlockNumber: number): number | null {
   return nextBlockNumber > 0 ? nextBlockNumber - 1 : null;
 }
 
-/** Both cursors advance in one run, so the weaker one bounds the run's claim. */
-function lowestCoverage(first: number | null, second: number | null): number | null {
-  if (first === null || second === null) {
-    return null;
-  }
-
-  return Math.min(first, second);
+/** All cursors advance in one run, so the weakest one bounds the run's claim. */
+function lowestCoverage(coverages: Array<number | null>): number | null {
+  return coverages.reduce((lowest, coverage) =>
+    lowest === null || coverage === null ? null : Math.min(lowest, coverage),
+  );
 }
 
 interface WindowOutcome {
   fetched: number;
   inserted: number;
   nextBlockNumber: number;
+}
+
+export interface OrderV2Accounting {
+  indexer: Pick<OrderV2IndexerClient, 'fetchProcessedBlock'>;
+  ingestion: Pick<OrderV2FeeIngestion, 'ingest' | 'orphanMovedEvents'>;
+}
+
+/** The configured order escrow V2 with its indexer and fee reader. Null when this Treasury has none. */
+export function createOrderV2Rail(chain: ReturnType<typeof createSettlementProvider>) {
+  const { orderEscrowV2, chainId, usdcAddress } = config;
+  if (!orderEscrowV2) return null;
+  if (!chain || !chainId || !usdcAddress)
+    throw new Error('Order escrow V2 accounting requires the settlement chain');
+  const { escrowAddress, codehash, deploymentBlock } = orderEscrowV2;
+  const deployment = { chainId, escrowAddress, usdcAddress, codehash, deploymentBlock };
+  const indexer = new OrderV2IndexerClient(orderEscrowV2.indexerGraphqlUrl, deployment);
+  const reader = new OrderV2FeeReader(chain, deployment, (key) => indexer.fetchFunding(key));
+  return { deployment, indexer, reader };
+}
+
+function createOrderV2Accounting(
+  chain: ReturnType<typeof createSettlementProvider>,
+): OrderV2Accounting | null {
+  const rail = createOrderV2Rail(chain);
+  if (!rail) return null;
+  const { deployment, indexer, reader } = rail;
+  return { indexer, ingestion: new OrderV2FeeIngestion(deployment, indexer, reader) };
 }
 
 /**
@@ -105,21 +135,26 @@ interface WindowOutcome {
 export class TreasuryIngestionService {
   private readonly indexerClient = new IndexerClient(config.indexerGraphqlUrl);
   private readonly verifier: ChainCanonicalityVerifier;
+  private readonly orderV2: OrderV2Accounting | null;
 
-  constructor(deps?: { verifier?: ChainCanonicalityVerifier }) {
-    this.verifier =
-      deps?.verifier ??
-      new ChainCanonicalityVerifier({
-        provider: createSettlementProvider(),
-      });
+  constructor(deps?: { verifier?: ChainCanonicalityVerifier; orderV2?: OrderV2Accounting | null }) {
+    const provider = deps?.verifier ? null : createSettlementProvider();
+    this.verifier = deps?.verifier ?? new ChainCanonicalityVerifier({ provider });
+    this.orderV2 = deps?.orderV2 !== undefined ? deps.orderV2 : createOrderV2Accounting(provider);
   }
 
-  async ingestOnce(): Promise<TreasuryIngestionResult> {
+  async ingestOnce(scope: SettlementScope): Promise<TreasuryIngestionResult> {
     // One consistent view of the chain per run. A memo carried across runs
     // would let a later run decide against a head that has since moved, which
     // is the class of mistake this whole change exists to remove.
     this.verifier.resetCache();
+    const result = scope === 'V1' ? await this.ingestV1() : await this.ingestV2();
+    if (result.blockedReason) Logger.error('Treasury ingestion blocked', { scope, ...result });
+    else Logger.info('Treasury ingestion run completed', { scope, ...result });
+    return result;
+  }
 
+  private async ingestV1(): Promise<TreasuryIngestionResult> {
     const tradeWatermark = await getIngestionWatermark(TRADE_EVENT_CURSOR);
     const claimWatermark = await getIngestionWatermark(CLAIM_EVENT_CURSOR);
 
@@ -167,32 +202,30 @@ export class TreasuryIngestionService {
     await setIngestionWatermark(trades.nextBlockNumber, TRADE_EVENT_CURSOR, tradeCoverage);
     await setIngestionWatermark(claims.nextBlockNumber, CLAIM_EVENT_CURSOR, claimCoverage);
 
-    const result: TreasuryIngestionResult = {
+    return {
       fetched: trades.fetched + claims.fetched,
       inserted: trades.inserted + claims.inserted,
       stableBlockNumber: head.finalizedBlockNumber,
       indexerProcessedBlockNumber: indexerProcessed,
-      ingestedThroughBlockNumber: lowestCoverage(tradeCoverage, claimCoverage),
+      ingestedThroughBlockNumber: lowestCoverage([tradeCoverage, claimCoverage]),
       windowExhausted: trades.nextBlockNumber > toBlock && claims.nextBlockNumber > toBlock,
       nextTradeBlockNumber: trades.nextBlockNumber,
       nextClaimBlockNumber: claims.nextBlockNumber,
+      nextOrderV2BlockNumber: null,
       blockedReason: null,
     };
-
-    Logger.info('Treasury ingestion run completed', { ...result });
-    return result;
   }
 
   private blocked(
     blockedReason: string,
     state: {
-      tradeWatermark: number;
-      claimWatermark: number;
+      tradeWatermark?: number;
+      claimWatermark?: number;
+      orderV2Watermark?: number;
       stableBlockNumber: number | null;
       indexerProcessed: number | null;
     },
   ): TreasuryIngestionResult {
-    Logger.error('Treasury ingestion blocked', { blockedReason, ...state });
     return {
       fetched: 0,
       inserted: 0,
@@ -200,9 +233,54 @@ export class TreasuryIngestionService {
       indexerProcessedBlockNumber: state.indexerProcessed,
       ingestedThroughBlockNumber: null,
       windowExhausted: false,
-      nextTradeBlockNumber: state.tradeWatermark,
-      nextClaimBlockNumber: state.claimWatermark,
+      nextTradeBlockNumber: state.tradeWatermark ?? null,
+      nextClaimBlockNumber: state.claimWatermark ?? null,
+      nextOrderV2BlockNumber: state.orderV2Watermark ?? null,
       blockedReason,
+    };
+  }
+
+  private async ingestV2(): Promise<TreasuryIngestionResult> {
+    if (!this.orderV2) throw new Error('Order escrow V2 is not configured');
+    const { indexer, ingestion } = this.orderV2;
+    const head = await this.verifier.resolveStableHead();
+    // Before the cursor is read, because this can move it back.
+    if (head) await ingestion.orphanMovedEvents(this.verifier, head.finalizedBlockNumber);
+    const started = await readOrderV2Cursor(ORDER_V2_FEE_CURSOR);
+    if (!head)
+      return this.blocked('Settlement RPC did not report a finalized head for order escrow V2', {
+        orderV2Watermark: started.blockNumber,
+        stableBlockNumber: null,
+        indexerProcessed: null,
+      });
+    const stableBlockNumber = head.finalizedBlockNumber;
+    const indexerProcessed = await indexer.fetchProcessedBlock();
+    if (indexerProcessed === null)
+      return this.blocked('Order escrow V2 indexer did not report a processed block height', {
+        orderV2Watermark: started.blockNumber,
+        stableBlockNumber,
+        indexerProcessed,
+      });
+    const toBlock = Math.min(stableBlockNumber, indexerProcessed);
+    const { fetched, inserted, nextBlockNumber } = await ingestion.ingest(
+      started.blockNumber,
+      toBlock,
+    );
+    // The chain can also change during the run. The cursor then stays where the orphaning put it.
+    await ingestion.orphanMovedEvents(this.verifier, stableBlockNumber);
+    const coverage = provenCoverage(nextBlockNumber);
+    await advanceOrderV2Cursor(ORDER_V2_FEE_CURSOR, started, nextBlockNumber, coverage);
+    return {
+      fetched,
+      inserted,
+      stableBlockNumber,
+      indexerProcessedBlockNumber: indexerProcessed,
+      ingestedThroughBlockNumber: coverage,
+      windowExhausted: nextBlockNumber > toBlock,
+      nextTradeBlockNumber: null,
+      nextClaimBlockNumber: null,
+      nextOrderV2BlockNumber: nextBlockNumber,
+      blockedReason: null,
     };
   }
 

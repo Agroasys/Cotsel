@@ -17,6 +17,8 @@ import { createTreasuryReadinessCheck } from './readiness';
 import { createServiceAuthMiddleware } from './auth/serviceAuth';
 import { createProviderCallbackMiddleware } from './auth/providerCallback';
 import { createTreasuryNonceStore } from './auth/nonceStore';
+import { createOrderV2Rail } from './core/ingestion';
+import { createSettlementProvider } from './core/settlementProvider';
 import { incrementAuthFailure } from './metrics/counters';
 import { treasuryRateLimitPolicy } from './httpSecurity';
 
@@ -141,11 +143,13 @@ async function bootstrap(): Promise<void> {
   );
 
   const readinessReconciliationGate = new ReconciliationGateService();
+  const orderEscrow = createOrderV2Rail(createSettlementProvider())?.reader;
   const readinessCheck = createTreasuryReadinessCheck({
     database: testConnection,
     reconciliation: readinessReconciliationGate.isConfigured()
       ? () => readinessReconciliationGate.checkReadiness()
       : undefined,
+    orderEscrow: orderEscrow && (() => orderEscrow.requireReviewedCode()),
   });
 
   app.use(
@@ -156,7 +160,10 @@ async function bootstrap(): Promise<void> {
       mutationAuthMiddleware,
       providerCallbackMiddleware,
       readinessCheck,
-      ingestionFreshnessCheck: () => ingestionFreshness.assess(),
+      ingestionFreshnessCheck: () => ingestionFreshness.assess('V1'),
+      ...(config.orderEscrowV2
+        ? { orderV2IngestionFreshnessCheck: () => ingestionFreshness.assess('V2') }
+        : {}),
     }),
   );
 

@@ -9,11 +9,13 @@ import {
   type ServiceApiKey,
 } from '@agroasys/shared-auth';
 import { getAddress } from 'ethers';
-import { validateManagedSignerTransaction } from '@agroasys/sdk';
+import { validateManagedSignerTransaction, type OrderExecutionGate } from '@agroasys/sdk';
 import type { RelayerConfig } from './config';
 import { RelayerError } from './errors';
 import type { RelayerSigner } from './kmsRelayerSigner';
 import { logger } from './logger';
+import { requireOrderEscrowCode, type OrderEscrowCodeCheck } from './orderEscrowCode';
+import { isOrderV2Operation } from './orderV2Policy';
 import { validateSigningRequest } from './signingPolicy';
 import type { SigningRequestLedger } from './signingRequestLedger';
 import { signingRequestMetadata } from './signingRequestMetadata';
@@ -25,6 +27,10 @@ export interface RelayerAppDependencies {
   authNonceStore: NonceStore;
   signingRequests: SigningRequestLedger;
   now?: () => Date;
+  /** Only a local test supplies one. The service that runs keeps version 2 closed. */
+  orderExecution?: OrderExecutionGate;
+  /** Without it the relayer signs no call of version 2. */
+  orderEscrowCode?: OrderEscrowCodeCheck;
   /** Dependency readiness for /api/relayer/ready; liveness stays at /api/relayer/health. */
   readinessCheck?: () => Promise<RelayerReadinessResult>;
 }
@@ -77,6 +83,11 @@ function errorHandler(error: unknown, req: Request, res: Response, _next: NextFu
     error: 'Relayer signer is unavailable',
   });
 }
+
+/** A checked request must still be valid when the caller sends it for signing. */
+const CHECK_MARGIN_MS = 60_000;
+/** The proof of the check still counts for the signature that follows it, and not for a later one. */
+const CODE_PROOF_MS = 2 * CHECK_MARGIN_MS;
 
 export function createRelayerApp(config: RelayerConfig, dependencies: RelayerAppDependencies) {
   const app = express();
@@ -137,9 +148,37 @@ export function createRelayerApp(config: RelayerConfig, dependencies: RelayerApp
     }
   });
 
+  /**
+   * Says whether the policy accepts this request. It claims nothing and signs nothing, so a caller can
+   * learn of a refusal before it takes a nonce. The policy decides again before the key is used.
+   */
+  app.post('/api/signers/gasless-relayer/check-transaction', async (req, res, next) => {
+    try {
+      const later = (dependencies.now?.() ?? new Date()).getTime() + CHECK_MARGIN_MS;
+      const { requestId, intentHash, operation } = validateSigningRequest(
+        req.body,
+        config,
+        new Date(later),
+        dependencies.orderExecution,
+      );
+      if (isOrderV2Operation(operation))
+        await requireOrderEscrowCode(dependencies.orderEscrowCode, 0);
+      res.status(200).json({ accepted: true, requestId, intentHash });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post('/api/signers/gasless-relayer/sign-transaction', async (req, res, next) => {
     try {
-      const request = validateSigningRequest(req.body, config, dependencies.now?.());
+      const request = validateSigningRequest(
+        req.body,
+        config,
+        dependencies.now?.(),
+        dependencies.orderExecution,
+      );
+      if (isOrderV2Operation(request.operation))
+        await requireOrderEscrowCode(dependencies.orderEscrowCode, CODE_PROOF_MS);
       const correlation = {
         requestId: request.requestId,
         intentHash: request.intentHash,
@@ -162,7 +201,7 @@ export function createRelayerApp(config: RelayerConfig, dependencies: RelayerApp
       let evidence;
       try {
         // Database contention must not extend the signed authorization's lifetime.
-        validateSigningRequest(request, config, dependencies.now?.());
+        validateSigningRequest(request, config, dependencies.now?.(), dependencies.orderExecution);
         signedTransaction = await dependencies.signer.signTransaction(request);
         evidence = validateManagedSignerTransaction(signedTransaction, {
           requestId: request.requestId,

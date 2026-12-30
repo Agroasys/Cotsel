@@ -65,7 +65,7 @@ describe('auth router', () => {
   test('readiness fails closed without a configured database check', async () => {
     const app = express();
     app.use(createRouter(createSessionController(), sessionService));
-    const server = app.listen(0);
+    const server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
 
     try {
@@ -87,7 +87,7 @@ describe('auth router', () => {
     const readinessCheck = jest.fn().mockResolvedValue(undefined);
     const app = express();
     app.use(createRouter(createSessionController(), sessionService, { readinessCheck }));
-    const server = app.listen(0);
+    const server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
 
     try {

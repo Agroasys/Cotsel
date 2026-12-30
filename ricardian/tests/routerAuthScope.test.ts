@@ -34,6 +34,9 @@ describe('ricardian router auth scope', () => {
       getTenantDocument: (_req: Request, res: Response) => {
         res.status(200).json({ success: true, data: { document: 'ok' } });
       },
+      getUntenantedReference: (_req: Request, res: Response) => {
+        res.status(200).json({ success: true, data: { hash: 'ok' } });
+      },
     } as unknown as RicardianController;
 
     app.use(
@@ -42,7 +45,7 @@ describe('ricardian router auth scope', () => {
     );
 
     await new Promise<void>((resolve) => {
-      server = app.listen(0, () => resolve());
+      server = app.listen(0, '127.0.0.1', () => resolve());
     });
 
     const address = server.address() as AddressInfo;

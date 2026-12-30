@@ -60,12 +60,30 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: secondsAgo(30) }),
     ]);
 
-    const assessment = await service.assess({ stableBlockNumber: 900 });
+    const assessment = await service.assess('V1', { stableBlockNumber: 900 });
 
     expect(assessment.status).toBe('FRESH');
     expect(assessment.blockedReasons).toEqual([]);
     expect(assessment.ageSeconds).toBe(60);
     expect(assessment.lagBlocks).toBe(20);
+  });
+
+  it('says when blocks must be read again, and still lets payouts go on', async () => {
+    const wentBack = { nextBlockNumber: 500, lastIngestedThroughBlockNumber: 880 };
+    const assess = (scope: 'V1' | 'V2', state: Partial<IngestionCursorState>) =>
+      makeService(
+        (scope === 'V1' ? ['trade_events', 'claim_events'] : ['order_v2_fee_events']).map(
+          (cursorName) => cursor({ cursorName, ...state }),
+        ),
+      ).assess(scope, { stableBlockNumber: 900 });
+    for (const scope of ['V1', 'V2'] as const) {
+      expect(await assess(scope, {})).toMatchObject({ status: 'FRESH', isCatchingUp: false });
+      expect(await assess(scope, wentBack)).toMatchObject({ status: 'FRESH', isCatchingUp: true });
+    }
+    // The first part of a second reading moves the coverage back as well, so only the partial run shows it.
+    const partial = { lastPartialReason: 'limit' };
+    expect(await assess('V2', partial)).toMatchObject({ isCatchingUp: true });
+    expect(await assess('V1', partial)).toMatchObject({ isCatchingUp: false });
   });
 
   it('blocks when the last completed run is older than the freshness threshold', async () => {
@@ -74,7 +92,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: secondsAgo(1800) }),
     ]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('STALE');
     expect(assessment.ageSeconds).toBe(1800);
@@ -94,7 +112,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: secondsAgo(4000) }),
     ]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('STALE');
     expect(assessment.ageSeconds).toBe(4000);
@@ -114,7 +132,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       }),
     ]);
 
-    const assessment = await service.assess({ stableBlockNumber: 1200 });
+    const assessment = await service.assess('V1', { stableBlockNumber: 1200 });
 
     expect(assessment.status).toBe('STALE');
     expect(assessment.lagBlocks).toBe(700);
@@ -135,7 +153,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: secondsAgo(3600) }),
     ]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.consecutiveFailureCount).toBe(12);
     expect(assessment.blockedReasons).toContain(
@@ -155,7 +173,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: null }),
     ]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('NEVER_RUN');
     expect(assessment.blockedReasons).toContain(
@@ -170,7 +188,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: null }),
     ]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('NEVER_RUN');
     expect(assessment.blockedReasons[0]).toBe(
@@ -181,7 +199,7 @@ describe('TreasuryIngestionFreshnessService', () => {
   it('treats an absent cursor row as unproven coverage rather than silence', async () => {
     const service = makeService([cursor({ cursorName: 'trade_events' })]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('NEVER_RUN');
     expect(assessment.blockedReasons[0]).toContain('claim_events');
@@ -190,7 +208,7 @@ describe('TreasuryIngestionFreshnessService', () => {
   it('fails closed when the ingestion state cannot be read at all', async () => {
     const service = makeService(new Error('connection terminated'));
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('UNKNOWN');
     expect(assessment.blockedReasons).toEqual([
@@ -209,7 +227,7 @@ describe('TreasuryIngestionFreshnessService', () => {
       cursor({ cursorName: 'claim_events', lastSuccessAt: secondsAgo(60) }),
     ]);
 
-    const assessment = await service.assess();
+    const assessment = await service.assess('V1');
 
     expect(assessment.status).toBe('FRESH');
     expect(assessment.lagBlocks).toBeNull();

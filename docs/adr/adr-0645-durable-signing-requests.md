@@ -40,6 +40,32 @@ Authorization expiry does not release either identity.
 The supported operation set does not include replacement transactions.
 A replacement policy requires separate review and implementation.
 
+### Order escrow version 2
+
+The relayer also signs five calls of order escrow version 2: enrollment approval, funding, release after
+acceptance, release after silence, and dispute protection. Each request carries the order instruction.
+The relayer reads the instruction with the shared strict parsers and encodes the call again. It signs only
+when the call is equal, the deployment is the configured one, and the required company signature is valid.
+A release after silence has no company signature. The contract decides whether it is allowed.
+
+`HELD_ORDER_EXECUTION` also closes these calls inside the relayer. No setting opens it.
+`RELAYER_ORDER_ESCROW_V2_ADDRESS` is optional. Without it, the relayer refuses every version 2 call.
+A request states a signing time of at most 900 seconds. The ledger records that time as its expiry.
+
+One nonce still gets one signature, so version 2 does not replace transactions:
+
+- Gateway reserves version 2 nonces in `gasless_nonce_reservations`. Version 1 and version 2 cannot take
+  a nonce from each other.
+- A dispute can meet a nonce that an earlier transaction still owns. Oracle then places a correction hold
+  with its own key. The hold stops the payment on chain without the relayer.
+- A signed payment that must not run is sent only after a hold is final, or after the order is closed. The
+  contract refuses it, so it uses up its nonce and pays nobody.
+- An unclear signer answer keeps its nonce. Gateway shows that the nonce needs recovery and signs nothing
+  more for it. Later relayer transactions wait. Follow the gasless outcome recovery runbook.
+
+A transaction with a fee that became too low also has no replacement. Recovery of a quarantined nonce and
+replacement of such a transaction need the separate policy that this decision already requires.
+
 After signing and local transaction verification, the relayer appends the transaction hash before returning signed bytes.
 A failure after the claim attempts to append `unknown`.
 The KMS client disables SDK retries; a dispatched timeout must not trigger another signing call.

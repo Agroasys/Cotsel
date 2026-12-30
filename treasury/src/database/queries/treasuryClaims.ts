@@ -10,6 +10,7 @@ import {
   type ProviderHandoffDisposition,
 } from '../../core/providerHandoffAuthority';
 import { PartnerHandoffConflictError } from '../../core/treasuryPartnerHandoff';
+import { isSweepBatchHeld } from './orderV2Resolutions';
 import { recordPartnerHandoffConflict } from './partnerHandoffConflicts';
 import type {
   PartnerHandoff,
@@ -205,7 +206,9 @@ export async function upsertPartnerHandoff(data: {
     // the delivery is recorded under it; refusing comes afterwards.
     const frozenReason = current?.frozen_at
       ? `External handoff for this batch is frozen pending an approved correction: ${current.frozen_reason ?? 'contradictory provider evidence'}`
-      : null;
+      : (await isSweepBatchHeld(client, data.sweepBatchId))
+        ? 'This batch is held for custody and security. Its report was recorded; send it again after the hold'
+        : null;
     const evidenceFailure = frozenReason
       ? null
       : resolveCompletionEvidenceFailure(data.handoffStatus, {

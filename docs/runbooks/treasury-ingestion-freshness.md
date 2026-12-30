@@ -152,7 +152,10 @@ export, and that the repair is provable afterwards.
 
 4. **Observe the stop.** After `TREASURY_INGEST_MAX_AGE_SECONDS`:
    - `GET /ready` returns `503`, `ingestion.status = "STALE"`, with
-     `blockedReasons` naming the age and the last refusal.
+     `blockedReasons` naming the age and the last refusal. With Order Escrow V2
+     configured, each version has its own cursor and `/ready` stays `200` while
+     one of them is fresh. Alert on `treasury_ingestion_freshness` for each
+     `scope` (`V1`, `V2`), not on the probe alone.
    - `GET /health` still returns `200`.
    - `GET /export` and every eligibility read report `eligibleForExport = false`
      with the same reason on every entry.

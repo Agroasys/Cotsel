@@ -55,7 +55,15 @@ export const RELEASE_GATE_CHECKS = [
   {
     job: 'gateway',
     label: 'ci/gateway',
-    required: (selected) => selected.full_matrix || selected.shared || selected.gateway,
+    // Its payment suites run the real contracts, SDK and Oracle.
+    required: (selected) =>
+      selected.full_matrix ||
+      selected.shared ||
+      selected.gateway ||
+      selected.contracts ||
+      selected.sdk ||
+      selected.oracle ||
+      selected.notifications,
   },
   {
     job: 'contracts',
@@ -74,6 +82,7 @@ export const RELEASE_GATE_CHECKS = [
       selected.full_matrix ||
       selected.shared ||
       selected.oracle ||
+      selected.contracts ||
       selected.sdk ||
       selected.notifications,
   },
@@ -105,7 +114,14 @@ export const RELEASE_GATE_CHECKS = [
   {
     job: 'treasury',
     label: 'ci/treasury',
-    required: (selected) => selected.full_matrix || selected.shared || selected.treasury,
+    // Its payment suites run the real contracts and SDK, through Oracle's chain helper.
+    required: (selected) =>
+      selected.full_matrix ||
+      selected.shared ||
+      selected.treasury ||
+      selected.contracts ||
+      selected.sdk ||
+      selected.oracle,
   },
 ];
 

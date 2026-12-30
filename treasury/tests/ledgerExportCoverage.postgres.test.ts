@@ -42,11 +42,13 @@ describePostgres('treasury ledger export coverage', () => {
       process.env.INDEXER_GRAPHQL_URL || 'http://127.0.0.1:3100/graphql';
 
     pool = new Pool({ host, port, database: dbName, user, password });
-    const databaseDir = resolve(__dirname, '../src/database');
-    await pool.query(readFileSync(resolve(databaseDir, 'schema.sql'), 'utf8'));
-    await pool.query(
-      readFileSync(resolve(databaseDir, '002_canonical_monetary_amounts.sql'), 'utf8'),
-    );
+    const { migrations } = JSON.parse(
+      readFileSync(resolve(__dirname, '../src/database/migrations.json'), 'utf8'),
+    ) as { migrations: Array<{ file: string }> };
+    for (const { file } of migrations)
+      await pool.query(
+        `BEGIN; ${readFileSync(resolve(__dirname, '../src/database', file), 'utf8')}; COMMIT`,
+      );
 
     jest.resetModules();
     queries = await import('../src/database/queries/ledger');
@@ -107,6 +109,27 @@ describePostgres('treasury ledger export coverage', () => {
     // It is enumerated so the pages reconcile, but carries no state, so the
     // eligibility gate can never mark it exportable.
     expect(orphan?.latest_state).toBeNull();
+  });
+
+  it('states the version 2 money that it leaves out', async () => {
+    const before = await queries.getLedgerExportSnapshot(cutoff);
+    expect(before.omittedOrderV2).toEqual({ entryCount: '0', entryAmountRaw: '0' });
+    const event = await pool.query<{ id: number }>(
+      `INSERT INTO treasury_order_v2_fee_events (chain_id, escrow_address, event_name, order_key, amount_raw,
+         disposition, tx_hash, log_index, log_identity_hash, block_number, block_hash, occurred_at)
+       VALUES (31337, '0x' || repeat('e', 40), 'OriginReleased', '0x' || repeat('1', 64), '1004', 'BOOKED',
+         '0x' || repeat('2', 64), 0, repeat('3', 64), 100, '0x' || repeat('4', 64), $1) RETURNING id`,
+      [cutoff],
+    );
+    const entryId = await insertEntry('version-2', true);
+    await pool.query(
+      'UPDATE treasury_ledger_entries SET order_v2_fee_event_id = $2 WHERE id = $1',
+      [entryId, event.rows[0].id],
+    );
+    expect(await queries.getLedgerExportSnapshot(cutoff)).toEqual({
+      ...before,
+      omittedOrderV2: { entryCount: '1', entryAmountRaw: '1000' },
+    });
   });
 
   it('scans every candidate exactly once across keyset pages', async () => {

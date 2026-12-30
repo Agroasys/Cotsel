@@ -61,6 +61,8 @@ Set these non-secret variables:
 - `RELAYER_KMS_EXPECTED_ADDRESS`
 - `RELAYER_REDIS_URL` using `rediss://` in production
 - `RELAYER_SIGNER_CUSTODY_MODE=kms`
+- `RELAYER_ORDER_ESCROW_V2_ADDRESS` (optional). It must differ from the other contracts. Order escrow
+  version 2 stays closed in code, also when this variable is set.
 
 Set `RELAYER_API_KEYS_JSON` from the protected `gateway-managed-signer` secret.
 The secret must contain `id`, `secret`, and `active` fields. Every HMAC `secret` must be at
@@ -72,6 +74,9 @@ least 32 bytes and generated through the controlled bootstrap or rotation proced
 - `GET /api/relayer/ready` requires KMS, the signing ledger, and configured Redis to be available.
 - Local HTTP port 3301 exposes liveness only. It binds to loopback.
 - `GET /api/signers/gasless-relayer/address` requires HMAC authentication.
+- `POST /api/signers/gasless-relayer/check-transaction` requires HMAC authentication. It applies the same
+  policy as the signing endpoint. It claims no request and signs nothing. A caller checks first, because a
+  refusal after it reserved a nonce blocks every later transaction of the key.
 - `POST /api/signers/gasless-relayer/sign-transaction` requires HMAC authentication.
 
 The signing endpoint returns a signed transaction. It never broadcasts it.

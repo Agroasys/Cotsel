@@ -1,7 +1,10 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import type { Pool } from 'pg';
+import type { SettlementScope } from './settlementScope';
 
 export interface SnapshotRunSelection {
+  /** Version 1 unless stated. A pinned run of one version never stands for the other. */
+  scope?: SettlementScope;
   runKey?: string;
   requireImmutable?: boolean;
 }

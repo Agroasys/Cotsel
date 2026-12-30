@@ -325,6 +325,28 @@ Run controlled local checks with `TREASURY_POSTGRES_TESTS=true pnpm --filter tre
 Use only the disposable local PostgreSQL configuration documented by the test harness.
 Retain live provider, RPC independence, receiver approval, and deployed sweep evidence separately.
 
+### Sweeps of order escrow V2
+
+Treasury selects the escrow version from the allocated entries of the batch, never from the request. A batch whose entries come from more than one escrow cannot be matched.
+
+Order escrow V2 emits `TreasurySwept` with the batch reference, receiver and amount, and leaves the caller out. The matcher therefore requires all of the following:
+
+- Treasury has already recorded this sweep from the finalized chain. If it has not, run the match again after the next ingestion.
+- Both RPC witnesses agree on the receipt, the caller and the call data.
+- The treasury role of the escrow called `claimTreasuryExact` directly, with the batch reference, receiver and amount of the approved batch.
+- The receipt has one `TreasurySwept` event, and the only token movement of the escrow is the same amount to the same receiver.
+- The request carries the preparation of the Gateway for this transaction and block, and the block is later than the approval.
+
+In an emergency two administrators can withdraw through the recovery registry that the escrow names itself. The matcher then requires the same batch, receiver, amount, event and token movement, and in addition:
+
+- The transaction called `executeEmergencyTreasurySweep` on that registry.
+- The registry emitted one `EmergencyTreasurySweepExecuted` event for this batch and for the administrator who sent the transaction.
+- The preparation of the Gateway names the same registry and administrator. A normal preparation does not cover an emergency withdrawal, and the reverse.
+
+The Gateway holds every preparation for order escrow V2 in the code, so no such batch can be matched in a deployment yet.
+
+A finalized sweep without an executed batch appears in the close packet as `ORDER_V2_SWEEP_UNMATCHED` and blocks the close of the period. `ORDER_V2_PERIOD_UNREAD` blocks it until ingestion has read the finalized chain past the end of the period. While order escrow V2 is configured, a period can therefore not be closed before it ends.
+
 ### Revalidation before downstream accounting
 
 Revalidate the original matched sweep before handoff progression, batch close, and revenue realization.

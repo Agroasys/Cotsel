@@ -1,0 +1,198 @@
+paths:
+  /treasury/accounting-periods/{periodId}/scopes/{scope}/close:
+    post:
+      tags:
+        - Treasury
+      summary: Close one settlement version of an accounting period
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_close` operator signer
+        binding. Closes one settlement version while the other cannot be closed yet. The period itself stays
+        in `PENDING_CLOSE` until the close of the whole period, which needs every version to be ready.
+      operationId: closeTreasuryAccountingPeriodScope
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/AccountingPeriodId'
+        - name: scope
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/TreasurySettlementScope'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: The settlement version is closed for this period.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountingPeriodScopeCloseResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/order-v2/exceptions:
+    get:
+      tags:
+        - Treasury
+      summary: List order escrow V2 fee exceptions
+      description: |
+        Fee events and withdrawals of order escrow V2 that need a person, with every resolution that was
+        proposed or decided about them. An exception leaves this list only when its cause is resolved.
+      operationId: listTreasuryOrderV2Exceptions
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Order escrow V2 exceptions, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ExceptionListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /treasury/order-v2/fee-events/{feeEventId}/resolutions:
+    post:
+      tags:
+        - Treasury
+      summary: Propose a resolution of an order escrow V2 exception
+      description: |
+        Requires `treasury:prepare`. A proposal changes no books. Treasury checks it against the final chain
+        and refuses one that the chain contradicts. There is no resolution that declares an exception
+        reconciled. A finding of unauthorized withdrawal, compromised authority or uncertain signing holds
+        the order or withdrawal from the moment of the proposal.
+      operationId: proposeTreasuryOrderV2Resolution
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: feeEventId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryProposeOrderV2ResolutionRequest'
+      responses:
+        '201':
+          description: The resolution is proposed and waits for another person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ResolutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/order-v2/resolutions/{resolutionId}/decision:
+    post:
+      tags:
+        - Treasury
+      summary: Approve or reject a resolution of an order escrow V2 exception
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
+        binding, and a different person than the one who proposed the resolution. Treasury reads the chain
+        again before an approval. A decision is final. A later proposal corrects it and the history stays.
+      operationId: decideTreasuryOrderV2Resolution
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: resolutionId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryDecideOrderV2ResolutionRequest'
+      responses:
+        '200':
+          description: The resolution is decided.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ResolutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/sweep-batches/{batchId}/void:
+    post:
+      tags:
+        - Treasury
+      summary: Void a batch of order escrow V2 fees that never paid out
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
+        binding, a different person than the one who prepared the batch, and at least one evidence reference.
+        After a withdrawal was prepared, Treasury must have read the final chain past the last moment at which it
+        can arrive. A batch that is held is refused with 409. A batch that paid out, that has version 1 fees, or
+        whose withdrawal can still arrive is refused with 400. The fees of the batch are released and can go into
+        another batch.
+      operationId: voidTreasurySweepBatch
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: The batch is void and its fees are released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasurySweepBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'

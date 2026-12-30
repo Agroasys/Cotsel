@@ -335,3 +335,20 @@ type SystemEvent @entity {
   oldThreshold: BigInt
   newThreshold: BigInt
 }
+
+# V2 observations use their own deployment-scoped identity. Legacy Trade projections
+# continue to describe the first escrow protocol.
+type OrderEscrowV2Event @entity {
+  id: ID!
+  chainId: String!
+  escrowAddress: String!
+  orderKey: String @index
+  eventName: String! @index
+  blockNumber: Int! @index
+  blockHash: String!
+  txHash: String! @index
+  transactionIndex: Int!
+  logIndex: Int!
+  occurredAt: DateTime!
+  parameters: JSON!
+}

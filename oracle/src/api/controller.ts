@@ -2,8 +2,6 @@ import { parseSettlementFundedBinding, type SettlementFundedBinding } from '@agr
 import { Request, Response } from 'express';
 import {
   HttpError,
-  failure,
-  sendInternalFailure,
   requireEnum,
   requireObject,
   requireString,
@@ -24,6 +22,8 @@ import {
   ReleaseStage1Request,
 } from '../types';
 import { Trigger, TriggerStatus, TriggerType } from '../types/trigger';
+import { sendOracleError } from './oracle-errors';
+import { isOrderInstructionKey, type OrderActionController } from '../order-v2/order-routes';
 import { listTriggers } from '../database/queries';
 import { storedFailureMessage, ValidationError } from '../utils/errors';
 
@@ -98,36 +98,6 @@ function sendOracleExecutionResult(
   result: TriggerExecutionResult,
 ): void {
   res.status(resolveExecutionStatusCode(result)).json(buildOracleExecutionResponse(result));
-}
-
-/**
- * WP-10 I-06. Request and domain refusals keep their message. Anything else is
- * answered with a stable code and a correlation ID; the raw error is only logged.
- */
-function sendOracleError(
-  req: Pick<Request, 'headers' | 'path'>,
-  res: Response,
-  error: unknown,
-): void {
-  if (error instanceof HttpError) {
-    res.status(error.statusCode).json(failure(error.code, error.message));
-    return;
-  }
-
-  if (error instanceof ValidationError && error.callerSafe) {
-    res.status(400).json(failure('ValidationError', error.message));
-    return;
-  }
-
-  sendInternalFailure(req, res, error, {
-    log: (correlationId, cause) =>
-      Logger.error('Oracle request failed', {
-        correlationId,
-        route: req.path,
-        errorName: cause instanceof Error ? cause.name : typeof cause,
-        error: cause instanceof Error ? cause.message : String(cause),
-      }),
-  });
 }
 
 function parseTriggerBody(body: unknown): {
@@ -248,7 +218,10 @@ function parseRejectBody(body: unknown): {
 }
 
 export class OracleController {
-  constructor(private triggerManager: TriggerManager) {}
+  constructor(
+    private triggerManager: TriggerManager,
+    private orderActions?: OrderActionController,
+  ) {}
 
   async listTriggers(
     req: Request<RouteParams, unknown, unknown, TriggerListQuery>,
@@ -429,6 +402,10 @@ export class OracleController {
   ): Promise<void> {
     try {
       const { idempotencyKey, actor } = parseApprovalBody(req.body);
+      if (this.orderActions && isOrderInstructionKey(idempotencyKey)) {
+        await this.orderActions.approve(req, res, idempotencyKey, actor);
+        return;
+      }
       const result = await this.triggerManager.resumeAfterApproval(idempotencyKey, actor);
 
       sendOracleExecutionResult(res, result);
@@ -444,6 +421,10 @@ export class OracleController {
   ): Promise<void> {
     try {
       const { idempotencyKey, actor, reason } = parseRejectBody(req.body);
+      if (this.orderActions && isOrderInstructionKey(idempotencyKey)) {
+        await this.orderActions.reject(req, res, idempotencyKey, actor, reason);
+        return;
+      }
       const result = await this.triggerManager.rejectPendingTrigger(idempotencyKey, actor, reason);
 
       sendOracleExecutionResult(res, result);

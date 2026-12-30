@@ -56,6 +56,11 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: requestId
+          in: query
+          description: Exact request identifier of the recorded action.
+          schema:
+            type: string
         - name: eventType
           in: query
           schema:

@@ -193,7 +193,8 @@ export async function startGovernanceEvidenceServer(
     requestRateLimitMiddleware,
   });
   const server = await new Promise<Server>((resolve) => {
-    const instance = app.listen(0, () => resolve(instance));
+    // On all addresses another program could take the same port on 127.0.0.1 and answer instead.
+    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('no server address');

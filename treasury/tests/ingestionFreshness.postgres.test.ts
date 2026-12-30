@@ -50,6 +50,7 @@ function completedResult(
     ingestedThroughBlockNumber: 990,
     nextTradeBlockNumber: 991,
     nextClaimBlockNumber: 991,
+    nextOrderV2BlockNumber: null,
     windowExhausted: true,
     blockedReason: null,
     ...overrides,
@@ -119,7 +120,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
   it('starts unproven: a migrated database has not yet earned a fresh verdict', async () => {
     await queries.markIngestionAttemptStarted(CURSORS);
 
-    const assessment = await makeFreshness(new Date()).assess();
+    const assessment = await makeFreshness(new Date()).assess('V1');
 
     expect(assessment.status).toBe('NEVER_RUN');
     expect(assessment.lastSuccessAt).toBeNull();
@@ -129,7 +130,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
     const worker = makeWorker(async () => completedResult(), 'worker-a:1');
 
     const run = await worker.runOnce('WORKER');
-    const assessment = await makeFreshness(new Date()).assess({ stableBlockNumber: 1000 });
+    const assessment = await makeFreshness(new Date()).assess('V1', { stableBlockNumber: 1000 });
 
     expect(run.outcome).toBe('COMPLETED');
     expect(assessment.status).toBe('FRESH');
@@ -167,7 +168,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
     await blocked.runOnce('WORKER');
 
     const oneHourLater = new Date(Date.now() + 3600 * 1000);
-    const assessment = await makeFreshness(oneHourLater).assess();
+    const assessment = await makeFreshness(oneHourLater).assess('V1');
 
     expect(assessment.status).toBe('STALE');
     expect(assessment.consecutiveFailureCount).toBe(2);
@@ -200,7 +201,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
       expect(state.lastSuccessAt).not.toBeNull();
     }
 
-    const assessment = await makeFreshness(new Date()).assess();
+    const assessment = await makeFreshness(new Date()).assess('V1');
     expect(assessment.status).toBe('FRESH');
   });
 
@@ -220,7 +221,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
     const run = await backfill.runOnce('CLI');
 
     expect(run.outcome).toBe('COMPLETED');
-    const assessment = await makeFreshness(new Date()).assess();
+    const assessment = await makeFreshness(new Date()).assess('V1');
     expect(assessment.status).toBe('FRESH');
 
     const runs = await sidecar.query(
@@ -274,7 +275,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
     );
 
     const run = await worker.runOnce('WORKER');
-    const assessment = await makeFreshness(new Date()).assess({ stableBlockNumber: 1000 });
+    const assessment = await makeFreshness(new Date()).assess('V1', { stableBlockNumber: 1000 });
 
     expect(run.outcome).toBe('PARTIAL');
     expect(assessment.status).toBe('NEVER_RUN');
@@ -305,7 +306,7 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
     const caughtUp = makeWorker(async () => completedResult(), 'worker-a:1');
     await caughtUp.runOnce('WORKER');
 
-    const assessment = await makeFreshness(new Date()).assess({ stableBlockNumber: 1000 });
+    const assessment = await makeFreshness(new Date()).assess('V1', { stableBlockNumber: 1000 });
     expect(assessment.status).toBe('FRESH');
   });
 

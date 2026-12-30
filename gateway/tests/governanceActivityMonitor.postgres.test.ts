@@ -168,6 +168,46 @@ test('reports missing finalized scan configuration for an active escrow', async 
   }
 });
 
+test('scans both escrow versions, also when the first scan fails', async () => {
+  const orderEscrow = '0x0000000000000000000000000000000000000044';
+  const scanned: unknown[] = [];
+  const pool = {
+    query: async (_sql: string, [, address]: unknown[]) => {
+      scanned.push(address);
+      throw new Error('scan failed');
+    },
+  } as unknown as Pool;
+  let scan: (() => Promise<void>) | undefined;
+  const startMonitor = jest
+    .spyOn(GovernanceDirectSignMonitor.prototype, 'start')
+    .mockImplementation(function (this: GovernanceDirectSignMonitor) {
+      scan = (this as unknown as { options: { scanFinalizedActivity: () => Promise<void> } })
+        .options.scanFinalizedActivity;
+    });
+  const notify = jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
+  try {
+    createGovernanceRuntime(
+      {
+        ...config,
+        governanceActivityStartBlock: 10,
+        orderEscrowV2Address: orderEscrow,
+        orderEscrowV2Codehash: hash('c'),
+        orderEscrowV2DeploymentBlock: 12,
+      },
+      pool,
+    ).start();
+    await expect(scan!()).rejects.toThrow('scan failed');
+    expect(scanned).toEqual([orderEscrow, escrow]);
+    expect(notify).toHaveBeenCalledWith(
+      'Finalized scan of the order escrow failed',
+      expect.objectContaining({ eventType: 'governance.activity_scan_failed' }),
+    );
+  } finally {
+    notify.mockRestore();
+    startMonitor.mockRestore();
+  }
+});
+
 (dockerAvailable ? test : test.skip).each([
   {
     eventSource: escrow,
@@ -314,6 +354,7 @@ test('reports missing finalized scan configuration for an active escrow', async 
                     transaction: { to, data },
                     invocation: null,
                     revert: null,
+                    info: { error: { code: -32000, message: 'execution reverted' } },
                   },
                 );
               }

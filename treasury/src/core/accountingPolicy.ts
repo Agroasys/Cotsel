@@ -164,7 +164,7 @@ function actorIdentity(actor: string): string {
     .replace(/\|0x[0-9a-f]{40}$/i, '');
 }
 
-function isSameActor(left: string | null, right: string): boolean {
+export function isSameActor(left: string | null, right: string): boolean {
   return left !== null && actorIdentity(left) === actorIdentity(right);
 }
 
@@ -224,6 +224,19 @@ export function assertSweepBatchRoleSeparation(params: {
       'Sweep batch close requires a different actor than approval or execution',
     );
   }
+}
+
+/** Whoever prepared a batch cannot take it back alone. */
+export function assertSweepBatchVoidSeparation(
+  batch: { created_by: string; approval_requested_by: string | null },
+  transitionChain: TransitionActorRecord[],
+  actor: string,
+): void {
+  if (
+    [batch.created_by, batch.approval_requested_by].some((maker) => isSameActor(maker, actor)) ||
+    heldRoles(transitionChain, actor).has('MAKER')
+  )
+    throw new CallerSafeError('Voiding a sweep batch requires a different actor than preparation');
 }
 
 /**

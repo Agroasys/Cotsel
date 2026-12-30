@@ -47,7 +47,7 @@ test('uses only the configured trust root, verifies the hostname, and refuses si
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"signer":"fixture"}');
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as AddressInfo).port;
     const options = { signal: AbortSignal.timeout(3000) };
     const versions = new OperationsServiceVersions(

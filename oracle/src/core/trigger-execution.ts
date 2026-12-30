@@ -6,8 +6,6 @@ import type { TriggerResponse } from './trigger-manager';
 import { TriggerStatus, TriggerType, ErrorType, type Trigger } from '../types/trigger';
 import {
   claimTriggerDispatch,
-  getUnresolvedSignerDispatch,
-  resolveSignerDispatch,
   getTriggerByIdempotencyKey,
   updateTrigger,
 } from '../database/queries';
@@ -22,6 +20,7 @@ import { incrementOracleExhaustedRetries } from '../metrics/counters';
 import { Logger } from '../utils/logger';
 import { submitTriggerAction } from './blockchain-actions';
 import { withOracleSigningCommand } from '../blockchain/oracle-signing-policy';
+import { settleEarlierSignerDispatch } from './signer-reservation';
 import { requireFundedBinding } from './funded-settlement-instruction';
 
 export type TriggerExecutionDependencies = {
@@ -86,17 +85,7 @@ export async function executeTriggerWithRetry(
       await sdkClient.assertFundedBinding(binding);
       await containmentGuard.assertMayProgress(trigger.trade_id);
       const signerScope = await sdkClient.getDispatchSignerScope();
-      const unresolved = await getUnresolvedSignerDispatch(signerScope);
-      if (unresolved && unresolved.idempotency_key !== trigger.idempotency_key) {
-        if (!unresolved.tx_hash || unresolved.dispatch_signer_scope !== signerScope)
-          throw new ValidationError(
-            'Oracle signer has an unresolved original dispatch; new sends are blocked',
-          );
-        await resolveSignerDispatch(
-          unresolved.idempotency_key,
-          await sdkClient.verifyDispatchFinality(signerScope, unresolved.tx_hash),
-        );
-      }
+      await settleEarlierSignerDispatch(sdkClient, signerScope, trigger.idempotency_key);
       if (!(await claimTriggerDispatch(trigger.idempotency_key, signerScope))) {
         const original = await getTriggerByIdempotencyKey(trigger.idempotency_key);
         if (!original?.dispatch_started_at)

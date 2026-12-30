@@ -413,6 +413,11 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: requestId
+          in: query
+          description: Exact request identifier of the recorded action.
+          schema:
+            type: string
         - name: eventType
           in: query
           schema:
@@ -754,6 +759,15 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: queue
+          in: query
+          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group.
+          schema:
+            type: string
+            enum:
+              - attention
+              - delivery
+              - execution
         - name: tradeId
           in: query
           schema:
@@ -1157,6 +1171,8 @@ paths:
         requires the existing buyer-signed user-action route. Stored phases cannot be substituted.
         Governed dispute resolutions are deliberately rejected and must follow their administrative workflow.
         The stored trade identifier must be a numeric on-chain Cotsel trade id.
+        A compliance hold returns 409 with details.reason compliance_hold and sends nothing. Retry with the same
+        Idempotency-Key after the hold is lifted.
       operationId: executeSettlementHandoffOracleProgression
       security: []
       parameters:
@@ -1468,6 +1484,363 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
+  /settlement/order-v2/fundings:
+    post:
+      tags:
+        - Settlement
+      summary: Fund one order in the version 2 escrow
+      description: Settlement is held in every deployed configuration, so this answers 409 with reason ORDER_EXECUTION_HELD. When it is open, it records one signed funding request and moves it forward as far as is safe. Repeating it never funds twice.
+      operationId: fundOrderV2
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - operationId
+                - request
+              properties:
+                operationId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                request:
+                  type: object
+                  description: agroasys.order-funding-request.v2
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/instructions:
+    post:
+      tags:
+        - Settlement
+      summary: Record one instruction for a funded order
+      description: A recorded dispute or correction stops every payment of the order from that moment, before the chain confirms it. The response shows whether the instruction waits, may be on chain, or is final.
+      operationId: instructOrderV2
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - operationId
+                - instruction
+              properties:
+                operationId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                instruction:
+                  type: object
+                  description: The funding binding and one action.
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/instructions/withdraw:
+    post:
+      tags:
+        - Settlement
+      summary: Take back an instruction, also when it has not arrived yet
+      description: Send the same operation id and instruction as before. The state `withdrawn` says that it can never run, and a late copy is then refused. Any other state says what happened to it instead.
+      operationId: withdrawOrderV2Instruction
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - operationId
+                - instruction
+              properties:
+                operationId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                instruction:
+                  type: object
+                  description: The funding binding and one action.
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/commands/{commandId}/refresh:
+    post:
+      tags:
+        - Settlement
+      summary: Move an instruction forward and read its state
+      description: Safe to repeat. The service sends again only when the earlier attempt certainly cannot run as well.
+      operationId: refreshOrderV2Command
+      security: []
+      parameters:
+        - name: commandId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The instruction and what is known about it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
+  /settlement/order-v2/payment-permits:
+    post:
+      tags:
+        - Settlement
+      summary: Ask whether an order payment may be sent now
+      description: Only the service key of the Oracle can ask, and that key can use no other settlement route. The Oracle asks before it signs a payment, before the first broadcast and before every repeat. The answer is false once a dispute, a correction, an incident or a pause is recorded, when newer facts wait to replace an unsigned payment, or when the request is not the current attempt.
+      operationId: readOrderV2PaymentPermit
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - requestId
+                - instructionDigest
+                - signed
+              properties:
+                requestId:
+                  type: string
+                  pattern: ^[A-Za-z0-9:_-]{1,128}$
+                instructionDigest:
+                  type: string
+                  pattern: ^0x[0-9a-f]{64}$
+                signed:
+                  type: boolean
+                  description: The payment has its signature already. Newer facts that wait then do not stop it.
+      responses:
+        '200':
+          description: The decision for this moment. It must not be stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    required:
+                      - allowed
+                    properties:
+                      allowed:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '403':
+          description: The key is not the configured key of the Oracle.
+        '409':
+          description: Order settlement is held.
+        '503':
+          description: No version 2 order escrow is configured.
+  /settlement/order-v2/order-state:
+    post:
+      tags:
+        - Settlement
+      summary: Read the finalized state of one order
+      description: Two independent endpoints must agree. A settlement transaction hash is only a hint. It counts after the service verified its events and token movements.
+      operationId: readOrderV2State
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - binding
+              properties:
+                binding:
+                  type: object
+                  description: agroasys.order-funding-binding.v2
+                settlementTransactionHash:
+                  type: string
+                  pattern: ^0x[0-9a-f]{64}$
+      responses:
+        '200':
+          description: The finalized escrow state and the protection this service recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    required:
+                      - orderPaused
+                      - incident
+                      - protectionRecorded
+                      - leftoverHolds
+                    properties:
+                      orderPaused:
+                        type: boolean
+                        description: The escrow itself holds the payments of this order, by a pause of the order or of the whole escrow.
+                      incident:
+                        type: object
+                        description: A reconciliation incident stops new payments in these services, not in the escrow. UNKNOWN means that nobody could answer, and it also stops payments.
+                        required:
+                          - state
+                          - incidentReference
+                        properties:
+                          state:
+                            type: string
+                            enum:
+                              - CLEAR
+                              - CONTAINED
+                              - RECONCILED_PENDING_APPROVAL
+                              - UNKNOWN
+                          incidentReference:
+                            type:
+                              - string
+                              - 'null'
+                      protectionRecorded:
+                        type: boolean
+                        description: This service recorded a dispute or a hold. It can still be on its way to the escrow.
+                      leftoverHolds:
+                        type: array
+                        description: Holds whose dispute ended. The marketplace must review them.
+                        items:
+                          type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No such instruction belongs to the authenticated service.
+        '409':
+          description: Order settlement is held, or a different instruction may already be on chain.
+        '503':
+          description: No version 2 order escrow is configured, or independent chain evidence is unavailable.
   /settlement/transactions/{transactionHash}/finality:
     get:
       tags:
@@ -1518,6 +1891,55 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '503':
           description: Finalized matching evidence is not available yet.
+  /settlement/handoffs/{handoffId}/create-trade-signing:
+    get:
+      tags:
+        - Settlement
+      summary: Read whether this Gateway ever began to sign a create-trade handoff
+      description: Service-authenticated read for the issuing service. True means the authorization has ended and this Gateway never started signing. It is one input to retirement and never replaces finalized chain evidence.
+      operationId: getCreateTradeSigningHistory
+      security: []
+      parameters:
+        - name: handoffId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Signing history of the owned handoff.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - handoffId
+                      - neverSigned
+                    properties:
+                      handoffId:
+                        type: string
+                      neverSigned:
+                        type: boolean
+        '401':
+          description: Service authentication failed.
+        '404':
+          description: No create-trade handoff belongs to the authenticated service.
+        '503':
+          description: Durable signing history is not configured.
   /settlement/gasless-executions/user-action/operations/{sourceOperationId}:
     get:
       tags:
@@ -1562,6 +1984,111 @@ paths:
           description: Inventory exceeds the automatic observation bound or is inconsistent.
         '503':
           description: Operation inventory is unavailable.
+  /governance/reviews:
+    get:
+      tags:
+        - Governance
+      operationId: listGovernanceReviews
+      summary: Read active proposals and signer-specific review conflicts
+      description: Eligibility is an observation. Preparation revalidates the proposal and requires current signer authority.
+      parameters:
+        - name: signer
+          in: query
+          schema:
+            type: string
+            pattern: ^0x[a-fA-F0-9]{40}$
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999999
+      responses:
+        '200':
+          description: Up to eight proposals from the active governance scan.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    required:
+                      - items
+                      - signer
+                      - partial
+                      - nextOffset
+                      - queriedAt
+                    properties:
+                      signer:
+                        type:
+                          - string
+                          - 'null'
+                      partial:
+                        type: boolean
+                      nextOffset:
+                        type:
+                          - integer
+                          - 'null'
+                      queriedAt:
+                        type: string
+                        format: date-time
+                      items:
+                        type: array
+                        maxItems: 8
+                        items:
+                          type: object
+                          required:
+                            - category
+                            - reference
+                            - target
+                            - count
+                            - required
+                            - expiresAt
+                            - state
+                          properties:
+                            category:
+                              type: string
+                              enum:
+                                - oracle
+                                - payout
+                                - unpause
+                            reference:
+                              type: string
+                            target:
+                              type: string
+                            count:
+                              type: integer
+                            required:
+                              type: integer
+                            expiresAt:
+                              type: string
+                              format: date-time
+                            state:
+                              type: string
+                              enum:
+                                - pending
+                                - expired
+                                - quorum
+                                - proposer
+                                - reviewed
+                                - eligible
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
   /governance/status:
     get:
       tags:
@@ -2384,6 +2911,11 @@ paths:
               - json
               - markdown
             default: json
+        - name: scope
+          in: query
+          description: One settlement version. Without it the packet covers every version.
+          schema:
+            $ref: '#/components/schemas/TreasurySettlementScope'
       responses:
         '200':
           description: Treasury accounting period close packet.
@@ -2651,7 +3183,10 @@ paths:
     get:
       tags:
         - Treasury
-      summary: Check whether the configured cohort supports exact sweeps
+      summary: Check whether an exact sweep can be prepared for the batch
+      description: |
+        Reads the escrow that holds the fees of the batch. For fees of the order escrow it is false
+        while those withdrawals are held.
       operationId: getTreasurySweepExecutionCapability
       parameters:
         - $ref: '#/components/parameters/BatchId'
@@ -2696,6 +3231,9 @@ paths:
         Returns a simulated transaction on the configured exact-sweep cohort.
         The immutable protocol verifies the Treasury caller, current receiver, eligible
         balance, amount, expiry and single use of the batch reference.
+        For fees of the order escrow the Gateway also checks the reviewed contract code and both
+        pauses. `error.details.reason` is `ORDER_V2_WITHDRAWALS_HELD`, `ORDER_V2_CLAIMS_PAUSED` or
+        `ORDER_V2_GLOBALLY_PAUSED` when one of these stops it.
       operationId: prepareExactTreasurySweep
       parameters:
         - $ref: '#/components/parameters/BatchId'
@@ -2774,6 +3312,8 @@ paths:
                     type: object
                     required:
                       - status
+                      - protocol
+                      - escrowAddress
                       - blockNumber
                       - blockHash
                     properties:
@@ -2783,6 +3323,13 @@ paths:
                           - approved
                           - executed
                           - expired_unexecuted
+                      protocol:
+                        enum:
+                          - escrow_v1
+                          - order_v2
+                      escrowAddress:
+                        type: string
+                        description: The escrow that the sweep was prepared for and that was read.
                       blockNumber:
                         type: integer
                         minimum: 0
@@ -3039,6 +3586,203 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+  /treasury/accounting-periods/{periodId}/scopes/{scope}/close:
+    post:
+      tags:
+        - Treasury
+      summary: Close one settlement version of an accounting period
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_close` operator signer
+        binding. Closes one settlement version while the other cannot be closed yet. The period itself stays
+        in `PENDING_CLOSE` until the close of the whole period, which needs every version to be ready.
+      operationId: closeTreasuryAccountingPeriodScope
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/AccountingPeriodId'
+        - name: scope
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/TreasurySettlementScope'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: The settlement version is closed for this period.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountingPeriodScopeCloseResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/order-v2/exceptions:
+    get:
+      tags:
+        - Treasury
+      summary: List order escrow V2 fee exceptions
+      description: |
+        Fee events and withdrawals of order escrow V2 that need a person, with every resolution that was
+        proposed or decided about them. An exception leaves this list only when its cause is resolved.
+      operationId: listTreasuryOrderV2Exceptions
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Order escrow V2 exceptions, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ExceptionListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /treasury/order-v2/fee-events/{feeEventId}/resolutions:
+    post:
+      tags:
+        - Treasury
+      summary: Propose a resolution of an order escrow V2 exception
+      description: |
+        Requires `treasury:prepare`. A proposal changes no books. Treasury checks it against the final chain
+        and refuses one that the chain contradicts. There is no resolution that declares an exception
+        reconciled. A finding of unauthorized withdrawal, compromised authority or uncertain signing holds
+        the order or withdrawal from the moment of the proposal.
+      operationId: proposeTreasuryOrderV2Resolution
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: feeEventId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryProposeOrderV2ResolutionRequest'
+      responses:
+        '201':
+          description: The resolution is proposed and waits for another person.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ResolutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/order-v2/resolutions/{resolutionId}/decision:
+    post:
+      tags:
+        - Treasury
+      summary: Approve or reject a resolution of an order escrow V2 exception
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
+        binding, and a different person than the one who proposed the resolution. Treasury reads the chain
+        again before an approval. A decision is final. A later proposal corrects it and the history stays.
+      operationId: decideTreasuryOrderV2Resolution
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - name: resolutionId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryDecideOrderV2ResolutionRequest'
+      responses:
+        '200':
+          description: The resolution is decided.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOrderV2ResolutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /treasury/sweep-batches/{batchId}/void:
+    post:
+      tags:
+        - Treasury
+      summary: Void a batch of order escrow V2 fees that never paid out
+      description: |
+        Signer-required privileged treasury action. Requires an approved `treasury_approve` operator signer
+        binding, a different person than the one who prepared the batch, and at least one evidence reference.
+        After a withdrawal was prepared, Treasury must have read the final chain past the last moment at which it
+        can arrive. A batch that is held is refused with 409. A batch that paid out, that has version 1 fees, or
+        whose withdrawal can still arrive is refused with 400. The fees of the batch are released and can go into
+        another batch.
+      operationId: voidTreasurySweepBatch
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasurySignerAuditOnlyRequest'
+      responses:
+        '200':
+          description: The batch is void and its fees are released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasurySweepBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
   /compliance/decisions:
     post:
       tags:
@@ -4247,11 +4991,12 @@ components:
                     description: Optional dependencies are reported but never fail readiness. Absent means required.
                     type: boolean
                   reason:
-                    description: Why an unavailable dependency failed. Error text is never returned.
+                    description: Why an unavailable dependency failed. `mismatch` means that it answered and is not the reviewed one. Error text is never returned.
                     type: string
                     enum:
                       - failed
                       - timeout
+                      - mismatch
                   durationMs:
                     type: number
                   detail:
@@ -5831,6 +6576,7 @@ components:
           type: string
         actorWallet:
           type: string
+          nullable: true
         actorRole:
           type: string
         reason:
@@ -5874,6 +6620,7 @@ components:
           type: string
         actorWallet:
           type: string
+          nullable: true
         actorRole:
           type: string
         requestId:
@@ -6235,6 +6982,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         executionStatus:
@@ -6417,7 +7166,6 @@ components:
         - ricardianHash
         - settlement
         - complianceDecisions
-        - governanceActions
         - freshness
       properties:
         tradeId:
@@ -6433,6 +7181,7 @@ components:
           items:
             $ref: '#/components/schemas/ComplianceDecision'
         governanceActions:
+          description: Optional trade-scoped records. Omission means this source did not supply a governance history.
           type: array
           items:
             $ref: '#/components/schemas/GovernanceAction'
@@ -6558,6 +7307,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         assetSymbol:
@@ -7914,6 +8665,37 @@ components:
         timestamp:
           type: string
           format: date-time
+    ExactSettlementUnit:
+      type: object
+      required:
+        - baseUnits
+        - scale
+        - symbol
+      properties:
+        baseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]{0,77})$
+        symbol:
+          type: string
+          minLength: 1
+        scale:
+          type: integer
+          enum:
+            - 2
+            - 6
+    ExactSettlementAmounts:
+      type: object
+      description: Stored display and settlement amounts. Legacy numeric fields are for display only.
+      required:
+        - display
+        - asset
+      properties:
+        display:
+          $ref: '#/components/schemas/ExactSettlementUnit'
+        asset:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ExactSettlementUnit'
     ReconciliationRecord:
       type: object
       required:
@@ -7956,6 +8738,17 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
+        priority:
+          type:
+            - string
+            - 'null'
+          enum:
+            - critical
+            - high
+            - review
+            - null
         displayAmount:
           type: number
         assetSymbol:
@@ -8063,6 +8856,103 @@ components:
         timestamp:
           type: string
           format: date-time
+    SettlementInvestigation:
+      type: object
+      description: Latest 25 transaction and callback records per handoff. Null indicates an unavailable source. Finality reflects retained dual RPC evidence at observation time.
+      required:
+        - handoffId
+        - attempts
+        - deliveries
+        - attemptsTruncated
+        - deliveriesTruncated
+      properties:
+        handoffId:
+          type: string
+        attemptsTruncated:
+          type: boolean
+        deliveriesTruncated:
+          type: boolean
+        attempts:
+          type:
+            - array
+            - 'null'
+          maxItems: 25
+          items:
+            type: object
+            required:
+              - transactionHash
+              - observedHash
+              - chainId
+              - operation
+              - status
+              - blockNumber
+              - observedAt
+              - finality
+            properties:
+              transactionHash:
+                type: string
+              observedHash:
+                type:
+                  - string
+                  - 'null'
+              chainId:
+                type: string
+              operation:
+                type: string
+              status:
+                type: string
+                enum:
+                  - broadcast_pending
+                  - broadcast_unknown
+                  - confirmation_pending
+                  - confirmed
+                  - reverted
+                  - replaced
+                  - failed
+              blockNumber:
+                type:
+                  - string
+                  - 'null'
+              observedAt:
+                type: string
+                format: date-time
+              finality:
+                type: string
+                enum:
+                  - unknown
+                  - finalized
+                  - orphaned
+        deliveries:
+          type:
+            - array
+            - 'null'
+          maxItems: 25
+          items:
+            type: object
+            required:
+              - eventId
+              - status
+              - attemptCount
+              - lastAttemptedAt
+              - deliveredAt
+            properties:
+              eventId:
+                type: string
+              status:
+                type: string
+              attemptCount:
+                type: integer
+                minimum: 0
+              lastAttemptedAt:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
+              deliveredAt:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
     ReconciliationDetailPayload:
       type: object
       required:
@@ -8074,6 +8964,26 @@ components:
           oneOf:
             - type: 'null'
             - $ref: '#/components/schemas/ReconciliationRecord'
+        supplierTranches:
+          type: object
+          description: Bound supplier amounts in base units. These terms do not establish release.
+          required:
+            - firstBaseUnits
+            - secondBaseUnits
+            - asset
+          properties:
+            asset:
+              type: string
+              enum:
+                - USDC
+            firstBaseUnits:
+              type: string
+              pattern: ^[0-9]+$
+            secondBaseUnits:
+              type: string
+              pattern: ^[0-9]+$
+        investigation:
+          $ref: '#/components/schemas/SettlementInvestigation'
         events:
           type: array
           items:
@@ -8110,6 +9020,79 @@ components:
         - findings
         - evidence
       properties:
+        recoveryActions:
+          type:
+            - object
+            - 'null'
+          description: Governance records bound to this trade and incident. An unpause approval does not establish a commercial correction.
+          required:
+            - items
+            - partial
+          properties:
+            partial:
+              type: boolean
+            items:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - tradeId
+                  - incidentReference
+                  - actionId
+                  - requestId
+                  - method
+                  - requestedBy
+                  - ticketRef
+                  - createdAt
+                  - status
+                  - verification
+                  - transactionHash
+                  - recheck
+                  - checkedAt
+                  - clearedRunKey
+                properties:
+                  tradeId:
+                    type: string
+                  incidentReference:
+                    type: string
+                  actionId:
+                    type: string
+                  requestId:
+                    type: string
+                  method:
+                    type: string
+                  requestedBy:
+                    type: string
+                  ticketRef:
+                    type: string
+                  createdAt:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                  verification:
+                    type: string
+                  transactionHash:
+                    type:
+                      - string
+                      - 'null'
+                  recheck:
+                    type: string
+                    enum:
+                      - verified
+                      - failed
+                      - unmatched
+                      - unavailable
+                  checkedAt:
+                    type:
+                      - string
+                      - 'null'
+                    format: date-time
+                  clearedRunKey:
+                    type:
+                      - string
+                      - 'null'
         freezeRequestId:
           type:
             - string
@@ -9251,6 +10234,15 @@ components:
           type: string
           format: date-time
           nullable: true
+        order_v2_reference:
+          description: The name of this batch in its withdrawal from the order escrow V2. Null for other batches.
+          type: string
+          nullable: true
+        exact_execution_authorized_at:
+          description: When Treasury last cleared this batch for the preparation of its withdrawal.
+          type: string
+          format: date-time
+          nullable: true
         executed_by:
           type: string
           nullable: true
@@ -9928,6 +10920,11 @@ components:
         - blocking_issues
         - warning_issues
       properties:
+        scopes:
+          description: The settlement versions that this packet covers. Only a packet with every version closes the period.
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasurySettlementScope'
         period:
           $ref: '#/components/schemas/TreasuryAccountingPeriod'
         generated_at:
@@ -10132,6 +11129,8 @@ components:
           required:
             - batchId
             - batchReference
+            - protocol
+            - escrowAddress
             - amountRaw
             - payoutReceiver
             - tokenAddress
@@ -10144,6 +11143,14 @@ components:
             batchReference:
               type: string
               pattern: ^0x[0-9a-f]{64}$
+            protocol:
+              enum:
+                - escrow_v1
+                - order_v2
+              description: The version of the escrow that holds the fees of the batch.
+            escrowAddress:
+              type: string
+              description: That escrow. An emergency transaction goes to its recovery registry.
             amountRaw:
               type: string
               pattern: ^[1-9][0-9]*$
@@ -10238,6 +11245,318 @@ components:
         note:
           type: string
           nullable: true
+        audit:
+          $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
+    TreasurySettlementScope:
+      type: string
+      enum:
+        - V1
+        - V2
+    TreasuryAccountingPeriodScopeClose:
+      type: object
+      required:
+        - id
+        - accounting_period_id
+        - scope
+        - closed_by
+        - close_reason
+        - closed_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        accounting_period_id:
+          type: integer
+          minimum: 1
+        scope:
+          $ref: '#/components/schemas/TreasurySettlementScope'
+        closed_by:
+          type: string
+        close_reason:
+          type: string
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
+    TreasuryAccountingPeriodScopeCloseResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/TreasuryAccountingPeriodScopeClose'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryOrderV2FeeComponent:
+      type: object
+      required:
+        - componentType
+        - amountRaw
+      properties:
+        componentType:
+          type: string
+          enum:
+            - LOGISTICS
+            - PLATFORM_FEE
+            - SETTLEMENT_SUPPORT_FEE
+        amountRaw:
+          description: Base units of the settlement asset.
+          type: string
+          pattern: ^[1-9][0-9]*$
+    TreasuryOrderV2ResolutionAction:
+      description: |
+        `RESTORE` books the fee by its signed agreement. `ADJUST` books it by a division that Finance decided,
+        only when no signed rule gives one. `REVERSE` takes unused entries back. `REBIND_SWEEP` accepts the same
+        signed withdrawal in another block. `ESCALATE` and `KEEP_QUARANTINE` record a finding and clear nothing.
+      type: string
+      enum:
+        - RESTORE
+        - ADJUST
+        - REVERSE
+        - REBIND_SWEEP
+        - ESCALATE
+        - KEEP_QUARANTINE
+    TreasuryOrderV2Resolution:
+      type: object
+      required:
+        - id
+        - order_v2_fee_event_id
+        - action
+        - finding
+        - components
+        - sweep_evidence
+        - reason
+        - evidence_reference
+        - proposed_by
+        - created_at
+        - decision
+        - decided_by
+        - note
+        - decided_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        order_v2_fee_event_id:
+          type: integer
+          minimum: 1
+        action:
+          $ref: '#/components/schemas/TreasuryOrderV2ResolutionAction'
+        finding:
+          type: string
+          nullable: true
+          enum:
+            - UNAUTHORIZED_WITHDRAWAL
+            - COMPROMISED_AUTHORITY
+            - UNCERTAIN_SIGNING
+            - UNKNOWN_WITHDRAWAL
+            - WRONGLY_ATTRIBUTED
+            - APPROVED_RECOVERY
+            - OTHER
+            - null
+        components:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2FeeComponent'
+        sweep_evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+        reason:
+          type: string
+        evidence_reference:
+          type: string
+        proposed_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        decision:
+          type: string
+          nullable: true
+          enum:
+            - APPROVED
+            - REJECTED
+            - null
+        decided_by:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+    TreasuryOrderV2ResolutionResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: '#/components/schemas/TreasuryOrderV2Resolution'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryOrderV2Exception:
+      type: object
+      required:
+        - id
+        - chain_id
+        - escrow_address
+        - event_name
+        - order_key
+        - sweep_batch_reference
+        - sweep_receiver
+        - amount_raw
+        - disposition
+        - quarantine_reason
+        - tx_hash
+        - log_index
+        - log_identity_hash
+        - block_number
+        - block_hash
+        - occurred_at
+        - orphaned_at
+        - standing
+        - held
+        - resolutions
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        chain_id:
+          type: string
+        escrow_address:
+          type: string
+        event_name:
+          type: string
+        order_key:
+          type: string
+          nullable: true
+        sweep_batch_reference:
+          type: string
+          nullable: true
+        sweep_receiver:
+          type: string
+          nullable: true
+        amount_raw:
+          type: string
+          pattern: ^[0-9]+$
+        disposition:
+          type: string
+          enum:
+            - BOOKED
+            - QUARANTINED
+            - SWEPT
+        quarantine_reason:
+          type: string
+          nullable: true
+        tx_hash:
+          type: string
+        log_index:
+          type: integer
+          minimum: 0
+        log_identity_hash:
+          type: string
+        block_number:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        orphaned_at:
+          type: string
+          format: date-time
+          nullable: true
+        standing:
+          type: string
+          enum:
+            - BOOKED
+            - QUARANTINED
+            - MATCHED
+            - UNMATCHED
+            - ORPHANED
+        held:
+          description: Custody and security hold this order or withdrawal. Its books cannot change.
+          type: boolean
+        resolutions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2Resolution'
+    TreasuryOrderV2ExceptionListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2Exception'
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryProposeOrderV2ResolutionRequest:
+      type: object
+      required:
+        - action
+        - audit
+      properties:
+        action:
+          $ref: '#/components/schemas/TreasuryOrderV2ResolutionAction'
+        finding:
+          description: Required for `ESCALATE` and refused for every other action.
+          type: string
+          enum:
+            - UNAUTHORIZED_WITHDRAWAL
+            - COMPROMISED_AUTHORITY
+            - UNCERTAIN_SIGNING
+            - UNKNOWN_WITHDRAWAL
+            - WRONGLY_ATTRIBUTED
+            - APPROVED_RECOVERY
+            - OTHER
+        components:
+          description: Required for `ADJUST` and refused for every other action. The amounts must add up to the fee exactly.
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryOrderV2FeeComponent'
+        audit:
+          description: Needs at least one evidence reference.
+          allOf:
+            - $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
+    TreasuryDecideOrderV2ResolutionRequest:
+      type: object
+      required:
+        - signerWallet
+        - decision
+        - audit
+      properties:
+        signerWallet:
+          type: string
+        decision:
+          type: string
+          enum:
+            - APPROVED
+            - REJECTED
         audit:
           $ref: '#/components/schemas/TreasuryWorkflowAuditInput'
     AttestationStatus:
@@ -12034,6 +13353,9 @@ components:
           type:
             - string
             - 'null'
+        redriveEligible:
+          type: boolean
+          description: Pre-signing dead letter with no prior execution or redrive. Authorization and verification are rechecked on submission.
         currentOutcomeFailure:
           type:
             - string

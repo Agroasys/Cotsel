@@ -38,6 +38,9 @@ components:
         transactionHash: { type: [string, 'null'] }
         outcomeStatus: { type: [string, 'null'] }
         currentOutcomeHash: { type: [string, 'null'] }
+        redriveEligible:
+          type: boolean
+          description: Pre-signing dead letter with no prior execution or redrive. Authorization and verification are rechecked on submission.
         currentOutcomeFailure: { type: [string, 'null'] }
         failureCode: { type: [string, 'null'] }
         updatedAt: { type: string, format: date-time }

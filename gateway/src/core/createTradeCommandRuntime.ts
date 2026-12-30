@@ -27,6 +27,7 @@ import {
 import type { GaslessWorkflowContext } from './gaslessWorkflowContext';
 import type { SettlementEventType } from './settlementStoreTypes';
 import { maintainCreateTradeSigningLease } from './createTradeSigningLease';
+import type { VersionOneTermsCheck } from './versionOneTerms';
 
 const DIAGNOSTIC_CODES = new Set([
   'AUTH_REQUIRED',
@@ -45,6 +46,8 @@ const DIAGNOSTIC_REASONS = new Set([
   'operator_kill_switch',
   'new_trade_intake_paused',
   'settlement_client_upgrade_required',
+  'order_escrow_required',
+  'legacy_terms_unattributed',
 ]);
 
 /** Provider errors and authorization payloads must never become diagnostic text. */
@@ -70,6 +73,7 @@ export function createTradeCommandRuntime(
     pollMs?: number;
     drainTimeoutMs?: number;
     checkSignerReadiness?: () => Promise<void>;
+    requireVersionOneTerms?: VersionOneTermsCheck;
   } = {},
 ) {
   const pollMs = options.pollMs ?? 1_000;
@@ -92,7 +96,9 @@ export function createTradeCommandRuntime(
       error.statusCode < 500 &&
       error.details?.reason !== 'command_signing_fence_unavailable'
         ? 'pre_signing_validation'
-        : 'pre_signing_unavailable';
+        : stage === 'terms_check'
+          ? 'terms_unavailable'
+          : 'pre_signing_unavailable';
     await commands.preSigningFailure(claim, reason, state);
     Logger.warn('Durable create-trade attempt ended before signing', {
       commandId: claim.commandId,
@@ -114,6 +120,9 @@ export function createTradeCommandRuntime(
       assertCreateTradeAuthorization(context, normalized);
       stage = 'handoff_lookup';
       const handoff = await requireCreateTradeHandoff(context, normalized);
+      // A command stored before this rule existed is checked here, before anything is signed.
+      stage = 'terms_check';
+      if (!claim.termsVerified) await options.requireVersionOneTerms?.(normalized, handoff);
       stage = 'acceptance_evidence';
       const events = await context.settlementService.listExecutionEvents(handoff.handoffId);
       const accepted = events.find(
@@ -337,16 +346,18 @@ export function createTradeCommandRuntime(
     runOnce,
     queueStatus: () => status,
     inspect: (commandId: string) => commands.inspect(commandId),
+    neverSigned: (handoffId: string, owner: string) => commands.neverSigned(handoffId, owner),
     async redrive(input: CreateTradeRedriveRequest): Promise<CreateTradeCommandObservation | null> {
       if (stopping) {
         throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Command recovery is unavailable');
       }
-      await commands.redrive(input, async (stored) => {
+      await commands.redrive(input, async (stored, termsVerified) => {
         if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
         const context = workflow();
         const normalized = normalizeCreateTradeRequest(context, stored);
         assertCreateTradeAuthorization(context, normalized);
-        await requireCreateTradeHandoff(context, normalized);
+        const handoff = await requireCreateTradeHandoff(context, normalized);
+        if (!termsVerified) await options.requireVersionOneTerms?.(normalized, handoff);
         await context.executor.simulateCreateTrade(normalized);
         if (stopping) throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Worker is stopping');
         assertCreateTradeAuthorization(context, normalized);
@@ -366,7 +377,12 @@ export function createTradeCommandRuntime(
         if (stopping)
           throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Gateway is shutting down');
         assertCreateTradeAuthorization(context, normalized);
-        await recordCreateTradeAcceptance(context, normalized, handoff, draft);
+        // Only a new command is checked, so a retry can still read its recorded outcome.
+        await options.requireVersionOneTerms?.(normalized, handoff);
+        await recordCreateTradeAcceptance(context, normalized, handoff, {
+          ...draft,
+          termsVerified: options.requireVersionOneTerms !== undefined,
+        });
         observation = await commands.match(draft);
       }
       if (!observation)

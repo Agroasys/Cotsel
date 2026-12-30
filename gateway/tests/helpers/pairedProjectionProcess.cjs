@@ -2,7 +2,7 @@
 // Opt-in local test process. Runs retained indexer/GraphQL/reconciliation against disposable databases.
 const { spawn } = require('node:child_process');
 const { createRequire } = require('node:module');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, generateKeyPairSync } = require('node:crypto');
 const path = require('node:path');
 
 // Same source as testPostgresPort() in userActionEnginePostgres.ts: CI uses 5432,
@@ -97,13 +97,14 @@ async function initialize(input) {
   const indexerDb = `rev2_indexer_${suffix}`,
     reconDb = `rev2_recon_${suffix}`;
   const indexerRole = `rev2_indexer_app_${suffix}`,
+    indexerReader = `rev2_indexer_reader_${suffix}`,
     reconRole = `rev2_recon_app_${suffix}`;
   const password = randomBytes(24).toString('hex');
   const admin = new Pool({
     connectionString: `postgresql://postgres:postgres@127.0.0.1:${PG_PORT}/postgres`,
   });
   try {
-    for (const name of [indexerRole, reconRole]) {
+    for (const name of [indexerRole, indexerReader, reconRole]) {
       await admin.query(
         `CREATE ROLE "${name}" LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`,
       );
@@ -166,6 +167,9 @@ async function initialize(input) {
     DB_NAME: indexerDb,
     DB_USER: indexerRole,
     READINESS_PORT: String(await port()),
+    // The migration grants the projection only to the identities that it is told.
+    INDEXER_DB_RUNTIME_USER: indexerRole,
+    INDEXER_DB_READER_USER: indexerReader,
   };
   const migration = spawn(process.execPath, ['migrate.js'], {
     cwd: path.join(root, 'indexer'),
@@ -231,8 +235,15 @@ async function initialize(input) {
   return { event: 'ready', indexerUrl: `http://127.0.0.1:${indexerEnv.READINESS_PORT}/coverage` };
 }
 async function project(input) {
-  if (!runtime || !Number.isSafeInteger(input.blockNumber) || input.blockNumber < 0)
+  if (
+    !runtime ||
+    !Number.isSafeInteger(input.blockNumber) ||
+    input.blockNumber < 0 ||
+    !Number.isSafeInteger(input.finalizedBlockNumber)
+  )
     throw new Error('Projection scope required');
+  // Reconciliation gives no verdict while the indexer still moves, so it starts after the last final block.
+  const target = Math.max(input.blockNumber, input.finalizedBlockNumber);
   await wait(async () => {
     const r = await runtime.indexerPool.query(
       'SELECT height FROM squid_processor.status WHERE id=0',
@@ -241,7 +252,7 @@ async function project(input) {
       'SELECT last_processed_block FROM overview_snapshot LIMIT 1',
     );
     return (
-      r.rows[0]?.height >= input.blockNumber &&
+      r.rows[0]?.height >= target &&
       BigInt(o.rows[0]?.last_processed_block ?? -1) >= BigInt(input.blockNumber)
     );
   }, 'Actual indexer checkpoint did not cover receipt');
@@ -254,6 +265,12 @@ async function project(input) {
       DB_USER: runtime.reconRole,
       INDEXER_GRAPHQL_URL: runtime.graphqlUrl,
       RECONCILIATION_COVERAGE_BOUNDARY: 'finalized',
+      // Findings are never published unsigned. This key exists only for this process.
+      COTSEL_ENVIRONMENT: 'local',
+      RECONCILIATION_FINDING_SIGNER: 'local:paired-projection',
+      RECONCILIATION_FINDING_SIGNING_KEY: generateKeyPairSync('ec', { namedCurve: 'P-256' })
+        .privateKey.export({ type: 'pkcs8', format: 'der' })
+        .toString('base64'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

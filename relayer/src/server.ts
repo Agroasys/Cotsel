@@ -4,10 +4,13 @@ import { createRelayerApp } from './app';
 import { loadRelayerConfig } from './config';
 import { createKmsRelayerSigner } from './kmsRelayerSigner';
 import { logger } from './logger';
+import { createOrderEscrowCodeCheck } from './orderEscrowCode';
 import { createRelayerReadinessCheck } from './readiness';
 import { connectSigningDatabase } from './database';
 import { createPostgresSigningRequestLedger } from './signingRequestLedger';
 import { createRelayerServers } from './tlsServer';
+
+const PROOF_FOR_READINESS_MS = 60_000;
 
 async function listen(server: Server, port: number, host?: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -32,16 +35,19 @@ async function bootstrap(): Promise<void> {
     await signingRequests.checkReadiness();
     const signer = createKmsRelayerSigner(config);
     const signerAddress = await signer.getAddress();
+    const orderEscrowCode = createOrderEscrowCodeCheck(config);
     const readinessCheck = createRelayerReadinessCheck({
       signerProbe: () => signer.checkReadiness(),
       replayStore: config.redisUrl ? authNonceStore : undefined,
       ledgerProbe: () => signingRequests.checkReadiness(),
+      orderEscrowProbe: orderEscrowCode && (() => orderEscrowCode(PROOF_FOR_READINESS_MS)),
     });
     const app = createRelayerApp(config, {
       signer,
       authNonceStore,
       signingRequests,
       readinessCheck,
+      orderEscrowCode,
     });
     servers = createRelayerServers(app);
     await listen(servers.service, config.port);

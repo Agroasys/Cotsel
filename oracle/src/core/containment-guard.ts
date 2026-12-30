@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { createServicePool } from '@agroasys/shared-db';
+import type { OrderIdentity } from '@agroasys/shared-db/orderContainment';
 import { Logger } from '../utils/logger';
 import { TradeContainedError, getErrorMessage } from '../utils/errors';
 import type { OracleConfig } from '../types';
@@ -14,6 +15,8 @@ const RECONCILIATION_SERVICE_NAME = 'reconciliation';
 export interface ContainmentGuard {
   /** Throws `TradeContainedError` unless this trade is clear to progress. */
   assertMayProgress(tradeId: string): Promise<void>;
+  /** The same for a version 2 order, whose key names it only together with its chain and escrow. */
+  assertOrderMayProgress(order: OrderIdentity): Promise<void>;
   /**
    * Readiness: the guard can currently answer, so progressions are not all being refused.
    * An unconfigured guard never answers successfully: it is enforcing nothing.
@@ -30,6 +33,7 @@ export interface ContainmentGuard {
  */
 const UNGUARDED: ContainmentGuard = {
   async assertMayProgress(): Promise<void> {},
+  async assertOrderMayProgress(): Promise<void> {},
   async checkReadiness(): Promise<void> {
     throw new Error('Reconciliation containment is not configured');
   },
@@ -61,17 +65,40 @@ class ReconciliationContainmentGuard implements ContainmentGuard {
 
   async checkReadiness(): Promise<void> {
     await this.pool.query('SELECT 1 FROM reconcile_trade_containments LIMIT 1');
+    await this.pool.query('SELECT 1 FROM reconcile_order_containments LIMIT 1');
   }
 
-  async assertMayProgress(tradeId: string): Promise<void> {
+  assertMayProgress(tradeId: string): Promise<void> {
+    return this.requireNoIncident(
+      tradeId,
+      `SELECT incident_reference, state
+       FROM reconcile_trade_containments
+       WHERE trade_id = $1 AND state <> 'RELEASED'`,
+      [tradeId],
+    );
+  }
+
+  assertOrderMayProgress({ chainId, escrowAddress, orderKey }: OrderIdentity): Promise<void> {
+    return this.requireNoIncident(
+      orderKey,
+      `SELECT incident_reference, state
+       FROM reconcile_order_containments
+       WHERE chain_id = $1 AND escrow_address = $2 AND order_key = $3 AND state <> 'RELEASED'`,
+      [chainId, escrowAddress.toLowerCase(), orderKey.toLowerCase()],
+    );
+  }
+
+  private async requireNoIncident(
+    tradeId: string,
+    query: string,
+    values: unknown[],
+  ): Promise<void> {
     let row: { incident_reference: string; state: string } | undefined;
 
     try {
       const result = await this.pool.query<{ incident_reference: string; state: string }>(
-        `SELECT incident_reference, state
-         FROM reconcile_trade_containments
-         WHERE trade_id = $1 AND state <> 'RELEASED'`,
-        [tradeId],
+        query,
+        values,
       );
       row = result.rows[0];
     } catch (error: unknown) {
@@ -181,6 +208,9 @@ export function createContainmentGuard(): ContainmentGuard {
   return {
     async assertMayProgress(tradeId: string): Promise<void> {
       await (await resolve()).assertMayProgress(tradeId);
+    },
+    async assertOrderMayProgress(order: OrderIdentity): Promise<void> {
+      await (await resolve()).assertOrderMayProgress(order);
     },
     async checkReadiness(): Promise<void> {
       await (await resolve()).checkReadiness();

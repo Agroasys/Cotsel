@@ -125,7 +125,7 @@ describePostgres('treasury maker-checker role separation (postgres)', () => {
   });
 
   it('authorizes an exact allocation for a distinct operator against canonical PostgreSQL entries', async () => {
-    const { readApprovedSweepExecution } =
+    const { authorizeSweepExecution } =
       await import('../src/database/queries/sweepBatchTransitions');
     const batchId = await seedPendingBatch('treasury-maker');
     await queries.updateSweepBatchStatus({
@@ -133,7 +133,7 @@ describePostgres('treasury maker-checker role separation (postgres)', () => {
       status: 'PENDING_APPROVAL',
       actor: 'treasury-maker',
     });
-    await expect(readApprovedSweepExecution(batchId, 'treasury-executor')).rejects.toThrow(
+    await expect(authorizeSweepExecution(batchId, 'treasury-executor')).rejects.toThrow(
       'approved USDC batch',
     );
     await queries.updateSweepBatchStatus({
@@ -141,10 +141,10 @@ describePostgres('treasury maker-checker role separation (postgres)', () => {
       status: 'APPROVED',
       actor: 'treasury-checker',
     });
-    await expect(readApprovedSweepExecution(batchId, 'treasury-checker')).rejects.toThrow(
+    await expect(authorizeSweepExecution(batchId, 'treasury-checker')).rejects.toThrow(
       'different actor',
     );
-    await expect(readApprovedSweepExecution(batchId, 'treasury-executor')).resolves.toMatchObject({
+    await expect(authorizeSweepExecution(batchId, 'treasury-executor')).resolves.toMatchObject({
       batchId,
       amountRaw: '125000000',
       escrowAddress: `0x${'11'.repeat(20)}`,

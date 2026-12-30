@@ -22,6 +22,10 @@ export const WRITE_RATE_LIMIT: RouteRateLimitPolicy = {
   sustained: { limit: 120, windowSeconds: 60 },
 };
 
+/** A bound in the process itself. It never stops a caller that the shared limiter lets through. */
+export const SERVICE_ROUTES_PER_MINUTE =
+  READ_RATE_LIMIT.sustained.limit + WRITE_RATE_LIMIT.sustained.limit;
+
 export function gatewayRateLimitPolicy(
   req: Pick<Request, 'path' | 'method'>,
 ): RouteRateLimitPolicy | null {

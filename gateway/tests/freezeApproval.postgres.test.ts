@@ -86,6 +86,7 @@ describePostgres('recorded human approval of signed freeze requests', () => {
         tradeId: '0',
         incidentRef: null,
         proposalNonce: null,
+        createdAt: null,
         expiresAt: null,
       },
       service,

@@ -327,11 +327,25 @@ async function verifyApprovalEvidence(
   }
   if (binding.scope !== 'TRADE') return;
 
-  const revalidate = () =>
-    live.requireRecovery({
+  const revalidate = async () => {
+    const recovery = await live.requireRecovery({
       tradeId: binding.tradeId,
       incidentRef: binding.incidentRef,
     });
+    // The release refuses such a proposal, so its approval would unpause a trade that stays contained.
+    if (
+      recovery.decision === 'reconciliation_recovery_verified' &&
+      !(Date.parse(proposal.createdAt ?? '') > Date.parse(recovery.evidence.lastDivergenceAt))
+    ) {
+      throw new GatewayError(
+        409,
+        'CONFLICT',
+        'The trade was found wrong again after this proposal was made. Make a new proposal',
+        { reason: 'proposal_predates_divergence', tradeId: binding.tradeId },
+      );
+    }
+    return recovery;
+  };
   const recovery = await revalidate();
   return {
     evidence: {

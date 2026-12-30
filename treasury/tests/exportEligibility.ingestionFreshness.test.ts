@@ -9,7 +9,7 @@ process.env.INDEXER_GRAPHQL_URL =
 
 import { LedgerEntryWithState } from '../src/types';
 import { TreasuryEligibilityService } from '../src/core/exportEligibility';
-import type { IngestionFreshnessAssessment } from '../src/core/ingestionFreshness';
+import type { IngestionFreshnessReader } from '../src/core/exportEligibilityContext';
 import {
   alwaysCanonicalVerifier,
   recordingCanonicalityWriter,
@@ -24,12 +24,12 @@ import {
 } from './helpers/ingestionFreshness';
 
 const clearReconciliation = {
-  assessTrades: async () =>
-    new Map([
-      [
-        'trade-1',
+  assessTrades: async (tradeIds: string[]) =>
+    new Map(
+      tradeIds.map((tradeId) => [
+        tradeId,
         {
-          tradeId: 'trade-1',
+          tradeId,
           status: 'CLEAR' as const,
           runKey: 'run-1',
           driftCount: 0,
@@ -41,11 +41,13 @@ const clearReconciliation = {
           coverageComplete: true,
           blockedReasons: [],
         },
-      ],
-    ]),
+      ]),
+    ),
 };
 
-function makeEntry(): LedgerEntryWithState {
+const ORDER_KEY = `0x${'5a'.repeat(32)}`;
+
+function makeEntry(overrides: Partial<LedgerEntryWithState> = {}): LedgerEntryWithState {
   return {
     id: 1,
     entry_key: 'entry-1',
@@ -69,6 +71,7 @@ function makeEntry(): LedgerEntryWithState {
     canonicality_stable_block_number: null,
     latest_state: 'READY_FOR_EXTERNAL_HANDOFF',
     latest_state_at: new Date('2026-03-31T00:00:00.000Z'),
+    ...overrides,
   };
 }
 
@@ -78,12 +81,9 @@ function makeEntry(): LedgerEntryWithState {
  * ingestion does not make a stored entry wrong, it makes the absence of a later
  * entry meaningless, and nothing else in the assessment can notice that.
  */
-function serviceWith(ingestionFreshness: {
-  assess: (options?: {
-    stableBlockNumber?: number | null;
-  }) => Promise<IngestionFreshnessAssessment>;
-}): TreasuryEligibilityService {
+function serviceWith(ingestionFreshness: IngestionFreshnessReader): TreasuryEligibilityService {
   return new TreasuryEligibilityService({
+    listHeldEntries: async () => new Set(),
     ingestionFreshness,
     canonicalityVerifier: alwaysCanonicalVerifier(),
     canonicalityWriter: recordingCanonicalityWriter().writer,
@@ -128,7 +128,18 @@ describe('TreasuryEligibilityService ingestion freshness', () => {
 
     await serviceWith({ assess }).assessEntries([makeEntry()]);
 
-    expect(assess).toHaveBeenCalledWith({ stableBlockNumber: 110 });
+    expect(assess).toHaveBeenCalledWith('V1', { stableBlockNumber: 110 });
+  });
+
+  test.each([
+    ['V2', [true, false]],
+    ['V1', [false, true]],
+  ])('a stopped %s feed blocks only the entries of that version', async (stopped, payable) => {
+    const gates = await serviceWith({
+      assess: (scope) => (scope === stopped ? staleIngestion() : freshIngestion()).assess(scope),
+    }).assessEntries([makeEntry(), makeEntry({ id: 2, trade_id: ORDER_KEY })]);
+
+    expect([1, 2].map((id) => gates.get(id)?.eligibleForPayout)).toEqual(payable);
   });
 
   test('clears the entry once ingestion is fresh again', async () => {

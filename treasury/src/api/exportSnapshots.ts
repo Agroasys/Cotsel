@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import {
   failure,
   HttpError,
+  optionalEnum,
   requireIsoTimestamp,
   requireObject,
   success,
@@ -16,6 +17,8 @@ import {
 } from '../database/exportSnapshotStore';
 import { ExportSnapshotTokens, ExportTokenUnavailable } from '../database/exportSnapshotTokens';
 import { ExportSnapshotBuilder } from '../core/exportSnapshotBuilder';
+import { consolidateExports } from '../core/consolidatedExport';
+import { SETTLEMENT_SCOPES } from '../core/settlementScope';
 import type { AuthenticatedRequest } from '../core/actorIdentity';
 import { Logger } from '../utils/logger';
 import { sendTreasuryInternalFailure } from './errorMapping';
@@ -85,12 +88,13 @@ export class ExportSnapshotsController {
       if (!key || key.length > 255 || !/^[\x21-\x7e]+$/.test(key))
         throw new HttpError(400, 'InvalidIdempotencyKey', 'A valid Idempotency-Key is required');
       const body = requireObject(req.body, 'body');
-      if (Object.keys(body).some((name) => name !== 'cutoff'))
+      if (Object.keys(body).some((name) => name !== 'cutoff' && name !== 'scope'))
         throw new HttpError(400, 'ValidationError', 'Unexpected export request field');
       const cutoff = requireIsoTimestamp(body.cutoff, 'cutoff');
       if (cutoff.getTime() > Date.now())
         throw new HttpError(400, 'InvalidCutoff', 'cutoff must not be in the future');
-      const job = await this.store.create(caller, key, cutoff);
+      const scope = optionalEnum(body.scope, SETTLEMENT_SCOPES, 'scope') ?? 'V1';
+      const job = await this.store.create(caller, key, cutoff, scope);
       if (job.status !== 'COMPLETE' && !active.has(job.id)) {
         if (active.size >= MAX_ACTIVE_BUILDS) {
           res
@@ -116,6 +120,7 @@ export class ExportSnapshotsController {
           status: job.status,
           attempt: job.attempt,
           updatedAt: job.updated_at,
+          scope: job.scope,
           cutoff: job.cutoff,
           accessExpiresAt: job.access_expires_at,
         }),
@@ -133,6 +138,7 @@ export class ExportSnapshotsController {
         success({
           id: job.id,
           status: job.status,
+          scope: job.scope,
           cutoff: job.cutoff,
           accessExpiresAt: job.access_expires_at,
           attempt: job.attempt,
@@ -145,6 +151,35 @@ export class ExportSnapshotsController {
           ingestionContext: job.status === 'COMPLETE' ? job.ingestion_context : null,
         }),
       );
+    } catch (error) {
+      sendError(req, res, error);
+    }
+  }
+
+  /**
+   * Version 1 and version 2 at one cutoff. The totals are for investigation as long as `complete` is false: then a
+   * version is missing, or money was set aside that no entry shows.
+   */
+  async consolidated(req: Request, res: Response): Promise<void> {
+    try {
+      const caller = callerFor(req);
+      const [version1, version2] = await Promise.all(
+        SETTLEMENT_SCOPES.map(async (scope) => {
+          const id = req.query[scope.toLowerCase()];
+          if (id === undefined) return null;
+          if (typeof id !== 'string' || !UUID.test(id))
+            throw new HttpError(400, 'InvalidExportId', 'Invalid export ID');
+          const job = await this.store.get(caller, id);
+          if (!job || job.scope !== scope)
+            throw new HttpError(404, 'ExportNotFound', `Export of ${scope} is unavailable`);
+          return job;
+        }),
+      );
+      if (!version1 && !version2)
+        throw new HttpError(400, 'ValidationError', 'v1 or v2 must name an export');
+      if (version1 && version2 && version1.cutoff.getTime() !== version2.cutoff.getTime())
+        throw new HttpError(409, 'CutoffMismatch', 'Both exports must have the same cutoff');
+      res.status(200).json(success(consolidateExports(version1, version2)));
     } catch (error) {
       sendError(req, res, error);
     }
@@ -188,9 +223,11 @@ export class ExportSnapshotsController {
       res.status(200).json(
         success({
           id,
+          scope: job.scope,
           cutoff: job.cutoff,
           candidateCount: job.candidate_count,
           candidateAmountRaw: job.candidate_amount_raw,
+          omittedOrderV2: job.reconciliation_context?.omittedOrderV2 ?? null,
           scannedRowCount: rows.length,
           complete: !more,
           nextCursor,

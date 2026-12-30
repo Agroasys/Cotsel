@@ -172,6 +172,11 @@ paths:
               - json
               - markdown
             default: json
+        - name: scope
+          in: query
+          description: One settlement version. Without it the packet covers every version.
+          schema:
+            $ref: '#/components/schemas/TreasurySettlementScope'
       responses:
         '200':
           description: Treasury accounting period close packet.
