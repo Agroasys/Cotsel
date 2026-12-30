@@ -16,7 +16,7 @@ import {
   provisionTreasuryDatabase,
   runPostgresIntegrationTests,
 } from './helpers/treasuryPostgres';
-import type { TreasuryIngestionResult } from '../src/core/ingestion';
+import type { TreasuryIngestionResult } from '../src/core/ingestionResult';
 
 type IngestionQueries = typeof import('../src/database/queries/ingestion');
 type IngestionWorkerModule = typeof import('../src/core/ingestionWorker');

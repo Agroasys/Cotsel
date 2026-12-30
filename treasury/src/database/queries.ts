@@ -19,8 +19,6 @@ export {
   findOrderV2Sweep,
   listQuarantinedOrderV2Fees,
   listUnmatchedOrderV2Sweeps,
-  advanceOrderV2Cursor,
-  readOrderV2Cursor,
   hasOrderV2FeeEvents,
   readOrderV2EvidenceMarks,
   readOrderV2Liability,
@@ -57,6 +55,7 @@ export {
 } from './queries/fiatDeposits';
 export {
   consumeServiceAuthNonce,
+  advanceIngestionCursor,
   getIngestionWatermark,
   listIngestionCursorStates,
   markIngestionAttemptStarted,
@@ -64,7 +63,7 @@ export {
   markIngestionRunPartial,
   markIngestionRunUnsuccessful,
   recordIngestionRun,
-  setIngestionWatermark,
+  readIngestionCursor,
 } from './queries/ingestion';
 export {
   appendPayoutState,

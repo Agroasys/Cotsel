@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { RealizationReconciliationBinding } from '../core/accountingPolicy';
-import type { TradeReconciliationGate } from '../core/reconciliationGate';
+import type { TradeReconciliationGate } from '../core/reconciliationGateTypes';
 import { getLedgerEntryById, listStandingEntryIds } from '../database/queries';
 
 interface ReconciliationGateReader {

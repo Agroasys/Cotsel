@@ -1,7 +1,5 @@
 import { Pool } from 'pg';
-import { resolvePostgresSslConfig } from '@agroasys/shared-db';
 import { config } from '../config';
-import { ReconciliationGateStatus } from '../types';
 import {
   requireReconciliationSnapshotProtocol,
   type SnapshotRunSelection,
@@ -18,58 +16,18 @@ import {
   type OrderV2Evidence,
   type OrderV2Review,
 } from './orderV2ReconciliationGate';
+import {
+  configuredReconciliationReader,
+  toBlockNumber,
+  type PoolLike,
+  type QueryReader,
+} from './reconciliationReader';
+import type {
+  ReconciliationControlSummary,
+  ReconciliationRunAnchor,
+  TradeReconciliationGate,
+} from './reconciliationGateTypes';
 import { isOrderKey } from './settlementScope';
-
-export interface TradeReconciliationGate {
-  tradeId: string;
-  status: ReconciliationGateStatus;
-  runKey: string | null;
-  driftCount: number;
-  freshness: 'FRESH' | 'STALE' | 'MISSING';
-  completedAt: Date | null;
-  staleRunningRunCount: number;
-  /**
-   * WP-4 H-25. The chain watermark the accepted run actually reached. A run is
-   * evidence about the range it covered and nothing else, so a caller has to be
-   * able to ask whether its own block is inside that range -- a fresh, drift-free
-   * run that stopped short of an entry says nothing about that entry.
-   */
-  coverageFromBlock: number | null;
-  coverageToBlock: number | null;
-  /** False or null means the run published a truncated or unproven range. */
-  coverageComplete: boolean | null;
-  blockedReasons: string[];
-  /** Order escrow V2 only: the escrow this verdict is about. An order key alone does not name it. */
-  escrowAddress?: string;
-}
-
-export interface ReconciliationRunAnchor {
-  runKey: string;
-  completedAt: Date;
-  coverageFromBlock: number | null;
-  coverageToBlock: number;
-  coverageComplete: true;
-  staleRunningRunCount: number;
-  evidenceVersion?: 1;
-}
-
-export interface ReconciliationControlSummary {
-  status: 'CLEAR' | 'BLOCKED' | 'STALE' | 'MISSING' | 'UNKNOWN';
-  freshness: 'FRESH' | 'STALE' | 'MISSING';
-  latestCompletedRunKey: string | null;
-  latestCompletedRunAt: Date | null;
-  latestCompletedRunAgeSeconds: number | null;
-  /** WP-4 H-25: the exact chain watermark the accepted run reached. */
-  coverageToBlock: number | null;
-  coverageComplete: boolean | null;
-  staleRunningRunCount: number;
-  trackedTradeCount: number;
-  clearTradeCount: number;
-  blockedTradeCount: number;
-  unknownTradeCount: number;
-  driftBlockedTradeCount: number;
-  blockedReasons: string[];
-}
 
 interface LatestCompletedRunRow {
   run_key: string;
@@ -90,19 +48,6 @@ interface DriftCountRow {
 
 interface CountRow {
   count: string;
-}
-
-type QueryReader = Pick<Pool, 'query'>;
-type PoolLike = QueryReader & Partial<Pick<Pool, 'connect'>>;
-
-/** `BIGINT` arrives as a string from `pg`, and `Number(null)` is `0`. */
-function toBlockNumber(value: string | number | null | undefined): number | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export class ReconciliationGateService {
@@ -127,21 +72,7 @@ export class ReconciliationGateService {
     this.orderV2 = deps?.orderV2 !== undefined ? deps.orderV2 : configuredOrderV2Evidence();
     this.verifyRun = deps?.verifyRun ?? configuredRunVerifier();
     this.ownsPool = deps?.pool === undefined && config.reconciliationDb !== null;
-    this.pool =
-      deps?.pool !== undefined
-        ? deps.pool
-        : config.reconciliationDb
-          ? new Pool({
-              host: config.reconciliationDb.host,
-              port: config.reconciliationDb.port,
-              database: config.reconciliationDb.name,
-              user: config.reconciliationDb.user,
-              password: config.reconciliationDb.password,
-              ssl: resolvePostgresSslConfig(config.reconciliationDb.sslMode),
-              options: '-c app.service_name=reconciliation',
-              max: 2,
-            })
-          : null;
+    this.pool = deps?.pool !== undefined ? deps.pool : configuredReconciliationReader();
     this.now = deps?.now ?? (() => new Date());
     this.maxAgeSeconds = deps?.maxAgeSeconds ?? config.reconciliationMaxAgeSeconds;
     this.maxRunningRunAgeSeconds =

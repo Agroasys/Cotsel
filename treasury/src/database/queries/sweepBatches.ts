@@ -24,7 +24,7 @@ import type {
 } from '../../types';
 import { pool } from '../connection';
 import { getLedgerEntryAccountingProjection } from './accountingProjections';
-import { assertLedgerEntryCanonical } from './chainCanonicality';
+import { assertLedgerEntryCanonical } from './canonicalityLocks';
 import { explainFeeUsedTwice } from './ledger';
 
 export async function createSweepBatch(data: {

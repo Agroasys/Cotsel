@@ -18,8 +18,10 @@ import type {
   ChainCanonicalityState,
   LedgerChainReorgEvent,
 } from '../../core/chainCanonicality';
-import { assertSweepEntriesCanonical } from '../../core/sweepCanonicality';
+
+import { ORDER_V2_FEE_CURSOR } from '../../core/ingestionCursors';
 import { canTransition } from '../../core/payout';
+import type { SettlementScope } from '../../core/settlementScope';
 import type { PayoutState } from '../../types';
 
 /**
@@ -145,7 +147,7 @@ export async function recordLedgerEntryOrphaned(
       [data.ledgerEntryId],
     );
 
-    await rewindCursors(client, data.blockNumber);
+    await rewindCursors(client, data.blockNumber, components.length > 0 ? 'V2' : 'V1');
 
     await client.query('COMMIT');
     return revoked;
@@ -158,26 +160,32 @@ export async function recordLedgerEntryOrphaned(
 }
 
 /**
- * Replay from the affected height so the canonical events that now occupy it are
- * ingested. The watermark only ever moves backwards here; a run that has already
- * passed this block must return to it. Every named cursor is written, also one
- * below the block: that waits for a run which is saving its cursor right now, and
- * then takes back what that run saved. The worker locks these rows in its own
- * order, so the table lock comes first: no row is held while this waits for
- * another.
+ * Goes back so that the blocks after the lost fee are read again. Its transaction can now be in any block after the
+ * place where the chains part, also in an earlier one. The newest fee before it that still stands is before that
+ * place, or its own loss is found later and goes back further.
+ *
+ * A cursor only moves backwards here. It is written also when it is below that block already: that waits for a run
+ * which is saving it right now, and then takes back what that run saved. The worker locks these rows in its own
+ * order, so the table lock comes first: no row is held while this waits for another. One version never moves the
+ * cursors of the other.
  */
 async function rewindCursors(
   client: PoolClient,
   blockNumber: number,
-  onlyCursor?: string,
+  scope: SettlementScope,
 ): Promise<void> {
   await client.query('LOCK TABLE treasury_ingestion_state IN EXCLUSIVE MODE');
+  const standing =
+    scope === 'V2'
+      ? 'treasury_order_v2_fee_events WHERE orphaned_at IS NULL'
+      : "treasury_ledger_entries WHERE order_v2_fee_event_id IS NULL AND canonicality_state <> 'ORPHANED'";
   await client.query(
     `UPDATE treasury_ingestion_state
-     SET next_block_number = LEAST(next_block_number, $1),
+     SET next_block_number = LEAST(next_block_number,
+           (SELECT COALESCE(max(block_number), 0) FROM ${standing} AND block_number < $1)),
          updated_at = NOW()
-     WHERE $2::text IS NULL OR cursor_name = $2`,
-    [blockNumber, onlyCursor ?? null],
+     WHERE (cursor_name = $2) = $3`,
+    [blockNumber, ORDER_V2_FEE_CURSOR, scope === 'V2'],
   );
 }
 
@@ -188,10 +196,9 @@ async function rewindCursors(
 export async function recordOrderV2FeeEventOrphaned(data: {
   feeEventId: number;
   verdict: OrphanedVerdict;
-  cursorName: string;
   actor: string;
 }): Promise<void> {
-  const { feeEventId, verdict, cursorName, actor } = data;
+  const { feeEventId, verdict, actor } = data;
   const entries = await pool.query<{
     id: number;
     entry_key: string;
@@ -257,7 +264,7 @@ export async function recordOrderV2FeeEventOrphaned(data: {
         txHash: event.tx_hash,
         blockNumber: event.block_number,
       });
-      await rewindCursors(client, event.block_number, cursorName);
+      await rewindCursors(client, event.block_number, 'V2');
     }
     await client.query('COMMIT');
   } catch (error) {
@@ -471,65 +478,4 @@ export async function getIngestionStableBlock(): Promise<number | null> {
 
   const value = result.rows[0]?.last_ingested_through_block_number;
   return value === null || value === undefined ? null : Number(value);
-}
-
-type LockedCanonicality = {
-  ledger_entry_id: number;
-  canonicality_state: ChainCanonicalityState;
-};
-
-function assertLockedRowsCanonical(rows: LockedCanonicality[]): void {
-  assertSweepEntriesCanonical(
-    rows.map((row) => ({
-      ledgerEntryId: row.ledger_entry_id,
-      canonicalityState: row.canonicality_state,
-    })),
-  );
-}
-
-/**
- * WP-4 B-08 / PRES-05. Share-locks the ledger entry inside the caller's
- * transaction and refuses unless it is CANONICAL. An orphaning takes the same
- * row FOR UPDATE, so it either commits first and is seen here or waits until the
- * caller's decision has committed.
- */
-export async function assertLedgerEntryCanonical(
-  client: PoolClient,
-  ledgerEntryId: number,
-): Promise<void> {
-  const result = await client.query<LockedCanonicality>(
-    `SELECT id AS ledger_entry_id, canonicality_state
-     FROM treasury_ledger_entries
-     WHERE id = $1
-     FOR SHARE`,
-    [ledgerEntryId],
-  );
-  assertLockedRowsCanonical(result.rows);
-}
-
-/**
- * The same guarantee for every entry actively allocated to a sweep batch. After the money moved, an entry whose block
- * was replaced is proven by the entry that an approved resolution booked for the same money.
- */
-export async function assertSweepBatchEntriesCanonical(
-  client: PoolClient,
-  sweepBatchId: number,
-): Promise<void> {
-  const result = await client.query<LockedCanonicality>(
-    `SELECT e.id AS ledger_entry_id,
-            CASE WHEN batch.status IN ('EXECUTED', 'HANDED_OFF') THEN COALESCE((
-                   SELECT later.canonicality_state FROM treasury_order_v2_entry_successors s
-                   JOIN treasury_ledger_entries later ON later.id = s.successor_id
-                   WHERE s.ledger_entry_id = e.id), e.canonicality_state)
-                 ELSE e.canonicality_state END AS canonicality_state
-     FROM sweep_batch_entries sbe
-     JOIN sweep_batches batch ON batch.id = sbe.sweep_batch_id
-     JOIN treasury_ledger_entries e ON e.id = sbe.ledger_entry_id
-     WHERE sbe.sweep_batch_id = $1
-       AND sbe.allocation_status = 'ALLOCATED'
-     ORDER BY e.id
-     FOR SHARE OF e`,
-    [sweepBatchId],
-  );
-  assertLockedRowsCanonical(result.rows);
 }

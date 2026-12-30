@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import type { SnapshotRunSelection } from './reconciliationSnapshot';
 import type { IngestionFreshnessAssessment } from './ingestionFreshness';
 import type { SettlementScope } from './settlementScope';
-import type { ReconciliationRunAnchor, TradeReconciliationGate } from './reconciliationGate';
+import type { ReconciliationRunAnchor, TradeReconciliationGate } from './reconciliationGateTypes';
 
 export interface ReconciliationGateReader {
   assessTrades(

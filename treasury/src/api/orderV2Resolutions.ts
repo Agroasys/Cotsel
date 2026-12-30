@@ -11,7 +11,7 @@ import {
   success,
 } from '@agroasys/shared-http';
 import { createSettlementProvider } from '../core/settlementProvider';
-import { createOrderV2Rail } from '../core/ingestion';
+import { createOrderV2Rail } from '../core/orderV2Accounting';
 import {
   ORDER_V2_RESOLUTION_ACTIONS,
   ORDER_V2_RESOLUTION_FINDINGS,

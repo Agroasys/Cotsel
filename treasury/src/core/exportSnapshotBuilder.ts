@@ -5,7 +5,6 @@ import { pool as defaultPool } from '../database/connection';
 import {
   ExportSnapshotStore,
   type ExportJob,
-  type OmittedOrderV2,
   type SetAsideAmounts,
 } from '../database/exportSnapshotStore';
 import {
@@ -20,7 +19,7 @@ import {
   sameReconciliationGate,
   type SnapshotEligibilityContext,
 } from './exportEligibilityContext';
-import type { TradeReconciliationGate } from './reconciliationGate';
+import type { TradeReconciliationGate } from './reconciliationGateTypes';
 
 const BATCH_SIZE = 500;
 const LEASE_SECONDS = 300;
@@ -42,7 +41,6 @@ const FAILURE_CODES: Record<string, string> = {
 };
 
 interface PublishedStatement {
-  omittedOrderV2: OmittedOrderV2;
   setAside: SetAsideAmounts;
   clearedOrders: string[];
 }
@@ -62,7 +60,7 @@ export class ExportSnapshotBuilder {
     const job = await this.store.claim(jobId, owner, LEASE_SECONDS);
     if (!job) return false;
     try {
-      const omittedOrderV2 = await this.store.capture(jobId, owner, maxRows);
+      await this.store.capture(jobId, owner, maxRows);
       const context = await this.eligibility.createSnapshotContext(job.scope);
       let position = 0;
       for (;;) {
@@ -144,7 +142,7 @@ export class ExportSnapshotBuilder {
       const setAside = await this.store.sumSetAside(jobId, job.attempt);
       const clearedOrders =
         job.scope === 'V2' ? await this.store.listClearedTradeIds(jobId, job.attempt) : [];
-      const statement = { omittedOrderV2, setAside, clearedOrders };
+      const statement = { setAside, clearedOrders };
       // A write to the other settlement version moves the same markers. The step is then repeated from its comparison,
       // which still refuses every change to the rows of this export.
       let tries = PUBLICATION_TRIES;
@@ -187,6 +185,8 @@ export class ExportSnapshotBuilder {
       ))
     )
       throw new Error('Captured ledger sources changed');
+    // Read here and not with the rows: a fee can be lost and come back while the rows are judged.
+    const omittedOrderV2 = await this.store.readOmittedOrderV2(job.cutoff, job.scope);
     // Cross-database evidence verification never holds financial table locks.
     const client = await this.db.connect();
     try {
@@ -216,7 +216,7 @@ export class ExportSnapshotBuilder {
           JSON.stringify({
             runKey: context.reconciliationRunKey,
             reconciliationRunAnchor: context.reconciliationRunAnchor ?? null,
-            omittedOrderV2: statement.omittedOrderV2,
+            omittedOrderV2,
             setAside: statement.setAside,
           }),
           JSON.stringify(context.ingestion),

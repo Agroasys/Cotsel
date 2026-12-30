@@ -44,8 +44,8 @@ export interface IngestionFreshnessAssessment {
   consecutiveFailureCount: number;
   lastBlockedReason: string | null;
   /**
-   * A fee left the chain and the blocks after it were not all read again. Nobody can say yet if it came back, so no
-   * export may state what the total is. Payouts are judged entry by entry and do not wait for this.
+   * A fee left the chain, and the blocks up to the height where that was seen were not all read again. Nobody can say
+   * yet if it came back, so no snapshot may state a total. Payouts are judged entry by entry and do not wait.
    */
   isCatchingUp: boolean;
   blockedReasons: string[];
@@ -126,11 +126,8 @@ export class TreasuryIngestionFreshnessService {
     }, null);
 
     const isCatchingUp = states.some(
-      (state) =>
-        (state.lastIngestedThroughBlockNumber !== null &&
-          state.nextBlockNumber <= state.lastIngestedThroughBlockNumber) ||
-        // The first part of a second reading takes the coverage back too, so that comparison no longer shows it.
-        (scope === 'V2' && state.lastPartialReason !== null),
+      ({ lossSeenAtBlockNumber, nextBlockNumber }) =>
+        lossSeenAtBlockNumber !== null && nextBlockNumber <= lossSeenAtBlockNumber,
     );
 
     if (missingCursors.length > 0 || neverSucceeded.length > 0 || lastSuccessAt === null) {

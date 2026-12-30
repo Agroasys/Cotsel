@@ -1,13 +1,9 @@
-const mockGetIngestionWatermark = jest.fn();
-const mockSetIngestionWatermark = jest.fn();
-const mockReadOrderV2Cursor = jest.fn();
-const mockAdvanceOrderV2Cursor = jest.fn();
+const mockReadIngestionCursor = jest.fn();
+const mockAdvanceIngestionCursor = jest.fn();
 
 jest.mock('../src/database/queries', () => ({
-  getIngestionWatermark: mockGetIngestionWatermark,
-  setIngestionWatermark: mockSetIngestionWatermark,
-  readOrderV2Cursor: mockReadOrderV2Cursor,
-  advanceOrderV2Cursor: mockAdvanceOrderV2Cursor,
+  readIngestionCursor: mockReadIngestionCursor,
+  advanceIngestionCursor: mockAdvanceIngestionCursor,
 }));
 
 process.env.PORT = process.env.PORT || '3001';
@@ -20,20 +16,20 @@ process.env.INDEXER_GRAPHQL_URL =
   process.env.INDEXER_GRAPHQL_URL || 'http://localhost:3000/graphql';
 
 import { ChainCanonicalityVerifier } from '../src/core/chainCanonicality';
-import { TreasuryIngestionService, type OrderV2Accounting } from '../src/core/ingestion';
+import { TreasuryIngestionService } from '../src/core/ingestion';
+import { type OrderV2Accounting } from '../src/core/orderV2Accounting';
 import { attachIndexer, chainReader, FINALIZED_BLOCK } from './helpers/ingestion';
 
 /** Version 2 has its own indexer, cursor and run. Nothing it does touches the cursors of version 1. */
 describe('TreasuryIngestionService with Order Escrow V2', () => {
-  const STARTED = { blockNumber: 210, orphanedFees: 1 };
+  const STARTED = { blockNumber: 210, losses: 1 };
   const ingest = jest.fn();
   const orphanMovedEvents = jest.fn();
   const fetchProcessedBlock = jest.fn();
 
   beforeEach(() => {
     jest.resetAllMocks();
-    mockGetIngestionWatermark.mockResolvedValue(0);
-    mockReadOrderV2Cursor.mockResolvedValue(STARTED);
+    mockReadIngestionCursor.mockResolvedValue(STARTED);
     ingest.mockImplementation(async (_from: number, to: number) => ({
       fetched: 3,
       inserted: 2,
@@ -57,8 +53,7 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     const result = await configured().ingestOnce('V2');
 
     expect(ingest).toHaveBeenCalledWith(210, 300);
-    expect(mockSetIngestionWatermark).not.toHaveBeenCalled();
-    expect(mockAdvanceOrderV2Cursor.mock.calls).toEqual([
+    expect(mockAdvanceIngestionCursor.mock.calls).toEqual([
       ['order_v2_fee_events', STARTED, 301, 300],
     ]);
     expect(result).toMatchObject({
@@ -74,11 +69,11 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
     const steps: string[] = [];
     fetchProcessedBlock.mockResolvedValue(300);
     orphanMovedEvents.mockImplementation(async () => steps.push('check'));
-    mockReadOrderV2Cursor.mockImplementation(async () => {
+    mockReadIngestionCursor.mockImplementation(async () => {
       steps.push('cursor');
       return STARTED;
     });
-    mockAdvanceOrderV2Cursor.mockImplementation(async () => void steps.push('save'));
+    mockAdvanceIngestionCursor.mockImplementation(async () => void steps.push('save'));
     await configured().ingestOnce('V2');
     expect(steps).toEqual(['check', 'cursor', 'check', 'save']);
   });
@@ -106,14 +101,14 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
       ingestedThroughBlockNumber: null,
     });
     expect(ingest).not.toHaveBeenCalled();
-    expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
+    expect(mockAdvanceIngestionCursor).not.toHaveBeenCalled();
   });
 
   it('fails, and keeps its cursor, when an event cannot be proven', async () => {
     fetchProcessedBlock.mockResolvedValue(300);
     ingest.mockRejectedValue(new Error('not proven'));
     await expect(configured().ingestOnce('V2')).rejects.toThrow('not proven');
-    expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
+    expect(mockAdvanceIngestionCursor).not.toHaveBeenCalled();
   });
 
   it('needs the finalized block, as version 1 does', async () => {
@@ -132,9 +127,11 @@ describe('TreasuryIngestionService with Order Escrow V2', () => {
       ingestedThroughBlockNumber: FINALIZED_BLOCK,
       windowExhausted: true,
     });
-    expect(mockSetIngestionWatermark).toHaveBeenCalledTimes(2);
+    expect(mockAdvanceIngestionCursor.mock.calls.map(([cursor]) => cursor)).toEqual([
+      'trade_events',
+      'claim_events',
+    ]);
     expect(fetchProcessedBlock).not.toHaveBeenCalled();
-    expect(mockAdvanceOrderV2Cursor).not.toHaveBeenCalled();
   });
 
   it('cannot be read while it is not configured', async () => {

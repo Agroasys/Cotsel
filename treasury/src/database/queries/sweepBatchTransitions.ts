@@ -20,7 +20,7 @@ import { sweepTransitionRequiresCanonicalEntries } from '../../core/sweepCanonic
 import { assertTransitionApplied } from '../../core/transitionConcurrency';
 import type { SweepBatch, SweepBatchStatus } from '../../types';
 import { pool } from '../connection';
-import { assertSweepBatchEntriesCanonical } from './chainCanonicality';
+import { assertSweepBatchEntriesCanonical } from './canonicalityLocks';
 import { isSweepBatchHeld, withSweepRebinding } from './orderV2Resolutions';
 import { listTransitionActors, recordTransitionActor } from './transitionActors';
 import { upsertTreasuryClaimEventWith, type TreasuryClaimEventUpsert } from './treasuryClaims';

@@ -1,25 +1,25 @@
 import { CallerSafeError } from '@agroasys/shared-http';
+import { findUnreadOrderV2, requiredScopes } from './orderV2PeriodCoverage';
 import {
-  findOrderV2ReviewIssues,
-  findUnreadOrderV2,
-  requiredScopes,
-} from './orderV2PeriodCoverage';
+  buildEntryIssues,
+  buildReconciliationIssues,
+  dedupeIssues,
+  periodIssue,
+} from './closeIssues';
+import { loadOrderV2PeriodIssues } from './orderV2CloseIssues';
 import { isOrderKey, scopeOfTrade, type SettlementScope } from './settlementScope';
 import {
   getAccountingPeriodById,
   getSweepBatchDetail,
   getTreasuryClaimEventByBatchId,
-  listOrderV2ChainLosses,
   listSharedAuthorityFindings,
   listOrderV2EntriesNotCounted,
-  listQuarantinedOrderV2Fees,
-  listUnmatchedOrderV2Sweeps,
   listLedgerEntryAccountingProjections,
   listSweepBatches,
   readOrderV2EvidenceMarks,
   readOrderV2Liability,
 } from '../database/queries';
-import type { OrderV2ChainLoss } from '../database/queries/orderV2Resolutions';
+
 import {
   AccountingPeriod,
   LedgerEntryAccountingProjection,
@@ -30,7 +30,8 @@ import {
   TreasuryCloseIssue,
   TreasuryPeriodRollforwardReport,
 } from '../types';
-import { ReconciliationGateService, TradeReconciliationGate } from './reconciliationGate';
+import { ReconciliationGateService } from './reconciliationGate';
+import { TradeReconciliationGate } from './reconciliationGateTypes';
 
 const PAGE_SIZE = 500;
 
@@ -55,93 +56,6 @@ function entryAllocatedAmount(entry: LedgerEntryAccountingProjection): string {
 
 function isWithinWindow(timestamp: Date | null | undefined, startsAt: Date, endsAt: Date): boolean {
   return Boolean(timestamp && timestamp >= startsAt && timestamp <= endsAt);
-}
-
-function dedupeIssues(issues: TreasuryCloseIssue[]): TreasuryCloseIssue[] {
-  const byKey = new Map<string, TreasuryCloseIssue>();
-  for (const issue of issues) {
-    const key = [
-      issue.code,
-      issue.trade_id ?? '',
-      issue.sweep_batch_id ?? '',
-      issue.ledger_entry_id ?? '',
-    ].join('|');
-    if (!byKey.has(key)) {
-      byKey.set(key, issue);
-    }
-  }
-  return [...byKey.values()];
-}
-
-function buildEntryIssues(entry: LedgerEntryAccountingProjection): TreasuryCloseIssue[] {
-  const issues: TreasuryCloseIssue[] = [];
-
-  if (entry.accounting_state === 'EXCEPTION') {
-    issues.push({
-      code: 'ENTRY_EXCEPTION_STATE',
-      severity: 'BLOCKING',
-      owner: 'TREASURY',
-      message: entry.accounting_state_reason,
-      trade_id: entry.trade_id,
-      sweep_batch_id: entry.sweep_batch_id,
-      ledger_entry_id: entry.ledger_entry_id,
-      details: {
-        accountingState: entry.accounting_state,
-        accountingStateReason: entry.accounting_state_reason,
-      },
-    });
-  }
-
-  if (entry.allocated_amount_raw !== null && entry.allocated_amount_raw !== entry.amount_raw) {
-    issues.push({
-      code: 'ALLOCATED_AMOUNT_DIFFERS_FROM_SOURCE',
-      severity: 'WARNING',
-      owner: 'FINANCE',
-      message: 'Allocated amount differs from the source ledger amount',
-      trade_id: entry.trade_id,
-      sweep_batch_id: entry.sweep_batch_id,
-      ledger_entry_id: entry.ledger_entry_id,
-      details: {
-        sourceAmountRaw: entry.amount_raw,
-        allocatedAmountRaw: entry.allocated_amount_raw,
-      },
-    });
-  }
-
-  return issues;
-}
-
-function buildReconciliationIssues(
-  assessments: Map<string, TradeReconciliationGate>,
-): TreasuryCloseIssue[] {
-  const issues: TreasuryCloseIssue[] = [];
-
-  for (const [tradeId, assessment] of assessments.entries()) {
-    if (assessment.status === 'CLEAR') {
-      continue;
-    }
-
-    issues.push({
-      code: `RECONCILIATION_${assessment.status}`,
-      severity: 'BLOCKING',
-      owner: 'RECONCILIATION',
-      message:
-        assessment.blockedReasons.join('; ') ||
-        'Trade is not reconciliation-clear for treasury close',
-      trade_id: tradeId,
-      sweep_batch_id: null,
-      ledger_entry_id: null,
-      details: {
-        reconciliationStatus: assessment.status,
-        runKey: assessment.runKey,
-        freshness: assessment.freshness,
-        blockedReasons: assessment.blockedReasons,
-        driftCount: assessment.driftCount,
-      },
-    });
-  }
-
-  return issues;
 }
 
 function serializeBatchTraceEntry(entry: LedgerEntryAccountingProjection): TreasuryBatchTraceEntry {
@@ -401,93 +315,6 @@ export async function loadTreasuryBatchTraceReport(
 const batchScopes = (batch: TreasuryBatchTraceReport) =>
   new Set(batch.entries.map((entry) => scopeOfTrade(entry.trade_id)));
 
-function periodIssue(
-  code: string,
-  owner: TreasuryCloseIssue['owner'],
-  message: string,
-  details: Record<string, unknown> = {},
-  tradeId: string | null = null,
-): TreasuryCloseIssue {
-  return {
-    code,
-    severity: 'BLOCKING',
-    owner,
-    message,
-    trade_id: tradeId,
-    sweep_batch_id: null,
-    ledger_entry_id: null,
-    details,
-  };
-}
-
-const CHAIN_LOSS_ISSUES: Record<
-  OrderV2ChainLoss['problem'],
-  [code: string, owner: TreasuryCloseIssue['owner'], message: string]
-> = {
-  LOST_SWEEP: [
-    'ORDER_V2_SWEEP_LEFT_CHAIN',
-    'TREASURY',
-    'The withdrawal of an executed batch is no longer in the block that it was matched in',
-  ],
-  LOST_FEE: [
-    'ORDER_V2_FEE_LEFT_CHAIN',
-    'FINANCE',
-    'A batch paid out a fee whose block left the chain, and no approved entry replaces it',
-  ],
-  HELD: [
-    'ORDER_V2_HELD_FOR_CUSTODY',
-    'TREASURY',
-    'Custody and security look at this order or withdrawal',
-  ],
-};
-
-/** Everything about the money of order escrow V2 that holds the close, beyond its entries and batches. */
-async function loadOrderV2PeriodIssues(
-  endsAt: Date,
-  unread: string | null,
-  reconciliationGate: Pick<ReconciliationGateService, 'readOrderV2Review'>,
-): Promise<TreasuryCloseIssue[]> {
-  const [quarantinedFees, unmatchedSweeps, losses, reviewIssues] = await Promise.all([
-    listQuarantinedOrderV2Fees(endsAt),
-    listUnmatchedOrderV2Sweeps(endsAt),
-    listOrderV2ChainLosses(endsAt),
-    findOrderV2ReviewIssues(endsAt, () => reconciliationGate.readOrderV2Review()),
-  ]);
-  return [
-    ...(unread ? [periodIssue('ORDER_V2_PERIOD_UNREAD', 'TREASURY', unread)] : []),
-    ...reviewIssues,
-    ...quarantinedFees.map((fee) =>
-      periodIssue(
-        'ORDER_V2_FEE_QUARANTINED',
-        'FINANCE',
-        fee.quarantine_reason,
-        { feeEventId: fee.id, amountRaw: fee.amount_raw, transactionHash: fee.tx_hash },
-        fee.order_key,
-      ),
-    ),
-    ...losses.map((loss) =>
-      periodIssue(
-        ...CHAIN_LOSS_ISSUES[loss.problem],
-        { feeEventId: loss.id, amountRaw: loss.amount_raw, transactionHash: loss.tx_hash },
-        loss.order_key,
-      ),
-    ),
-    ...unmatchedSweeps.map((sweep) =>
-      periodIssue(
-        'ORDER_V2_SWEEP_UNMATCHED',
-        'TREASURY',
-        'Fees left the order escrow V2, and no executed batch of Treasury accounts for them',
-        {
-          feeEventId: sweep.id,
-          amountRaw: sweep.amount_raw,
-          batchReference: sweep.sweep_batch_reference,
-          transactionHash: sweep.tx_hash,
-        },
-      ),
-    ),
-  ];
-}
-
 /** Without `onlyScope` the packet covers every version, as closing the period needs. */
 export async function loadTreasuryAccountingPeriodClosePacket(
   periodId: number,
@@ -648,93 +475,4 @@ export async function loadTreasuryAccountingPeriodClosePacket(
     blocking_issues: blockingIssues,
     warning_issues: warningIssues,
   };
-}
-
-export function renderTreasuryAccountingPeriodClosePacketMarkdown(
-  packet: TreasuryAccountingPeriodClosePacket,
-): string {
-  const lines: string[] = [];
-
-  lines.push(`# Treasury Close Packet: ${packet.period.period_key}`);
-  lines.push('');
-  lines.push(`- Generated at: ${packet.generated_at}`);
-  lines.push(`- Settlement versions: ${packet.scopes.join(', ')}`);
-  lines.push(`- Ready for close: ${packet.ready_for_close ? 'yes' : 'no'}`);
-  lines.push(`- Reconciliation status: ${packet.reconciliation.status}`);
-  lines.push(`- Reconciliation freshness: ${packet.reconciliation.freshness}`);
-  lines.push('');
-  lines.push('## Rollforward');
-  lines.push('');
-  lines.push(`- Opening held: ${packet.rollforward.opening_held_raw}`);
-  lines.push(`- New accruals: ${packet.rollforward.new_accruals_raw}`);
-  lines.push(`- Allocated to batches: ${packet.rollforward.allocated_to_batches_raw}`);
-  lines.push(`- Swept on-chain: ${packet.rollforward.swept_onchain_raw}`);
-  lines.push(`- Handed off externally: ${packet.rollforward.handed_off_raw}`);
-  lines.push(`- Realized: ${packet.rollforward.realized_raw}`);
-  lines.push(`- Ending held: ${packet.rollforward.ending_held_raw}`);
-  lines.push(`- Unresolved exceptions: ${packet.rollforward.unresolved_exception_raw}`);
-  if (packet.order_v2_liability) {
-    const { opening_raw, accruals_raw, reversals_raw, withdrawals_raw, closing_raw } =
-      packet.order_v2_liability;
-    lines.push('');
-    lines.push('## Fees held by the order escrow V2');
-    lines.push('');
-    lines.push(`- Opening: ${opening_raw}`);
-    lines.push(`- Accruals: ${accruals_raw}`);
-    lines.push(`- Reversals: ${reversals_raw}`);
-    lines.push(`- Withdrawals: ${withdrawals_raw}`);
-    lines.push(`- Closing: ${closing_raw}`);
-  }
-  lines.push('');
-  lines.push('## Blocking Issues');
-  lines.push('');
-
-  if (packet.blocking_issues.length === 0) {
-    lines.push('- None');
-  } else {
-    for (const issue of packet.blocking_issues) {
-      lines.push(
-        `- [${issue.owner}] ${issue.code}: ${issue.message}${
-          issue.trade_id ? ` (trade ${issue.trade_id})` : ''
-        }${issue.sweep_batch_id ? ` (batch ${issue.sweep_batch_id})` : ''}${
-          issue.ledger_entry_id ? ` (entry ${issue.ledger_entry_id})` : ''
-        }`,
-      );
-    }
-  }
-
-  lines.push('');
-  lines.push('## Warning Issues');
-  lines.push('');
-
-  if (packet.warning_issues.length === 0) {
-    lines.push('- None');
-  } else {
-    for (const issue of packet.warning_issues) {
-      lines.push(
-        `- [${issue.owner}] ${issue.code}: ${issue.message}${
-          issue.trade_id ? ` (trade ${issue.trade_id})` : ''
-        }${issue.sweep_batch_id ? ` (batch ${issue.sweep_batch_id})` : ''}${
-          issue.ledger_entry_id ? ` (entry ${issue.ledger_entry_id})` : ''
-        }`,
-      );
-    }
-  }
-
-  lines.push('');
-  lines.push('## Batches');
-  lines.push('');
-
-  if (packet.batches.length === 0) {
-    lines.push('- No sweep batches are linked to this accounting period.');
-  } else {
-    for (const batch of packet.batches) {
-      lines.push(
-        `- Batch ${batch.batch.batch_key} (${batch.batch.status}): expected ${batch.totals.expected_total_raw}, allocated ${batch.totals.allocated_total_raw}, entries ${batch.totals.entry_count}`,
-      );
-    }
-  }
-
-  lines.push('');
-  return lines.join('\n');
 }

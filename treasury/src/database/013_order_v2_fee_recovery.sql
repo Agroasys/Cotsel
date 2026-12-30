@@ -51,8 +51,7 @@ BEGIN
     RAISE EXCEPTION '% is append-only; % is not permitted', TG_TABLE_NAME, TG_OP;
 END;
 $$;
-CREATE TRIGGER treasury_order_v2_resolutions_immutable
-    BEFORE UPDATE OR DELETE ON treasury_order_v2_resolutions
+CREATE TRIGGER treasury_order_v2_resolutions_immutable BEFORE UPDATE OR DELETE ON treasury_order_v2_resolutions
     FOR EACH ROW EXECUTE FUNCTION treasury_order_v2_resolutions_append_only();
 CREATE TRIGGER treasury_order_v2_resolution_decisions_immutable
     BEFORE UPDATE OR DELETE ON treasury_order_v2_resolution_decisions
@@ -88,8 +87,7 @@ END;
 $$;
 CREATE TRIGGER treasury_ledger_entry_reversal
     BEFORE UPDATE ON treasury_ledger_entries FOR EACH ROW
-    WHEN (NEW.reversed_by_resolution_id IS DISTINCT FROM OLD.reversed_by_resolution_id)
-    EXECUTE FUNCTION treasury_protect_entry_reversal();
+    WHEN (NEW.reversed_by_resolution_id IS DISTINCT FROM OLD.reversed_by_resolution_id) EXECUTE FUNCTION treasury_protect_entry_reversal();
 
 -- Views and triggers compare these columns as text: PostgreSQL rewrites a list of VARCHAR values when it restores a
 -- dump, and the restored schema would then no longer match its fingerprint.
@@ -254,8 +252,7 @@ END;
 $$;
 CREATE TRIGGER sweep_batches_order_v2_free
     BEFORE UPDATE ON sweep_batches FOR EACH ROW
-    WHEN (NEW.status IS DISTINCT FROM OLD.status)
-    EXECUTE FUNCTION treasury_require_order_v2_batch_free();
+    WHEN (NEW.status IS DISTINCT FROM OLD.status) EXECUTE FUNCTION treasury_require_order_v2_batch_free();
 
 CREATE FUNCTION treasury_assert_order_v2_entry_free(entry_id INT) RETURNS VOID
 LANGUAGE plpgsql AS $$
@@ -286,11 +283,9 @@ END;
 $$;
 CREATE TRIGGER payout_lifecycle_order_v2_free
     BEFORE INSERT ON payout_lifecycle_events FOR EACH ROW
-    WHEN (NEW.state = 'EXTERNAL_EXECUTION_CONFIRMED')
-    EXECUTE FUNCTION treasury_require_order_v2_entry_free();
+    WHEN (NEW.state = 'EXTERNAL_EXECUTION_CONFIRMED') EXECUTE FUNCTION treasury_require_order_v2_entry_free();
 CREATE TRIGGER revenue_realizations_order_v2_free
-    BEFORE INSERT ON revenue_realizations FOR EACH ROW
-    EXECUTE FUNCTION treasury_require_order_v2_entry_free();
+    BEFORE INSERT ON revenue_realizations FOR EACH ROW EXECUTE FUNCTION treasury_require_order_v2_entry_free();
 
 -- One order pays its fees once, however often its block was replaced. The entries of all its events together can
 -- therefore never be put in batches, or handed to a payout partner, for more than the fee itself.
@@ -364,8 +359,7 @@ END;
 $$;
 CREATE TRIGGER sweep_batch_entries_order_v2_once
     BEFORE INSERT OR UPDATE ON sweep_batch_entries FOR EACH ROW
-    WHEN (NEW.allocation_status = 'ALLOCATED')
-    EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
+    WHEN (NEW.allocation_status = 'ALLOCATED') EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
 -- One batch is one withdrawal from one escrow. Also for a release that does not know version 2.
 CREATE FUNCTION treasury_require_one_version_in_batch() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -386,15 +380,13 @@ END;
 $$;
 CREATE TRIGGER sweep_batch_entries_one_version
     BEFORE INSERT OR UPDATE ON sweep_batch_entries FOR EACH ROW
-    WHEN (NEW.allocation_status = 'ALLOCATED')
-    EXECUTE FUNCTION treasury_require_one_version_in_batch();
+    WHEN (NEW.allocation_status = 'ALLOCATED') EXECUTE FUNCTION treasury_require_one_version_in_batch();
 CREATE TRIGGER payout_lifecycle_order_v2_once
     BEFORE INSERT ON payout_lifecycle_events FOR EACH ROW
     WHEN (NEW.state::text IN ('READY_FOR_EXTERNAL_HANDOFF', 'AWAITING_EXTERNAL_CONFIRMATION'))
     EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
 CREATE TRIGGER treasury_partner_handoffs_order_v2_once
-    BEFORE INSERT ON treasury_partner_handoffs FOR EACH ROW
-    EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
+    BEFORE INSERT ON treasury_partner_handoffs FOR EACH ROW EXECUTE FUNCTION treasury_assert_order_v2_fee_used_once();
 
 -- What was handed out decides whether a fee can be used again, so the history of a fee is only added to.
 CREATE FUNCTION treasury_protect_order_v2_payout_history() RETURNS trigger
@@ -408,8 +400,7 @@ BEGIN
 END;
 $$;
 CREATE TRIGGER payout_lifecycle_order_v2_append_only
-    BEFORE UPDATE ON payout_lifecycle_events FOR EACH ROW
-    EXECUTE FUNCTION treasury_protect_order_v2_payout_history();
+    BEFORE UPDATE ON payout_lifecycle_events FOR EACH ROW EXECUTE FUNCTION treasury_protect_order_v2_payout_history();
 
 -- A fee leaves the chain as a whole: its event and every entry of it, in one transaction. A fee that is only partly
 -- marked could never be restored or reversed.
@@ -481,8 +472,7 @@ $$;
 -- The service writes the evidence after the status, in the same transaction.
 CREATE CONSTRAINT TRIGGER accounting_periods_close_evidence AFTER UPDATE ON accounting_periods
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-    WHEN (NEW.status = 'CLOSED' AND OLD.status IS DISTINCT FROM NEW.status)
-    EXECUTE FUNCTION treasury_check_period_close();
+    WHEN (NEW.status = 'CLOSED' AND OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION treasury_check_period_close();
 
 DO $$
 DECLARE
@@ -502,12 +492,8 @@ END $$;
 ALTER TABLE treasury_order_v2_resolutions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE treasury_order_v2_resolutions FORCE ROW LEVEL SECURITY;
 CREATE POLICY treasury_order_v2_resolutions_service_isolation ON treasury_order_v2_resolutions
-    FOR ALL
-    USING (current_app_service_name() = 'treasury')
-    WITH CHECK (current_app_service_name() = 'treasury');
+    FOR ALL USING (current_app_service_name() = 'treasury') WITH CHECK (current_app_service_name() = 'treasury');
 ALTER TABLE treasury_order_v2_resolution_decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE treasury_order_v2_resolution_decisions FORCE ROW LEVEL SECURITY;
 CREATE POLICY treasury_order_v2_resolution_decisions_service_isolation ON treasury_order_v2_resolution_decisions
-    FOR ALL
-    USING (current_app_service_name() = 'treasury')
-    WITH CHECK (current_app_service_name() = 'treasury');
+    FOR ALL USING (current_app_service_name() = 'treasury') WITH CHECK (current_app_service_name() = 'treasury');

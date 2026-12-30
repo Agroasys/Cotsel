@@ -109,8 +109,10 @@ it is not clearance either: both block payout.
 2. `canonicality_state = 'ORPHANED'` on the ledger entry, with the depth and
    observed hash.
 3. A `CANCELLED` payout lifecycle event, where that transition is legal.
-4. A rewind of `treasury_ingestion_state.next_block_number` to the affected
-   height, so the canonical events now at that height are replayed.
+4. A rewind of `treasury_ingestion_state.next_block_number` to the newest fee
+   before it that still stands, so the event is also read when it came back in
+   an earlier block. Only the cursors of the same settlement version move, and
+   a run that was working cannot save over the rewind.
 
 A partial write here is the failure the control exists to prevent: an entry
 marked orphaned with no evidence cannot be reviewed, and evidence with no
