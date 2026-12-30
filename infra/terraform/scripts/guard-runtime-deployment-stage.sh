@@ -3,7 +3,7 @@ set -euo pipefail
 
 checker=infra/terraform/scripts/verify-runtime-deployment-stage.mjs
 node "$checker" --inputs "$ROOT" "$DEPLOYMENT_STAGE"
-if [[ $DEPLOYMENT_STAGE == database-metadata-preflight ]]; then
+if [[ $ROOT == staging-platform ]]; then
   case "${1-}" in
     --inputs) ;;
     --plan)

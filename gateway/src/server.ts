@@ -162,6 +162,7 @@ const oracleSettlementProgressionService = new OracleSettlementProgressionServic
   settlementStore,
   orchestrator,
   settlementService,
+  complianceStore,
   () => new Date(),
   config,
 );

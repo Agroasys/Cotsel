@@ -1,5 +1,6 @@
 import { ORDER_ESCROW_V2_ABI_FINGERPRINT } from './preflight';
 import { serializeTelemetryRecord } from '@agroasys/shared-telemetry';
+import { selectEscrowDecoder } from './escrowDecoder';
 import type { IndexerConfig } from './config';
 import type { IndexerAlerts } from './alerts';
 import {
@@ -46,7 +47,9 @@ export async function runStartupGates(deps: StartupGateDeps): Promise<void> {
       expectedCodehash: config.expectedContractCodehash,
       expectedAbiFingerprint: config.expectedAbiFingerprint,
       abiFingerprint:
-        config.protocolVersion === 'order_v2' ? ORDER_ESCROW_V2_ABI_FINGERPRINT : undefined,
+        config.protocolVersion === 'order_v2'
+          ? ORDER_ESCROW_V2_ABI_FINGERPRINT
+          : selectEscrowDecoder(config).fingerprint,
       verifyStartBlockCode: config.verifyStartBlockCode,
       allowPartialHistory: config.cotselEnvironment === 'local',
     },
