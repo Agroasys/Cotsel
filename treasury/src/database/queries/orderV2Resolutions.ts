@@ -106,8 +106,11 @@ export interface OrderV2ChainLoss {
 }
 
 /** What blocks a close beyond quarantined fees and unmatched sweeps. */
-export async function listOrderV2ChainLosses(endsAt: Date): Promise<OrderV2ChainLoss[]> {
-  const result = await pool.query<OrderV2ChainLoss>(
+export async function listOrderV2ChainLosses(
+  endsAt: Date,
+  db: Pick<PoolClient, 'query'> = pool,
+): Promise<OrderV2ChainLoss[]> {
+  const result = await db.query<OrderV2ChainLoss>(
     `SELECT * FROM (
        SELECT event.id, event.order_key, event.amount_raw, event.tx_hash,
               CASE WHEN ${LOST_SWEEP} THEN 'LOST_SWEEP' WHEN ${LOST_FEE} THEN 'LOST_FEE'
@@ -117,6 +120,16 @@ export async function listOrderV2ChainLosses(endsAt: Date): Promise<OrderV2Chain
        WHERE event.occurred_at <= $1
      ) found WHERE problem IS NOT NULL ORDER BY id`,
     [endsAt],
+  );
+  return result.rows;
+}
+
+/** Undecided or approved findings that the authority which both versions share is compromised. */
+export async function listSharedAuthorityFindings(): Promise<
+  Array<{ resolution_id: number; fee_event_id: number }>
+> {
+  const result = await pool.query<{ resolution_id: number; fee_event_id: number }>(
+    'SELECT resolution_id, fee_event_id FROM treasury_shared_authority_findings ORDER BY resolution_id',
   );
   return result.rows;
 }
@@ -384,15 +397,18 @@ async function reverseEntries(
       'A fee that a sweep batch or a payout partner has cannot be reversed',
     );
   for (const entry of entries.rows) {
-    if (!canTransition(entry.state, 'CANCELLED'))
+    // A payout that was cancelled before stays as it is. The reversal still takes the entry out of the books.
+    const cancelled = entry.state === 'CANCELLED';
+    if (!cancelled && !canTransition(entry.state, 'CANCELLED'))
       throw new CallerSafeError('The payout of this fee can no longer be cancelled');
     await client.query(
       'UPDATE treasury_ledger_entries SET reversed_by_resolution_id = $2 WHERE id = $1',
       [entry.id, id],
     );
-    await client.query(
-      `INSERT INTO payout_lifecycle_events (ledger_entry_id, state, note, actor) VALUES ($1, 'CANCELLED', $2, $3)`,
-      [entry.id, `Reversed by approved resolution ${id}`, actor],
-    );
+    if (!cancelled)
+      await client.query(
+        `INSERT INTO payout_lifecycle_events (ledger_entry_id, state, note, actor) VALUES ($1, 'CANCELLED', $2, $3)`,
+        [entry.id, `Reversed by approved resolution ${id}`, actor],
+      );
   }
 }

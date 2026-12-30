@@ -77,4 +77,10 @@ test('the version 2 review gets every setting that the service requires', () => 
   // The second node carries a provider key, so it comes from the secret store.
   assert.deepEqual([...new Set(required)].sort(), [...set, 'WITNESS_RPC_URL'].sort());
   assert.match(runtime, /name = "RECONCILIATION_ORDER_ESCROW_V2_WITNESS_RPC_URL", valueFrom = /u);
+  // An indexer follows one escrow. The one of version 1 can never answer for version 2.
+  assert.match(block, /INDEXER_GRAPHQL_URL\s+= var\.order_v2_reconciliation\.indexer_graphql_url/u);
+  assert.match(
+    block,
+    /INDEXER_COVERAGE_URL\s+= var\.order_v2_reconciliation\.indexer_coverage_url/u,
+  );
 });

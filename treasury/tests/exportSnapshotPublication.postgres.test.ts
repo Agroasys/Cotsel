@@ -37,6 +37,7 @@ describePostgres('snapshot evidence publication across databases', () => {
     mode?:
       | 'incident'
       | 'hold'
+      | 'shared-hold'
       | 'drift'
       | 'disabled'
       | 'ingestion'
@@ -203,13 +204,16 @@ describePostgres('snapshot evidence publication across databases', () => {
         ingestionFreshness: {
           assess: async (scope, options) => {
             // Only the last check before publication reads through the publishing connection.
-            if (mode === 'hold' && options?.executor)
+            if ((mode === 'hold' || mode === 'shared-hold') && options?.executor)
               await treasury.query(
                 `INSERT INTO treasury_order_v2_resolutions
                    (order_v2_fee_event_id,action,finding,reason,evidence_reference,proposed_by)
-                 SELECT id,'ESCALATE','COMPROMISED_AUTHORITY','test','test','maker'
+                 SELECT id,'ESCALATE',$2,'test','test','maker'
                  FROM treasury_order_v2_fee_events WHERE order_key=$1`,
-                [word(scope === 'V2' ? '7' : '8')],
+                [
+                  word(scope === 'V2' ? '7' : '8'),
+                  mode === 'hold' ? 'UNCERTAIN_SIGNING' : 'COMPROMISED_AUTHORITY',
+                ],
               );
             if (mode === 'incident' && options?.executor)
               await reconciliation.query(
@@ -464,6 +468,8 @@ describePostgres('snapshot evidence publication across databases', () => {
               orphanedAmountRaw: '0',
               blockedCount: '1',
               blockedAmountRaw: '23',
+              reversedCount: '0',
+              reversedAmountRaw: '0',
             },
           }),
         }),
@@ -485,7 +491,8 @@ describePostgres('snapshot evidence publication across databases', () => {
       ).rejects.toThrow('identity_is_immutable');
 
       await treasury.query(
-        "UPDATE treasury_ledger_entries SET canonicality_state='ORPHANED' WHERE trade_id=$1",
+        `WITH gone AS (UPDATE treasury_order_v2_fee_events SET orphaned_at=NOW() WHERE order_key=$1)
+         UPDATE treasury_ledger_entries SET canonicality_state='ORPHANED' WHERE trade_id=$1`,
         [refused],
       );
       expect(await build('v2-orphaned', undefined, 'V2')).toBe(true);
@@ -509,6 +516,10 @@ describePostgres('snapshot evidence publication across databases', () => {
       // Neither the stopped feed nor the decisions of version 2 hold version 1.
       await setCursor('1 hour');
       expect(await build('v1-beside-blocked-v2', 'hold')).toBe(true);
+      // They share one authority. A finding about that stops version 1 too.
+      await expect(build('v1-shared-hold', 'shared-hold')).rejects.toThrow(
+        'Captured ledger sources changed',
+      );
     } finally {
       await treasury.query(
         'DELETE FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NOT NULL',

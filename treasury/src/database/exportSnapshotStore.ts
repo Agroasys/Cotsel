@@ -31,6 +31,9 @@ export interface SetAsideAmounts {
   orphanedAmountRaw: string;
   blockedCount: string;
   blockedAmountRaw: string;
+  /** Taken out of the books by an approved resolution. Another entry has the same money, or a person still decides. */
+  reversedCount: string;
+  reversedAmountRaw: string;
 }
 
 export interface OmittedOrderV2 {
@@ -141,10 +144,13 @@ export class ExportSnapshotStore {
     const result = await this.db.query<SetAsideAmounts>(
       `SELECT COUNT(*) FILTER (WHERE orphaned)::text AS "orphanedCount",
               COALESCE(SUM(amount) FILTER (WHERE orphaned), 0)::text AS "orphanedAmountRaw",
-              COUNT(*) FILTER (WHERE NOT orphaned AND NOT payable)::text AS "blockedCount",
-              COALESCE(SUM(amount) FILTER (WHERE NOT orphaned AND NOT payable), 0)::text AS "blockedAmountRaw"
+              COUNT(*) FILTER (WHERE NOT orphaned AND reversed)::text AS "reversedCount",
+              COALESCE(SUM(amount) FILTER (WHERE NOT orphaned AND reversed), 0)::text AS "reversedAmountRaw",
+              COUNT(*) FILTER (WHERE NOT orphaned AND NOT reversed AND NOT payable)::text AS "blockedCount",
+              COALESCE(SUM(amount) FILTER (WHERE NOT orphaned AND NOT reversed AND NOT payable), 0)::text AS "blockedAmountRaw"
        FROM (SELECT (captured_row->>'amount_raw')::numeric AS amount,
                     eligibility->>'canonicalityState' = 'ORPHANED' AS orphaned,
+                    captured_row->>'reversed_by_resolution_id' IS NOT NULL AS reversed,
                     (eligibility->>'eligibleForPayout')::boolean AS payable
              FROM treasury_export_rows WHERE job_id = $1 AND attempt = $2) judged`,
       [jobId, attempt],

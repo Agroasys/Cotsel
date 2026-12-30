@@ -20,9 +20,10 @@ Delivery terms and loss reviews changed the code around it:
 | `OrderEscrowV2.sol`                                                                                    | It inherits `OrderEscrowLossReview` instead of `OrderEscrowLifecycle`                                                                                                                                               |
 | `OrderSettlementPolicy.sol`                                                                            | A delivery term and a loss remedy extend the signed policy. A policy without them keeps its earlier hash.                                                                                                           |
 | `OrderEscrowCorrections.sol`, `OrderEscrowLossReview.sol`                                              | New. Each external function is `nonReentrant` and requires the Oracle. They move no asset.                                                                                                                          |
+| `OrderEscrowTypes.sol`                                                                                 | Types, errors and events of the delivery term, the loss review and the correction review. It has no function that moves an asset.                                                                                   |
 
-The recorded decision names the first eight sources by hash. Three of them changed, so the gate refuses the old hashes, as intended.
-It does not name the two new files. A new decision should add them, because they are part of the deployed escrow.
+The recorded decision names seven of these sources and one test, `OrderEscrowReentrancy.t.sol`, by hash. Three of the sources changed, so the gate refuses the old hashes, as intended.
+It does not name `OrderEscrowCorrections.sol`, `OrderEscrowLossReview.sol`, `OrderEscrowTypes.sol`, `EscrowRecoveryRegistry.sol` and `LaunchSettlementSchedule.sol`. A new decision should add them, because the deployed escrow uses them.
 
 These functions move the asset. Each one is `nonReentrant` and updates the protected amounts first:
 `releaseOrigin`, `refundUnperformed`, `releaseAfterAcceptance`, `releaseAfterInspectionExpiry`, `approveResolution` and `claimTreasuryExact`.

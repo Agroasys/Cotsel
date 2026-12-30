@@ -31,6 +31,10 @@ export function registerExportSnapshotBoundsCases(
       [caller],
     );
     await expect(store.create(caller, 'new-key', cutoff)).rejects.toThrow(/storage budget/);
+    // The exports of the other version have their own limit.
+    for (let index = 0; index < 10; index++)
+      await store.create(caller, `v2-${index}`, cutoff, 'V2');
+    await expect(store.create(caller, 'v2-10', cutoff, 'V2')).rejects.toThrow(/storage budget/);
     const retry = await store.create('retry-' + randomUUID(), 'retry', cutoff);
     for (let attempt = 1; attempt <= 3; attempt++) {
       expect((await store.claim(retry.id, randomUUID(), 10))?.attempt).toBe(attempt);
@@ -130,16 +134,18 @@ export function registerExportSnapshotBoundsCases(
     const { pool } = connections();
     const { ExportSnapshotStore } = await import('../../src/database/exportSnapshotStore');
     const store = new ExportSnapshotStore(pool);
-    const count = Number(
-      (await pool.query('SELECT count(*) FROM treasury_export_jobs')).rows[0].count,
-    );
+    const jobsOfVersion1 = async () =>
+      Number(
+        (await pool.query("SELECT count(*) FROM treasury_export_jobs WHERE scope = 'V1'")).rows[0]
+          .count,
+      );
+    const count = await jobsOfVersion1();
     for (let index = count; index < 100; index++)
       await store.create('global-' + randomUUID(), 'global', new Date('2010-01-01'));
     await expect(
       store.create('new-caller-' + randomUUID(), 'new-key', new Date('2010-01-01')),
     ).rejects.toThrow(/storage budget/);
-    expect((await pool.query('SELECT count(*) FROM treasury_export_jobs')).rows[0].count).toBe(
-      '100',
-    );
+    expect(await jobsOfVersion1()).toBe(100);
+    await store.create('new-caller-' + randomUUID(), 'new-key', new Date('2010-01-01'), 'V2');
   });
 }

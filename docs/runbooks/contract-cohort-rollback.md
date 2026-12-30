@@ -303,7 +303,7 @@ The order escrow V2 release adds migrations to the Gateway, Oracle, reconciliati
 An earlier release can therefore not start after them. Do not edit the migration ledger or restore an old snapshot.
 A snapshot would lose the payments that became final after it.
 
-The recovery source for review is commit `b111126ed3f526d040fd63ffbf915aa79ab0575a`.
+The recovery source for review is commit `44f3cb5fe89e28241d5d772561a9f3d5b3d0c7ad`.
 It uses `0b0635c8` with the nonce policy, replay evidence and rebuild hold migrations.
 It restricts database access and subscribes to all escrow logs.
 It handles unpause binding and treasury sweep events. It has no V2 behavior.
@@ -311,16 +311,16 @@ It handles unpause binding and treasury sweep events. It has no V2 behavior.
 Changes to this source:
 
 - The 29 December release adds the Oracle loss review, order run and Treasury fee migrations. The earlier source `e14cf413` refuses these databases.
-  The Treasury exports of this source leave the fees of version 2 out.
+  The Treasury exports of this source leave the fees of version 2 out, and it records no chain verdict about them.
 - The 27 December release adds the indexer rebuild hold. Both releases must accept this migration before deployment.
 - The 26 December release added the Gateway nonce policy and indexer replay evidence. The earlier source `d5d50daf` refuses these migrations.
 
-| Deployed release        | Databases it accepts                          |
-| ----------------------- | --------------------------------------------- |
-| Staging `7904a777`      | Its own migrations only                       |
-| `main` `0b0635c8`       | All V2 migrations, but no replay evidence     |
-| Recovery release        | All migrations of the replay evidence release |
-| Replay evidence release | All migrations of the replay evidence release |
+| Deployed release        | Databases it accepts                                                                                                                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Staging `7904a777`      | Its own migrations only                                                                                                                                                                  |
+| `main` `0b0635c8`       | The V2 migrations up to 23 December. Not the replay evidence, and not the later migrations of the Oracle (`202612250001`), reconciliation (`202612290001`) and Treasury (`202612290013`) |
+| Replay evidence release | Its own migrations. Not the later migrations of the Oracle, reconciliation and Treasury                                                                                                  |
+| Recovery release        | All migrations of the 29 December release                                                                                                                                                |
 
 The migration history of each release is an exact prefix of the next one.
 Build the V2 release from a `main` that includes the replay evidence release. Otherwise it refuses the migrated databases.
@@ -367,7 +367,8 @@ Each migration is one transaction, so a failed migration changes nothing. Correc
 
 1. Pause intake and stop the mutation workers of the V2 release.
 2. Resolve each ambiguous signing or broadcast outcome under its original identity.
-3. Confirm that no V2 instruction or incident exists, as described in [Count V2 obligations](#count-v2-obligations).
+3. Confirm that no V2 instruction, incident or Treasury fee exists, as described in [Count V2 obligations](#count-v2-obligations).
+   Confirm that the V2 ingestion of Treasury has read past the common finalized block of step 5, and that `treasuryAccrued` of the escrow at that block is zero. A zero count of fees that nobody read is no zero.
 4. Check the backend funding agreements, command, outcome, governed settlement and authorization records for V2 obligations. Include pending reservations and uncertain submissions.
 5. Reconcile every registered V2 escrow from deployment through a common finalized block on independent approved witnesses. Include enrollments, funding, protected balances and unresolved movements.
 6. Match chain identities to backend records and reconcile the relayer signing journal, including pending nonces. Record block hashes, database snapshot identifiers and worker fences.
@@ -406,6 +407,7 @@ Each count needs its own connection:
 | Gateway        | The Gateway database        | Runtime role of the Gateway            | `gateway`          |
 | Oracle         | The Oracle database         | Runtime role of the Oracle             | `oracle`           |
 | Reconciliation | The reconciliation database | Runtime role of the reconciliation job | `reconciliation`   |
+| Treasury       | The Treasury database       | Runtime role of Treasury               | `treasury`         |
 
 Connect with `PGOPTIONS='-c app.service_name=<service>' psql -v ON_ERROR_STOP=1` and run the block of that service.
 Each block first checks the identity. It then requires one V1 record under the same rule, so a zero can be believed.
@@ -457,6 +459,25 @@ END $$;
 SELECT count(*) AS obligations FROM reconcile_order_containments;
 COMMIT;
 ```
+
+```sql
+-- Treasury
+BEGIN READ ONLY;
+DO $$ BEGIN
+  IF current_setting('app.service_name', true) IS DISTINCT FROM 'treasury'
+    OR NOT row_security_active('treasury_order_v2_fee_events') THEN
+    RAISE EXCEPTION 'STOP: this session has no treasury identity';
+  END IF;
+  IF NOT EXISTS (SELECT FROM treasury_ledger_entries WHERE order_v2_fee_event_id IS NULL) THEN
+    RAISE EXCEPTION 'STOP: no known treasury record is visible, so a zero proves nothing';
+  END IF;
+END $$;
+SELECT next_block_number FROM treasury_ingestion_state WHERE cursor_name = 'order_v2_fee_events';
+SELECT count(*) AS obligations FROM treasury_order_v2_fee_events;
+COMMIT;
+```
+
+The first number must be higher than the common finalized block. No row means that Treasury never read version 2.
 
 A `STOP` error or a missing table is no count. Correct the connection and run the block again.
 If the database really holds no V1 record, treat the count as unknown and repair forward.

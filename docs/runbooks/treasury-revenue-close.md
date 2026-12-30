@@ -291,6 +291,14 @@ with a finding. A withdrawal without prior authority stays an incident and keeps
 of the proposal. Another person can reject the finding. After an approval nothing in the application lifts the hold:
 that needs the custody recovery procedure, which is not accepted yet.
 
+Both versions take their administrators, treasury address and signers from the same contract. So `COMPROMISED_AUTHORITY`
+stops both: every batch step, payout, handoff and realization, and the close of version 1, of version 2 and of the whole
+period (`SHARED_AUTHORITY_UNDER_INVESTIGATION`). `UNAUTHORIZED_WITHDRAWAL` and `UNCERTAIN_SIGNING` are about one order or
+withdrawal, so version 1 continues. Use `COMPROMISED_AUTHORITY` as soon as the doubt is about a signer or a role itself.
+
+A close reads findings, quarantined fees, unmatched withdrawals and lost blocks again in its own transaction. If
+something new appeared after the packet was read, Treasury refuses the close. Read the packet again.
+
 There is no action that marks an exception as reconciled.
 
 One withdrawal pays every order of a batch. So a hold on one order, or on the withdrawal, stops the whole batch: its

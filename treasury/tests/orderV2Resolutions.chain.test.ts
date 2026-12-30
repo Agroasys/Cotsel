@@ -86,8 +86,18 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
     expect(await closeIssues()).toEqual([]);
     await expectBalanced();
 
+    // Somebody cancelled one of the two payouts before. That must not leave the fee without a way out.
+    await queries.appendPayoutState({ ledgerEntryId: booked[0].id, state: 'CANCELLED' });
     const reversal = await propose(event.id, 'REVERSE');
     await decide(reversal.id);
+    const cancelled = await database.query(
+      `SELECT ledger_entry_id FROM payout_lifecycle_events WHERE state = 'CANCELLED' AND ledger_entry_id = ANY($1)
+       ORDER BY ledger_entry_id`,
+      [booked.map(({ id: entryId }) => entryId)],
+    );
+    expect(cancelled.rows.map(({ ledger_entry_id }) => ledger_entry_id)).toEqual(
+      booked.map(({ id: entryId }) => entryId),
+    );
     await expect(decide(reversal.id)).rejects.toThrow(/decided before/);
     expect((await entriesOf(event.id)).map(({ reversed }) => reversed)).toEqual([
       reversal.id,
@@ -305,7 +315,7 @@ suite('resolutions of order escrow V2 fee events (postgres)', () => {
     const released = await release(orderKey);
     await read();
     const fee = await eventOf(released.hash);
-    const finding = await propose(fee.id, 'ESCALATE', { finding: 'COMPROMISED_AUTHORITY' });
+    const finding = await propose(fee.id, 'ESCALATE', { finding: 'UNAUTHORIZED_WITHDRAWAL' });
     expect(await closeIssues()).toEqual(['ORDER_V2_HELD_FOR_CUSTODY', ...known].sort());
     await expect(approvedBatch('held', fee.id)).rejects.toThrow(/custody and security/);
     await expect(propose(fee.id, 'REVERSE')).rejects.toThrow(/custody and security/);

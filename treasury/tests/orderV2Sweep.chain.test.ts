@@ -259,15 +259,13 @@ suite('matching a sweep of order escrow V2 on a local chain (postgres)', () => {
        VALUES ('v1', '7', '0x01', 1, 'PlatformFeesPaidStage1', 'PLATFORM_FEE', '1', NOW(), $1) RETURNING id`,
       [`0x${'9'.repeat(40)}`],
     );
-    await database.query(
-      `INSERT INTO sweep_batch_entries (sweep_batch_id, ledger_entry_id, entry_amount_raw, allocated_by,
-         allocation_status) VALUES ($1, $2, '1', 'maker', 'ALLOCATED')`,
-      [batch.id, legacy.rows[0].id],
-    );
-    await expect(match(batch, receipt)).rejects.toThrow(/more than one escrow/);
-    await database.query('DELETE FROM sweep_batch_entries WHERE ledger_entry_id = $1', [
-      legacy.rows[0].id,
-    ]);
+    await expect(
+      database.query(
+        `INSERT INTO sweep_batch_entries (sweep_batch_id, ledger_entry_id, entry_amount_raw, allocated_by,
+           allocation_status) VALUES ($1, $2, '1', 'maker', 'ALLOCATED')`,
+        [batch.id, legacy.rows[0].id],
+      ),
+    ).rejects.toThrow(/two escrow versions/);
     expect((await queries.getSweepBatchDetail(batch.id))?.batch.status).toBe('APPROVED');
 
     const executed = await match(batch, receipt);

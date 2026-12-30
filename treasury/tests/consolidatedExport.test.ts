@@ -2,11 +2,13 @@ import { consolidateExports } from '../src/core/consolidatedExport';
 import type { ExportJob } from '../src/database/exportSnapshotStore';
 
 const CUTOFF = new Date('2026-12-28T00:00:00.000Z');
-const setAside = (orphaned: string, blocked: string) => ({
+const setAside = (orphaned: string, blocked: string, reversed = '0') => ({
   orphanedCount: orphaned === '0' ? '0' : '1',
   orphanedAmountRaw: orphaned,
   blockedCount: blocked === '0' ? '0' : '1',
   blockedAmountRaw: blocked,
+  reversedCount: reversed === '0' ? '0' : '1',
+  reversedAmountRaw: reversed,
 });
 const job = (amount: string, changes: object = {}) =>
   ({
@@ -46,6 +48,16 @@ describe('the consolidated export', () => {
       complete: true,
       totalAmountRaw: '67',
       scopes: { V2: { candidateAmountRaw: '40', setAside: { orphanedAmountRaw: '23' } } },
+    });
+  });
+
+  it('counts a fee that was reversed and booked again once', () => {
+    const v2 = job('80', { reconciliation_context: { setAside: setAside('0', '0', '40') } });
+    expect(consolidateExports(job('50'), v2)).toMatchObject({
+      complete: true,
+      incompleteReasons: [],
+      totalAmountRaw: '90',
+      scopes: { V2: { setAside: { reversedAmountRaw: '40' } } },
     });
   });
 

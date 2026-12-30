@@ -103,7 +103,7 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     await chain.advance(120);
     const swept = await sweep(batch);
     await read();
-    const hold = () => propose(fee.id, 'ESCALATE', { finding: 'COMPROMISED_AUTHORITY' });
+    const hold = () => propose(fee.id, 'ESCALATE', { finding: 'UNCERTAIN_SIGNING' });
     const first = await hold();
     await expect(match(batch, swept)).rejects.toThrow(HELD);
     await decide(first.id, 'REJECTED');
@@ -212,7 +212,7 @@ suite('protections of order escrow V2 fees (postgres)', () => {
   it('lets a hold or a reversal win over a payout and an approval that waited for it', async () => {
     const { propose, decide, proveEntries, queries, periodId, treasury, entriesOf } = books;
     const hold = (feeEventId: number) => () =>
-      propose(feeEventId, 'ESCALATE', { finding: 'COMPROMISED_AUTHORITY' });
+      propose(feeEventId, 'ESCALATE', { finding: 'UNCERTAIN_SIGNING' });
 
     const held = await newFee();
     await executed('racing payout', held.fee.id);
@@ -334,7 +334,7 @@ suite('protections of order escrow V2 fees (postgres)', () => {
     const { closeIssues, propose, decide, queries } = books;
     const known = await closeIssues();
     const { before, fee } = await newFee();
-    const finding = await propose(fee.id, 'ESCALATE', { finding: 'COMPROMISED_AUTHORITY' });
+    const finding = await propose(fee.id, 'ESCALATE', { finding: 'UNCERTAIN_SIGNING' });
     await mineAgain(before);
     expect(await closeIssues()).toEqual([...known, 'ORDER_V2_HELD_FOR_CUSTODY'].sort());
     const listed = await queries.listOrderV2Exceptions({ limit: 200, offset: 0 });

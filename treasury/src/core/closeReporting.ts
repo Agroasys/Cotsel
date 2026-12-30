@@ -10,6 +10,7 @@ import {
   getSweepBatchDetail,
   getTreasuryClaimEventByBatchId,
   listOrderV2ChainLosses,
+  listSharedAuthorityFindings,
   listOrderV2EntriesNotCounted,
   listQuarantinedOrderV2Fees,
   listUnmatchedOrderV2Sweeps,
@@ -503,13 +504,15 @@ export async function loadTreasuryAccountingPeriodClosePacket(
   const unreadOrderV2 = withOrderV2
     ? ((await findUnreadOrderV2(period.ends_at))?.reason ?? null)
     : null;
-  const [allEntries, batches, orderV2Issues, orderV2Liability, notCounted] = await Promise.all([
-    loadAllAccountingEntriesUpTo(period.ends_at),
-    loadAllSweepBatchesForPeriod(periodId),
-    withOrderV2 ? loadOrderV2PeriodIssues(period.ends_at, unreadOrderV2, reconciliationGate) : [],
-    withOrderV2 ? readOrderV2Liability(period.starts_at, period.ends_at) : null,
-    withOrderV2 ? listOrderV2EntriesNotCounted() : new Set<number>(),
-  ]);
+  const [allEntries, batches, sharedFindings, orderV2Issues, orderV2Liability, notCounted] =
+    await Promise.all([
+      loadAllAccountingEntriesUpTo(period.ends_at),
+      loadAllSweepBatchesForPeriod(periodId),
+      listSharedAuthorityFindings(),
+      withOrderV2 ? loadOrderV2PeriodIssues(period.ends_at, unreadOrderV2, reconciliationGate) : [],
+      withOrderV2 ? readOrderV2Liability(period.starts_at, period.ends_at) : null,
+      withOrderV2 ? listOrderV2EntriesNotCounted() : new Set<number>(),
+    ]);
   const entries = allEntries.filter(
     (entry) =>
       scopes.includes(scopeOfTrade(entry.trade_id)) && !notCounted.has(entry.ledger_entry_id),
@@ -585,7 +588,17 @@ export async function loadTreasuryAccountingPeriodClosePacket(
       : []),
   ]);
   // Not merged by the key above: several of these can have no trade, batch or entry that tells them apart.
-  blockingIssues.push(...orderV2Issues);
+  blockingIssues.push(
+    ...orderV2Issues,
+    ...sharedFindings.map((finding) =>
+      periodIssue(
+        'SHARED_AUTHORITY_UNDER_INVESTIGATION',
+        'TREASURY',
+        'Custody and security look at the authority that both escrow versions share',
+        { resolutionId: finding.resolution_id, feeEventId: finding.fee_event_id },
+      ),
+    ),
+  );
   const unassessed = entries.filter(
     (entry) => !entry.matched_swept_at && !tradeIds.includes(entry.trade_id),
   );

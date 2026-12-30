@@ -13,6 +13,25 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+-- The limits of 010, for each version on its own: exports of one version do not use up those of the other.
+CREATE OR REPLACE FUNCTION bound_treasury_export_storage() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM pg_advisory_xact_lock(20261102, 896);
+        IF EXISTS (SELECT 1 FROM public.treasury_export_jobs WHERE caller_id=NEW.caller_id AND idempotency_key_hash=NEW.idempotency_key_hash) THEN
+            RETURN NEW;
+        END IF;
+        IF (SELECT count(*) FROM public.treasury_export_jobs WHERE scope=NEW.scope AND caller_id=NEW.caller_id) >= 10
+           OR (SELECT count(*) FROM public.treasury_export_jobs WHERE scope=NEW.scope) >= 100 THEN
+            RAISE EXCEPTION 'treasury_export_storage_budget_exceeded';
+        END IF;
+    ELSIF NEW.attempt > 3 THEN
+        RAISE EXCEPTION 'treasury_export_attempt_budget_exceeded';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 CREATE TRIGGER treasury_export_job_scope BEFORE UPDATE ON treasury_export_jobs
     FOR EACH ROW EXECUTE FUNCTION protect_treasury_export_scope();
 

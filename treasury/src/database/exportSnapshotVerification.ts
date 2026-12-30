@@ -2,7 +2,10 @@
 import type { Pool, PoolClient } from 'pg';
 import type { SettlementScope } from '../core/settlementScope';
 
-/** The tables that an export of this scope reads. Decisions about version 2 never stop an export of version 1. */
+/**
+ * The tables that an export of this scope reads. Decisions about version 2 never restart an export of version 1, except
+ * a finding about the authority that both versions share: the generation below names it.
+ */
 export function exportSourceTables(scope: SettlementScope): string[] {
   return [
     'treasury_ledger_entries',
@@ -35,6 +38,8 @@ export async function readSourceGeneration(
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_payout_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_bank_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation),
+    (SELECT 'findings/' || string_agg(resolution_id::text, ',' ORDER BY resolution_id)
+     FROM treasury_shared_authority_findings),
     CASE WHEN $1 = 'V2' THEN
       (SELECT last_value::text || '/' || is_called::text FROM treasury_export_resolution_generation) END) AS generation`,
     [scope],
@@ -70,7 +75,7 @@ export async function capturedSourcesMatch(
        OR COALESCE(s.payout, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'payout'
        OR COALESCE(s.bank, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'bank'
        OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'
-       OR ($4 = 'V2' AND c.eligibility->>'eligibleForPayout' = 'true'
+       OR (c.eligibility->>'eligibleForPayout' = 'true'
            AND s.id IN (SELECT ledger_entry_id FROM treasury_order_v2_held_entries))`,
     [jobId, attempt, cutoff, scope],
   );

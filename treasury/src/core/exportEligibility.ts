@@ -479,11 +479,8 @@ export class TreasuryEligibilityService {
       }
     }
 
-    const orderV2Entries = entries.filter((entry) => scopeOfTrade(entry.trade_id) === 'V2');
-    const held =
-      orderV2Entries.length > 0
-        ? await this.listHeldEntries(orderV2Entries.map(({ id }) => id))
-        : new Set<number>();
+    // Entries of version 1 too: a finding about the shared authority holds both versions.
+    const held = await this.listHeldEntries(entries.map(({ id }) => id));
     for (const entry of entries) {
       const confirmationState = heads
         ? resolveSettlementConfirmationStage(entry.block_number, heads)

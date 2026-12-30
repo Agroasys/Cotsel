@@ -92,6 +92,7 @@ function makeEntry(): LedgerEntryWithState {
 function serviceWith(reconciliationGate: ReturnType<typeof gateWith>): TreasuryEligibilityService {
   return new TreasuryEligibilityService({
     ingestionFreshness: freshIngestion(),
+    listHeldEntries: async () => new Set(),
     canonicalityVerifier: alwaysCanonicalVerifier(),
     canonicalityWriter: recordingCanonicalityWriter().writer,
     provider: {
@@ -118,6 +119,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
     const service = new TreasuryEligibilityService({
       provider: { getBlock },
       ingestionFreshness: freshIngestion(),
+      listHeldEntries: async () => new Set(),
       canonicalityVerifier: alwaysCanonicalVerifier(),
       canonicalityWriter: recordingCanonicalityWriter().writer,
       reconciliationGate: { ...gateWith({}), assessTrades },
@@ -144,6 +146,7 @@ describe('TreasuryEligibilityService reconciliation watermark', () => {
         }),
       },
       ingestionFreshness: freshIngestion(),
+      listHeldEntries: async () => new Set(),
       canonicalityVerifier: alwaysCanonicalVerifier(),
       canonicalityWriter: recordingCanonicalityWriter().writer,
       reconciliationGate: gateWith({}),

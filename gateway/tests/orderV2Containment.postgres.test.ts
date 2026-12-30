@@ -136,6 +136,16 @@ describe.each(['local key', 'managed relayer'])('an incident of an order, %s', (
     await chain.finalize();
     expect((await service.orderState(OWNER, given)).orderPaused).toBe(true);
   });
+
+  run('sees a final pause of the whole escrow on every order', async () => {
+    const { chain, deliver, service } = fixture;
+    const given = await deliver();
+    await (await chain.escrow.connect(chain.admins[0]).pause()).wait();
+    expect((await service.orderState(OWNER, given)).orderPaused).toBe(false);
+    await chain.finalize();
+    expect((await service.orderState(OWNER, given)).orderPaused).toBe(true);
+    expect(await chain.escrow.orderPaused(given.orderKey)).toBe(false);
+  });
 });
 
 test('the reader asks the internal service and accepts only its signed answer', async () => {

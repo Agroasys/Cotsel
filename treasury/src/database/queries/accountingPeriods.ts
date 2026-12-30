@@ -16,6 +16,7 @@ import type {
   TreasuryAccountingPeriodClosePacket,
 } from '../../types';
 import { pool } from '../connection';
+import { listOrderV2ChainLosses } from './orderV2Resolutions';
 import { listTransitionActors, recordTransitionActor } from './transitionActors';
 
 export async function createAccountingPeriod(data: {
@@ -179,7 +180,8 @@ export async function updateAccountingPeriodStatus(data: {
         actorRole,
       });
     }
-    if (data.closePacket)
+    if (data.closePacket) {
+      await requireNothingNewAgainstClose(client, existing.ends_at, 'ALL');
       await insertClose(client, {
         periodId: data.periodId,
         scope: 'ALL',
@@ -187,6 +189,7 @@ export async function updateAccountingPeriodStatus(data: {
         closeReason: data.closeReason ?? null,
         packet: data.closePacket,
       });
+    }
 
     await client.query('COMMIT');
     return result.rows[0];
@@ -232,6 +235,34 @@ async function insertClose(
   return closed.rows[0];
 }
 
+/**
+ * The packet was read before this transaction. A finding, a reversal or an undone match that arrived since then would
+ * be missed, and a close is final. No proposal can be written between this check and the commit.
+ */
+async function requireNothingNewAgainstClose(
+  client: PoolClient,
+  endsAt: Date,
+  scope: AccountingPeriodScopeClose['scope'],
+): Promise<void> {
+  await client.query(
+    'LOCK TABLE treasury_order_v2_resolutions, treasury_order_v2_resolution_decisions IN SHARE MODE',
+  );
+  const found = await client.query(
+    `SELECT 1 FROM treasury_shared_authority_findings
+     UNION ALL
+     SELECT 1 FROM treasury_order_v2_fee_events event
+     JOIN treasury_order_v2_fee_standing fee ON fee.fee_event_id = event.id
+     WHERE $2 <> 'V1' AND event.occurred_at <= $1 AND fee.standing IN ('QUARANTINED', 'UNMATCHED')
+     LIMIT 1`,
+    [endsAt, scope],
+  );
+  const losses = scope === 'V1' ? [] : await listOrderV2ChainLosses(endsAt, client);
+  if (found.rows[0] || losses.length > 0)
+    throw new CallerSafeError(
+      'Something new stops this close. Read the close packet of the period again',
+    );
+}
+
 /** The packet that allowed a close, as it was then. Null while the scope is not closed. */
 export async function getStoredClosePacket(
   periodId: number,
@@ -267,6 +298,7 @@ export async function closeAccountingPeriodScope(
       createdBy: period.created_by,
       transitionChain: await listTransitionActors(client, 'ACCOUNTING_PERIOD', data.periodId),
     });
+    await requireNothingNewAgainstClose(client, period.ends_at, data.scope);
     const closed = await insertClose(client, data);
     await client.query('COMMIT');
     return closed;

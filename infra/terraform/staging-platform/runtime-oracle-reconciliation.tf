@@ -86,8 +86,8 @@ locals {
     DEPLOYMENT_BLOCK     = tostring(var.order_v2_reconciliation.deployment_block)
     GOVERNANCE_SOURCE    = var.order_v2_reconciliation.governance_source
     GOVERNANCE_CODEHASH  = var.order_v2_reconciliation.governance_codehash
-    INDEXER_GRAPHQL_URL  = "http://indexer-graphql.cotsel-staging.internal:4350/graphql"
-    INDEXER_COVERAGE_URL = "http://indexer-graphql.cotsel-staging.internal:8090/coverage"
+    INDEXER_GRAPHQL_URL  = var.order_v2_reconciliation.indexer_graphql_url
+    INDEXER_COVERAGE_URL = var.order_v2_reconciliation.indexer_coverage_url
     FUNDING_BUCKET       = var.order_v2_reconciliation.funding_bucket
     FUNDING_REGION       = var.region
     FUNDING_PUBLIC_KEYS  = jsonencode({ (var.order_v2_reconciliation.funding_key_id) = var.order_v2_reconciliation.funding_public_key })

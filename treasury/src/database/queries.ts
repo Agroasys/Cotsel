@@ -35,6 +35,7 @@ export {
   insertOrderV2Resolution,
   listHeldOrderV2Entries,
   listOrderV2ChainLosses,
+  listSharedAuthorityFindings,
   listOrderV2EntriesNotCounted,
   listOrderV2Exceptions,
   listStandingEntryIds,

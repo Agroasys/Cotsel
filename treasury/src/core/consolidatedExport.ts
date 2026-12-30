@@ -12,13 +12,15 @@ const entryReasons = (name: string, job: ExportJob | null) => {
   return amounts.blockedCount === '0' ? [] : [`${name}_ENTRIES_BLOCKED`];
 };
 
-const onChainAmount = (job: ExportJob) =>
-  BigInt(job.candidate_amount_raw ?? 0) - BigInt(setAsideOf(job)?.orphanedAmountRaw ?? 0);
+const bookedAmount = (job: ExportJob) =>
+  BigInt(job.candidate_amount_raw ?? 0) -
+  BigInt(setAsideOf(job)?.orphanedAmountRaw ?? 0) -
+  BigInt(setAsideOf(job)?.reversedAmountRaw ?? 0);
 
 /**
  * The exports of both versions as one statement. It gives a total only when nothing is missing from it, so an
- * incomplete statement can be read for investigation but never taken for the whole. Money that left the chain is
- * shown beside the total and is not part of it.
+ * incomplete statement can be read for investigation but never taken for the whole. Money that left the chain, or
+ * that an approved resolution took out of the books, is shown beside the total and is not part of it.
  */
 export function consolidateExports(version1: ExportJob | null, version2: ExportJob | null) {
   const describe = (job: ExportJob | null) =>
@@ -42,7 +44,7 @@ export function consolidateExports(version1: ExportJob | null, version2: ExportJ
     incompleteReasons,
     totalAmountRaw:
       version1 && version2 && incompleteReasons.length === 0
-        ? String(onChainAmount(version1) + onChainAmount(version2))
+        ? String(bookedAmount(version1) + bookedAmount(version2))
         : null,
     quarantinedFeeAmountRaw: omitted?.quarantinedFeeAmountRaw ?? null,
     scopes: { V1: describe(version1), V2: describe(version2) },

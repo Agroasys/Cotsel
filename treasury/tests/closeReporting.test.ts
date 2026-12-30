@@ -18,6 +18,7 @@ jest.mock('../src/database/queries', () => ({
   getTreasuryClaimEventByBatchId: jest.fn(),
   listLedgerEntryAccountingProjections: jest.fn(),
   listOrderV2ChainLosses: jest.fn().mockResolvedValue([]),
+  listSharedAuthorityFindings: jest.fn().mockResolvedValue([]),
   listOrderV2EntriesNotCounted: jest.fn().mockResolvedValue(new Set()),
   listQuarantinedOrderV2Fees: jest.fn().mockResolvedValue([]),
   listUnmatchedOrderV2Sweeps: jest.fn().mockResolvedValue([]),
