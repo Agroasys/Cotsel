@@ -238,6 +238,70 @@ const [EARLIER, MOVED, THIRD, FOURTH] = ['1', '2', '3', '4'].map(word);
     await expectFeeNamed();
   });
 
+  it('finds an older lost fee behind a fee of the new chain, and goes on by itself', async () => {
+    chain.add(THIRD, 1890, '100', true);
+    await database.query(
+      "UPDATE treasury_ingestion_state SET next_block_number = 1851 WHERE cursor_name = 'order_v2_fee_events'",
+    );
+    expect(await chain.read()).toBe('COMPLETED');
+    await database.query(
+      "UPDATE treasury_ingestion_state SET next_block_number = 1951 WHERE cursor_name = 'order_v2_fee_events'",
+    );
+    chain.duringRun = () => {
+      chain.move(MOVED, 1885);
+      chain.remove(THIRD);
+      chain.add(FOURTH, 1960, '1');
+    };
+    expect(await chain.read()).not.toBe('COMPLETED');
+    await expectNoTotal();
+    expect(await chain.read()).toBe('COMPLETED');
+    await expectFeeNamed();
+  });
+
+  it('is not misled by a fee of another escrow', async () => {
+    await database.query(
+      `INSERT INTO treasury_order_v2_fee_events (chain_id, escrow_address, event_name, order_key, amount_raw,
+         disposition, quarantine_reason, tx_hash, log_index, log_identity_hash, block_number, block_hash, occurred_at)
+       VALUES (31337, $1, 'OriginReleased', $2::text, '500', 'QUARANTINED', 'test', $2::text, 9, repeat('d', 64), 1897, $2::text, NOW())`,
+      [`0x${'ab'.repeat(20)}`, word('6')],
+    );
+    chain.move(MOVED, 1890);
+    expect(await chain.read()).toBe('COMPLETED');
+    expect(await nextBlock('order_v2_fee_events')).toBe(HEAD + 1);
+  });
+
+  it('is not published while a fee from before the cutoff is still being stored', async () => {
+    chain.add(THIRD, 1950, '500', true);
+    await database.query(
+      "UPDATE treasury_ingestion_state SET next_block_number = 1901 WHERE cursor_name = 'order_v2_fee_events'",
+    );
+    // The worker stops inside the transaction that stores the fee, until the export is over.
+    const holder = await database.connect();
+    try {
+      await database.query(`CREATE FUNCTION hold_fee() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN PERFORM pg_advisory_xact_lock(7); RETURN NEW; END $$;
+        CREATE TRIGGER hold_fee AFTER INSERT ON treasury_order_v2_fee_events
+          FOR EACH ROW EXECUTE FUNCTION hold_fee()`);
+      await holder.query('SELECT pg_advisory_lock(7)');
+      const reading = chain.read();
+      for (let waiting = 0; waiting === 0;)
+        ({ waiting } = (
+          await database.query(
+            "SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+          )
+        ).rows[0]);
+      cutoff = await now();
+      const exported = await exportOf('V2');
+      await holder.query('SELECT pg_advisory_unlock(7)');
+      expect(await reading).toBe('COMPLETED');
+      expect(exported).toMatchObject({ status: 'FAILED' });
+      expect(await combined()).toMatchObject({ complete: false, quarantinedFeeAmountRaw: '500' });
+    } finally {
+      holder.release(true);
+      await database.query('DROP FUNCTION hold_fee() CASCADE');
+    }
+  });
+
   it('refuses what a run saves when a fee was lost and the cursor stood at the right place already', async () => {
     const [first, second] = [await version1Fee('20', 1900), await version1Fee('21', 1901)];
     await loseVersion1Fee(first);

@@ -49,3 +49,26 @@ export interface WindowOutcome {
   inserted: number;
   nextBlockNumber: number;
 }
+
+/**
+ * A partly consumed block is re-read rather than stepped over. Re-reading is
+ * free of consequence because `entry_key` makes every upsert idempotent,
+ * whereas stepping over loses whatever the run did not reach.
+ */
+export function resolveNextBlock(input: {
+  fromBlock: number;
+  toBlock: number;
+  lastBlockNumber: number | null;
+  exhausted: boolean;
+  stoppedAtBlock: number | null;
+}): number {
+  if (input.stoppedAtBlock !== null) {
+    return input.stoppedAtBlock;
+  }
+
+  if (input.exhausted) {
+    return Math.max(input.fromBlock, input.toBlock + 1);
+  }
+
+  return input.lastBlockNumber ?? input.fromBlock;
+}

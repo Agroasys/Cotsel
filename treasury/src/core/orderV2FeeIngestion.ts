@@ -6,11 +6,12 @@
  */
 import { config } from '../config';
 import {
-  findNewestOrderV2FeeEvent,
+  listStandingOrderV2FeeEvents,
   recordOrderV2FeeEvent,
   recordOrderV2FeeEventOrphaned,
   sumOrderV2OutstandingFees,
 } from '../database/queries';
+import type { StandingOrderV2FeeEvent } from '../database/queries/orderV2Fees';
 import { Logger } from '../utils/logger';
 import type { ChainCanonicalityVerifier } from './chainCanonicality';
 import type { OrderV2EventLocation, OrderV2IndexerClient } from '../indexer/orderV2Client';
@@ -34,36 +35,56 @@ export class OrderV2FeeIngestion {
 
   /**
    * Takes recorded events out of the books that a reorganization took off the chain, and moves the cursor back to
-   * them. Every block names the one before it, so one newest event that is still there proves all earlier ones.
-   * Returns how many events were gone.
+   * them. Every block names the one before it, so one newest event that is still there proves all earlier ones that
+   * were recorded before the chain changed.
    */
   async orphanMovedEvents(
     verifier: Pick<ChainCanonicalityVerifier, 'verify'>,
     stableBlockNumber: number,
-  ): Promise<number> {
-    for (let orphaned = 0; ; orphaned += 1) {
-      const event = await findNewestOrderV2FeeEvent(this.deployment);
-      if (!event || (await this.reader.readBlockHash(event.blockNumber)) === event.blockHash)
-        return orphaned;
-      const verdict = await verifier.verify(event, stableBlockNumber);
-      if (verdict.state !== 'ORPHANED')
-        throw new Error(
-          `The settlement RPC gives different answers about the block of order escrow V2 fee event ${event.id}`,
-        );
-      await recordOrderV2FeeEventOrphaned({
-        feeEventId: event.id,
-        verdict,
-        actor: 'treasury-ingestion',
-      });
-      Logger.error('Order escrow V2 fee event orphaned by chain reorganization', {
-        feeEventId: event.id,
-        mismatchReason: verdict.reason,
-        expectedBlockHash: verdict.expectedBlockHash,
-        observedBlockHash: verdict.observedBlockHash,
-        reorgDepth: verdict.depth,
-        stableBlockNumber,
-      });
+  ): Promise<void> {
+    for (;;) {
+      const [newest] = await listStandingOrderV2FeeEvents(this.deployment, 1);
+      if (!newest || !(await this.orphanIfMoved(newest, verifier, stableBlockNumber))) return;
     }
+  }
+
+  /**
+   * The same for every recorded event. Needed after a run that failed: when the chain changes during a run, an event
+   * of the new chain can stand in front of older ones that are gone.
+   */
+  async orphanEveryMovedEvent(
+    verifier: Pick<ChainCanonicalityVerifier, 'verify'>,
+    stableBlockNumber: number,
+  ): Promise<void> {
+    for (const event of await listStandingOrderV2FeeEvents(this.deployment, null))
+      await this.orphanIfMoved(event, verifier, stableBlockNumber);
+  }
+
+  private async orphanIfMoved(
+    event: StandingOrderV2FeeEvent,
+    verifier: Pick<ChainCanonicalityVerifier, 'verify'>,
+    stableBlockNumber: number,
+  ): Promise<boolean> {
+    if ((await this.reader.readBlockHash(event.blockNumber)) === event.blockHash) return false;
+    const verdict = await verifier.verify(event, stableBlockNumber);
+    if (verdict.state !== 'ORPHANED')
+      throw new Error(
+        `The settlement RPC gives different answers about the block of order escrow V2 fee event ${event.id}`,
+      );
+    await recordOrderV2FeeEventOrphaned({
+      feeEventId: event.id,
+      verdict,
+      actor: 'treasury-ingestion',
+    });
+    Logger.error('Order escrow V2 fee event orphaned by chain reorganization', {
+      feeEventId: event.id,
+      mismatchReason: verdict.reason,
+      expectedBlockHash: verdict.expectedBlockHash,
+      observedBlockHash: verdict.observedBlockHash,
+      reorgDepth: verdict.depth,
+      stableBlockNumber,
+    });
+    return true;
   }
 
   /**

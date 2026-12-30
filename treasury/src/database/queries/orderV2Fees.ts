@@ -10,6 +10,16 @@ import { writeLedgerEntry } from './ledger';
 
 type Escrow = Pick<OrderV2Deployment, 'chainId' | 'escrowAddress'>;
 
+export interface StandingOrderV2FeeEvent {
+  id: number;
+  txHash: string;
+  blockNumber: number;
+  blockHash: string;
+  logIndex: number;
+  logAddress: string;
+  logIdentityHash: string;
+}
+
 /** Stores the event, its ledger entries and their first state together. Returns how many entries are new. */
 export async function recordOrderV2FeeEvent(
   { chainId, escrowAddress }: Escrow,
@@ -19,7 +29,9 @@ export async function recordOrderV2FeeEvent(
   const orderKey = effect.disposition === 'SWEPT' ? null : effect.orderKey;
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    // A publication refuses to go on while somebody holds this lock. Without it, an export could miss a quarantined
+    // fee, which has no ledger entry, that is dated before its cutoff and committed after it was published.
+    await client.query('BEGIN; LOCK TABLE treasury_ledger_entries IN ROW EXCLUSIVE MODE');
     // An order that earned its fees in a block that is gone may have been paid out already. The same earning in
     // a new block needs a decision, not a second entry. The lock waits for an orphaning that is not committed.
     const earlier = await client.query<{ orphaned: boolean }>(
@@ -113,25 +125,20 @@ export async function recordOrderV2FeeEvent(
   }
 }
 
-/** The last recorded event that Treasury still believes, with the identity that the chain must confirm. */
-export async function findNewestOrderV2FeeEvent({ chainId, escrowAddress }: Escrow): Promise<{
-  id: number;
-  txHash: string;
-  blockNumber: number;
-  blockHash: string;
-  logIndex: number;
-  logAddress: string;
-  logIdentityHash: string;
-} | null> {
-  const result = await pool.query(
+/** The recorded events that no reorganization took away, newest first. */
+export async function listStandingOrderV2FeeEvents(
+  { chainId, escrowAddress }: Escrow,
+  limit: number | null,
+): Promise<StandingOrderV2FeeEvent[]> {
+  const result = await pool.query<StandingOrderV2FeeEvent>(
     `SELECT id, tx_hash AS "txHash", block_number AS "blockNumber", block_hash AS "blockHash",
             log_index AS "logIndex", escrow_address AS "logAddress", log_identity_hash AS "logIdentityHash"
      FROM treasury_order_v2_fee_events
      WHERE chain_id = $1 AND escrow_address = $2 AND orphaned_at IS NULL
-     ORDER BY block_number DESC, log_index DESC LIMIT 1`,
-    [chainId, escrowAddress],
+     ORDER BY block_number DESC, log_index DESC LIMIT $3`,
+    [chainId, escrowAddress, limit],
   );
-  return result.rows[0] ?? null;
+  return result.rows;
 }
 
 /**

@@ -22,7 +22,7 @@ export {
   hasOrderV2FeeEvents,
   readOrderV2EvidenceMarks,
   readOrderV2Liability,
-  findNewestOrderV2FeeEvent,
+  listStandingOrderV2FeeEvents,
   recordOrderV2FeeEvent,
   sumOrderV2OutstandingFees,
 } from './queries/orderV2Fees';

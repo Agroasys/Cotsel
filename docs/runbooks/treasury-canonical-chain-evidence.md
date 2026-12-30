@@ -114,6 +114,14 @@ it is not clearance either: both block payout.
    an earlier block. Only the cursors of the same settlement version move, and
    a run that was working cannot save over the rewind.
 
+Two rare cases of a change in finalized blocks need a person. If no recorded
+fee is lost but a new one appears in blocks that were read already, every
+version 2 run stops with "but the recorded events explain": move the cursor
+back by hand. For version 1, a fee that moved without a recorded loss can hide
+an earlier return of a lost fee, without an error. `VERSION_1_ENTRIES_LEFT_CHAIN`
+then keeps the combined total away; compare the escrow events with the ledger
+before that version 1 period is closed.
+
 A partial write here is the failure the control exists to prevent: an entry
 marked orphaned with no evidence cannot be reviewed, and evidence with no
 revocation leaves the entry payable.

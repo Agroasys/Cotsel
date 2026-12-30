@@ -21,7 +21,6 @@ import type {
 
 import { ORDER_V2_FEE_CURSOR } from '../../core/ingestionCursors';
 import { canTransition } from '../../core/payout';
-import type { SettlementScope } from '../../core/settlementScope';
 import type { PayoutState } from '../../types';
 
 /**
@@ -147,7 +146,7 @@ export async function recordLedgerEntryOrphaned(
       [data.ledgerEntryId],
     );
 
-    await rewindCursors(client, data.blockNumber, components.length > 0 ? 'V2' : 'V1');
+    await rewindCursors(client, data.blockNumber, own?.order_v2_fee_event_id ?? null);
 
     await client.query('COMMIT');
     return revoked;
@@ -172,20 +171,21 @@ export async function recordLedgerEntryOrphaned(
 async function rewindCursors(
   client: PoolClient,
   blockNumber: number,
-  scope: SettlementScope,
+  orderV2FeeEventId: number | null,
 ): Promise<void> {
   await client.query('LOCK TABLE treasury_ingestion_state IN EXCLUSIVE MODE');
   const standing =
-    scope === 'V2'
-      ? 'treasury_order_v2_fee_events WHERE orphaned_at IS NULL'
+    orderV2FeeEventId !== null
+      ? `treasury_order_v2_fee_events WHERE orphaned_at IS NULL AND (chain_id, escrow_address) =
+           (SELECT chain_id, escrow_address FROM treasury_order_v2_fee_events WHERE id = $3)`
       : "treasury_ledger_entries WHERE order_v2_fee_event_id IS NULL AND canonicality_state <> 'ORPHANED'";
   await client.query(
     `UPDATE treasury_ingestion_state
      SET next_block_number = LEAST(next_block_number,
            (SELECT COALESCE(max(block_number), 0) FROM ${standing} AND block_number < $1)),
          updated_at = NOW()
-     WHERE (cursor_name = $2) = $3`,
-    [blockNumber, ORDER_V2_FEE_CURSOR, scope === 'V2'],
+     WHERE (cursor_name = $2) = ($3::int IS NOT NULL)`,
+    [blockNumber, ORDER_V2_FEE_CURSOR, orderV2FeeEventId],
   );
 }
 
@@ -264,7 +264,7 @@ export async function recordOrderV2FeeEventOrphaned(data: {
         txHash: event.tx_hash,
         blockNumber: event.block_number,
       });
-      await rewindCursors(client, event.block_number, 'V2');
+      await rewindCursors(client, event.block_number, feeEventId);
     }
     await client.query('COMMIT');
   } catch (error) {
@@ -290,11 +290,12 @@ async function lockOrderV2FeeComponents(client: PoolClient, ledgerEntryId: numbe
   const components = await client.query<{
     id: number;
     entry_key: string;
+    order_v2_fee_event_id: number;
     canonicality_state: ChainCanonicalityState;
     payout_state: PayoutState | null;
     used: boolean;
   }>(
-    `SELECT e.id, e.entry_key, e.canonicality_state,
+    `SELECT e.id, e.entry_key, e.order_v2_fee_event_id, e.canonicality_state,
             (SELECT p.state FROM payout_lifecycle_events p WHERE p.ledger_entry_id = e.id
              ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS payout_state,
             EXISTS (SELECT 1 FROM treasury_order_v2_used_entries u WHERE u.ledger_entry_id = e.id) AS used

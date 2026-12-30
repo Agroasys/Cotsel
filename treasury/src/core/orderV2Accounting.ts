@@ -7,7 +7,7 @@ import type { createSettlementProvider } from './settlementProvider';
 
 export interface OrderV2Accounting {
   indexer: Pick<OrderV2IndexerClient, 'fetchProcessedBlock'>;
-  ingestion: Pick<OrderV2FeeIngestion, 'ingest' | 'orphanMovedEvents'>;
+  ingestion: Pick<OrderV2FeeIngestion, 'ingest' | 'orphanMovedEvents' | 'orphanEveryMovedEvent'>;
 }
 
 /** The configured order escrow V2 with its indexer and fee reader. Null when this Treasury has none. */
