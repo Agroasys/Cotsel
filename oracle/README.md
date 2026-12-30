@@ -123,7 +123,7 @@ This design allows the system to distinguish a single business action from multi
 
 ## Authentication
 
-All requests require HMAC signature verification and API key.
+All routes except `GET /health` and `GET /ready` require an API key and an HMAC signature.
 
 ## Endpoints
 
@@ -136,8 +136,15 @@ All Oracle routes are mounted under `/api/oracle`, so the full URL for each entr
 - POST /finalize-trade
 - POST /confirm-arrival (legacy compatibility; applies the standard 72-hour policy)
 - POST /redrive
+- GET /triggers
+- POST /approve
+- POST /reject
 - GET /health
 - GET /ready
+
+The authenticated routes listed above share a limit of 20 requests per client IP every 10 seconds within each Oracle process. The router counts attempts before authentication, including invalid requests. Switching routes does not reset the limit. On HTTP 429, wait at least the number of seconds in `Retry-After` before retrying.
+
+This limit also applies when the router runs on its own. The service retains its shared Redis limits. The version and V2 action routes have separate in-process limits.
 
 ## Request Contract
 

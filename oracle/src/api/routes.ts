@@ -73,60 +73,12 @@ export function createRouter(
     }
   });
 
-  router.get(
-    '/triggers',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.listTriggers(req, res)),
-  );
-
-  router.post(
-    '/release-stage1',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.releaseStage1(req, res)),
-  );
-
-  router.post(
-    '/confirm-arrival',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.confirmArrival(req, res)),
-  );
-
-  router.post(
-    '/confirm-inspection-available/standard',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.confirmInspectionAvailableStandard(req, res)),
-  );
-
-  router.post(
-    '/confirm-inspection-available/packaged-local',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.confirmInspectionAvailablePackagedLocal(req, res)),
-  );
-
-  router.post(
-    '/finalize-after-inspection-acceptance',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.finalizeAfterInspectionAcceptance(req, res)),
-  );
-
-  router.post(
-    '/finalize-trade',
-    authMiddleware,
-    hmacMiddleware,
-    asyncHandler((req, res) => controller.finalizeTrade(req, res)),
-  );
-
-  // Bound this route even when the router is mounted without the shared edge limiter.
-  const redrivePolicy = oracleRateLimitPolicy({ path: '/redrive' })!;
-  const redriveLimiter = rateLimit({
-    windowMs: redrivePolicy.burst.windowSeconds * 1000,
-    limit: redrivePolicy.burst.limit,
+  // Match the shared mutation budget on standalone mounts. Switching endpoints
+  // must not reset the burst allowance before authentication and nonce checks.
+  const mutationPolicy = oracleRateLimitPolicy({ path: '/finalize-trade' })!;
+  const mutationLimiter = rateLimit({
+    windowMs: mutationPolicy.burst.windowSeconds * 1000,
+    limit: mutationPolicy.burst.limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler: (_req, res) => {
@@ -137,9 +89,66 @@ export function createRouter(
       });
     },
   });
+
+  router.get(
+    '/triggers',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.listTriggers(req, res)),
+  );
+
+  router.post(
+    '/release-stage1',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.releaseStage1(req, res)),
+  );
+
+  router.post(
+    '/confirm-arrival',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.confirmArrival(req, res)),
+  );
+
+  router.post(
+    '/confirm-inspection-available/standard',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.confirmInspectionAvailableStandard(req, res)),
+  );
+
+  router.post(
+    '/confirm-inspection-available/packaged-local',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.confirmInspectionAvailablePackagedLocal(req, res)),
+  );
+
+  router.post(
+    '/finalize-after-inspection-acceptance',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.finalizeAfterInspectionAcceptance(req, res)),
+  );
+
+  router.post(
+    '/finalize-trade',
+    mutationLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => controller.finalizeTrade(req, res)),
+  );
+
   router.post(
     '/redrive',
-    redriveLimiter,
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.redriveTrigger(req, res)),
@@ -171,6 +180,7 @@ export function createRouter(
 
   router.post(
     '/approve',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.approveTrigger(req, res)),
@@ -178,6 +188,7 @@ export function createRouter(
 
   router.post(
     '/reject',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.rejectTrigger(req, res)),

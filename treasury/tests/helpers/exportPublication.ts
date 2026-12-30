@@ -131,6 +131,10 @@ export async function startExportPublication() {
       password: 'fixture-password',
       options: '-c app.service_name=reconciliation',
     });
+    // The bulk insert can trigger auto-analyze, whose lock conflicts with
+    // publication's NOWAIT check. Control maintenance explicitly in this
+    // disposable database so it cannot mask the generation-change tests.
+    await treasury.query('ALTER TABLE treasury_ledger_entries SET (autovacuum_enabled = false)');
     await treasury.query(`INSERT INTO treasury_ledger_entries (entry_key,trade_id,tx_hash,block_number,event_name,component_type,amount_raw,source_timestamp,created_at,canonicality_state)
       SELECT 'race-'||n,'trade-'||n,'tx-'||n,100,'fee','PLATFORM_FEE','42',TIMESTAMP '2000-01-01',TIMESTAMP '2000-01-01','ORPHANED' FROM generate_series(1,501) n`);
     await treasury.query(

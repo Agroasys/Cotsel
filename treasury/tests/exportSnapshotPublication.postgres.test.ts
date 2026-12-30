@@ -290,7 +290,10 @@ describePostgres('snapshot evidence publication across databases', () => {
     }
   });
 
-  test('never waits on a financial writer during publication', async () => {
+  test.each([
+    ['financial writer', 'LOCK TABLE treasury_ledger_entries IN ROW EXCLUSIVE MODE'],
+    ['maintenance', 'ANALYZE treasury_ledger_entries'],
+  ])('never waits on %s during publication', async (writer, statement) => {
     const writerPool = new Pool({
       ...publication.connection,
       database: publication.treasuryName,
@@ -298,8 +301,10 @@ describePostgres('snapshot evidence publication across databases', () => {
     const blocker = await writerPool.connect();
     try {
       await blocker.query('BEGIN');
-      await blocker.query('LOCK TABLE treasury_ledger_entries IN ROW EXCLUSIVE MODE');
-      await expect(build('busy-writer')).rejects.toThrow(/could not obtain lock/);
+      await blocker.query(statement);
+      await expect(build('busy-' + writer.replace(' ', '-'))).rejects.toThrow(
+        /could not obtain lock/,
+      );
     } finally {
       await blocker.query('ROLLBACK');
       blocker.release();

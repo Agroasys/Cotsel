@@ -362,6 +362,26 @@ describe('oracle authenticated routes', () => {
     expect(controller.releaseStage1).not.toHaveBeenCalled();
   });
 
+  test('finalization shares the burst budget across authenticated legacy routes', async () => {
+    const body = { tradeId: 'trade-finalize', requestId: 'req-finalize' };
+    const send = (nonce: string) =>
+      fetch(baseUrl + '/api/oracle/finalize-trade', {
+        method: 'POST',
+        headers: createSignedHeaders(body, { nonce }),
+        body: JSON.stringify(body),
+      });
+    mockConsumeHmacNonce.mockResolvedValue(true);
+    expect((await send('oracle-finalize-first')).status).toBe(200);
+    for (let attempt = 1; attempt < 20; attempt++) {
+      expect((await fetch(baseUrl + '/api/oracle/redrive', { method: 'POST' })).status).toBe(401);
+    }
+    const blocked = await send('oracle-finalize-blocked');
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(controller.finalizeTrade).toHaveBeenCalledTimes(1);
+    expect(mockConsumeHmacNonce).toHaveBeenCalledTimes(1);
+  });
+
   test('bounds redrive attempts before authentication without invoking the controller', async () => {
     const send = () => fetch(baseUrl + '/api/oracle/redrive', { method: 'POST' });
     for (let request = 0; request < 20; request++) {
