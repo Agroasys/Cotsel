@@ -14,6 +14,7 @@ import {
   resolveCompletionEvidenceFailure,
   type ProviderHandoffDisposition,
 } from '../../core/providerHandoffAuthority';
+import { ORDER_V2_NOT_SERVICED } from '../../core/payout';
 import { retryOnceOnUniqueViolation } from '../../core/transitionConcurrency';
 import { recordPartnerHandoffConflict } from './partnerHandoffConflicts';
 import type {
@@ -140,6 +141,9 @@ async function upsertTreasuryPartnerHandoffOnce(
         idempotentReplay: true,
       };
     }
+
+    if (typeof ledgerEntryResult.rows[0].order_v2_fee_event_id === 'number')
+      throw new CallerSafeError(ORDER_V2_NOT_SERVICED);
 
     const result = await client.query<TreasuryPartnerHandoff>(
       `INSERT INTO treasury_partner_handoffs (

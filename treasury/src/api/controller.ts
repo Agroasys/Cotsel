@@ -51,7 +51,7 @@ import {
   renderTreasuryAccountingPeriodClosePacketMarkdown,
 } from '../core/closeReporting';
 import { assertFiatDepositState, FiatDepositConflictError } from '../core/fiatDeposit';
-import { assertValidTransition } from '../core/payout';
+import { assertValidTransition, ORDER_V2_NOT_SERVICED } from '../core/payout';
 import type { ChainCanonicalityState, LedgerChainReorgEvent } from '../core/chainCanonicality';
 import {
   appendPayoutState,
@@ -1164,6 +1164,8 @@ export class TreasuryController {
         res.status(404).json(failure('NotFound', 'Ledger entry not found'));
         return;
       }
+      if (typeof entry.order_v2_fee_event_id === 'number')
+        throw new HttpError(409, 'OrderV2NotServiced', ORDER_V2_NOT_SERVICED);
 
       const latest = await getLatestPayoutState(entryId);
       const currentState = latest?.state || 'PENDING_REVIEW';

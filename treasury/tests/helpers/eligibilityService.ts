@@ -14,5 +14,9 @@ type EligibilityDeps = NonNullable<ConstructorParameters<typeof TreasuryEligibil
 export function eligibilityServiceWithFreshIngestion(
   deps: EligibilityDeps,
 ): TreasuryEligibilityService {
-  return new TreasuryEligibilityService({ ingestionFreshness: freshIngestion(), ...deps });
+  return new TreasuryEligibilityService({
+    ingestionFreshness: freshIngestion(),
+    listHeldEntries: async () => new Set(),
+    ...deps,
+  });
 }

@@ -16,6 +16,7 @@ import {
   assertSweepBatchTransition,
   sweepBatchActorRole,
 } from '../../core/accountingPolicy';
+import { ORDER_V2_NOT_SERVICED } from '../../core/payout';
 import { sweepTransitionRequiresCanonicalEntries } from '../../core/sweepCanonicality';
 import { assertTransitionApplied } from '../../core/transitionConcurrency';
 import type { SweepBatch, SweepBatchStatus } from '../../types';
@@ -90,8 +91,19 @@ export async function readApprovedSweepExecution(
       transitionChain: await listTransitionActors(client, 'SWEEP_BATCH', batchId),
     });
     await assertSweepBatchEntriesCanonical(client, batchId);
-    const allocation = await client.query<{ amount: string; emitters: Array<string | null> }>(
+    const hold = await client.query<{ held: boolean }>(
+      'SELECT treasury_sweep_batch_held($1) AS held',
+      [batchId],
+    );
+    if (hold.rows[0]?.held)
+      throw new CallerSafeError(`Sweep batch ${batchId} is held for custody and security`);
+    const allocation = await client.query<{
+      amount: string;
+      emitters: Array<string | null>;
+      order_v2: boolean;
+    }>(
       `SELECT COALESCE(SUM(sbe.entry_amount_raw::numeric), 0)::text AS amount,
+              COALESCE(BOOL_OR(e.order_v2_fee_event_id IS NOT NULL), FALSE) AS order_v2,
               ARRAY_AGG(DISTINCT LOWER(e.log_address)) AS emitters
        FROM sweep_batch_entries sbe
        JOIN treasury_ledger_entries e ON e.id = sbe.ledger_entry_id
@@ -99,6 +111,7 @@ export async function readApprovedSweepExecution(
       [batchId],
     );
     const row = allocation.rows[0];
+    if (row?.order_v2) throw new CallerSafeError(ORDER_V2_NOT_SERVICED);
     if (
       !row ||
       !/^[1-9]\d*$/.test(row.amount) ||

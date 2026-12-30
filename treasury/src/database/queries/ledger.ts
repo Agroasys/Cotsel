@@ -449,3 +449,12 @@ export async function getLedgerEntryByTradeId(tradeId: string): Promise<LedgerEn
 
   return result.rows[0] || null;
 }
+
+/** Entries whose money a finding of custody and security stops. One about the shared authority stops all of them. */
+export async function listHeldLedgerEntries(ledgerEntryIds: number[]): Promise<Set<number>> {
+  const result = await pool.query<{ id: number }>(
+    'SELECT ledger_entry_id AS id FROM treasury_order_v2_held_entries WHERE ledger_entry_id = ANY($1)',
+    [ledgerEntryIds],
+  );
+  return new Set(result.rows.map(({ id }: { id: number }) => id));
+}
