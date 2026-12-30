@@ -64,3 +64,16 @@ test('reads current proposals for the exact signer and keeps unknown outcomes ne
     server.close();
   }
 });
+
+test('bounds review reads before authentication when the router runs without the edge', async () => {
+  const { server, baseUrl } = await startServer('admin', []);
+  try {
+    const read = () => fetch(baseUrl + '/governance/reviews');
+    for (let request = 0; request < 60; request++) {
+      expect((await read()).status).toBe(401);
+    }
+    expect((await read()).status).toBe(429);
+  } finally {
+    server.close();
+  }
+});

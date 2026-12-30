@@ -3,7 +3,7 @@ import { AddressInfo } from 'net';
 import { Server } from 'http';
 import { gzipSync } from 'zlib';
 import { createRouter } from '../src/api/routes';
-import { generateRequestHash } from '../src/utils/crypto';
+import { createSignedHeaders } from './signedRequestHeaders';
 import { consumeHmacNonce } from '../src/database/queries';
 import { createRawBodyJsonParser, errorHandler } from '../src/middleware/middleware';
 
@@ -18,36 +18,6 @@ jest.mock('../src/config', () => ({
 jest.mock('../src/database/queries', () => ({
   consumeHmacNonce: jest.fn(),
 }));
-
-function createSignedHeaders(
-  body: Record<string, unknown>,
-  overrides?: {
-    timestamp?: string;
-    signature?: string;
-    nonce?: string;
-    authorization?: string;
-    signedBody?: string;
-  },
-) {
-  const timestamp = overrides?.timestamp ?? Date.now().toString();
-  const authorization = overrides?.authorization ?? 'Bearer test-api-key';
-  const bodyText = overrides?.signedBody ?? JSON.stringify(body);
-  const signature =
-    overrides?.signature ?? generateRequestHash(timestamp, bodyText, 'test-hmac-secret');
-
-  const headers: Record<string, string> = {
-    authorization,
-    'content-type': 'application/json',
-    'x-timestamp': timestamp,
-    'x-signature': signature,
-  };
-
-  if (overrides?.nonce !== undefined) {
-    headers['x-nonce'] = overrides.nonce;
-  }
-
-  return headers;
-}
 
 describe('oracle authenticated routes', () => {
   const mockConsumeHmacNonce = consumeHmacNonce as jest.MockedFunction<typeof consumeHmacNonce>;
@@ -390,6 +360,16 @@ describe('oracle authenticated routes', () => {
     );
     expect(mockConsumeHmacNonce).not.toHaveBeenCalled();
     expect(controller.releaseStage1).not.toHaveBeenCalled();
+  });
+
+  test('bounds redrive attempts before authentication without invoking the controller', async () => {
+    const send = () => fetch(baseUrl + '/api/oracle/redrive', { method: 'POST' });
+    for (let request = 0; request < 20; request++) {
+      expect((await send()).status).toBe(401);
+    }
+    expect((await send()).status).toBe(429);
+    expect(controller.redriveTrigger).not.toHaveBeenCalled();
+    expect(mockConsumeHmacNonce).not.toHaveBeenCalled();
   });
 
   test('valid signed redrive request reaches redrive route once', async () => {

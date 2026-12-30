@@ -153,14 +153,16 @@ export async function listIngestionCursorStates(
   cursorNames: string[],
   executor: Pick<Pool | PoolClient, 'query'> = pool,
 ): Promise<IngestionCursorState[]> {
+  // Writers store database-local wall times. Cast in the same database zone so pg
+  // does not interpret the legacy timestamps in the Node process time zone.
   const result = await executor.query<IngestionCursorStateRow>(
     `SELECT cursor_name,
             next_block_number,
             last_ingested_through_block_number,
             (SELECT max(GREATEST(loss.block_number, loss.stable_block_number))
              FROM ${lossesOf('cursor_name')}) AS loss_seen_at_block_number,
-            last_attempt_at,
-            last_success_at,
+            last_attempt_at::timestamptz AS last_attempt_at,
+            last_success_at::timestamptz AS last_success_at,
             last_blocked_reason,
             last_partial_reason,
             consecutive_failure_count

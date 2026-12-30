@@ -117,6 +117,42 @@ describePostgres('treasury stopped-ingestion drill (postgres)', () => {
     });
   }
 
+  it('preserves a legacy writer’s database-local time in a non-UTC session', async () => {
+    const client = await sidecar.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SET LOCAL TIME ZONE 'Africa/Dar_es_Salaam'");
+      await client.query(
+        `INSERT INTO treasury_ingestion_state (cursor_name, next_block_number, last_success_at)
+         VALUES ('legacy', 111, TIMESTAMPTZ '2026-12-01 10:00:00Z')`,
+      );
+      const [state] = await queries.listIngestionCursorStates(['legacy'], client);
+      expect(state.lastSuccessAt?.toISOString()).toBe('2026-12-01T10:00:00.000Z');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
+  it('measures cursor age independently of the process time zone', async () => {
+    await queries.markIngestionAttemptStarted(CURSORS);
+    await sidecar.query(
+      `UPDATE treasury_ingestion_state
+       SET last_attempt_at = TIMESTAMPTZ '2026-12-01 09:59:00Z',
+           last_success_at = TIMESTAMPTZ '2026-12-01 10:00:00Z',
+           last_ingested_through_block_number = 110, next_block_number = 111`,
+    );
+    const states = await queries.listIngestionCursorStates(CURSORS);
+    expect(states).toHaveLength(2);
+    for (const state of states) {
+      expect(state.lastAttemptAt?.toISOString()).toBe('2026-12-01T09:59:00.000Z');
+      expect(state.lastSuccessAt?.toISOString()).toBe('2026-12-01T10:00:00.000Z');
+    }
+    const assess = (time: string) => makeFreshness(new Date(time)).assess('V1');
+    expect((await assess('2026-12-01T10:14:59Z')).status).toBe('FRESH');
+    expect((await assess('2026-12-01T10:15:01Z')).status).toBe('STALE');
+  });
+
   it('starts unproven: a migrated database has not yet earned a fresh verdict', async () => {
     await queries.markIngestionAttemptStarted(CURSORS);
 

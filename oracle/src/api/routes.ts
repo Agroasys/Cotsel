@@ -122,8 +122,24 @@ export function createRouter(
     asyncHandler((req, res) => controller.finalizeTrade(req, res)),
   );
 
+  // Bound this route even when the router is mounted without the shared edge limiter.
+  const redrivePolicy = oracleRateLimitPolicy({ path: '/redrive' })!;
+  const redriveLimiter = rateLimit({
+    windowMs: redrivePolicy.burst.windowSeconds * 1000,
+    limit: redrivePolicy.burst.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
   router.post(
     '/redrive',
+    redriveLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.redriveTrigger(req, res)),

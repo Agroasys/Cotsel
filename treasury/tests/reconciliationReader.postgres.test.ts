@@ -81,9 +81,15 @@ describePostgres('reconciliation reader row security', () => {
       process.env.RECONCILIATION_DB_SSL_MODE = 'disable';
       process.env.RECONCILIATION_FINDING_PUBLIC_KEYS = TEST_FINDING_PUBLIC_KEYS_JSON;
       const { ReconciliationGateService } = await import('../src/core/reconciliationGate');
-      service = new ReconciliationGateService();
+      // Use the writer's clock for this row-security test. The container can
+      // run ahead of the host, which correctly blocks future evidence.
+      const { rows } = await db.query<{ observed_at: Date }>(
+        'SELECT clock_timestamp() AS observed_at',
+      );
+      service = new ReconciliationGateService({ now: () => rows[0].observed_at });
       expect((await service.assessTrades(['trade-1'])).get('trade-1')).toMatchObject({
         status: 'CLEAR',
+        blockedReasons: [],
         runKey: 'run-1',
         coverageToBlock: 110,
         coverageComplete: true,
