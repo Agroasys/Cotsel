@@ -68,7 +68,8 @@ describePostgres('this release on books with order escrow V2', () => {
   });
   beforeEach(() =>
     database.query(`TRUNCATE treasury_order_v2_fee_events, treasury_ledger_entries, sweep_batches,
-      accounting_periods, treasury_partner_handoffs CASCADE`),
+      accounting_periods, treasury_partner_handoffs, partner_handoffs, partner_handoff_events, treasury_export_jobs
+      CASCADE`),
   );
 
   /** An approved batch with one fee, and a finding of custody on its order or on the shared authority. */
@@ -182,6 +183,65 @@ describePostgres('this release on books with order escrow V2', () => {
     await expect(
       queries.appendPayoutState({ ledgerEntryId: entryId, state: 'READY_FOR_EXTERNAL_HANDOFF' }),
     ).rejects.toThrow(HELD);
+  });
+
+  it.each([
+    ['V1', 'COMPROMISED_AUTHORITY', HELD],
+    ['V2', null, 'this release does not service'],
+  ] as const)(
+    'records what a partner reports about a %s batch, and does not act on it',
+    async (version, finding, refusal) => {
+      const { batchId } = await approvedBatch(version);
+      await database.query(
+        `UPDATE sweep_batches SET status = 'EXECUTED', matched_sweep_tx_hash = '0x1', matched_swept_at = NOW()
+         WHERE id = $1`,
+        [batchId],
+      );
+      if (finding) await find(finding);
+      for (const handoffStatus of ['SUBMITTED', 'COMPLETED'] as const)
+        await expect(
+          queries.upsertPartnerHandoff({
+            sweepBatchId: batchId,
+            partnerName: 'bridge',
+            partnerReference: 'reference',
+            handoffStatus,
+            evidenceReference: 'receipt',
+          }),
+        ).rejects.toThrow(refusal);
+      const stored = await database.query(
+        `SELECT (SELECT count(*)::int FROM partner_handoffs) AS handoffs,
+                ARRAY(SELECT handoff_status || ':' || applied FROM partner_handoff_events ORDER BY id) AS events`,
+      );
+      expect(stored.rows[0]).toEqual({
+        handoffs: 0,
+        events: ['SUBMITTED:false', 'COMPLETED:false'],
+      });
+    },
+  );
+
+  it('publishes no export of version 1 that was judged before a finding about the shared authority', async () => {
+    const { entryId } = await approvedBatch('V1');
+    const { capturedSourcesMatch, readSourceGeneration } =
+      await import('../src/database/exportSnapshotVerification');
+    const cutoff = new Date('2100-01-01');
+    const job = await database.query(
+      `INSERT INTO treasury_export_jobs (id, caller_id, idempotency_key_hash, request_hash, cutoff, status, attempt, access_expires_at)
+       VALUES (gen_random_uuid(), 'test', $1, $1, $2, 'BUILDING', 1, NOW() + interval '1 hour') RETURNING id`,
+      ['a'.repeat(64), cutoff],
+    );
+    await database.query(
+      `INSERT INTO treasury_export_rows (job_id, attempt, position, ledger_entry_id, captured_row, source_evidence, eligibility)
+       SELECT $1, 1, 0, e.id, to_jsonb(e), jsonb_build_object('payout', to_jsonb(p), 'bank', NULL),
+              '{"eligibleForPayout": true, "canonicalityState": "CANONICAL"}'
+       FROM treasury_ledger_entries e JOIN payout_lifecycle_events p ON p.ledger_entry_id = e.id WHERE e.id = $2`,
+      [job.rows[0].id, entryId],
+    );
+    const matches = () => capturedSourcesMatch(database as never, job.rows[0].id, 1, cutoff);
+    const generation = await readSourceGeneration(database as never);
+    expect(await matches()).toBe(true);
+    await find('COMPROMISED_AUTHORITY');
+    expect(await matches()).toBe(false);
+    expect(await readSourceGeneration(database as never)).not.toBe(generation);
   });
 
   it('leaves the fees of version 2 alone, also after their withdrawal', async () => {

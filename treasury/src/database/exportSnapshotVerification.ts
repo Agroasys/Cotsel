@@ -11,7 +11,9 @@ export async function readSourceGeneration(client: Pool | PoolClient): Promise<s
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ledger_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_payout_generation),
     (SELECT last_value::text || '/' || is_called::text FROM treasury_export_bank_generation),
-    (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation)) AS generation`);
+    (SELECT last_value::text || '/' || is_called::text FROM treasury_export_ingestion_generation),
+    (SELECT 'findings/' || string_agg(resolution_id::text, ',' ORDER BY resolution_id)
+     FROM treasury_shared_authority_findings)) AS generation`);
   return result.rows[0].generation;
 }
 
@@ -41,7 +43,9 @@ export async function capturedSourcesMatch(
           IS DISTINCT FROM (c.captured_row - ARRAY['latest_state','latest_state_at','canonicality_state','canonicality_verified_at','canonicality_observed_block_hash','canonicality_depth','canonicality_stable_block_number'])
        OR COALESCE(s.payout, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'payout'
        OR COALESCE(s.bank, 'null'::jsonb) IS DISTINCT FROM c.source_evidence->'bank'
-       OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'`,
+       OR s.entry->>'canonicality_state' IS DISTINCT FROM c.eligibility->>'canonicalityState'
+       OR (c.eligibility->>'eligibleForPayout' = 'true'
+           AND s.id IN (SELECT ledger_entry_id FROM treasury_order_v2_held_entries))`,
     [jobId, attempt, cutoff],
   );
   return result.rows[0]?.mismatches === '0';
