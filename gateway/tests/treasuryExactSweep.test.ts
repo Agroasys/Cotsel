@@ -15,7 +15,7 @@ import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
 } from '../src/core/treasuryPreparationEvidence';
-import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowService';
+import type { TreasuryWorkflowMutationContext } from '../src/core/treasuryWorkflowTypes';
 import { baseTestGatewayConfig } from './support/testConfig';
 import { requireRailCode } from '../src/core/treasurySweepRail';
 import { parseAudit } from '../src/routes/treasuryRequest';

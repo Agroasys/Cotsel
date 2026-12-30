@@ -4,10 +4,8 @@ import type { OrderChain } from '../../../oracle/tests/helpers/orderChain';
 import type { AuthSession } from '../../src/core/authSessionClient';
 import { createPostgresAuditLogStore } from '../../src/core/auditLogStore';
 import type { DownstreamServiceOrchestrator } from '../../src/core/serviceOrchestrator';
-import {
-  TreasuryWorkflowService,
-  type TreasuryWorkflowMutationContext,
-} from '../../src/core/treasuryWorkflowService';
+import { TreasuryWorkflowService } from '../../src/core/treasuryWorkflowService';
+import type { TreasuryWorkflowMutationContext } from '../../src/core/treasuryWorkflowTypes';
 import { baseTestGatewayConfig } from '../support/testConfig';
 import type { createUserActionEnginePostgres } from './userActionEnginePostgres';
 

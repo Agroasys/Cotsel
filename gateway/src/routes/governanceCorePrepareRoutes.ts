@@ -6,7 +6,7 @@ import { rateLimit } from 'express-rate-limit';
 import { validateGovernanceAuditInput } from '../core/governanceMutationValidation';
 import { UNCONFIGURED_CONTAINMENT_EVIDENCE } from '../core/containmentEvidence';
 import { requireClearanceReview } from '../core/governanceClearanceReview';
-import type { UnpauseProposalState } from '../core/governanceStatusService';
+import type { UnpauseProposalState } from '../core/governanceStatusTypes';
 import type { GovernanceActionPrepared } from '../core/governanceMutationTypes';
 import type { IdempotencyStore } from '../core/idempotencyStore';
 import { createIdempotencyMiddleware } from '../middleware/idempotency';

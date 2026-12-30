@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { TreasuryReadService } from '../src/core/treasuryReadService';
-import type { GovernanceMutationPreflightReader } from '../src/core/governanceStatusService';
+import type { GovernanceMutationPreflightReader } from '../src/core/governanceStatusTypes';
 
 describe('treasury read service', () => {
   test('returns treasury state with explicit sweep visibility', async () => {

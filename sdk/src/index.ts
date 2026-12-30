@@ -99,8 +99,8 @@ export {
   parseOrderFundingBindingV2,
   parseOrderOracleInstructionV2,
   parseOrderRelayInstructionV2,
-  verifyOrderInstructionReceiptV2,
 } from './modules/orderInstructionV2';
+export { verifyOrderInstructionReceiptV2 } from './modules/orderInstructionReceiptV2';
 export { orderPolicyOfBindingV2 } from './modules/orderPolicyRecordV2';
 export type { OrderPolicyRecordV2 } from './modules/orderPolicyRecordV2';
 export type {

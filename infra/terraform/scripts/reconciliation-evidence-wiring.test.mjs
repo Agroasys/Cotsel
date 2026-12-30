@@ -59,7 +59,7 @@ test('reconciliation may read the signed order funding and nothing else there, a
     reader.match(/count = var\.order_v2_funding_source == null \? 0 : 1/gu).length,
   );
   assert.match(
-    read(platform, 'variables.tf'),
+    read(platform, 'order-v2-variables.tf'),
     /variable "order_v2_reconciliation"[\s\S]*?default = null/u,
   );
 });
@@ -85,7 +85,7 @@ test('the version 2 review gets every setting that the service requires', () => 
   );
   const refused = new RegExp(
     /!can\(regex\("(.*?)", lower\(value\)\)\)/u
-      .exec(read(platform, 'variables.tf'))[1]
+      .exec(read(platform, 'order-v2-variables.tf'))[1]
       .replaceAll('\\\\', '\\'),
     'u',
   );

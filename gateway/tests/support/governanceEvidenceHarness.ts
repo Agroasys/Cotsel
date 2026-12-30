@@ -14,7 +14,7 @@ import type { AuthSessionClient } from '../../src/core/authSessionClient';
 import type {
   GovernanceMutationPreflightReader,
   UnpauseProposalState,
-} from '../../src/core/governanceStatusService';
+} from '../../src/core/governanceStatusTypes';
 import { createInMemoryGovernanceActionStore } from '../../src/core/governanceInMemoryStore';
 import { createInMemoryAuditLogStore } from '../../src/core/auditLogStore';
 import { createPassthroughGovernanceWriteStore } from '../../src/core/governanceWriteStore';

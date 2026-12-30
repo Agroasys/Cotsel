@@ -21,7 +21,7 @@ import {
   requireRailCode,
   type TreasurySweepRail,
 } from './treasurySweepRail';
-import type { TreasuryWorkflowMutationContext } from './treasuryWorkflowService';
+import type { TreasuryWorkflowMutationContext } from './treasuryWorkflowTypes';
 
 const abi = new Interface(AgroasysEscrow__factory.abi);
 const registryAbi: Interface = EscrowRecoveryRegistry__factory.createInterface();

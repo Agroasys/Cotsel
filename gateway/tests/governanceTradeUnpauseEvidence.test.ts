@@ -1,5 +1,5 @@
 /** SPDX-License-Identifier: Apache-2.0 */
-import type { UnpauseProposalState } from '../src/core/governanceStatusService';
+import type { UnpauseProposalState } from '../src/core/governanceStatusTypes';
 import { createContainmentEvidenceService } from '../src/core/containmentEvidence';
 import {
   AbiCoder,

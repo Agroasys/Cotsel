@@ -1,6 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { GatewayError } from '../errors';
-import type { TreasuryWorkflowAuditInput } from '../core/treasuryWorkflowService';
+import type { TreasuryWorkflowAuditInput } from '../core/treasuryWorkflowTypes';
 
 export interface TreasuryAuditPayload {
   audit?: {

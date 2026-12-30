@@ -3,7 +3,8 @@ import { AgroasysEscrow__factory, resolveRecoveryRegistry } from '@agroasys/sdk'
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
 import { withTimeout } from './downstreamTimeout';
 import type { GatewayConfig } from '../config/env';
-import { GovernanceStatusService, type GovernanceContractShape } from './governanceStatusService';
+import { GovernanceStatusService } from './governanceStatusService';
+import type { GovernanceContractShape } from './governanceStatusTypes';
 
 export function createGovernanceStatusService(
   config: GatewayConfig,
