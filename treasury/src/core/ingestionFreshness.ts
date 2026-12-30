@@ -43,6 +43,11 @@ export interface IngestionFreshnessAssessment {
   stableBlockNumber: number | null;
   consecutiveFailureCount: number;
   lastBlockedReason: string | null;
+  /**
+   * A fee left the chain and the blocks after it were not all read again. Nobody can say yet if it came back, so no
+   * export may state what the total is. Payouts are judged entry by entry and do not wait for this.
+   */
+  isCatchingUp: boolean;
   blockedReasons: string[];
 }
 
@@ -120,6 +125,14 @@ export class TreasuryIngestionFreshnessService {
         : lowest;
     }, null);
 
+    const isCatchingUp = states.some(
+      (state) =>
+        (state.lastIngestedThroughBlockNumber !== null &&
+          state.nextBlockNumber <= state.lastIngestedThroughBlockNumber) ||
+        // The first part of a second reading takes the coverage back too, so that comparison no longer shows it.
+        (scope === 'V2' && state.lastPartialReason !== null),
+    );
+
     if (missingCursors.length > 0 || neverSucceeded.length > 0 || lastSuccessAt === null) {
       const namedCursors = [
         ...missingCursors,
@@ -137,6 +150,7 @@ export class TreasuryIngestionFreshnessService {
         stableBlockNumber,
         consecutiveFailureCount,
         lastBlockedReason,
+        isCatchingUp,
         blockedReasons: [
           `Treasury ingestion has never completed a run for ${namedCursors.join(', ')}; chain evidence coverage is unproven.`,
           ...(lastBlockedReason ? [LAST_FAILED_ATTEMPT_MESSAGE] : []),
@@ -191,6 +205,7 @@ export class TreasuryIngestionFreshnessService {
       stableBlockNumber,
       consecutiveFailureCount,
       lastBlockedReason,
+      isCatchingUp,
       blockedReasons,
     };
   }
@@ -207,6 +222,7 @@ export class TreasuryIngestionFreshnessService {
       stableBlockNumber,
       consecutiveFailureCount: 0,
       lastBlockedReason: null,
+      isCatchingUp: true,
       blockedReasons: [
         'Treasury ingestion freshness could not be determined because the ingestion state could not be read.',
       ],

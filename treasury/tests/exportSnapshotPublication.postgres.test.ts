@@ -36,6 +36,7 @@ describePostgres('snapshot evidence publication across databases', () => {
     key: string,
     mode?:
       | 'incident'
+      | 'rewind'
       | 'hold'
       | 'shared-hold'
       | 'drift'
@@ -53,6 +54,12 @@ describePostgres('snapshot evidence publication across databases', () => {
   const ingestionMaxAge = 900;
   let mutationRejected = false;
   let publications = 0;
+  /** What an orphaning does to the cursor. The run before it stays recorded as a success. */
+  const moveCursorBack = (scope: SettlementScope) =>
+    treasury.query(
+      'UPDATE treasury_ingestion_state SET next_block_number=100 WHERE cursor_name=$1',
+      [scope === 'V2' ? 'order_v2_fee_events' : 'trade_events'],
+    );
 
   beforeAll(async () => {
     await admin.query(`CREATE DATABASE "${treasuryName}"`);
@@ -215,6 +222,7 @@ describePostgres('snapshot evidence publication across databases', () => {
                   mode === 'hold' ? 'UNCERTAIN_SIGNING' : 'COMPROMISED_AUTHORITY',
                 ],
               );
+            if (mode === 'rewind' && options?.executor) await moveCursorBack(scope);
             if (mode === 'incident' && options?.executor)
               await reconciliation.query(
                 `INSERT INTO reconcile_order_containments (incident_reference,chain_id,escrow_address,order_key,
@@ -439,7 +447,7 @@ describePostgres('snapshot evidence publication across databases', () => {
       treasury.query(
         `INSERT INTO treasury_ingestion_state (cursor_name,next_block_number,last_ingested_through_block_number,last_success_at)
          VALUES ('order_v2_fee_events',111,110,NOW()-$1::interval)
-         ON CONFLICT (cursor_name) DO UPDATE SET last_success_at=EXCLUDED.last_success_at`,
+         ON CONFLICT (cursor_name) DO UPDATE SET last_success_at=EXCLUDED.last_success_at,next_block_number=111`,
         [age],
       );
     try {
@@ -452,6 +460,12 @@ describePostgres('snapshot evidence publication across databases', () => {
       await expect(build('v2-gaps', undefined, 'V2')).rejects.toThrow('Reconciliation evidence');
 
       const runKey = await publish();
+      // A fee left the chain, and its blocks were not read again yet. Payouts are judged entry by entry and go on.
+      await moveCursorBack('V2');
+      await expect(build('v2-lost', undefined, 'V2')).rejects.toThrow('Ingestion evidence');
+      await setCursor('0 seconds');
+      await expect(build('v2-loses', 'rewind', 'V2')).rejects.toThrow('Ingestion evidence');
+      await setCursor('0 seconds');
       expect(await build('v2', undefined, 'V2')).toBe(true);
       const job = await treasury.query(
         "SELECT * FROM treasury_export_jobs WHERE status='COMPLETE' AND scope='V2'",

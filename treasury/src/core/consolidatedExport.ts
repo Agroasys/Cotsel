@@ -35,6 +35,10 @@ export function consolidateExports(version1: ExportJob | null, version2: ExportJ
   const omitted = version2?.reconciliation_context?.omittedOrderV2 as OmittedOrderV2 | undefined;
   const incompleteReasons = [
     ...entryReasons('VERSION_1', version1),
+    // Version 1 has no record of whether a fee that left the chain came back in another block. Version 2 has one.
+    ...(version1 && Number(setAsideOf(version1)?.orphanedCount ?? 0) > 0
+      ? ['VERSION_1_ENTRIES_LEFT_CHAIN']
+      : []),
     ...entryReasons('ORDER_V2', version2),
     ...(omitted && omitted.quarantinedFeeCount !== '0' ? ['ORDER_V2_FEES_QUARANTINED'] : []),
   ];

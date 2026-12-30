@@ -109,6 +109,7 @@ export async function verifySnapshotEvidence(input: {
   if (
     ingestion.status !== 'FRESH' ||
     ingestion.blockedReasons.length > 0 ||
+    ingestion.isCatchingUp ||
     !sameIngestionEvidence(context.ingestion, ingestion)
   ) {
     throw new Error('Ingestion evidence changed or became stale');
@@ -214,7 +215,11 @@ export async function createEligibilitySnapshotContext(
   const ingestion = await ingestionReader.assess(scope, {
     stableBlockNumber: heads.finalizedBlockNumber,
   });
-  if (ingestion.status !== 'FRESH' || ingestion.blockedReasons.length > 0) {
+  if (
+    ingestion.status !== 'FRESH' ||
+    ingestion.blockedReasons.length > 0 ||
+    ingestion.isCatchingUp
+  ) {
     throw new Error('Ingestion evidence is unavailable or stale');
   }
   return {
@@ -249,7 +254,11 @@ export async function verifyPublicationEvidence(
       requireImmutable: true,
     }),
   ]);
-  if (ingestion.status !== 'FRESH' || !sameIngestionEvidence(context.ingestion, ingestion))
+  if (
+    ingestion.status !== 'FRESH' ||
+    ingestion.isCatchingUp ||
+    !sameIngestionEvidence(context.ingestion, ingestion)
+  )
     throw new Error('Ingestion evidence changed or became stale');
   if (!context.chainVerifiedAt || Date.now() - context.chainVerifiedAt.getTime() > 30_000)
     throw new Error('Finalized chain verification expired before publication');

@@ -22,6 +22,7 @@ export function freshIngestionAssessment(
     stableBlockNumber: 110,
     consecutiveFailureCount: 0,
     lastBlockedReason: null,
+    isCatchingUp: false,
     blockedReasons: [],
     ...overrides,
   };

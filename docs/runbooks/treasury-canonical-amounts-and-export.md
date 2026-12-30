@@ -87,6 +87,11 @@ not clear, and quarantined fees. A fee that was known at the cutoff and booked o
 a later cutoff to include it. Entries that left the chain are never in the total; `setAside` of each version shows
 their amount.
 
+When a fee leaves the chain, the blocks after it must be read again before anybody knows whether it came back. A
+snapshot of that version fails with an ingestion error until then; try again after the next ingestion run. Version 1
+does not record whether such a fee came back. So `VERSION_1_ENTRIES_LEFT_CHAIN` keeps the combined total away as long as
+a version 1 snapshot has one. Compare the two snapshots by hand in that case.
+
 The default `TREASURY_EXPORT_MAX_ROWS` is 100,000. The allowed range is 5,001 to
 1,000,000. A job above the configured limit fails with
 `JOB_SIZE_LIMIT_EXCEEDED`; it does not publish a truncated report. If the

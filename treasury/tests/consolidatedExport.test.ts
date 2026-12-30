@@ -51,6 +51,15 @@ describe('the consolidated export', () => {
     });
   });
 
+  it('gives no total while version 1 has a fee that left the chain, because nobody can say if it came back', () => {
+    expect(consolidateExports(job('70', judged('50', '0')), job('40'))).toMatchObject({
+      complete: false,
+      incompleteReasons: ['VERSION_1_ENTRIES_LEFT_CHAIN'],
+      totalAmountRaw: null,
+      scopes: { V1: { setAside: { orphanedAmountRaw: '50' } } },
+    });
+  });
+
   it('counts a fee that was reversed and booked again once', () => {
     const v2 = job('80', { reconciliation_context: { setAside: setAside('0', '0', '40') } });
     expect(consolidateExports(job('50'), v2)).toMatchObject({

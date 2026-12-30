@@ -602,6 +602,40 @@ describePostgres('closing a period of two settlement versions', () => {
       await expectOnlyVersion1Closes();
     });
 
+    it('stops version 2 when a fee was recorded while the evidence was being read', async () => {
+      const reviewing = {
+        ...(gate() as { readOrderV2Review: () => Promise<OrderV2Review> }),
+        readOrderV2Review: async () => {
+          await entry(HIDDEN, '4', 600, await feeEvent(HIDDEN, '4', 600));
+          return (
+            gate() as { readOrderV2Review: () => Promise<OrderV2Review> }
+          ).readOrderV2Review();
+        },
+      } as never;
+      const packet = await loadPacket(periodId, reviewing, 'V2');
+      await expect(
+        queries.closeAccountingPeriodScope({
+          periodId,
+          scope: 'V2',
+          actor: 'user:approver',
+          closeReason: null,
+          packet,
+        }),
+      ).rejects.toThrow(NEW);
+    });
+
+    it('stops the whole period when its evidence was read before version 2 had money', async () => {
+      const { order_v2_marks: _read, ...withoutVersion2 } = await loadPacket(periodId, gate());
+      await expect(
+        queries.updateAccountingPeriodStatus({
+          periodId,
+          status: 'CLOSED',
+          actor: 'user:approver',
+          closePacket: { ...withoutVersion2, order_v2_marks: null },
+        }),
+      ).rejects.toThrow(NEW);
+    });
+
     it('stops version 2 when the period has a fee that the evidence does not have', async () => {
       await entry(HIDDEN, '4', 600, await feeEvent(HIDDEN, '4', 600));
       await expectOnlyVersion1Closes();
