@@ -17,22 +17,22 @@ for (const [version, file, sha256] of [
   [
     '10.5.0',
     'dist/commonjs/ignore.js',
-    '793e155177f3b9600432ea3d0978c32ce0c9981c702fff77d587333fc731cfbb',
+    'e874ed4a26c71b1be0467290191edb9333abf34e569ac2812622dd8addd970c4',
   ],
   [
     '10.5.0',
     'dist/esm/ignore.js',
-    'e0c4fd1231423017907978530f4af1b04bbb3152f4206d869bd8ccc3c68264e2',
+    'c309c37369957dddb950cb4cf019cfc8330f226537b1cdd8648993e3c7d432be',
   ],
   [
     '13.0.6',
     'dist/commonjs/ignore.js',
-    'aa243fa672eea1bb56218851e31fc69f0f9af4b715c310644540ad923b702a83',
+    'e23d28fc87665c75ef96eaf62d079f7a75abbf8f8186382ff9dd9d2e0a1c8de5',
   ],
   [
     '13.0.6',
     'dist/esm/ignore.js',
-    '80b17fb0a70eab4ee40a0008657de1aaaf9dae2247a2d79489bd7e7befda708d',
+    '1b021aeed573f35d5443a6c608ec4336936e6729505807238a081f522be38da4',
   ],
 ]) {
   test(`glob ${version} has reviewed ignore source at ${file}`, () => {

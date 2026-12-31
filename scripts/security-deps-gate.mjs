@@ -120,6 +120,30 @@ const locallyPatchedAdvisories = new Map([
     },
   ],
   [
+    'GHSA-ph72-6qx5-m2gq',
+    {
+      moduleName: 'glob',
+      severity: 'moderate',
+      versions: new Set(['10.5.0', '13.0.6']),
+      patchedVersions: '>=15.0.5',
+      vulnerableVersions: '>=10.4.0 <=15.0.4',
+      overviewHash: 'cfc972f0e4a8b2cb2830448d3c7e9d84f2f369f5328af6ec4c08041458c51d6d',
+      upstreamCommit: 'dd6000d3dcf3abdaf8eee039974d06520398b709',
+    },
+  ],
+  [
+    'GHSA-w4g8-mp59-hhc3',
+    {
+      moduleName: 'glob',
+      severity: 'low',
+      versions: new Set(['10.5.0', '13.0.6']),
+      patchedVersions: '>=15.0.14',
+      vulnerableVersions: '>=9.2.0 <15.0.14',
+      overviewHash: '900d809d006e4b206b81657ae5d5afdd298b9d5a9666f2399ee2fc9fde621fd5',
+      upstreamCommit: 'cfe7176472407aee0ea8f46c72a7f9617bbd62a8',
+    },
+  ],
+  [
     'GHSA-3g3m-2fjr-6pw4',
     {
       moduleName: 'glob',
