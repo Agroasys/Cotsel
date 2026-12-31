@@ -13,6 +13,54 @@ test('glob consumers resolve the active patched versions', () => {
 
 for (const version of ['10.5.0', '13.0.6']) {
   for (const format of ['commonjs', 'esm']) {
+    test(`glob ${version} ${format} respects childrenIgnored across literal prefixes`, async () => {
+      const file = path.join(installedPackagePath('glob', version), 'dist', format, 'index.js');
+      const { glob, globSync } = await import(pathToFileURL(file).href);
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cotsel-prefix-'));
+      try {
+        for (const dir of ['private', 'public']) {
+          fs.mkdirSync(path.join(cwd, dir, 'sub'), { recursive: true });
+          fs.writeFileSync(path.join(cwd, dir, 'sub', 'record.txt'), 'fixture');
+        }
+        const options = { cwd, ignore: { childrenIgnored: (p) => p.name === 'private' } };
+        for (const suffix of ['sub/record.txt', 'sub/*.txt', '**/*.txt', '*/record.txt']) {
+          const patterns = ['private/' + suffix, 'public/' + suffix];
+          assert.deepEqual(globSync(patterns, options), ['public/sub/record.txt']);
+          assert.deepEqual(await glob(patterns, options), ['public/sub/record.txt']);
+        }
+      } finally {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    test(`glob ${version} ${format} treats matched directory names literally`, async () => {
+      const file = path.join(installedPackagePath('glob', version), 'dist', format, 'index.js');
+      const { globSync } = await import(pathToFileURL(file).href);
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cotsel-literal-'));
+      try {
+        for (const dir of ['[ab]', 'a', '{c,d}', 'c']) {
+          fs.mkdirSync(path.join(cwd, dir));
+          fs.writeFileSync(path.join(cwd, dir, 'record.txt'), 'fixture');
+        }
+        for (const windowsPathsNoEscape of [true, false]) {
+          const paths = globSync(['*ab*', '*c,d*', '**/record.txt'], {
+            cwd,
+            windowsPathsNoEscape,
+            includeChildMatches: false,
+          });
+          assert.ok(paths.includes('[ab]'));
+          assert.ok(paths.includes('{c,d}'));
+          assert.ok(paths.includes('c/record.txt'));
+          assert.ok(!paths.includes('{c,d}/record.txt'));
+          assert.ok(paths.includes('a/record.txt'));
+          assert.ok(!paths.includes('[ab]/record.txt'));
+        }
+        assert.ok(!globSync('**/record.txt', { cwd, ignore: '{a,c}/**' }).includes('c/record.txt'));
+      } finally {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
     test(`glob ${version} ${format} stops aborted walks`, async () => {
       const file = path.join(installedPackagePath('glob', version), 'dist', format, 'walker.js');
       const { GlobUtil } = await import(pathToFileURL(file).href);
