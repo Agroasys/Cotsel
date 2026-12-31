@@ -61,7 +61,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "ethers": "^6.17.0",
+    "ethers": "^6.18.0",
     "ox": "^1.10.4"
   },
   "devDependencies": {
