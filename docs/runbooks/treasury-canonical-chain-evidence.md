@@ -114,6 +114,12 @@ it is not clearance either: both block payout.
    an earlier block. Only the cursors of the same settlement version move, and
    a run that was working cannot save over the rewind.
 
+After a recorded loss, each cursor for that settlement version must pass both
+the observed loss height and the finalized block of the requested snapshot.
+A fee can return above the observed loss height. If ingestion trails the
+snapshot, wait for ingestion and request the export again. This rule does
+not change the eligibility of individual payouts.
+
 Two rare cases of a change in finalized blocks need a person. If no recorded
 fee is lost but a new one appears in blocks that were read already, every
 version 2 run stops with "but the recorded events explain": move the cursor

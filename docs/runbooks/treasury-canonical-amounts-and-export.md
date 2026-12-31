@@ -88,8 +88,8 @@ a later cutoff to include it. Entries that left the chain are never in the total
 their amount.
 
 When Treasury finds that a fee left the chain, it goes back to the fee before it and reads the blocks again, because
-the fee can be back in another block. Until it has read past the height at which it found the loss, a new snapshot of
-that settlement version fails with an ingestion error. That can take several ingestion runs, for example when the
+the fee can be back in another block. After a loss, each new snapshot of that version requires ingestion through both
+the height where Treasury found the loss and the finalized block of the snapshot. Otherwise the snapshot fails with an ingestion error. That can take several ingestion runs, for example when the
 indexer is behind. The other version is not held. A snapshot that was completed before the loss was found stays as it
 is. The older `GET /export` does not wait: do not use it for a total in that time. Version 1 does not record whether such a fee came back. So `VERSION_1_ENTRIES_LEFT_CHAIN` keeps the combined total away as long as
 a version 1 snapshot has one. Compare the two snapshots by hand in that case.

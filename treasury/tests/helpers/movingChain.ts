@@ -22,6 +22,7 @@ interface ChainFee {
 export class MovingChain {
   /** How far the indexer came. */
   indexed = HEAD;
+  finalized = HEAD;
   readonly fees: ChainFee[] = [];
   /** Runs once in the next run of the worker, after it checked its recorded events and before it reads. */
   duringRun?: () => void;
@@ -116,7 +117,7 @@ export class MovingChain {
     };
     const verifier = {
       resetCache() {},
-      resolveStableHead: async () => ({ finalizedBlockNumber: HEAD }),
+      resolveStableHead: async () => ({ finalizedBlockNumber: this.finalized }),
       verify: async (event: { blockNumber: number; blockHash: string }) => ({
         state: 'ORPHANED',
         reason: 'BLOCK_HASH_MISMATCH',
@@ -126,7 +127,7 @@ export class MovingChain {
         observedBlockHash: word('9'),
         observedBlockNumber: event.blockNumber,
         observedLogIndex: null,
-        stableBlockNumber: HEAD,
+        stableBlockNumber: this.finalized,
       }),
     } as unknown as ServiceDependencies['verifier'];
     const deployment = { chainId: 31337, escrowAddress: this.escrowAddress };

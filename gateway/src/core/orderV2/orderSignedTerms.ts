@@ -4,6 +4,12 @@ import { GatewayError } from '../../errors';
 import type { RicardianClient } from '../ricardianClient';
 import { assertRicardianOrderSettlementPolicy } from '../ricardianOrderSettlementPolicy';
 
+export class FreightExcludedError extends GatewayError {
+  constructor() {
+    super(409, 'CONFLICT', 'The registered terms exclude funded freight');
+  }
+}
+
 type Fields = Record<string, unknown> | undefined;
 const field = (value: unknown, key: string): unknown => (value as Fields)?.[key];
 
@@ -28,5 +34,16 @@ export function createOrderSignedTermsCheck(ricardian: Pick<RicardianClient, 'ge
     )
       throw new GatewayError(409, 'CONFLICT', 'The registered terms do not contain this policy');
     assertRicardianOrderSettlementPolicy(terms as Record<string, unknown>);
+    // Older signed orders can predate delivery_terms. When the registered agreement
+    // names a payment route, the two wallet signatures cannot override it.
+    const delivery = field(terms, 'delivery_terms');
+    if (request.logisticsAmount === '0' || delivery === undefined) return;
+    const route = field(delivery, 'charges_paid');
+    if (
+      field(delivery, 'version') !== 1 ||
+      (route !== 'platform' && route !== 'direct' && route !== 'not_funded')
+    )
+      throw new GatewayError(409, 'CONFLICT', 'The registered freight terms are unclear');
+    if (route !== 'platform') throw new FreightExcludedError();
   };
 }

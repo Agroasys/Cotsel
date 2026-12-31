@@ -22,6 +22,7 @@ import { oracleRequestId } from './orderOracleClient';
 import { OrderOracleWork } from './orderOracleWork';
 import { OrderCallRefusedError, type OrderRelayer } from './orderRelayer';
 import { OrderNonceTakenError, OrderNotSignedError } from './orderSigner';
+import { FreightExcludedError } from './orderSignedTerms';
 import { readOrderState } from './orderState';
 
 const ABANDONED_AFTER_SECONDS = 300;
@@ -316,8 +317,24 @@ export class OrderCommandService {
     if (await isPaymentContained(this.dependencies.containment, command))
       return store.note(command, 'Stopped by a reconciliation incident');
     const { instruction } = command;
-    if ('request' in instruction)
-      await requireSignedTerms(instruction.request, command.ownerServiceId);
+    if ('request' in instruction) {
+      try {
+        await requireSignedTerms(instruction.request, command.ownerServiceId);
+      } catch (error) {
+        // Only a definitive conflict before signing ends a waiting command.
+        // Missing evidence stays retryable. The store checks the attempt atomically.
+        if (
+          error instanceof FreightExcludedError &&
+          command.state === 'waiting' &&
+          command.transactionHash === null &&
+          command.signedTransaction === null &&
+          command.transactionNonce === null &&
+          command.attemptToken === null
+        )
+          return store.end(command, 'refused', error.message);
+        throw error;
+      }
+    }
     const result = await broadcastLock.runExclusive(async () => {
       let transaction: Awaited<ReturnType<OrderRelayer['prepare']>>;
       try {

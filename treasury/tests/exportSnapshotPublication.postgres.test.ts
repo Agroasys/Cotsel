@@ -213,6 +213,14 @@ describePostgres('snapshot evidence publication across databases', () => {
       await loseFee();
       await expect(build('v2-lost', undefined, 'V2')).rejects.toThrow('Ingestion evidence');
       await setCursor('0 seconds');
+      state.finalizedHeight = 111;
+      try {
+        await expect(build('v2-return-window', undefined, 'V2')).rejects.toThrow(
+          'Ingestion evidence',
+        );
+      } finally {
+        state.finalizedHeight = 110;
+      }
       await expect(build('v2-loses', 'rewind', 'V2')).rejects.toThrow('Ingestion evidence');
       await setCursor('0 seconds');
       expect(await build('v2', undefined, 'V2')).toBe(true);

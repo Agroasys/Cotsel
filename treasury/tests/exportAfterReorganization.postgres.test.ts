@@ -133,7 +133,10 @@ const [EARLIER, MOVED, THIRD, FOURTH] = ['1', '2', '3', '4'].map(word);
           const run = pending;
           pending = undefined;
           await run?.();
-          return { number: tag === 'latest' ? HEAD + 10 : HEAD, hash: word('a') };
+          return {
+            number: tag === 'latest' ? chain.finalized + 10 : chain.finalized,
+            hash: word('a'),
+          };
         },
       },
       canonicalityVerifier: alwaysCanonicalVerifier(),
@@ -182,6 +185,17 @@ const [EARLIER, MOVED, THIRD, FOURTH] = ['1', '2', '3', '4'].map(word);
 
   it('gives the total while nothing moved', async () => {
     expect(await combined()).toMatchObject({ complete: true, totalAmountRaw: '1061' });
+  });
+
+  it('withholds a total when the fee returns above the height where the loss was observed', async () => {
+    chain.move(MOVED, HEAD + 1);
+    await chain.read();
+    expect(await nextBlock('order_v2_fee_events')).toBe(HEAD + 1);
+    chain.finalized = HEAD + 1;
+    await expectNoTotal();
+    chain.indexed = chain.finalized;
+    expect(await chain.read()).toBe('COMPLETED');
+    await expectFeeNamed();
   });
 
   it.each([1950, 1895])(

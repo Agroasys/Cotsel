@@ -77,7 +77,10 @@ describe('TreasuryIngestionFreshnessService', () => {
         ),
       ).assess('V1', { stableBlockNumber: 900 });
     expect(await assess(880)).toMatchObject({ status: 'FRESH', isCatchingUp: true });
-    expect(await assess(881)).toMatchObject({ status: 'FRESH', isCatchingUp: false });
+    // The fee can return after the observed loss, anywhere through the snapshot anchor.
+    expect(await assess(881)).toMatchObject({ status: 'FRESH', isCatchingUp: true });
+    expect(await assess(900)).toMatchObject({ status: 'FRESH', isCatchingUp: true });
+    expect(await assess(901)).toMatchObject({ status: 'FRESH', isCatchingUp: false });
   });
 
   it('blocks when the last completed run is older than the freshness threshold', async () => {

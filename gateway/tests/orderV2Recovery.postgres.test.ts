@@ -2,6 +2,7 @@
 import type { OrderCommandView } from '../src/core/orderV2/orderCommandView';
 import { Signature, type JsonRpcPayload } from 'ethers';
 import type { OrderFundingBindingV2 } from '@agroasys/sdk';
+import { FreightExcludedError } from '../src/core/orderV2/orderSignedTerms';
 import { OrderCommandService } from '../src/core/orderV2/orderCommandService';
 import { createOrderV2Fixture, OWNER, type OrderV2Fixture } from './helpers/orderV2Fixture';
 
@@ -26,6 +27,39 @@ jest.setTimeout(90_000);
     const trade = await fixture.chain.escrow.getTrade(binding.orderKey);
     expect(BigInt(trade.disputeEvidence)).not.toBe(0n);
   };
+
+  test('keeps signed funding observable without resending it against the registered terms', async () => {
+    const { chain, service, operation, refresh, relayer, dependencies } = fixture;
+    // Approval is queued asynchronously. Wait for the actual send before losing funding.
+    const send = relayer.broadcast.bind(relayer);
+    const approved = new Promise<void>((resolve, reject) => {
+      jest.spyOn(relayer, 'broadcast').mockImplementationOnce(async (raw) => {
+        await send(raw).then(resolve, reject);
+      });
+    });
+    const first = await service.fund(OWNER, operation(), await chain.signedRequest());
+    await approved;
+    await chain.finalize();
+    const broadcast = loseNextBroadcast();
+    const uncertain = await refresh(first);
+    expect(uncertain.state).toBe('submitted');
+    expect(uncertain.transactionHash).toBeTruthy();
+    const check = jest.fn().mockRejectedValue(new FreightExcludedError());
+    const guarded = new OrderCommandService({ ...dependencies, requireSignedTerms: check });
+    const [signed] = broadcast.mock.calls[broadcast.mock.calls.length - 1];
+    broadcast.mockClear();
+    const observed = await guarded.refresh(OWNER, uncertain.commandId);
+    expect(observed).toMatchObject({
+      state: 'submitted',
+      transactionHash: uncertain.transactionHash,
+    });
+    expect(broadcast.mock.calls.length).toBe(0);
+    expect(check).toHaveBeenCalledTimes(1);
+    // The original bytes can still arrive independently. Never refuse this command.
+    await chain.provider.broadcastTransaction(signed);
+    await chain.finalize();
+    expect((await guarded.refresh(OWNER, uncertain.commandId)).state).toBe('finalized');
+  });
 
   test('other orders take the nonce of a lost payment that a correction stopped', async () => {
     const { actions, chain, deliver, instruct, refresh, settle } = fixture;

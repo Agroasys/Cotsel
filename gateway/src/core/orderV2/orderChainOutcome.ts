@@ -8,7 +8,7 @@ export class OrderChainOutcome {
   constructor(
     private readonly dependencies: Pick<
       OrderCommandServiceDependencies,
-      'store' | 'relayer' | 'broadcastLock' | 'isPaused' | 'containment'
+      'store' | 'relayer' | 'broadcastLock' | 'isPaused' | 'containment' | 'requireSignedTerms'
     >,
     private readonly then: {
       /** Whether the Oracle proves that its transaction can never run. */
@@ -59,6 +59,13 @@ export class OrderChainOutcome {
     const contained = await isPaymentContained(this.dependencies.containment, command);
     // Its nonce must not block the protections of other orders.
     if (contained) await store.giveUpNonce(command);
+    // Recheck enrollment and funding before replaying stored bytes. A conflict
+    // cannot prove the original submission failed, so leave it observable.
+    if ('request' in command.instruction)
+      await this.dependencies.requireSignedTerms(
+        command.instruction.request,
+        command.ownerServiceId,
+      );
     const repeat = async () => {
       if (isPaused(effect)) return;
       if (

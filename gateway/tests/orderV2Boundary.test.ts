@@ -273,9 +273,7 @@ describe('order escrow V2 boundary of the Gateway', () => {
     };
     const settlementPolicy = { protocol: 'order_v2', policyHash, terms: registered };
     const ricardianHash = id('registered terms');
-    let request: OrderFundingRequestV2;
-
-    beforeAll(async () => {
+    const signedRequest = async (logisticsFee = 0n) => {
       const escrow = '0x0000000000000000000000000000000000000777';
       const asset = '0x0000000000000000000000000000000000000888';
       const marketplaceNamespace = id('synthetic marketplace');
@@ -288,15 +286,15 @@ describe('order escrow V2 boundary of the Gateway', () => {
           supplier: supplier.address,
           ricardianHash,
           policyHash,
-          total: 100n,
-          logisticsFee: 0n,
+          total: 100n + logisticsFee,
+          logisticsFee,
           platformFees: 0n,
           firstTranche: 60n,
           finalTranche: 40n,
         },
       );
       const buyerSignature = await buyer.signTypedData(domain, types, value);
-      request = parseOrderFundingRequestV2({
+      return parseOrderFundingRequestV2({
         version: 'agroasys.order-funding-request.v2',
         policy,
         marketplaceNamespace,
@@ -308,8 +306,8 @@ describe('order escrow V2 boundary of the Gateway', () => {
         supplierAddress: supplier.address,
         chainId: '31337',
         revision: '1',
-        totalAmount: '100',
-        logisticsAmount: '0',
+        totalAmount: String(100n + logisticsFee),
+        logisticsAmount: String(logisticsFee),
         platformFeesAmount: '0',
         firstTranche: '60',
         finalTranche: '40',
@@ -319,9 +317,13 @@ describe('order escrow V2 boundary of the Gateway', () => {
         supplierSignature: await supplier.signTypedData(domain, types, value),
         transferSignature: buyerSignature,
       });
+    };
+    let request: OrderFundingRequestV2;
+    beforeAll(async () => {
+      request = await signedRequest();
     });
 
-    const check = (terms: unknown, hash = ricardianHash.slice(2)) => {
+    const check = (terms: unknown, hash = ricardianHash.slice(2), funding = request) => {
       const getDocument = jest.fn(async () => ({
         hash,
         documentRef: 'agroasys-order:42:terms:1',
@@ -329,7 +331,7 @@ describe('order escrow V2 boundary of the Gateway', () => {
       }));
       return {
         getDocument,
-        run: () => createOrderSignedTermsCheck({ getDocument } as never)(request, 'platform-main'),
+        run: () => createOrderSignedTermsCheck({ getDocument } as never)(funding, 'platform-main'),
       };
     };
 
@@ -337,6 +339,35 @@ describe('order escrow V2 boundary of the Gateway', () => {
       const valid = check({ fulfillment_verification: { ...readable, settlementPolicy } });
       await expect(valid.run()).resolves.toBeUndefined();
       expect(valid.getDocument).toHaveBeenCalledWith(ricardianHash.slice(2), 'platform-main');
+    });
+
+    test('both wallet signatures cannot add freight excluded by the registered terms', async () => {
+      const freight = await signedRequest(8_100_000_000n);
+      const registeredTerms = (charges_paid: string) => ({
+        fulfillment_verification: { ...readable, settlementPolicy },
+        delivery_terms: { version: 1, charges_paid },
+      });
+      for (const payment of ['not_funded', 'direct', 'unknown']) {
+        await expect(
+          check(registeredTerms(payment), undefined, freight).run(),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+      }
+      for (const delivery_terms of [null, {}, { version: 2, charges_paid: 'platform' }]) {
+        await expect(
+          check({ ...registeredTerms('platform'), delivery_terms }, undefined, freight).run(),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+      }
+      await expect(
+        check(
+          { fulfillment_verification: { ...readable, settlementPolicy } },
+          undefined,
+          freight,
+        ).run(),
+      ).resolves.toBeUndefined();
+      await expect(check(registeredTerms('not_funded')).run()).resolves.toBeUndefined();
+      await expect(
+        check(registeredTerms('platform'), undefined, freight).run(),
+      ).resolves.toBeUndefined();
     });
 
     test('refuse other terms, other policies and altered readable terms', async () => {

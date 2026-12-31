@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { id, keccak256, Wallet } from 'ethers';
+import { FreightExcludedError } from '../src/core/orderV2/orderSignedTerms';
 import { OrderCommandService } from '../src/core/orderV2/orderCommandService';
 import type { OrderRelayer } from '../src/core/orderV2/orderRelayer';
 import { createOrderV2Fixture, OWNER, type OrderV2Fixture } from './helpers/orderV2Fixture';
@@ -27,6 +28,32 @@ jest.setTimeout(90_000);
   ): OrderCommandService => new OrderCommandService({ ...fixture.dependencies, ...changes });
 
   describe('funding', () => {
+    test('keeps unavailable evidence retryable but refuses excluded freight before signing', async () => {
+      const { chain, operation, dependencies, relayedTransactions } = fixture;
+      const requireSignedTerms = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('registry unavailable'))
+        .mockRejectedValueOnce(new FreightExcludedError());
+      const service = withService({ requireSignedTerms });
+      const request = await chain.signedRequest();
+      const op = operation();
+      const sent = await relayedTransactions();
+      const prepare = jest.spyOn(dependencies.relayer, 'prepare');
+      expect(await service.fund(OWNER, op, request)).toMatchObject({
+        state: 'waiting',
+        transactionHash: null,
+      });
+      const refused = await service.fund(OWNER, op, request);
+      expect(refused).toMatchObject({
+        state: 'refused',
+        transactionHash: null,
+        reason: 'The registered terms exclude funded freight',
+      });
+      expect(await service.fund(OWNER, op, request)).toEqual(refused);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(await relayedTransactions()).toBe(sent);
+    });
+
     test('approves, funds once and returns the binding that two witnesses confirm', async () => {
       const { chain, service, settle, operation, relayedTransactions } = fixture;
       const request = await chain.signedRequest();

@@ -55,7 +55,13 @@ export async function startExportPublication() {
     scope?: SettlementScope,
   ) => Promise<boolean>;
   const ingestionMaxAge = 900;
-  const state = { nowOffset: 0, reconciliationOffset: 0, mutationRejected: false, publications: 0 };
+  const state = {
+    finalizedHeight: 110,
+    nowOffset: 0,
+    reconciliationOffset: 0,
+    mutationRejected: false,
+    publications: 0,
+  };
   /** What a loss of a fee does. The run before it stays recorded as a success. */
   const loseFee = async () => {
     await treasury.query(
@@ -200,7 +206,7 @@ export async function startExportPublication() {
             );
             expect(transactions.rows[0].count).toBe('0');
             return {
-              number: tag === 'latest' ? 120 : tag === 'safe' ? 115 : 110,
+              number: tag === 'latest' ? 120 : tag === 'safe' ? 115 : state.finalizedHeight,
               hash: `0x${'ab'.repeat(32)}`,
             };
           },

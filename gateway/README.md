@@ -10,6 +10,14 @@ The [V1 Oracle execution endpoint](../docs/runbooks/api-gateway-boundary.md) ret
 - The trade evidence read supplies the trade projection and compliance records. Governance records are optional. Use the handoff detail for a particular handoff and keep the trade-level projection labeled separately.
 - The containment read relates verified signed findings and freeze-review information to recorded resumption actions. The upstream commercial owner supplies evidence for business corrections and acceptance.
 
+## Order V2 freight checks
+
+Order V2 execution remains on hold. Before enrollment, funding or rebroadcast, Gateway checks the registered terms for the owning service. A nonzero logistics amount conflicts with `not_funded` or `direct`. Gateway refuses a waiting command before signing when this conflict is definite. Unavailable or unrecognized evidence blocks the attempt and remains retryable.
+
+If a signed transaction has an uncertain outcome, keep its hash and observe it. A conflict blocks rebroadcast. It does not prove that the original transaction failed.
+
+Earlier agreements can omit `delivery_terms` or specify `platform`. These formats alone do not prove that an agreement predates the pilot. Before activation, verify historical eligibility independently. Do not use a payment route as a date or an approval.
+
 ## Reviews and recovery
 
 - The approvals ledger reads recorded actions. The proposal review route only labels a signer eligible after binding and permission checks and successful read-only simulation against the configured contract. Preparation, signing and broadcast remain separate.
