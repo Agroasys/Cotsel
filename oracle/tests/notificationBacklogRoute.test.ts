@@ -36,7 +36,7 @@ describe('oracle notification backlog route', () => {
     app.use('/api/oracle', createRouter({} as never, undefined, notifications));
     app.use(errorHandler);
     server = await new Promise((resolve) => {
-      const instance = app.listen(0, () => resolve(instance));
+      const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/oracle/notifications`;
   });
@@ -51,6 +51,23 @@ describe('oracle notification backlog route', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ service: 'oracle', stats, items: [] });
     expect(notifications.undelivered).toHaveBeenCalledWith({ limit: 11, offset: 20 });
+  });
+
+  test('bounds both read routes before authentication without consuming the mutation budget', async () => {
+    const triggers = url.replace('/notifications', '/triggers');
+    const { limit } = oracleRateLimitPolicy({ path: '/notifications' })!.burst;
+    for (let i = 0; i < limit; i++) {
+      expect((await fetch(i % 2 ? triggers : url)).status).toBe(401);
+    }
+    const refused = await fetch(url, { headers: signedHeaders() });
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await fetch(triggers)).status).toBe(429);
+    expect(consumeHmacNonce).not.toHaveBeenCalled();
+    expect(notifications.undelivered).not.toHaveBeenCalled();
+    expect(
+      (await fetch(url.replace('/notifications', '/redrive'), { method: 'POST' })).status,
+    ).toBe(401);
   });
 
   test('operator reads do not share the settlement mutation budget', () => {

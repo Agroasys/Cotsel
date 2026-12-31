@@ -1,4 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
+import { rateLimit } from 'express-rate-limit';
+import { gatewayRateLimitPolicy } from '../httpSecurity';
 import type { RequestHandler, Router } from 'express';
 import { buildOperatorCapabilitySnapshot } from '../core/operatorCapabilities';
 import { requireAuthorizedSignerBinding, requireGatewayRole } from '../middleware/auth';
@@ -32,8 +34,24 @@ export function registerProposalReviews(
   authenticate: RequestHandler,
   options: GovernanceRouterOptions,
 ) {
+  // Bound this route even when the router is mounted without the shared edge limiter.
+  const reviewPolicy = gatewayRateLimitPolicy({ method: 'GET', path: '/governance/reviews' })!;
+  const reviewLimiter = rateLimit({
+    windowMs: reviewPolicy.burst.windowSeconds * 1000,
+    limit: reviewPolicy.burst.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
   router.get(
     '/governance/reviews',
+    reviewLimiter,
     authenticate,
     requireGatewayRole('operator:read'),
     async (req, res, next) => {

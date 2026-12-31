@@ -64,8 +64,24 @@ export function createRouter(
     }
   });
 
+  // Keep dashboard reads separate from settlement commands on standalone mounts.
+  const readPolicy = oracleRateLimitPolicy({ path: '/notifications' })!;
+  const operatorReadLimiter = rateLimit({
+    windowMs: readPolicy.burst.windowSeconds * 1000,
+    limit: readPolicy.burst.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
   router.get(
     '/notifications',
+    operatorReadLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler(async (req, res) => {
@@ -81,6 +97,7 @@ export function createRouter(
 
   router.get(
     '/triggers',
+    operatorReadLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.listTriggers(req, res)),
