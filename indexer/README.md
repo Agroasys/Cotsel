@@ -91,6 +91,16 @@ These findings are tracked upstream in [subsquid/squid-sdk#547](https://github.c
 
 The archive uses the existing start block and stored checkpoint. Contract, ABI, chain, finality, quarantine and checkpoint checks remain active. Remove `GATEWAY_URL` to return to RPC-only ingestion without discarding the checkpoint. Historical catch-up can take substantially longer through RPC alone.
 
+### Base Sepolia staging demo
+
+Only the [pinned demo deployment](../integration/base-sepolia-demo-contract.json) uses the original 49 event layouts.
+Set `NODE_ENV=production`, `COTSEL_ENVIRONMENT=staging`, `CHAIN_ID=84532`, and `VERIFY_START_BLOCK_CODE=true`.
+Set `NOTIFICATIONS_ENABLED=true` and provide `NOTIFICATIONS_WEBHOOK_URL` through the secret store.
+Only the approved demo exception permits `DEMO_INDEXER_ALERTS_DISABLED=true` with `NOTIFICATIONS_ENABLED=false`.
+Use the manifest's `address`, `deploymentBlock`, `runtimeCodehash`, and `indexerAbiFingerprint`
+for `CONTRACT_ADDRESS`, `START_BLOCK`, `EXPECTED_CONTRACT_CODEHASH`, and `EXPECTED_ABI_FINGERPRINT`, respectively.
+The indexer verifies historical code before processing. Unexpected events halt processing and enter quarantine.
+
 ## Confirmed blocks
 
 The pipeline stores a block only after `FINALITY_CONFIRMATION_BLOCKS` confirmations. It never stores the unconfirmed tip.

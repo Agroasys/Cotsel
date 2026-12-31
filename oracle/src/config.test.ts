@@ -195,30 +195,37 @@ describe('oracle signer custody', () => {
     );
   });
 
+  const kmsEnv = {
+    ...RUNTIME_ENV,
+    ORACLE_SIGNER_CUSTODY_MODE: 'kms',
+    ORACLE_PRIVATE_KEY: undefined,
+    ORACLE_KMS_KEY_ID: 'alias/cotsel-staging-oracle',
+    ORACLE_KMS_EXPECTED_ADDRESS: '0x1111111111111111111111111111111111111111',
+    ORACLE_SIGNING_POLICY_JSON: JSON.stringify({
+      expectedSignerAddress: '0x1111111111111111111111111111111111111111',
+      transactionTypes: [0, 2],
+      maxGasLimit: '100000',
+      maxFeePerGasWei: '1000000000',
+      maxNativeCostWei: '100000000000000',
+    }),
+  };
+
+  test('kms custody refuses a signing policy for another signer', () => {
+    withEnv({ ...kmsEnv, ORACLE_KMS_EXPECTED_ADDRESS: '0x' + '22'.repeat(20) }, () => {
+      expect(() => loadConfigModule().loadConfig()).toThrow(
+        'Oracle KMS identity must match ORACLE_SIGNING_POLICY_JSON',
+      );
+    });
+  });
+
   test('kms custody resolves a direct AWS KMS identity without a private key', () => {
-    withEnv(
-      {
-        ...RUNTIME_ENV,
-        ORACLE_SIGNER_CUSTODY_MODE: 'kms',
-        ORACLE_PRIVATE_KEY: undefined,
-        ORACLE_KMS_KEY_ID: 'alias/cotsel-staging-oracle',
-        ORACLE_KMS_EXPECTED_ADDRESS: '0x1111111111111111111111111111111111111111',
-        ORACLE_SIGNING_POLICY_JSON: JSON.stringify({
-          expectedSignerAddress: '0x1111111111111111111111111111111111111111',
-          transactionTypes: [0, 2],
-          maxGasLimit: '100000',
-          maxFeePerGasWei: '1000000000',
-          maxNativeCostWei: '100000000000000',
-        }),
-      },
-      () => {
-        const config = loadConfigModule().loadConfig();
-        expect(config.oracleSignerCustodyMode).toBe('kms');
-        expect(config.oraclePrivateKey).toBeUndefined();
-        expect(config.oracleKmsKeyId).toBe('alias/cotsel-staging-oracle');
-        expect(config.oracleKmsExpectedAddress).toBe('0x1111111111111111111111111111111111111111');
-      },
-    );
+    withEnv(kmsEnv, () => {
+      const config = loadConfigModule().loadConfig();
+      expect(config.oracleSignerCustodyMode).toBe('kms');
+      expect(config.oraclePrivateKey).toBeUndefined();
+      expect(config.oracleKmsKeyId).toBe('alias/cotsel-staging-oracle');
+      expect(config.oracleKmsExpectedAddress).toBe('0x1111111111111111111111111111111111111111');
+    });
   });
 
   test('production rejects raw Oracle private-key custody without confusing staging NODE_ENV', () => {
