@@ -190,3 +190,19 @@ export function assertSameMonetaryIntent(
     );
   }
 }
+
+// Build read-only units from the persisted decimals before any JSON number conversion.
+export function exactSettlementAmounts(row: SettlementMonetaryIntent) {
+  const unit = (amount: string, symbol: string, spec: SettlementAmountSpec) => ({
+    symbol,
+    scale: spec.scale,
+    baseUnits: BigInt(parseSettlementAmount(amount, 'amount', spec).replace('.', '')).toString(),
+  });
+  return {
+    display: unit(row.displayAmount, row.displayCurrency, DISPLAY_AMOUNT_SPEC),
+    asset:
+      row.assetAmount !== null && row.assetSymbol
+        ? unit(row.assetAmount, row.assetSymbol, ASSET_AMOUNT_SPEC)
+        : null,
+  };
+}

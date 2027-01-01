@@ -21,6 +21,8 @@ export interface TreasuryRouterOptions {
    * against, and this is the signal that says which of the two it is.
    */
   ingestionFreshnessCheck?: () => Promise<IngestionFreshnessAssessment>;
+  /** Set while order escrow V2 is configured. One stale version keeps the other in service. */
+  orderV2IngestionFreshnessCheck?: () => Promise<IngestionFreshnessAssessment>;
 }
 
 function serializeIngestionFreshness(assessment: IngestionFreshnessAssessment): {
@@ -80,8 +82,14 @@ export function createRouter(
       const ingestion = options.ingestionFreshnessCheck
         ? await options.ingestionFreshnessCheck()
         : null;
+      const orderV2Ingestion = options.orderV2IngestionFreshnessCheck
+        ? await options.orderV2IngestionFreshnessCheck()
+        : null;
+      const orderV2Evidence = orderV2Ingestion
+        ? { orderV2Ingestion: serializeIngestionFreshness(orderV2Ingestion) }
+        : {};
 
-      if (ingestion && ingestion.status !== 'FRESH') {
+      if (ingestion && ingestion.status !== 'FRESH' && orderV2Ingestion?.status !== 'FRESH') {
         // The blocked reasons are returned rather than summarized. An operator
         // reading a red probe needs the cause on the probe, not a pointer to a
         // log they then have to correlate by timestamp.
@@ -91,6 +99,7 @@ export function createRouter(
           ready: false,
           error: 'Treasury chain-evidence ingestion is not fresh',
           ingestion: serializeIngestionFreshness(ingestion),
+          ...orderV2Evidence,
           dependencies,
         });
         return;
@@ -101,6 +110,7 @@ export function createRouter(
         service: 'treasury',
         ready: true,
         ingestion: ingestion ? serializeIngestionFreshness(ingestion) : null,
+        ...orderV2Evidence,
         dependencies,
         timestamp: new Date().toISOString(),
       });
@@ -197,7 +207,7 @@ export function createRouter(
   router.get('/export', ...protectedMiddlewares, controller.exportEntries.bind(controller));
   let exportsController: Promise<import('./exportSnapshots').ExportSnapshotsController> | undefined;
   const snapshotHandler =
-    (method: 'create' | 'status' | 'entries'): RequestHandler =>
+    (method: 'create' | 'status' | 'entries' | 'consolidated'): RequestHandler =>
     async (req, res, next) => {
       try {
         exportsController ??= import('./exportSnapshots').then(
@@ -208,7 +218,33 @@ export function createRouter(
         next(error);
       }
     };
+  let resolutions: Promise<import('./orderV2Resolutions').OrderV2ResolutionsController> | undefined;
+  const resolutionHandler =
+    (method: 'list' | 'propose' | 'decide'): RequestHandler =>
+    async (req, res, next) => {
+      try {
+        resolutions ??= import('./orderV2Resolutions').then(
+          ({ OrderV2ResolutionsController }) => new OrderV2ResolutionsController(),
+        );
+        await (await resolutions)[method](req, res);
+      } catch (error) {
+        next(error);
+      }
+    };
+  router.get('/order-v2/exceptions', ...protectedMiddlewares, resolutionHandler('list'));
+  router.post(
+    '/internal/order-v2/fee-events/:feeEventId/resolutions',
+    ...internalMutationMiddlewares,
+    resolutionHandler('propose'),
+  );
+  router.post(
+    '/internal/order-v2/resolutions/:resolutionId/decision',
+    ...internalMutationMiddlewares,
+    resolutionHandler('decide'),
+  );
   router.post('/exports', ...protectedMiddlewares, snapshotHandler('create'));
+  // Before the export with an ID, which would match the same path.
+  router.get('/exports/consolidated', ...protectedMiddlewares, snapshotHandler('consolidated'));
   router.get('/exports/:id', ...protectedMiddlewares, snapshotHandler('status'));
   router.get('/exports/:id/entries', ...protectedMiddlewares, snapshotHandler('entries'));
   router.post(
@@ -257,6 +293,11 @@ export function createRouter(
     controller.closeAccountingPeriod.bind(controller),
   );
   router.post(
+    '/internal/accounting-periods/:periodId/scopes/:scope/close',
+    ...internalMutationMiddlewares,
+    controller.closeAccountingPeriodScope.bind(controller),
+  );
+  router.post(
     '/internal/sweep-batches',
     ...internalMutationMiddlewares,
     controller.createSweepBatch.bind(controller),
@@ -275,6 +316,11 @@ export function createRouter(
     '/internal/sweep-batches/:batchId/approve',
     ...internalMutationMiddlewares,
     controller.approveSweepBatch.bind(controller),
+  );
+  router.post(
+    '/internal/sweep-batches/:batchId/void',
+    ...internalMutationMiddlewares,
+    controller.voidSweepBatch.bind(controller),
   );
   router.post(
     '/internal/sweep-batches/:batchId/authorize-exact-execution',

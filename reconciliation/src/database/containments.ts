@@ -28,6 +28,9 @@ export class ReplayedApprovalError extends Error {
   }
 }
 
+/** The last block in which the trade was found wrong. Runs can finish out of chain order. */
+const DIVERGED_BLOCK = `COALESCE((evidence->>'boundaryBlock')::bigint, 0)`;
+
 /** Either the pool or a client bound to an open transaction. */
 type Executor = Pool | PoolClient;
 
@@ -149,7 +152,8 @@ export async function openContainment(
           qualifying_codes = (
             SELECT ARRAY(SELECT DISTINCT unnest(qualifying_codes || $3::text[]) ORDER BY 1)
           ),
-          evidence = $4::jsonb,
+          evidence = CASE WHEN ${DIVERGED_BLOCK} > ($4::jsonb->>'boundaryBlock')::bigint
+                          THEN evidence ELSE $4::jsonb END,
           observation_count = observation_count + 1,
           last_observed_run_key = $2,
           last_observed_at = (NOW() AT TIME ZONE 'UTC'),
@@ -176,11 +180,13 @@ export async function openContainment(
  * clean comparison after it persists all findings the run will sign. A copied
  * qualifying finding still prevents clearance. A later eligible run can replace
  * a previously contradicted clearance while its signed evidence stays intact.
+ * A run that read the chain before the last divergence clears nothing, also when it finishes later.
  */
 export async function recordCleanReconciliation(
   input: {
     tradeId: string;
     runKey: string;
+    boundaryBlock: number;
   },
   executor: Executor = pool,
 ): Promise<TradeContainmentRow | null> {
@@ -194,6 +200,7 @@ export async function recordCleanReconciliation(
          updated_at = (NOW() AT TIME ZONE 'UTC')
      WHERE c.trade_id = $1
        AND c.opened_run_key <> $2
+       AND ${DIVERGED_BLOCK} <= $4::bigint
        AND c.last_observed_run_key IS DISTINCT FROM $2
        AND NOT EXISTS (
          SELECT 1 FROM reconcile_drifts d
@@ -208,7 +215,7 @@ export async function recordCleanReconciliation(
          ))
        )
      RETURNING *, ${CONTAINMENT_DATES}`,
-    [input.tradeId, input.runKey, [...QUALIFYING_DISCREPANCY_CODES]],
+    [input.tradeId, input.runKey, [...QUALIFYING_DISCREPANCY_CODES], input.boundaryBlock],
   );
 
   return result.rows[0] ?? null;
@@ -221,7 +228,8 @@ export async function recordCleanReconciliation(
  * that was never checked from one that was checked and found missing. The
  * observation itself is only written when the trade was actually read as
  * paused: a failed read, or a read that came back unpaused, must not look like
- * evidence that the on-chain half of the containment is in place.
+ * evidence that the on-chain half of the containment is in place. A pause read before the last divergence
+ * is no evidence either, and a late older read never replaces a newer one.
  */
 export async function recordPauseObservation(
   observation: TradePauseObservation,
@@ -230,8 +238,10 @@ export async function recordPauseObservation(
   await executor.query(
     `UPDATE reconcile_trade_containments
      SET pause_last_checked_at = (NOW() AT TIME ZONE 'UTC'),
-         pause_observed_at = CASE WHEN $2 THEN (NOW() AT TIME ZONE 'UTC') ELSE pause_observed_at END,
-         pause_observed_block = CASE WHEN $2 THEN $3::bigint ELSE pause_observed_block END,
+         pause_observed_at = CASE WHEN $2 AND $3::bigint >= ${DIVERGED_BLOCK}
+           THEN (NOW() AT TIME ZONE 'UTC') ELSE pause_observed_at END,
+         pause_observed_block = CASE WHEN $2 AND $3::bigint >= ${DIVERGED_BLOCK}
+           THEN GREATEST(pause_observed_block, $3::bigint) ELSE pause_observed_block END,
          updated_at = (NOW() AT TIME ZONE 'UTC')
      WHERE trade_id = $1
        AND state <> 'RELEASED'`,
@@ -263,7 +273,7 @@ export async function releaseContainment(
     evidence: GovernedUnpauseEvidence;
     expected: Pick<
       TradeContainmentRow,
-      'incident_reference' | 'episode' | 'cleared_run_key'
+      'incident_reference' | 'episode' | 'cleared_run_key' | 'pause_observed_block'
     > | null;
   },
   executor: Executor = pool,
@@ -280,6 +290,7 @@ export async function releaseContainment(
            AND state = 'RECONCILED_PENDING_APPROVAL'
            AND pause_observed_at IS NOT NULL
            AND incident_reference = $13 AND episode = $14 AND cleared_run_key = $15
+           AND pause_observed_block = $16::bigint AND pause_observed_block < $5::bigint
          FOR UPDATE
        ), spent AS (
          INSERT INTO reconcile_spent_unpause_approvals (
@@ -322,6 +333,7 @@ export async function releaseContainment(
         input.expected.incident_reference,
         input.expected.episode,
         input.expected.cleared_run_key,
+        input.expected.pause_observed_block,
       ],
     );
 

@@ -34,6 +34,7 @@ export function projectSettlementTrade(
     settlementChannel: handoff.settlementChannel,
     displayCurrency: handoff.displayCurrency,
     displayAmount: handoff.displayAmount,
+    exactAmounts: handoff.exactAmounts,
     executionStatus: handoff.executionStatus,
     reconciliationStatus: handoff.reconciliationStatus,
     callbackStatus: handoff.callbackStatus,

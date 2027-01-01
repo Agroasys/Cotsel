@@ -127,11 +127,16 @@ production finding block the gate.
 
 The dependency gate recognizes the following exact-source repairs. New findings still fail closed.
 
-- `ws` resolves to patched 7.5.14 or 8.23.0 within its existing major version.
+- `ws` resolves to patched 7.5.16 or 8.23.4 within its existing major version.
 - `cross-spawn` resolves to 7.1.1 for GHSA-w3gc-668g-rf8f.
-- The affected `minimatch` 11.x toolchain resolves to 11.0.10 for GHSA-3924-r96c-gp9w.
+- The affected `minimatch` 11.x toolchain resolves to 11.0.25 for GHSA-3924-r96c-gp9w and GHSA-p9q2-3w37-w9wr.
 - `minimatch` 9.0.9, 10.2.5 and 10.2.6 retain their public APIs. Their patches backport literal escaping from published 11.0.8 for GHSA-c859-jr93-m5j4.
 - Pattern preprocessing rejects amplification beyond its configured bound. It does not silently truncate matching alternatives.
+- `js-yaml` resolves to 3.15.3 or 4.3.3 on the affected major lines for GHSA-2xrw-5p2q-h55j.
+- The development tools use patched `glob` 10.5.0 and 13.0.6. Both module formats
+  [escape matched directory names](https://github.com/isaacs/node-glob/commit/dd6000d3dcf3abdaf8eee039974d06520398b709)
+  and [check ignored directories along literal paths](https://github.com/isaacs/node-glob/commit/cfe7176472407aee0ea8f46c72a7f9617bbd62a8).
+  The compatibility tests cover GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3.
 - `glob` 13.0.6 bounds ignore expansion at 10,000 alternatives for GHSA-qxr8-q827-836c.
 - GHSA-c6wh-w8c3-cv3g includes six installed `glob` versions in its scanner range.
   Their hash-verified ignore implementations predate the root-prefix construction

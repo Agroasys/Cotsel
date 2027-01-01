@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
  */
 import { createPostgresNonceStore } from '@agroasys/shared-auth';
 import { pool } from '../connection';
+import { ORDER_V2_FEE_CURSOR } from '../../core/ingestionCursors';
 
 const INGESTION_CURSOR_NAME = 'trade_events';
 const serviceAuthNonceStore = createPostgresNonceStore({
@@ -43,28 +44,68 @@ export async function getIngestionWatermark(
   return 0;
 }
 
+/** The evidence of every fee that left the chain, for the version whose blocks this cursor reads. */
+const lossesOf = (cursorName: string) => `
+  treasury_chain_reorg_events loss
+  LEFT JOIN treasury_ledger_entries lost ON lost.id = loss.ledger_entry_id
+  WHERE (loss.order_v2_fee_event_id IS NOT NULL OR lost.order_v2_fee_event_id IS NOT NULL)
+        = (${cursorName} = '${ORDER_V2_FEE_CURSOR}')`;
+
+/** Where a run of the ingestion starts. */
+export interface IngestionCursor {
+  blockNumber: number;
+  losses: number;
+}
+
+const COUNT_LOSSES = `SELECT count(*)::int AS count FROM ${lossesOf('$1')}`;
+
+export async function readIngestionCursor(cursorName: string): Promise<IngestionCursor> {
+  // Counted first. A loss between the two reads then stops the run, which is safe.
+  const losses = await pool.query<{ count: number }>(COUNT_LOSSES, [cursorName]);
+  return {
+    losses: losses.rows[0].count,
+    blockNumber: await getIngestionWatermark(cursorName),
+  };
+}
+
 /**
- * `GREATEST` keeps a completed run from moving the watermark backwards, so a
- * run that overlapped a reorganization rewind cannot undo it on the way out.
- * Only `recordLedgerEntryOrphaned` rewinds, and it does so deliberately.
+ * Saves how far a run came, unless a fee left the chain since it started: its blocks must be read again, and the run
+ * may have passed them. A loss writes the cursor as its last step, so it and this function wait for each other.
  */
-export async function setIngestionWatermark(
+export async function advanceIngestionCursor(
+  cursorName: string,
+  started: IngestionCursor,
   nextBlockNumber: number,
-  cursorName: string = INGESTION_CURSOR_NAME,
-  lastIngestedThroughBlockNumber: number | null = null,
+  lastIngestedThroughBlockNumber: number | null,
 ): Promise<void> {
-  await pool.query(
-    `INSERT INTO treasury_ingestion_state (
-       cursor_name, next_block_number, last_ingested_through_block_number, updated_at
-     )
-     VALUES ($1, $2, $3, NOW())
-     ON CONFLICT (cursor_name)
-     DO UPDATE SET
-       next_block_number = GREATEST(treasury_ingestion_state.next_block_number, EXCLUDED.next_block_number),
-       last_ingested_through_block_number = COALESCE(EXCLUDED.last_ingested_through_block_number, treasury_ingestion_state.last_ingested_through_block_number),
-       updated_at = NOW()`,
-    [cursorName, nextBlockNumber, lastIngestedThroughBlockNumber],
-  );
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const cursor = await client.query<{ next_block_number: number }>(
+      'SELECT next_block_number FROM treasury_ingestion_state WHERE cursor_name = $1 FOR UPDATE',
+      [cursorName],
+    );
+    const losses = await client.query<{ count: number }>(COUNT_LOSSES, [cursorName]);
+    if (
+      cursor.rows[0]?.next_block_number !== started.blockNumber ||
+      losses.rows[0].count !== started.losses
+    )
+      throw new Error('Blocks must be read again, because the chain or the cursor changed');
+    await client.query(
+      `UPDATE treasury_ingestion_state
+       SET next_block_number = $2,
+           last_ingested_through_block_number = COALESCE($3, last_ingested_through_block_number),
+           updated_at = NOW()
+       WHERE cursor_name = $1`,
+      [cursorName, nextBlockNumber, lastIngestedThroughBlockNumber],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function consumeServiceAuthNonce(
@@ -87,6 +128,8 @@ export interface IngestionCursorState {
   cursorName: string;
   nextBlockNumber: number;
   lastIngestedThroughBlockNumber: number | null;
+  /** The finalized height at which the newest loss of a fee was seen. Null when none was ever lost. */
+  lossSeenAtBlockNumber: number | null;
   lastAttemptAt: Date | null;
   lastSuccessAt: Date | null;
   lastBlockedReason: string | null;
@@ -98,6 +141,7 @@ type IngestionCursorStateRow = {
   cursor_name: string;
   next_block_number: number;
   last_ingested_through_block_number: number | null;
+  loss_seen_at_block_number: number | null;
   last_attempt_at: Date | null;
   last_success_at: Date | null;
   last_blocked_reason: string | null;
@@ -109,12 +153,16 @@ export async function listIngestionCursorStates(
   cursorNames: string[],
   executor: Pick<Pool | PoolClient, 'query'> = pool,
 ): Promise<IngestionCursorState[]> {
+  // Writers store database-local wall times. Cast in the same database zone so pg
+  // does not interpret the legacy timestamps in the Node process time zone.
   const result = await executor.query<IngestionCursorStateRow>(
     `SELECT cursor_name,
             next_block_number,
             last_ingested_through_block_number,
-            last_attempt_at,
-            last_success_at,
+            (SELECT max(GREATEST(loss.block_number, loss.stable_block_number))
+             FROM ${lossesOf('cursor_name')}) AS loss_seen_at_block_number,
+            last_attempt_at::timestamptz AS last_attempt_at,
+            last_success_at::timestamptz AS last_success_at,
             last_blocked_reason,
             last_partial_reason,
             consecutive_failure_count
@@ -133,6 +181,8 @@ export async function listIngestionCursorStates(
       row.last_ingested_through_block_number === null
         ? null
         : Number(row.last_ingested_through_block_number),
+    lossSeenAtBlockNumber:
+      row.loss_seen_at_block_number === null ? null : Number(row.loss_seen_at_block_number),
     lastAttemptAt: row.last_attempt_at,
     lastSuccessAt: row.last_success_at,
     lastBlockedReason: row.last_blocked_reason,

@@ -34,6 +34,20 @@ describe('evaluateReadiness', () => {
     expect(JSON.stringify(result)).not.toMatch(/secret|rpc\.example|ECONNREFUSED/);
   });
 
+  test('tells a dependency that is not the reviewed one from one that does not answer', async () => {
+    const failing = (properties) => async () => {
+      throw Object.assign(new Error('https://rpc.example/key'), properties);
+    };
+    const { ready, dependencies } = await evaluateReadiness([
+      { name: 'other', check: failing({ readinessReason: 'mismatch' }), required: false },
+      { name: 'down', check: failing({}), required: false },
+      { name: 'odd', check: failing({ readinessReason: 'rpc.example' }), required: false },
+    ]);
+
+    expect(ready).toBe(true);
+    expect(dependencies.map(({ reason }) => reason)).toEqual(['mismatch', 'failed', 'failed']);
+  });
+
   test('reports optional failures without failing readiness', async () => {
     const result = await evaluateReadiness([
       { name: 'postgres', check: async () => {} },

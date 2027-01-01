@@ -3,6 +3,7 @@
  */
 import { strict as assert } from 'assert';
 import { getAddress } from 'ethers';
+import { isCodehash } from '@agroasys/sdk';
 import { calculateGaslessExecutorCapacityPolicy } from '../core/gaslessExecutorCapacityPolicy';
 import type { GatewayConfig } from './gatewayConfig';
 import {
@@ -10,6 +11,7 @@ import {
   validateGaslessSignerCustodyConfig,
 } from './gaslessSignerCustodyMode';
 import {
+  assertAddress,
   assertPrivateKey,
   envBigInt,
   envBool,
@@ -21,6 +23,10 @@ import {
 type GaslessGatewayConfig = Pick<
   GatewayConfig,
   | 'newTradeIntakePaused'
+  | 'orderEscrowV2Address'
+  | 'orderEscrowV2Codehash'
+  | 'orderEscrowV2DeploymentBlock'
+  | 'orderV2OracleServiceId'
   | 'gaslessExecutionEnabled'
   | 'gaslessExecutorPrivateKey'
   | 'gaslessSignerCustodyMode'
@@ -210,7 +216,31 @@ export function loadGaslessEnvironment({
     }
   }
 
+  const orderEscrowV2Address = optionalEnv('GATEWAY_ORDER_ESCROW_V2_ADDRESS');
+  const orderEscrowV2Codehash = optionalEnv('GATEWAY_ORDER_ESCROW_V2_CODEHASH')?.toLowerCase();
+  assert(
+    Boolean(orderEscrowV2Address) === Boolean(orderEscrowV2Codehash) &&
+      (!orderEscrowV2Codehash || isCodehash(orderEscrowV2Codehash)),
+    'GATEWAY_ORDER_ESCROW_V2_ADDRESS needs GATEWAY_ORDER_ESCROW_V2_CODEHASH, the 32-byte hash of its reviewed code',
+  );
+  // Without a start block nobody would notice a withdrawal that this Gateway did not prepare.
+  const orderEscrowV2DeploymentBlock = optionalEnv('GATEWAY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK');
+  assert(
+    Boolean(orderEscrowV2Address) === Boolean(orderEscrowV2DeploymentBlock) &&
+      (!orderEscrowV2DeploymentBlock ||
+        (/^[1-9]\d*$/.test(orderEscrowV2DeploymentBlock) &&
+          Number.isSafeInteger(Number(orderEscrowV2DeploymentBlock)))),
+    'GATEWAY_ORDER_ESCROW_V2_ADDRESS needs GATEWAY_ORDER_ESCROW_V2_DEPLOYMENT_BLOCK, the block of its deployment',
+  );
   return {
+    orderV2OracleServiceId: optionalEnv('GATEWAY_ORDER_V2_ORACLE_SERVICE_ID'),
+    orderEscrowV2Address: orderEscrowV2Address
+      ? assertAddress('GATEWAY_ORDER_ESCROW_V2_ADDRESS', orderEscrowV2Address)
+      : undefined,
+    orderEscrowV2Codehash,
+    orderEscrowV2DeploymentBlock: orderEscrowV2DeploymentBlock
+      ? Number(orderEscrowV2DeploymentBlock)
+      : undefined,
     newTradeIntakePaused: envBool('GATEWAY_NEW_TRADE_INTAKE_PAUSED', true),
     gaslessExecutionEnabled,
     gaslessExecutorPrivateKey,

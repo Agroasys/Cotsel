@@ -3,6 +3,7 @@ import { enqueueCreateTradeCommand } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { queueFilters, queueOrder } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'node:util';
@@ -21,6 +22,7 @@ import {
 import {
   ASSET_AMOUNT_SPEC,
   DISPLAY_AMOUNT_SPEC,
+  exactSettlementAmounts,
   assertSameMonetaryIntent,
   parseOptionalSettlementAmount,
   parseSettlementAmount,
@@ -150,6 +152,7 @@ function mapHandoffRow(row: SettlementHandoffRow): SettlementHandoffRecord {
       row.assetAmount === null
         ? null
         : storedSettlementAmountToNumber(row.assetAmount, 'assetAmount', ASSET_AMOUNT_SPEC),
+    exactAmounts: exactSettlementAmounts(row),
     ricardianHash: row.ricardianHash,
     externalReference: row.externalReference,
     metadata: row.metadata || {},
@@ -197,11 +200,15 @@ function mapEventRow(row: SettlementExecutionEventRow): SettlementExecutionEvent
 }
 
 function buildHandoffFilterClause(
-  input: Pick<ListSettlementHandoffsInput, 'tradeId' | 'reconciliationStatus' | 'executionStatus'>,
+  input: Pick<
+    ListSettlementHandoffsInput,
+    'queue' | 'tradeId' | 'reconciliationStatus' | 'executionStatus'
+  >,
 ): { clause: string; params: string[] } {
   const filters: string[] = [];
   const params: string[] = [];
 
+  if (input.queue) filters.push(queueFilters[input.queue]);
   if (input.tradeId) {
     params.push(input.tradeId);
     filters.push(`trade_id = $${params.length}`);
@@ -563,7 +570,7 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
              ${HANDOFF_COLUMNS}
            FROM settlement_handoffs
            ${clause}
-           ORDER BY updated_at DESC, handoff_id DESC
+           ORDER BY ${input.queue ? queueOrder : 'updated_at DESC, handoff_id DESC'}
            LIMIT $${params.length + 1}
            OFFSET $${params.length + 2}`,
           [...params, String(input.limit), String(input.offset)],

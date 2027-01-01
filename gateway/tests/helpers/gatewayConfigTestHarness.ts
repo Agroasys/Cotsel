@@ -3,7 +3,7 @@
  */
 import path from 'path';
 
-const BASE_ENV: Record<string, string> = {
+export const BASE_ENV: Record<string, string> = {
   PORT: '3600',
   DB_HOST: 'localhost',
   DB_PORT: '5432',

@@ -4,9 +4,8 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
-import { exactTreasurySweepAvailable } from '../core/treasuryExactSweep';
 import { TreasuryReadReader } from '../core/treasuryReadService';
-import { TreasuryWorkflowClient } from '../core/treasuryWorkflowService';
+import type { TreasuryWorkflowClient } from '../core/treasuryWorkflowTypes';
 import { GatewayError } from '../errors';
 import {
   createAuthenticationMiddleware,
@@ -25,9 +24,12 @@ import {
   parseOptionalString,
   parsePositiveInt,
   parseRequiredString,
+  parseSettlementScope,
   type TreasuryAuditPayload,
 } from './treasuryRequest';
 import { createTreasuryWriteGuards } from './treasuryGuards';
+import { registerTreasuryExactSweepRoutes } from './treasuryExactSweep';
+import { registerTreasuryOrderV2Routes } from './treasuryOrderV2';
 import type { AuditLogStore } from '../core/auditLogStore';
 
 export interface TreasuryRouterOptions {
@@ -96,6 +98,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
         parsePositiveInt(req.params.periodId, 'periodId'),
         {
           format,
+          scope: parseSettlementScope(req.query.scope),
           requestContext: req.requestContext,
         },
       );
@@ -203,12 +206,13 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     }
   });
 
+  const guards = createTreasuryWriteGuards(options.config, options.auditLogStore);
   const {
     requireTreasuryPrepare,
     requireTreasuryApprove,
     requireTreasuryExecuteMatch,
     requireTreasuryClose,
-  } = createTreasuryWriteGuards(options.config, options.auditLogStore);
+  } = guards;
   const assertAuthorizedTreasurySigner = (
     req: Request,
     actionClass: 'treasury_approve' | 'treasury_execute' | 'treasury_close' | 'governance',
@@ -296,7 +300,11 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
   );
 
   router.post(
-    '/treasury/accounting-periods/:periodId/close',
+    [
+      '/treasury/accounting-periods/:periodId/close',
+      // One settlement version can close while the other cannot yet. The period itself stays open.
+      '/treasury/accounting-periods/:periodId/scopes/:scope/close',
+    ],
     ...requireTreasuryClose,
     async (req, res, next) => {
       try {
@@ -322,6 +330,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
             },
             audit: parseAudit(body.audit),
           },
+          parseSettlementScope(req.params.scope),
         );
 
         res.status(200).json(successResponse(result));
@@ -465,157 +474,12 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     },
   );
 
-  router.get(
-    '/treasury/sweep-batches/:batchId/execution-capability',
-    requireTreasuryCapability('treasury:execute_match'),
-    async (req, res, next) => {
-      try {
-        parsePositiveInt(req.params.batchId, 'batchId');
-        const available = await exactTreasurySweepAvailable(options.config);
-        res.status(200).json(successResponse({ available }));
-      } catch (error) {
-        next(error);
-      }
-    },
-  );
-
-  router.post(
-    '/treasury/sweep-batches/:batchId/prepare-execution',
-    ...requireTreasuryExecuteMatch,
-    async (req, res, next) => {
-      try {
-        const body = parseObject(req.body, 'body') as TreasuryAuditPayload & {
-          emergencyAction?: unknown;
-        };
-        const { emergencyAction } = body;
-        if (
-          emergencyAction !== undefined &&
-          emergencyAction !== 'approve' &&
-          emergencyAction !== 'execute'
-        ) {
-          throw new GatewayError(400, 'VALIDATION_ERROR', 'Invalid emergency Treasury action');
-        }
-        if (
-          emergencyAction &&
-          !req.gatewayPrincipal?.operatorActionCapabilities.includes('governance:write')
-        ) {
-          throw new GatewayError(
-            403,
-            'FORBIDDEN',
-            'Governance capability is required for emergency sweeps',
-          );
-        }
-        const actionClass = emergencyAction ? 'governance' : 'treasury_execute';
-        const binding = assertAuthorizedTreasurySigner(
-          req,
-          actionClass,
-          'Preparing exact Treasury sweep',
-        );
-        if (!options.treasuryWorkflowService.prepareExactSweep) {
-          throw new GatewayError(
-            409,
-            'CONFLICT',
-            'Exact Treasury sweep preparation is unavailable',
-          );
-        }
-        const result = await options.treasuryWorkflowService.prepareExactSweep(
-          parsePositiveInt(req.params.batchId, 'batchId'),
-          options.config,
-          {
-            requestContext: req.requestContext,
-            route: req.originalUrl || req.path,
-            method: req.method,
-            sessionReference: req.gatewayPrincipal!.sessionReference,
-            session: req.gatewayPrincipal!.session,
-            signerPolicy: {
-              required: true,
-              result: 'authorized',
-              actionClass,
-              binding,
-            },
-            audit: parseAudit(body.audit, true),
-          },
-          ...(emergencyAction ? ([emergencyAction] as const) : []),
-        );
-        res.status(200).json(successResponse(result));
-      } catch (error) {
-        next(error);
-      }
-    },
-  );
-
-  router.post(
-    '/treasury/sweep-batches/:batchId/resolve-execution',
-    ...requireTreasuryExecuteMatch,
-    async (req, res, next) => {
-      try {
-        const body = parseObject(req.body, 'body');
-        const { batchReference, approvalIntentHash } = body;
-        if (typeof batchReference !== 'string' || !/^0x[0-9a-f]{64}$/i.test(batchReference)) {
-          throw new GatewayError(400, 'VALIDATION_ERROR', 'A valid batch reference is required');
-        }
-        if (!options.treasuryWorkflowService.resolveExactSweep) {
-          throw new GatewayError(
-            503,
-            'UPSTREAM_UNAVAILABLE',
-            'Exact sweep recovery is unavailable',
-          );
-        }
-        let approval;
-        let binding;
-        if (approvalIntentHash !== undefined) {
-          if (
-            typeof approvalIntentHash !== 'string' ||
-            !/^0x[0-9a-f]{64}$/i.test(approvalIntentHash)
-          ) {
-            throw new GatewayError(
-              400,
-              'VALIDATION_ERROR',
-              'Invalid emergency Treasury approval reference',
-            );
-          }
-          binding = assertAuthorizedTreasurySigner(
-            req,
-            'governance',
-            'Resolving emergency Treasury approval',
-          );
-          approval = {
-            intentHash: approvalIntentHash.toLowerCase(),
-            signerWallet: binding.walletAddress,
-          };
-        }
-        const result = await options.treasuryWorkflowService.resolveExactSweep(
-          parsePositiveInt(req.params.batchId, 'batchId'),
-          batchReference.toLowerCase(),
-          {
-            requestContext: req.requestContext,
-            route: req.originalUrl || req.path,
-            method: req.method,
-            sessionReference: req.gatewayPrincipal!.sessionReference,
-            session: req.gatewayPrincipal!.session,
-            ...(binding
-              ? {
-                  signerPolicy: {
-                    required: true,
-                    result: 'authorized',
-                    actionClass: 'governance',
-                    binding,
-                  },
-                }
-              : {}),
-            audit: {
-              reason: 'Verify unresolved Treasury sweep against finalized chain state',
-              ticketRef: batchReference,
-            },
-          },
-          ...(approval ? ([approval] as const) : []),
-        );
-        res.status(200).json(successResponse(result));
-      } catch (error) {
-        next(error);
-      }
-    },
-  );
+  registerTreasuryExactSweepRoutes(router, {
+    config: options.config,
+    treasuryWorkflowService: options.treasuryWorkflowService,
+    guards,
+    authorizeSigner: assertAuthorizedTreasurySigner,
+  });
 
   router.post(
     '/treasury/sweep-batches/:batchId/match-execution',
@@ -789,6 +653,12 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
       }
     },
   );
+
+  registerTreasuryOrderV2Routes(router, {
+    treasuryWorkflowService: options.treasuryWorkflowService,
+    guards,
+    authorizeSigner: assertAuthorizedTreasurySigner,
+  });
 
   return router;
 }

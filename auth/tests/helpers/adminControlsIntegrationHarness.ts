@@ -271,7 +271,7 @@ export async function startAdminApp(pool: Pool) {
     }),
   );
   app.use('/api/auth/v1', router);
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') {

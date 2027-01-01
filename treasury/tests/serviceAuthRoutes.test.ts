@@ -149,6 +149,7 @@ describe('treasury service-authenticated routes', () => {
       createAccountingPeriod: respond(201, { success: true, route: 'periods' }),
       requestAccountingPeriodClose: respond(200, { success: true, route: 'period-request-close' }),
       closeAccountingPeriod: respond(200, { success: true, route: 'period-close' }),
+      closeAccountingPeriodScope: respond(200, { success: true, route: 'period-scope-close' }),
       listSweepBatches: respond(200, { success: true, data: [] }),
       createSweepBatch: respond(201, { success: true, route: 'batch-create' }),
       getSweepBatch: respond(200, { success: true, data: null }),
@@ -156,6 +157,7 @@ describe('treasury service-authenticated routes', () => {
       addSweepBatchEntry: respond(201, { success: true, route: 'batch-entry' }),
       requestSweepBatchApproval: respond(200, { success: true, route: 'batch-request-approval' }),
       approveSweepBatch: respond(200, { success: true, route: 'batch-approve' }),
+      voidSweepBatch: respond(200, { success: true, route: 'batch-void' }),
       authorizeExactSweep: respond(200, {
         success: true,
         route: 'batch-authorize-exact-execution',
@@ -183,7 +185,7 @@ describe('treasury service-authenticated routes', () => {
     );
 
     await new Promise<void>((resolve) => {
-      server = app.listen(0, () => resolve());
+      server = app.listen(0, '127.0.0.1', () => resolve());
     });
 
     const address = server.address() as AddressInfo;

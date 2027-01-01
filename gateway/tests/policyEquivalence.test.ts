@@ -200,6 +200,7 @@ describe('policy equivalence: settlement.oracle_progression.execute', () => {
             ),
         } as unknown as DownstreamServiceOrchestrator,
         { recordExecutionEvent: jest.fn().mockResolvedValue({}) } as unknown as SettlementService,
+        { getTradeStatus: async () => null, getLatestDecision: async () => null },
         () => new Date(),
         deployment as never,
       );

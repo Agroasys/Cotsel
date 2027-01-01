@@ -60,6 +60,7 @@ export class OperatorSettingsReadService {
   async listAuditFeed(input: {
     eventType?: string;
     actorUserId?: string;
+    requestId?: string;
     limit: number;
     cursor?: string;
   }): Promise<AuditFeedListSnapshot> {

@@ -131,7 +131,12 @@ describePostgres('treasury chain reorganization drill (postgres)', () => {
       logIdentityHash: 'a'.repeat(64),
       stableBlockNumber: STABLE_BLOCK,
     });
-    await queries.setIngestionWatermark(STABLE_BLOCK + 1, 'trade_events', STABLE_BLOCK);
+    await queries.advanceIngestionCursor(
+      'trade_events',
+      await queries.readIngestionCursor('trade_events'),
+      STABLE_BLOCK + 1,
+      STABLE_BLOCK,
+    );
 
     const revocation = await queries.recordLedgerEntryOrphaned({
       ledgerEntryId: entryId,
@@ -173,9 +178,9 @@ describePostgres('treasury chain reorganization drill (postgres)', () => {
     const lifecycle = await queries.getLatestPayoutState(entryId);
     expect(lifecycle?.state).toBe('CANCELLED');
 
-    // Replay at the affected height rather than continuing past it.
+    // The transaction can be back in an earlier block. No earlier fee proves where the chains part.
     const watermark = await queries.getIngestionWatermark('trade_events');
-    expect(watermark).toBe(INGESTED_BLOCK);
+    expect(watermark).toBe(0);
   });
 
   test('re-ingesting the same entry key cannot clear an orphan revocation', async () => {

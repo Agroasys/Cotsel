@@ -8,7 +8,7 @@ import type { LedgerEntryForExport } from '../src/database/queries/ledger';
 import type { TreasuryEntryEligibility } from '../src/types';
 import type { TreasuryEligibilityService } from '../src/core/exportEligibility';
 import type { SnapshotEligibilityContext } from '../src/core/exportEligibilityContext';
-import type { TradeReconciliationGate } from '../src/core/reconciliationGate';
+import type { TradeReconciliationGate } from '../src/core/reconciliationGateTypes';
 import type { ChainCanonicalityVerifier } from '../src/core/chainCanonicality';
 import { freshIngestion } from './helpers/ingestionFreshness';
 import { assertEligibleSnapshotPages } from './helpers/assertSnapshotPages';
@@ -211,7 +211,7 @@ describePostgres('treasury export snapshot migration', () => {
         const client = await servicePool.connect();
         try {
           await client.query('BEGIN');
-          const matches = await capturedSourcesMatch(client, job.id, 2, cutoff);
+          const matches = await capturedSourcesMatch(client, job.id, 2, cutoff, 'V1');
           await client.query('COMMIT');
           return matches;
         } finally {
@@ -223,15 +223,15 @@ describePostgres('treasury export snapshot migration', () => {
       const writer = await pool.connect();
       try {
         await verification.query('BEGIN');
-        const before = await readSourceGeneration(verification);
-        expect(await capturedSourcesMatch(verification, job.id, 2, cutoff)).toBe(true);
+        const before = await readSourceGeneration(verification, 'V2');
+        expect(await capturedSourcesMatch(verification, job.id, 2, cutoff, 'V1')).toBe(true);
         await writer.query("SET lock_timeout = '100ms'");
         // Expensive comparison holds no financial write lock. Even a no-op write
         // advances the nontransactional fence and invalidates publication.
         await writer.query(
           'UPDATE treasury_ledger_entries SET trade_id=trade_id WHERE id=(SELECT min(id) FROM treasury_ledger_entries)',
         );
-        expect(await readSourceGeneration(verification)).not.toBe(before);
+        expect(await readSourceGeneration(verification, 'V2')).not.toBe(before);
         await verification.query('COMMIT');
       } finally {
         await verification.query('ROLLBACK');

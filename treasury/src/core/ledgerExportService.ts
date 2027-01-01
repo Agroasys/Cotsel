@@ -17,6 +17,12 @@ export interface LedgerExportReader {
   loadCandidates: typeof getLedgerEntriesForExport;
 }
 
+/** `complete` speaks about version 1 only, so the page names its scope and what it leaves out. */
+export interface LedgerExportPage<TEntry> extends ExportPage<TEntry> {
+  scope: 'V1';
+  omittedOrderV2: Awaited<ReturnType<typeof getLedgerExportSnapshot>>['omittedOrderV2'];
+}
+
 const defaultReader: LedgerExportReader = {
   loadSnapshot: getLedgerExportSnapshot,
   loadCandidates: getLedgerEntriesForExport,
@@ -33,8 +39,8 @@ export async function loadLedgerExportPage<TEntry extends AnnotatedLedgerEntry>(
   request: ExportRequest,
   annotate: (entries: LedgerEntryForExport[]) => Promise<TEntry[]>,
   reader: LedgerExportReader = defaultReader,
-): Promise<ExportPage<TEntry>> {
-  const [snapshot, candidatePage] = await Promise.all([
+): Promise<LedgerExportPage<TEntry>> {
+  const [{ omittedOrderV2, ...snapshot }, candidatePage] = await Promise.all([
     reader.loadSnapshot(request.cutoff),
     reader.loadCandidates({
       cutoff: request.cutoff,
@@ -45,7 +51,7 @@ export async function loadLedgerExportPage<TEntry extends AnnotatedLedgerEntry>(
 
   const annotated = await annotate(candidatePage.entries);
 
-  return buildExportPage({
+  const page = buildExportPage({
     request,
     snapshot,
     candidates: annotated,
@@ -54,4 +60,5 @@ export async function loadLedgerExportPage<TEntry extends AnnotatedLedgerEntry>(
     readAmountRaw: (entry) => entry.amount_raw,
     readCursor: (entry) => ({ createdAt: new Date(entry.created_at), id: entry.id }),
   });
+  return { scope: 'V1', omittedOrderV2, ...page };
 }

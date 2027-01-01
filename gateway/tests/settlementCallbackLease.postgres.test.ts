@@ -33,14 +33,21 @@ suite('PostgreSQL settlement callback delivery leases', () => {
           requestId: input.requestId,
         });
         const id = callbackDelivery.deliveryId;
-        const at = new Date().toISOString();
-        await store.markCallbackDelivering(
-          id,
-          'expired',
-          at,
-          new Date(Date.now() + 100).toISOString(),
+        // Both the claim and its expiry precede database time. The stale
+        // completion alone would satisfy the lease check without clock_timestamp().
+        const { rows } = await database.runtime!.query<{ claimed: Date; expired: Date }>(
+          `UPDATE settlement_callback_deliveries
+           SET next_attempt_at = NOW() - INTERVAL '3 minutes'
+           WHERE delivery_id = $1 AND status = 'pending'
+           RETURNING NOW() - INTERVAL '2 minutes' AS claimed,
+                     NOW() - INTERVAL '1 minute' AS expired`,
+          [id],
         );
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(rows).toHaveLength(1);
+        const at = rows[0].claimed.toISOString();
+        const expiresAt = rows[0].expired.toISOString();
+        const claimed = await store.markCallbackDelivering(id, 'expired', at, expiresAt);
+        expect(claimed).toMatchObject({ leaseOwner: 'expired', leaseExpiresAt: expiresAt });
         const result =
           outcome === 'delivered'
             ? await store.markCallbackDelivered(id, 'expired', at, 202)

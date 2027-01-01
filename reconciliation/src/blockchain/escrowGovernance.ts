@@ -214,7 +214,7 @@ export class EscrowGovernanceReader {
     const binding = bindings
       .filter((entry) => entry.index < unpauseIndex)
       .sort((first, second) => second.index - first.index)[0];
-    if (binding) return this.readSameBlockProposal(binding, receipt, expectedNonce);
+    if (binding) return this.readSameBlockProposal(binding, receipt, block, expectedNonce);
 
     const [parent, snapshot] = await Promise.all([
       this.provider.getBlock(block.number - 1),
@@ -236,6 +236,7 @@ export class EscrowGovernanceReader {
       scope: Number(proposal.scope),
       tradeId: proposal.tradeId.toString(),
       incidentRef: proposal.incidentRef,
+      createdAt: Number(proposal.createdAt),
       executed: true,
     };
   }
@@ -282,6 +283,7 @@ export class EscrowGovernanceReader {
         scope: Number(decoded.args.scope),
         tradeId: (decoded.args.tradeId as bigint).toString(),
         incidentRef: decoded.args.incidentRef,
+        createdAt: block.timestamp,
         executed: true,
         legacyApprovalOrder: true,
       };
@@ -318,6 +320,7 @@ export class EscrowGovernanceReader {
       scope: Number(proposal.scope),
       tradeId: (proposal.tradeId as bigint).toString(),
       incidentRef: proposal.incidentRef,
+      createdAt: Number(proposal.createdAt),
       executed: true,
       legacyApprovalOrder: true,
     };
@@ -326,6 +329,7 @@ export class EscrowGovernanceReader {
   private async readSameBlockProposal(
     binding: Log,
     execution: TransactionReceipt,
+    block: Block,
     expectedNonce: bigint | undefined,
   ): Promise<OnchainUnpauseProposal> {
     const proposalReceipt =
@@ -356,6 +360,7 @@ export class EscrowGovernanceReader {
       scope: Number(proposed.args.scope),
       tradeId: (proposed.args.tradeId as bigint).toString(),
       incidentRef: proposed.args.incidentRef,
+      createdAt: block.timestamp,
       executed: true,
     };
   }

@@ -42,6 +42,7 @@ describe('Gateway owning factory retirement dependency wiring', () => {
         { getHandoff: jest.fn() } as never,
         jest.fn(),
         {} as never,
+        jest.fn(),
         dependency,
       );
       expect(service).not.toBeNull();

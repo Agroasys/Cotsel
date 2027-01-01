@@ -54,12 +54,19 @@ export const config: GatewayConfig = {
   allowInsecureDownstreamAuth: true,
 };
 
+function fixtureExpiry() {
+  const expiry = Date.now() + 10 * 60 * 1000;
+  return {
+    expiresAt: new Date(expiry).toISOString(),
+    authorizationDeadline: Math.floor(expiry / 1000),
+  };
+}
+
 export function buildCreateTradeInput(
   handoffId: string,
   label: string,
 ): GaslessCreateTradeExecutionInput {
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  const authorizationDeadline = Math.floor(Date.now() / 1000) + 10 * 60;
+  const { expiresAt, authorizationDeadline } = fixtureExpiry();
   const buyerAddress = '0x0000000000000000000000000000000000000200';
   const payload = {
     action: 'create_trade' as const,
@@ -105,8 +112,7 @@ export function buildUserActionInput(
   action: GaslessUserAction,
   label: string,
 ): GaslessUserActionExecutionInput {
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  const authorizationDeadline = Math.floor(Date.now() / 1000) + 10 * 60;
+  const { expiresAt, authorizationDeadline } = fixtureExpiry();
   const payload = {
     action,
     handoffId: `handoff-${label}`,

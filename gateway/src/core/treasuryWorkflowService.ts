@@ -2,180 +2,36 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { AuditLogStore } from './auditLogStore';
-import type { AuthSession, SignerActionClass, SignerAuthorization } from './authSessionClient';
+import type { AuthSession } from './authSessionClient';
 import { GatewayError } from '../errors';
 import type { RequestContext } from '../middleware/requestContext';
-import { resolveGatewayActorKey, type AuthorizedSignerBinding } from '../middleware/auth';
+import { resolveGatewayActorKey } from '../middleware/auth';
 import type { Pool } from 'pg';
+import { HELD_ORDER_EXECUTION, type OrderExecutionGate } from '@agroasys/sdk';
 import {
   readExactSweepResolution,
   readExactTreasuryExecutionEvidence,
   type EmergencyApprovalResolution,
 } from './treasuryPreparationEvidence';
 import type { GatewayConfig } from '../config/gatewayConfig';
-import { buildExactTreasurySweep, type EmergencySweepAction } from './treasuryExactSweep';
+import {
+  buildExactTreasurySweep,
+  exactTreasurySweepAvailable,
+  type EmergencySweepAction,
+} from './treasuryExactSweep';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
+import type {
+  OrderV2ResolutionInput,
+  SettlementScope,
+  TreasuryWorkflowClient,
+  TreasuryWorkflowMutationContext,
+} from './treasuryWorkflowTypes';
 
 import {
   assertRecord,
   buildTreasuryMetadata,
   parseTreasuryResponse,
 } from './treasuryWorkflowSupport';
-
-export interface TreasuryWorkflowAuditInput {
-  reason: string;
-  ticketRef: string;
-  evidenceReferences?: string[];
-  metadata?: Record<string, unknown>;
-}
-
-export interface TreasuryWorkflowReader {
-  listAccountingPeriods(query: {
-    status?: string;
-    limit: number;
-    offset: number;
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
-  }): Promise<unknown>;
-  listSweepBatches(query: {
-    accountingPeriodId?: number;
-    status?: string;
-    limit: number;
-    offset: number;
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
-  }): Promise<unknown>;
-  listEntryAccounting(query: {
-    accountingState?: string;
-    accountingPeriodId?: number;
-    sweepBatchId?: number;
-    tradeId?: string;
-    limit: number;
-    offset: number;
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
-  }): Promise<unknown>;
-  getSweepBatch(
-    batchId: number,
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>,
-  ): Promise<unknown>;
-  getEntryAccounting(
-    entryId: number,
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>,
-  ): Promise<unknown>;
-  getAccountingPeriodRollforward(
-    periodId: number,
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>,
-  ): Promise<unknown>;
-  getAccountingPeriodClosePacket(
-    periodId: number,
-    query: {
-      format?: 'json' | 'markdown';
-      requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
-    },
-  ): Promise<unknown>;
-  getSweepBatchTrace(
-    batchId: number,
-    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>,
-  ): Promise<unknown>;
-}
-
-export type TreasuryWorkflowMutationContext = {
-  requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
-  route: string;
-  method: string;
-  sessionReference: string;
-  session: AuthSession;
-  signerPolicy?: TreasurySignerPolicyContext;
-  audit: TreasuryWorkflowAuditInput;
-};
-
-export interface TreasurySignerPolicyContext {
-  required: boolean;
-  result: 'authorized' | 'not_required';
-  actionClass?: SignerActionClass;
-  binding?: SignerAuthorization | AuthorizedSignerBinding;
-}
-
-export interface TreasuryWorkflowClient extends TreasuryWorkflowReader {
-  createAccountingPeriod(
-    input: {
-      periodKey: string;
-      startsAt: string;
-      endsAt: string;
-    },
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  requestAccountingPeriodClose(
-    periodId: number,
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  closeAccountingPeriod(
-    periodId: number,
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  createSweepBatch(
-    input: {
-      batchKey: string;
-      accountingPeriodId: number;
-      assetSymbol: string;
-      expectedTotalRaw: string;
-      payoutReceiverAddress?: string | null;
-    },
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  addSweepBatchEntry(
-    batchId: number,
-    input: {
-      ledgerEntryId: number;
-      entryAmountRaw?: string;
-    },
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  requestSweepBatchApproval(
-    batchId: number,
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  approveSweepBatch(batchId: number, context: TreasuryWorkflowMutationContext): Promise<unknown>;
-  prepareExactSweep?(
-    batchId: number,
-    config: GatewayConfig,
-    context: TreasuryWorkflowMutationContext,
-    emergencyAction?: EmergencySweepAction,
-  ): Promise<unknown>;
-  resolveExactSweep?(
-    batchId: number,
-    batchReference: string,
-    context: TreasuryWorkflowMutationContext,
-    approval?: EmergencyApprovalResolution,
-  ): Promise<unknown>;
-  markSweepBatchExecuted(
-    batchId: number,
-    input: {
-      matchedSweepTxHash: string;
-    },
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  recordPartnerHandoff(
-    batchId: number,
-    input: {
-      partnerName: string;
-      partnerReference: string;
-      handoffStatus: string;
-      evidenceReference?: string | null;
-      metadata?: Record<string, unknown>;
-    },
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-  closeSweepBatch(batchId: number, context: TreasuryWorkflowMutationContext): Promise<unknown>;
-  createEntryRealization(
-    entryId: number,
-    input: {
-      accountingPeriodId: number;
-      sweepBatchId?: number | null;
-      partnerHandoffId?: number | null;
-      note?: string | null;
-    },
-    context: TreasuryWorkflowMutationContext,
-  ): Promise<unknown>;
-}
 
 function describeActor(session: AuthSession): string {
   return session.userId;
@@ -186,6 +42,8 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly auditLogStore: AuditLogStore,
     private readonly exactSweepEvidence?: { pool: Pool; config: GatewayConfig },
+    /** No setting can open it. */
+    private readonly orderV2Gate: OrderExecutionGate = HELD_ORDER_EXECUTION,
   ) {}
 
   async listAccountingPeriods(query: {
@@ -303,10 +161,30 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     );
   }
 
+  async listOrderV2Exceptions(query: {
+    limit: number;
+    offset: number;
+    requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
+  }): Promise<unknown> {
+    const { requestContext, ...queryParams } = query;
+    const response = await this.orchestrator.fetch('treasury', {
+      method: 'GET',
+      path: '/api/treasury/v1/order-v2/exceptions',
+      query: queryParams,
+      readOnly: true,
+      authenticated: true,
+      requestContext,
+      operation: 'treasury:listOrderV2Exceptions',
+    });
+
+    return parseTreasuryResponse(response, 'Failed to list order escrow V2 exceptions');
+  }
+
   async getAccountingPeriodClosePacket(
     periodId: number,
     query: {
       format?: 'json' | 'markdown';
+      scope?: SettlementScope;
       requestContext?: Pick<RequestContext, 'requestId' | 'correlationId'>;
     },
   ): Promise<unknown> {
@@ -392,15 +270,48 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
   async closeAccountingPeriod(
     periodId: number,
     context: TreasuryWorkflowMutationContext,
+    scope?: SettlementScope,
   ): Promise<unknown> {
+    const period = `/api/treasury/v1/internal/accounting-periods/${periodId}`;
     return this.mutate(
-      `/api/treasury/v1/internal/accounting-periods/${periodId}/close`,
-      'treasury.accounting_period.closed',
+      scope ? `${period}/scopes/${scope}/close` : `${period}/close`,
+      scope ? 'treasury.accounting_period_scope.closed' : 'treasury.accounting_period.closed',
       {
         actor: describeActor(context.session),
         closeReason: context.audit.reason,
         metadata: buildTreasuryMetadata(context),
       },
+      context,
+    );
+  }
+
+  async proposeOrderV2Resolution(
+    feeEventId: number,
+    input: OrderV2ResolutionInput,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    return this.mutate(
+      `/api/treasury/v1/internal/order-v2/fee-events/${feeEventId}/resolutions`,
+      'treasury.order_v2_resolution.proposed',
+      {
+        ...input,
+        reason: context.audit.reason,
+        evidenceReference: (context.audit.evidenceReferences ?? []).join(', '),
+        actor: describeActor(context.session),
+      },
+      context,
+    );
+  }
+
+  async decideOrderV2Resolution(
+    resolutionId: number,
+    decision: 'APPROVED' | 'REJECTED',
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    return this.mutate(
+      `/api/treasury/v1/internal/order-v2/resolutions/${resolutionId}/decision`,
+      `treasury.order_v2_resolution.${decision.toLowerCase()}`,
+      { decision, note: context.audit.reason, actor: describeActor(context.session) },
       context,
     );
   }
@@ -476,6 +387,40 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
     );
   }
 
+  async voidSweepBatch(
+    batchId: number,
+    context: TreasuryWorkflowMutationContext,
+  ): Promise<unknown> {
+    return this.mutate(
+      `/api/treasury/v1/internal/sweep-batches/${batchId}/void`,
+      'treasury.sweep_batch.voided',
+      {
+        actor: describeActor(context.session),
+        reason: context.audit.reason,
+        evidenceReference: (context.audit.evidenceReferences ?? []).join(', '),
+      },
+      context,
+    );
+  }
+
+  /** The fees of a batch come from one escrow, and only that escrow can pay them out. */
+  async exactSweepAvailable(
+    batchId: number,
+    config: GatewayConfig,
+    requestContext?: RequestContext,
+  ): Promise<boolean> {
+    const detail = assertRecord(
+      await this.getSweepBatch(batchId, requestContext),
+      'Invalid Treasury sweep batch response',
+    );
+    const entries = Array.isArray(detail.entries) ? detail.entries : [];
+    const holdsOrderFees = entries.some(({ trade_id }) => /^0x[0-9a-f]{64}$/.test(trade_id));
+    if (!holdsOrderFees) return exactTreasurySweepAvailable(config);
+    return config.orderEscrowV2Address
+      ? exactTreasurySweepAvailable(config, config.orderEscrowV2Address, this.orderV2Gate)
+      : false;
+  }
+
   async prepareExactSweep(
     batchId: number,
     config: GatewayConfig,
@@ -501,6 +446,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       authorization,
       context,
       emergencyAction,
+      this.orderV2Gate,
     );
     await this.auditLogStore.append({
       eventType:
@@ -522,7 +468,7 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
         reason: context.audit.reason,
         evidenceReferences: context.audit.evidenceReferences ?? [],
         signerBindingId: context.signerPolicy?.binding?.bindingId,
-        preparation: { ...prepared, escrowAddress: config.escrowAddress, simulationBlockNumber },
+        preparation: { ...prepared, simulationBlockNumber },
       },
     });
     return prepared;
@@ -554,7 +500,6 @@ export class TreasuryWorkflowService implements TreasuryWorkflowClient {
       metadata: {
         batchId,
         chainId: config.chainId,
-        escrowAddress: config.escrowAddress,
         ...(approval
           ? {
               approvalIntentHash: approval.intentHash,

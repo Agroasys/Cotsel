@@ -71,6 +71,27 @@
       "file": "010_export_bounds.sql",
       "sha256": "9e3093b9210e3c4d9086b681d364821676af3fdc11ba607f22ecccb529748cc6",
       "schema_sha256": "ed35fd10984980adc140a18219e33c4708ba5909a88b061960c8ea12450fecd4"
+    },
+    {
+      "version": "202612280011",
+      "name": "order_v2_fee_events",
+      "file": "011_order_v2_fee_events.sql",
+      "sha256": "d7488a8754a0d3f2f35548727487c6aa7d1d36aabfc665d6d0721de3010cfd4e",
+      "schema_sha256": "3d319fb893bca6303adf4c8a21f749ea093bbe8b006f223f9f62e34b30e20dee"
+    },
+    {
+      "version": "202612280012",
+      "name": "settlement_scopes",
+      "file": "012_settlement_scopes.sql",
+      "sha256": "973aca7aa7edab289805ffd499681ebbd511812782982b36be8c1fa7abd355a1",
+      "schema_sha256": "3080dc71caf1887bd777be806c8962b890f42e50ded229d50afb7535c33cafe6"
+    },
+    {
+      "version": "202612290013",
+      "name": "order_v2_fee_recovery",
+      "file": "013_order_v2_fee_recovery.sql",
+      "sha256": "a8c21d7fa043b1e9a8d18497368c15d911ff1c1ca13ad071474f1733c986a786",
+      "schema_sha256": "7f06814620707a00b55fe4e3fa6e5b6360914387a0e76ec424a13e5a79d00ad2"
     }
   ]
 }

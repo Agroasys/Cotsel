@@ -76,7 +76,7 @@ describePostgres('snapshot exports over signed HTTP', () => {
       );
       app.use('/api/treasury/v1', createRouter(new TreasuryController(), { authMiddleware: auth }));
       server = await new Promise<Server>((resolve) => {
-        const listener = app.listen(0, () => resolve(listener));
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
       });
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const request = async (
@@ -85,6 +85,7 @@ describePostgres('snapshot exports over signed HTTP', () => {
         caller: string,
         body = '',
         key?: string,
+        query = '',
       ) => {
         const requestPath = `/api/treasury/v1${route}`;
         const timestamp = '1700000000';
@@ -92,12 +93,12 @@ describePostgres('snapshot exports over signed HTTP', () => {
         const canonical = buildServiceAuthCanonicalString({
           method,
           path: requestPath,
-          query: '',
+          query,
           bodySha256: createHash('sha256').update(body).digest('hex'),
           timestamp,
           nonce,
         });
-        return fetch(base + requestPath, {
+        return fetch(`${base}${requestPath}${query && `?${query}`}`, {
           method,
           headers: {
             'content-type': 'application/json',
@@ -154,6 +155,33 @@ describePostgres('snapshot exports over signed HTTP', () => {
       expect(((await ownStatus.json()) as { data: { failureCode: string } }).data.failureCode).toBe(
         'CHAIN_ANCHOR_UNAVAILABLE',
       );
+      const status = async (query: string, caller = 'svc-a') =>
+        (await request('GET', '/exports/consolidated', caller, '', undefined, query)).status;
+      expect(await status(`v1=${id}`)).toBe(200);
+      expect(await status(`v1=${id}`, 'svc-b')).toBe(404);
+      // An export of version 1 cannot be passed off as version 2.
+      expect(await status(`v2=${id}`)).toBe(404);
+      expect(await status('')).toBe(400);
+      const version2 = await request(
+        'POST',
+        '/exports',
+        'svc-a',
+        JSON.stringify({ cutoff: '2011-01-01T00:00:00.000Z', scope: 'V2' }),
+        'http-key-v2',
+      );
+      const { data } = (await version2.json()) as { data: { id: string } };
+      expect(await status(`v1=${id}&v2=${data.id}`)).toBe(409);
+      expect(
+        (
+          await request(
+            'POST',
+            '/exports',
+            'svc-a',
+            JSON.stringify({ cutoff: '2011-01-01T00:00:00.000Z', scope: 'V3' }),
+            'k3',
+          )
+        ).status,
+      ).toBe(400);
     } finally {
       if (server)
         await new Promise<void>((resolve, reject) =>

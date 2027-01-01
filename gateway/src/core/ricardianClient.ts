@@ -25,9 +25,16 @@ export interface RicardianDocumentRegistration {
   metadata: Record<string, unknown>;
 }
 
+/** What Ricardian says about a registration made before tenants were recorded. Never its terms. */
+export interface UntenantedRicardianReference {
+  hash: string;
+  documentRef: string;
+  termKeys: string[];
+}
+
 interface RicardianHashResponse {
   success?: boolean;
-  data?: RicardianDocumentRecord;
+  data?: RicardianDocumentRecord & Partial<UntenantedRicardianReference>;
   error?: string;
   code?: string;
 }
@@ -137,6 +144,60 @@ export class RicardianClient {
         { reason: diagnosticReason(error) },
       );
     }
+  }
+
+  /** Names a pre-tenant registration so it can be matched to a handoff. 404 when a tenant owns it. */
+  async getUntenantedReference(hash: string): Promise<UntenantedRicardianReference> {
+    if (!this.orchestrator) {
+      throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Ricardian service is not configured', {
+        upstream: 'ricardian',
+      });
+    }
+    let status: number;
+    let reference: Partial<UntenantedRicardianReference> | undefined;
+    let answered = false;
+    try {
+      const response = await this.orchestrator.fetch('ricardian', {
+        method: 'GET',
+        path: `/api/ricardian/v1/hash/${encodeURIComponent(hash)}/untenanted-reference`,
+        readOnly: true,
+        authenticated: true,
+        operation: 'ricardian:getUntenantedReference',
+      });
+      status = response.status;
+      const payload = await parseOptionalJson(response);
+      reference = payload?.data;
+      answered = payload?.success === false;
+    } catch (error) {
+      if (error instanceof GatewayError) throw error;
+      throw new GatewayError(
+        502,
+        'UPSTREAM_UNAVAILABLE',
+        'Ricardian service request failed',
+        { upstream: 'ricardian' },
+        { reason: diagnosticReason(error) },
+      );
+    }
+    // A Ricardian version without this route also answers 404, but not in the service's own format.
+    if (status === 404 && answered) {
+      throw new GatewayError(404, 'NOT_FOUND', 'Ricardian document not found', {
+        hash,
+        upstream: 'ricardian',
+      });
+    }
+    if (
+      status !== 200 ||
+      typeof reference?.hash !== 'string' ||
+      typeof reference.documentRef !== 'string' ||
+      !Array.isArray(reference.termKeys) ||
+      !reference.termKeys.every((key) => typeof key === 'string')
+    ) {
+      throw new GatewayError(502, 'UPSTREAM_UNAVAILABLE', 'Ricardian service request failed', {
+        upstream: 'ricardian',
+        status,
+      });
+    }
+    return reference as UntenantedRicardianReference;
   }
 
   async registerDocument(input: RicardianDocumentRegistration): Promise<RicardianDocumentRecord> {

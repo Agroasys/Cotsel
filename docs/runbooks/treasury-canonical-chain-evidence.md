@@ -109,8 +109,24 @@ it is not clearance either: both block payout.
 2. `canonicality_state = 'ORPHANED'` on the ledger entry, with the depth and
    observed hash.
 3. A `CANCELLED` payout lifecycle event, where that transition is legal.
-4. A rewind of `treasury_ingestion_state.next_block_number` to the affected
-   height, so the canonical events now at that height are replayed.
+4. A rewind of `treasury_ingestion_state.next_block_number` to the newest fee
+   before it that still stands, so the event is also read when it came back in
+   an earlier block. Only the cursors of the same settlement version move, and
+   a run that was working cannot save over the rewind.
+
+After a recorded loss, each cursor for that settlement version must pass both
+the observed loss height and the finalized block of the requested snapshot.
+A fee can return above the observed loss height. If ingestion trails the
+snapshot, wait for ingestion and request the export again. This rule does
+not change the eligibility of individual payouts.
+
+Two rare cases of a change in finalized blocks need a person. If no recorded
+fee is lost but a new one appears in blocks that were read already, every
+version 2 run stops with "but the recorded events explain": move the cursor
+back by hand. For version 1, a fee that moved without a recorded loss can hide
+an earlier return of a lost fee, without an error. `VERSION_1_ENTRIES_LEFT_CHAIN`
+then keeps the combined total away; compare the escrow events with the ledger
+before that version 1 period is closed.
 
 A partial write here is the failure the control exists to prevent: an entry
 marked orphaned with no evidence cannot be reviewed, and evidence with no
@@ -324,6 +340,28 @@ Cross-system accounting attribution and deployed acceptance remain separate gate
 Run controlled local checks with `TREASURY_POSTGRES_TESTS=true pnpm --filter treasury test`.
 Use only the disposable local PostgreSQL configuration documented by the test harness.
 Retain live provider, RPC independence, receiver approval, and deployed sweep evidence separately.
+
+### Sweeps of order escrow V2
+
+Treasury selects the escrow version from the allocated entries of the batch, never from the request. A batch whose entries come from more than one escrow cannot be matched.
+
+Order escrow V2 emits `TreasurySwept` with the batch reference, receiver and amount, and leaves the caller out. The matcher therefore requires all of the following:
+
+- Treasury has already recorded this sweep from the finalized chain. If it has not, run the match again after the next ingestion.
+- Both RPC witnesses agree on the receipt, the caller and the call data.
+- The treasury role of the escrow called `claimTreasuryExact` directly, with the batch reference, receiver and amount of the approved batch.
+- The receipt has one `TreasurySwept` event, and the only token movement of the escrow is the same amount to the same receiver.
+- The request carries the preparation of the Gateway for this transaction and block, and the block is later than the approval.
+
+In an emergency two administrators can withdraw through the recovery registry that the escrow names itself. The matcher then requires the same batch, receiver, amount, event and token movement, and in addition:
+
+- The transaction called `executeEmergencyTreasurySweep` on that registry.
+- The registry emitted one `EmergencyTreasurySweepExecuted` event for this batch and for the administrator who sent the transaction.
+- The preparation of the Gateway names the same registry and administrator. A normal preparation does not cover an emergency withdrawal, and the reverse.
+
+The Gateway holds every preparation for order escrow V2 in the code, so no such batch can be matched in a deployment yet.
+
+A finalized sweep without an executed batch appears in the close packet as `ORDER_V2_SWEEP_UNMATCHED` and blocks the close of the period. `ORDER_V2_PERIOD_UNREAD` blocks it until ingestion has read the finalized chain past the end of the period. While order escrow V2 is configured, a period can therefore not be closed before it ends.
 
 ### Revalidation before downstream accounting
 

@@ -12,7 +12,7 @@ export interface GaslessNonceReservationInput {
   transactionNonce: number;
   requestId: string;
   applicationRequestId: string;
-  resourceType: 'settlement_handoff' | 'platform_transfer';
+  resourceType: 'settlement_handoff' | 'platform_transfer' | 'order_v2_command';
   resourceId: string;
   operation: string;
   intentHash: string;

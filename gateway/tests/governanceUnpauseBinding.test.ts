@@ -2,7 +2,7 @@
 import { Interface } from 'ethers';
 import { EscrowRecoveryRegistry__factory } from '@agroasys/sdk';
 import { startGovernanceEvidenceServer } from './support/governanceEvidenceHarness';
-import type { UnpauseProposalState } from '../src/core/governanceStatusService';
+import type { UnpauseProposalState } from '../src/core/governanceStatusTypes';
 import { ensurePreparedSigningPayload } from '../src/core/governanceSigning';
 
 const incidentRef = `0x${'12'.repeat(32)}`;
@@ -15,6 +15,7 @@ const proposal = (): UnpauseProposalState => ({
   incidentRef,
   proposalNonce: '19',
   proposalHash: '0x' + '1'.repeat(64),
+  createdAt: new Date().toISOString(),
   expiresAt: new Date(Date.now() + 3600000).toISOString(),
 });
 const contract = new Interface(EscrowRecoveryRegistry__factory.abi);

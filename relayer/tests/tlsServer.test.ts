@@ -61,7 +61,7 @@ test('serves signing routes over trusted TLS and limits local health to liveness
     const app = express();
     app.get('/api/signers/example', (_request, response) => response.json({ secure: true }));
     servers = createRelayerServers(app);
-    await new Promise<void>((resolve) => servers!.service.listen(0, resolve));
+    await new Promise<void>((resolve) => servers!.service.listen(0, '127.0.0.1', resolve));
     await new Promise<void>((resolve) => servers!.health.listen(0, '127.0.0.1', resolve));
     const port = (servers.service.address() as AddressInfo).port;
     const body = await new Promise<string>((resolve, reject) => {

@@ -22,6 +22,55 @@ test('every runtime Compose source has unambiguous mapping keys', () => {
   }
 });
 
+test('Compose and its example pass every Order Escrow V2 setting that Treasury reads', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const names = [
+    ...new Set(read('treasury/src/config.ts').match(/TREASURY_ORDER_ESCROW_V2_[A-Z_]+/g)),
+  ];
+  const { environment } = yaml.load(read('docker-compose.services.yml')).services.treasury;
+  assert.equal(names.length, 4);
+  for (const name of names) {
+    assert.equal(environment[name], `\${${name}:-}`);
+    assert.match(read('env/treasury.env.example'), new RegExp(`^${name}=$`, 'm'));
+  }
+});
+
+test('Compose and its example pass every order escrow setting that the Gateway reads', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const source = read('gateway/src/config/gaslessEnvironment.ts');
+  const names = [...new Set(source.match(/GATEWAY_ORDER_(?:ESCROW_)?V2_[A-Z_]+/g))];
+  const { environment } = yaml.load(read('docker-compose.gateway.yml')).services.gateway;
+  assert.equal(names.length, 4);
+  for (const name of names) {
+    assert.equal(environment[name], `\${${name}:-}`);
+    assert.match(read('.env.runtime.example'), new RegExp(`^${name}=$`, 'm'));
+  }
+});
+
+test('Compose and its example pass every order escrow setting of the Oracle and the relayer', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const example = read('.env.runtime.example');
+  const isPassed = (environment, name, source = name) => {
+    assert.equal(environment[name], `\${${source}:-}`);
+    assert.match(example, new RegExp(`^${source}=$`, 'm'));
+  };
+  const { oracle } = yaml.load(read('docker-compose.services.yml')).services;
+  const oracleSettings = read('oracle/src/config.ts');
+  for (const name of ['ORDER_ESCROW_V2_ADDRESS', 'ORDER_ESCROW_V2_CODEHASH']) {
+    assert.ok(oracleSettings.includes(`'${name}'`));
+    isPassed(oracle.environment, name, `ORACLE_${name}`);
+  }
+  // Without the Gateway that confirms a payment, the Oracle sends none.
+  assert.ok(oracleSettings.includes('`ORACLE_GATEWAY_${name}`'));
+  for (const name of ['BASE_URL', 'API_KEY', 'API_SECRET'])
+    isPassed(oracle.environment, `ORACLE_GATEWAY_${name}`);
+
+  const { relayer } = yaml.load(read('docker-compose.relayer.yml')).services;
+  assert.ok(read('relayer/src/config.ts').includes('`RELAYER_ORDER_ESCROW_V2_${name}`'));
+  for (const name of ['ADDRESS', 'CODEHASH', 'RPC_URL'])
+    isPassed(relayer.environment, `RELAYER_ORDER_ESCROW_V2_${name}`);
+});
+
 test('release-gate database integration jobs retain valid service wiring', () => {
   const workflow = yaml.load(
     readFileSync(new URL('../../.github/workflows/release-gate.yml', import.meta.url), 'utf8'),

@@ -5,7 +5,10 @@ import {
   normalizeCreateTradeInput,
 } from '../src/core/gaslessRequestNormalization';
 import { assertHandoffMatchesExecution } from '../src/core/gaslessExecutionValidation';
-import { buildCreateTradeInput } from './helpers/gaslessManagedSignerFixtures';
+import {
+  buildCreateTradeInput,
+  buildUserActionInput,
+} from './helpers/gaslessManagedSignerFixtures';
 
 // Local boundary tests with unsigned fixture identities; not real provider acceptance.
 describe('immutable gasless handoff execution binding', () => {
@@ -32,6 +35,25 @@ describe('immutable gasless handoff execution binding', () => {
     };
     return { input, handoff };
   }
+  test('keeps all authorization deadlines aligned across a second boundary', () => {
+    const boundary = Date.parse('2030-01-01T00:00:00.999Z');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(boundary + 1);
+    try {
+      clock.mockReturnValueOnce(boundary);
+      const { input } = fixture();
+      const expiry = String(Math.floor(Date.parse(input.expiresAt) / 1000));
+      expect(input.buyerAuthorization.deadline).toBe(expiry);
+      expect(input.usdcAuthorization.validBefore).toBe(expiry);
+      clock.mockReturnValueOnce(boundary);
+      const action = buildUserActionInput('open_dispute', 'boundary');
+      expect(action.userAuthorization.deadline).toBe(
+        String(Math.floor(Date.parse(action.expiresAt) / 1000)),
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test('accepts exactly the bound scope with new transport identifiers', () => {
     const { input, handoff } = fixture();
     expect(() =>

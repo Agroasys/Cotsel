@@ -316,6 +316,7 @@ it('reads the proposal nonce from the same tuple as its trade and incident', asy
     tradeId: '0',
     incidentRef: `0x${'12'.repeat(32)}`,
     proposalNonce: '9007199254740993',
+    createdAt: new Date(100 * 1000).toISOString(),
     expiresAt: new Date((100 + 86400) * 1000).toISOString(),
   });
   expect(contract.unpauseProposal).toHaveBeenCalledTimes(1);

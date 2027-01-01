@@ -34,6 +34,8 @@ test.each([
     const auditLogStore = createInMemoryAuditLogStore();
     jest.mocked(readExactSweepResolution).mockResolvedValue({
       status: 'approved',
+      protocol: 'escrow_v1',
+      escrowAddress: baseTestGatewayConfig.escrowAddress,
       blockNumber: 25,
       blockHash: hash,
     });

@@ -16,7 +16,7 @@ const finalizedDispatches = async (database) =>
 /** The start check of every service with new migrations, from the given source, on the migrated databases. */
 async function assertServicesAccept(source, database) {
   const { assertMigrationHistory } = require(path.join(source, 'shared-db/migrate'));
-  for (const service of ['gateway', 'oracle', 'reconciliation', 'relayer'])
+  for (const service of ['gateway', 'oracle', 'reconciliation', 'relayer', 'treasury'])
     await assertMigrationHistory({
       pool: database.pools[service],
       serviceName: service,
@@ -99,7 +99,7 @@ module.exports = async function exerciseApplicationRecovery({
   onProgress,
 }) {
   // The recovery release: the preceding main with the migration files of this release.
-  const compatibleCommit = 'e14cf4139570973e9465a662e68f21c172309fe5';
+  const compatibleCommit = 'e1e8509de855d601a5d16267fc1bbe4914041f10';
   requireCommit(root, compatibleCommit);
   await assertEarlierReleaseRefuses(root, database);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cohort-application-'));

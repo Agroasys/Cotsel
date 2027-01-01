@@ -228,7 +228,10 @@ resource "terraform_data" "egress_enforcement_gate" {
 # only the IP-wide security-group rules. Each exception covers TCP 443 on one rule; the
 # enforcement gate above, the network root's strict-order default-drop policy, and deployed
 # denial evidence remain mandatory. Renew it only with that evidence.
-#trivy:ignore:AVD-AWS-0104:exp:2026-12-31
+# On 2027-01-01, staging probes on both paths verified TLS to all required destinations.
+# Network Firewall blocked and alerted on the unapproved test hostname on both paths.
+# Repeat the probes before renewal and after route, policy or destination changes.
+#trivy:ignore:AVD-AWS-0104:exp:2027-01-31
 resource "aws_vpc_security_group_egress_rule" "gateway_https" {
   security_group_id = aws_security_group.gateway.id
   description       = "HTTPS to approved RPC and Agroasys callback endpoints through managed NAT."
@@ -240,7 +243,7 @@ resource "aws_vpc_security_group_egress_rule" "gateway_https" {
   depends_on = [terraform_data.egress_enforcement_gate]
 }
 
-#trivy:ignore:AVD-AWS-0104:exp:2026-12-31
+#trivy:ignore:AVD-AWS-0104:exp:2027-01-31
 resource "aws_vpc_security_group_egress_rule" "services_https" {
   security_group_id = aws_security_group.internal_services.id
   description       = "HTTPS to approved Base RPC and provider endpoints through managed NAT."

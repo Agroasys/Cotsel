@@ -3,7 +3,7 @@ import { AddressInfo } from 'net';
 import { Server } from 'http';
 import { gzipSync } from 'zlib';
 import { createRouter } from '../src/api/routes';
-import { generateRequestHash } from '../src/utils/crypto';
+import { createSignedHeaders } from './signedRequestHeaders';
 import { consumeHmacNonce } from '../src/database/queries';
 import { createRawBodyJsonParser, errorHandler } from '../src/middleware/middleware';
 
@@ -18,36 +18,6 @@ jest.mock('../src/config', () => ({
 jest.mock('../src/database/queries', () => ({
   consumeHmacNonce: jest.fn(),
 }));
-
-function createSignedHeaders(
-  body: Record<string, unknown>,
-  overrides?: {
-    timestamp?: string;
-    signature?: string;
-    nonce?: string;
-    authorization?: string;
-    signedBody?: string;
-  },
-) {
-  const timestamp = overrides?.timestamp ?? Date.now().toString();
-  const authorization = overrides?.authorization ?? 'Bearer test-api-key';
-  const bodyText = overrides?.signedBody ?? JSON.stringify(body);
-  const signature =
-    overrides?.signature ?? generateRequestHash(timestamp, bodyText, 'test-hmac-secret');
-
-  const headers: Record<string, string> = {
-    authorization,
-    'content-type': 'application/json',
-    'x-timestamp': timestamp,
-    'x-signature': signature,
-  };
-
-  if (overrides?.nonce !== undefined) {
-    headers['x-nonce'] = overrides.nonce;
-  }
-
-  return headers;
-}
 
 describe('oracle authenticated routes', () => {
   const mockConsumeHmacNonce = consumeHmacNonce as jest.MockedFunction<typeof consumeHmacNonce>;
@@ -91,7 +61,7 @@ describe('oracle authenticated routes', () => {
     app.use(errorHandler);
 
     await new Promise<void>((resolve) => {
-      server = app.listen(0, () => resolve());
+      server = app.listen(0, '127.0.0.1', () => resolve());
     });
 
     const address = server.address() as AddressInfo;
@@ -390,6 +360,36 @@ describe('oracle authenticated routes', () => {
     );
     expect(mockConsumeHmacNonce).not.toHaveBeenCalled();
     expect(controller.releaseStage1).not.toHaveBeenCalled();
+  });
+
+  test('finalization shares the burst budget across authenticated legacy routes', async () => {
+    const body = { tradeId: 'trade-finalize', requestId: 'req-finalize' };
+    const send = (nonce: string) =>
+      fetch(baseUrl + '/api/oracle/finalize-trade', {
+        method: 'POST',
+        headers: createSignedHeaders(body, { nonce }),
+        body: JSON.stringify(body),
+      });
+    mockConsumeHmacNonce.mockResolvedValue(true);
+    expect((await send('oracle-finalize-first')).status).toBe(200);
+    for (let attempt = 1; attempt < 20; attempt++) {
+      expect((await fetch(baseUrl + '/api/oracle/redrive', { method: 'POST' })).status).toBe(401);
+    }
+    const blocked = await send('oracle-finalize-blocked');
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(controller.finalizeTrade).toHaveBeenCalledTimes(1);
+    expect(mockConsumeHmacNonce).toHaveBeenCalledTimes(1);
+  });
+
+  test('bounds redrive attempts before authentication without invoking the controller', async () => {
+    const send = () => fetch(baseUrl + '/api/oracle/redrive', { method: 'POST' });
+    for (let request = 0; request < 20; request++) {
+      expect((await send()).status).toBe(401);
+    }
+    expect((await send()).status).toBe(429);
+    expect(controller.redriveTrigger).not.toHaveBeenCalled();
+    expect(mockConsumeHmacNonce).not.toHaveBeenCalled();
   });
 
   test('valid signed redrive request reaches redrive route once', async () => {

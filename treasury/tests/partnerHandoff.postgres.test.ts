@@ -231,7 +231,7 @@ describePostgres('treasury partner handoff routes (postgres)', () => {
     app.use('/api/treasury/v1', createRouterFn(new TreasuryControllerCtor()));
 
     await new Promise<void>((resolve) => {
-      server = app.listen(0, () => resolve());
+      server = app.listen(0, '127.0.0.1', () => resolve());
     });
 
     if (!server) {

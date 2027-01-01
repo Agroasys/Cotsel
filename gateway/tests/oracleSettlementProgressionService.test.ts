@@ -25,6 +25,10 @@ const deployment = {
   escrowAddress: `0x${'1'.repeat(40)}`,
   usdcAddress: `0x${'2'.repeat(40)}`,
 };
+const noComplianceRecord = {
+  getTradeStatus: async () => null,
+  getLatestDecision: async () => null,
+};
 const executionRecorder = () =>
   ({
     recordExecutionEvent: jest.fn().mockResolvedValue({}),
@@ -53,6 +57,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       settlementService,
+      noComplianceRecord,
       () => new Date(),
       deployment,
     );
@@ -106,6 +111,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       executionRecorder(),
+      noComplianceRecord,
       () => new Date(),
       deployment,
     );
@@ -148,6 +154,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       settlementService,
+      noComplianceRecord,
       () => new Date(),
       deployment,
     );
@@ -198,6 +205,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       executionRecorder(),
+      noComplianceRecord,
       () => new Date(),
       deployment,
     );
@@ -221,6 +229,7 @@ describe('OracleSettlementProgressionService', () => {
         store as unknown as SettlementStore,
         orchestrator as unknown as DownstreamServiceOrchestrator,
         recorder,
+        noComplianceRecord,
       );
 
       await expect(service.executeHandoff('sth-42', 'req-42')).rejects.toMatchObject({
@@ -252,6 +261,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       executionRecorder(),
+      noComplianceRecord,
       () => new Date('2026-07-17T08:00:01.000Z'),
       deployment,
     );
@@ -275,6 +285,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       executionRecorder(),
+      noComplianceRecord,
       () => new Date(),
       deployment,
     );
@@ -303,6 +314,7 @@ describe('OracleSettlementProgressionService', () => {
       store as unknown as SettlementStore,
       orchestrator as unknown as DownstreamServiceOrchestrator,
       executionRecorder(),
+      noComplianceRecord,
       () => new Date(),
       deployment,
     );
@@ -333,6 +345,7 @@ describe('OracleSettlementProgressionService', () => {
         store as unknown as SettlementStore,
         orchestrator as unknown as DownstreamServiceOrchestrator,
         executionRecorder(),
+        noComplianceRecord,
         () => new Date(),
         deployment,
       );
@@ -371,6 +384,7 @@ describe('OracleSettlementProgressionService', () => {
         { getHandoff: async () => stored } as never,
         { fetch } as never,
         executionRecorder(),
+        noComplianceRecord,
         () => new Date(),
         value,
       );
@@ -400,6 +414,7 @@ describe('OracleSettlementProgressionService', () => {
         { getHandoff: async () => stored } as never,
         { fetch } as never,
         executionRecorder(),
+        noComplianceRecord,
         () => new Date(),
         deployment,
       );

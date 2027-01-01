@@ -1,8 +1,10 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import { AgroasysEscrow__factory, resolveRecoveryRegistry } from '@agroasys/sdk';
 import { createManagedRpcProvider } from '@agroasys/sdk/rpc/failoverProvider';
+import { withTimeout } from './downstreamTimeout';
 import type { GatewayConfig } from '../config/env';
-import { GovernanceStatusService, type GovernanceContractShape } from './governanceStatusService';
+import { GovernanceStatusService } from './governanceStatusService';
+import type { GovernanceContractShape } from './governanceStatusTypes';
 
 export function createGovernanceStatusService(
   config: GatewayConfig,
@@ -46,4 +48,31 @@ export function createGovernanceStatusService(
     config.rpcReadTimeoutMs,
     recovery,
   );
+}
+
+type ReviewTarget =
+  | { category: 'oracle' | 'payout'; id: number }
+  | { category: 'unpause'; nonce: string; proposalHash: string };
+export type ApprovalSimulation = (proposal: ReviewTarget, signer: string) => Promise<boolean>;
+
+// Only eth_call against the configured escrow or its verified recovery registry.
+// The contract checks live authority, epoch, protection generation and clearance.
+export function createApprovalSimulation(
+  config: GatewayConfig,
+  provider: ReturnType<typeof createManagedRpcProvider>,
+): ApprovalSimulation {
+  const escrow = AgroasysEscrow__factory.connect(config.escrowAddress, provider);
+  const simulate: ApprovalSimulation = async (proposal, from) => {
+    if (proposal.category === 'unpause') {
+      const registry = await resolveRecoveryRegistry(escrow);
+      await registry.approveUnpause.staticCall(proposal.nonce, proposal.proposalHash, { from });
+    } else if (proposal.category === 'oracle') {
+      await escrow.approveOracleUpdate.staticCall(proposal.id, { from });
+    } else {
+      await escrow.approveTreasuryPayoutAddressUpdate.staticCall(proposal.id, { from });
+    }
+    return true;
+  };
+  return (proposal, signer) =>
+    withTimeout(simulate(proposal, signer), config.rpcReadTimeoutMs, 'Review simulation timed out');
 }

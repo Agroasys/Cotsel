@@ -8,7 +8,7 @@ async function withServer(
   app: express.Express,
   run: (baseUrl: string) => Promise<void>,
 ): Promise<void> {
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
 
   try {
@@ -83,6 +83,9 @@ describe('treasury rate-limit wiring', () => {
       async closeAccountingPeriod(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },
+      async closeAccountingPeriodScope(_req: express.Request, res: express.Response) {
+        res.status(200).json({ success: true });
+      },
       async listSweepBatches(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },
@@ -102,6 +105,9 @@ describe('treasury rate-limit wiring', () => {
         res.status(200).json({ success: true });
       },
       async approveSweepBatch(_req: express.Request, res: express.Response) {
+        res.status(200).json({ success: true });
+      },
+      async voidSweepBatch(_req: express.Request, res: express.Response) {
         res.status(200).json({ success: true });
       },
       async authorizeExactSweep(_req: express.Request, res: express.Response) {

@@ -5,6 +5,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, hmacMiddleware } from '../middleware/middleware';
 import type { ReadinessResult } from '@agroasys/shared-edge';
 import { OracleController } from './controller';
+import { OrderActionController } from '../order-v2/order-routes';
 
 function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -15,6 +16,7 @@ function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => P
 export function createRouter(
   controller: OracleController,
   readinessCheck?: () => Promise<ReadinessResult>,
+  orderActions: OrderActionController = new OrderActionController(null),
 ): Router {
   const router = Router();
 
@@ -30,6 +32,15 @@ export function createRouter(
   router.get('/version', versionLimiter, authMiddleware, hmacMiddleware, (_req, res) =>
     res.status(200).json(serviceVersion('oracle')),
   );
+
+  // Order instructions move money, so they stay bounded in this process as well.
+  const orderPolicy = oracleRateLimitPolicy({ path: '/order-v2/actions' })!;
+  const orderLimiter = rateLimit({
+    windowMs: orderPolicy.sustained.windowSeconds * 1000,
+    limit: orderPolicy.sustained.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
 
   router.get('/health', (_req, res) => {
     res.json({
@@ -62,8 +73,26 @@ export function createRouter(
     }
   });
 
+  // Match the shared mutation budget on standalone mounts. Switching endpoints
+  // must not reset the burst allowance before authentication and nonce checks.
+  const mutationPolicy = oracleRateLimitPolicy({ path: '/finalize-trade' })!;
+  const mutationLimiter = rateLimit({
+    windowMs: mutationPolicy.burst.windowSeconds * 1000,
+    limit: mutationPolicy.burst.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
+
   router.get(
     '/triggers',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.listTriggers(req, res)),
@@ -71,6 +100,7 @@ export function createRouter(
 
   router.post(
     '/release-stage1',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.releaseStage1(req, res)),
@@ -78,6 +108,7 @@ export function createRouter(
 
   router.post(
     '/confirm-arrival',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.confirmArrival(req, res)),
@@ -85,6 +116,7 @@ export function createRouter(
 
   router.post(
     '/confirm-inspection-available/standard',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.confirmInspectionAvailableStandard(req, res)),
@@ -92,6 +124,7 @@ export function createRouter(
 
   router.post(
     '/confirm-inspection-available/packaged-local',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.confirmInspectionAvailablePackagedLocal(req, res)),
@@ -99,6 +132,7 @@ export function createRouter(
 
   router.post(
     '/finalize-after-inspection-acceptance',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.finalizeAfterInspectionAcceptance(req, res)),
@@ -106,6 +140,7 @@ export function createRouter(
 
   router.post(
     '/finalize-trade',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.finalizeTrade(req, res)),
@@ -113,13 +148,39 @@ export function createRouter(
 
   router.post(
     '/redrive',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.redriveTrigger(req, res)),
   );
 
   router.post(
+    '/order-v2/actions',
+    orderLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.execute(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions/status',
+    orderLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.observe(req, res)),
+  );
+
+  router.post(
+    '/order-v2/actions/cancel',
+    orderLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler((req, res) => orderActions.cancel(req, res)),
+  );
+
+  router.post(
     '/approve',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.approveTrigger(req, res)),
@@ -127,6 +188,7 @@ export function createRouter(
 
   router.post(
     '/reject',
+    mutationLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.rejectTrigger(req, res)),
