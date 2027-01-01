@@ -1,0 +1,189 @@
+paths:
+  /operations/oracle-triggers:
+    get:
+      tags: [Operations]
+      summary: List Oracle triggers
+      description: >
+        Requires operator-read access. Reads the Oracle of the current deployment only, most
+        recently updated first. Triggers of earlier deployments are not included.
+      operationId: listOracleTriggers
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: status
+          schema: { $ref: '#/components/schemas/OracleTriggerStatus' }
+        - in: query
+          name: tradeId
+          schema: { type: string, pattern: '^[0-9]{1,78}$' }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, maximum: 999999, default: 0 }
+      responses:
+        '200':
+          description: One page of Oracle triggers.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OracleTriggerListResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/oracle-triggers/{tradeId}/{triggerId}:
+    get:
+      tags: [Operations]
+      summary: Review one Oracle trigger
+      description: >
+        Requires operator-read access. Returns the evidence checks and the actions that they allow.
+        Each command runs the same checks again before it sends anything.
+      operationId: reviewOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: The trigger, its checks and its permitted actions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OracleTriggerReviewResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/oracle-triggers/{tradeId}/{triggerId}/approve:
+    post:
+      tags: [Operations]
+      summary: Approve a trigger that waits for a decision
+      description: >
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent
+        step-up, and an idempotency key. The actor comes from the session. The Oracle then sends the settlement transaction.
+        An outcome of unknown means that the Oracle may still act. Read the trigger again and do
+        not send the command again.
+      operationId: approveOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OracleTriggerApproveRequest' }
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OracleTriggerCommandResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/oracle-triggers/{tradeId}/{triggerId}/reject:
+    post:
+      tags: [Operations]
+      summary: Reject a trigger that waits for a decision
+      description: >
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent
+        step-up, and an idempotency key. The actor comes from the session. No evidence check can stop a rejection.
+        An outcome of unknown means that the Oracle may still act. Read the trigger again and do
+        not send the command again.
+      operationId: rejectOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OracleTriggerRejectRequest' }
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OracleTriggerCommandResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/oracle-triggers/{tradeId}/{triggerId}/redrive:
+    post:
+      tags: [Operations]
+      summary: Re-drive an exhausted trigger once
+      description: >
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent
+        step-up, and an idempotency key. The actor comes from the session. Refused after a dispatch has started, or when an earlier attempt also ran out.
+        An outcome of unknown means that the Oracle may still act. Read the trigger again and do
+        not send the command again.
+      operationId: redriveOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OracleTriggerRedriveRequest' }
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OracleTriggerCommandResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/oracle-triggers/{tradeId}/{triggerId}/record:
+    post:
+      tags: [Operations]
+      summary: Record a sent transaction on its handoff
+      description: >
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent
+        step-up, and an idempotency key. The actor comes from the session. This sends nothing to the Oracle. It is
+        allowed only when the Oracle has sent the transaction and the handoff has no transaction.
+      operationId: recordOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OracleTriggerRejectRequest' }
+      responses:
+        '202':
+          description: Read handoffRecorded for the result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OracleTriggerCommandResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }

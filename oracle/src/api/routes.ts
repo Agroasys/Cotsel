@@ -1,6 +1,7 @@
 import { rateLimit } from 'express-rate-limit';
 import { oracleRateLimitPolicy } from '../httpSecurity';
 import { serviceVersion } from '@agroasys/shared-edge';
+import { readNotificationBacklog } from '@agroasys/notifications';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware, hmacMiddleware } from '../middleware/middleware';
 import type { ReadinessResult } from '@agroasys/shared-edge';
@@ -15,6 +16,7 @@ function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => P
 export function createRouter(
   controller: OracleController,
   readinessCheck?: () => Promise<ReadinessResult>,
+  notifications?: Parameters<typeof readNotificationBacklog>[1],
 ): Router {
   const router = Router();
 
@@ -62,8 +64,40 @@ export function createRouter(
     }
   });
 
+  // Keep dashboard reads separate from settlement commands on standalone mounts.
+  const readPolicy = oracleRateLimitPolicy({ path: '/notifications' })!;
+  const operatorReadLimiter = rateLimit({
+    windowMs: readPolicy.burst.windowSeconds * 1000,
+    limit: readPolicy.burst.limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded. Retry after the provided delay.',
+        retryAfterSeconds: Number(res.getHeader('Retry-After')),
+      });
+    },
+  });
+  router.get(
+    '/notifications',
+    operatorReadLimiter,
+    authMiddleware,
+    hmacMiddleware,
+    asyncHandler(async (req, res) => {
+      if (!notifications) {
+        res.status(503).json({ error: 'notification_backlog_unavailable' });
+        return;
+      }
+      const { searchParams } = new URL(req.originalUrl, 'http://oracle.internal');
+      const served = await readNotificationBacklog('oracle', notifications, searchParams);
+      res.status(served.status).json(served.body);
+    }),
+  );
+
   router.get(
     '/triggers',
+    operatorReadLimiter,
     authMiddleware,
     hmacMiddleware,
     asyncHandler((req, res) => controller.listTriggers(req, res)),

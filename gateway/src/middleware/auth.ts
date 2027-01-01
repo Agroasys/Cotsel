@@ -321,6 +321,28 @@ export function requireOperatorActionCapability(capability: OperatorActionCapabi
   };
 }
 
+/** Being an administrator is not enough: these commands can move escrowed funds. */
+export function isOracleOperator(session: AuthSession, config: GatewayConfig): boolean {
+  return (
+    session.role === 'admin' && matchesAllowlist(session, config.oracleOperatorAllowlist ?? [])
+  );
+}
+
+export function requireOracleOperator(config: GatewayConfig) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const principal = req.gatewayPrincipal;
+    if (!principal) {
+      next(new GatewayError(401, 'AUTH_REQUIRED', 'Authentication is required'));
+      return;
+    }
+    if (!isOracleOperator(principal.session, config)) {
+      next(new GatewayError(403, 'FORBIDDEN', 'Oracle trigger operator access is required'));
+      return;
+    }
+    next();
+  };
+}
+
 export function requireMutationWriteAccess() {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const principal = req.gatewayPrincipal;

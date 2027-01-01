@@ -1,4 +1,5 @@
 import { pool } from './connection';
+import { borrowClient } from './pool-client';
 import type { Trigger } from '../types/trigger';
 import type { OracleDispatchFinality } from '../blockchain/dispatch-finality';
 
@@ -18,7 +19,8 @@ export async function claimTriggerDispatch(
 ): Promise<boolean> {
   if (!/^[1-9][0-9]*:0x[0-9a-f]{40}$/.test(signerScope))
     throw new Error('Invalid Oracle signer scope');
-  const client = await pool.connect();
+  const { client, giveBack } = await borrowClient(pool);
+  let discard = false;
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(91309,hashtext($1))', [signerScope]);
@@ -35,10 +37,12 @@ export async function claimTriggerDispatch(
     await client.query('COMMIT');
     return result.rowCount === 1;
   } catch (error) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {
+      discard = true;
+    });
     throw error;
   } finally {
-    client.release();
+    giveBack(discard);
   }
 }
 export async function resolveSignerDispatch(

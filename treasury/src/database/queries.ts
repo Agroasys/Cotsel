@@ -14,6 +14,7 @@ export {
   listLedgerEntryAccountingProjections,
 } from './queries/accountingProjections';
 export { upsertBankPayoutConfirmation } from './queries/bankPayouts';
+export { getTreasuryRecordHistory, type TreasuryHistoryScope } from './queries/recordHistory';
 export {
   countLedgerEntriesByCanonicality,
   getIngestionStableBlock,

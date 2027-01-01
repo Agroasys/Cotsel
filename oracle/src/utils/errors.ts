@@ -65,6 +65,22 @@ export class TradeContainedError extends OracleError {
   }
 }
 
+export const tradePausedMessage = (tradeId: string) =>
+  `Trade ${tradeId} is paused; oracle actions are blocked until an admin resumes it`;
+
+/**
+ * The signer cannot send yet, because an earlier command or transaction still holds it.
+ *
+ * Not terminal, for the same reason as a containment: the milestone is owed once the signer is
+ * free. Every send still passes the same signer checks again.
+ */
+export class SignerPendingError extends OracleError {
+  constructor(message: string) {
+    super(message, ErrorType.VALIDATION, false);
+    this.name = 'SignerPendingError';
+  }
+}
+
 /**
  * WP-10 I-06. Text a trigger failure may carry back to its caller. Only a
  * refusal the oracle wrote itself keeps its message; the raw cause stays in the

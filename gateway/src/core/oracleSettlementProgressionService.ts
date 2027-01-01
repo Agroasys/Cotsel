@@ -1,10 +1,16 @@
 import type { GatewayConfig } from '../config/gatewayConfig';
 import type { DownstreamServiceKey } from './serviceRegistry';
-import { parseSettlementFundedBinding, TRANSACTION_FINALITY_MODEL_VERSION } from '@agroasys/sdk';
+import {
+  parseSettlementFundedBinding,
+  TRANSACTION_FINALITY_MODEL_VERSION,
+  type SettlementFundedBinding,
+} from '@agroasys/sdk';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
-import { GatewayError } from '../errors';
+import { diagnosticReason, GatewayError } from '../errors';
+import { COMPLIANCE_HOLD, findComplianceHold } from './complianceHold';
+import type { ComplianceStore } from './complianceStore';
 import type { DownstreamServiceOrchestrator } from './serviceOrchestrator';
 import type { SettlementService } from './settlementService';
 import type { SettlementHandoffRecord, SettlementStore } from './settlementStore';
@@ -34,6 +40,13 @@ function isOracleFinalized(finality: unknown): boolean {
   );
 }
 
+export interface OracleExecutionTarget {
+  phase: ExecutableSettlementPhase;
+  path: string;
+  oracleService: DownstreamServiceKey;
+  fundedBinding: SettlementFundedBinding;
+}
+
 export interface OracleSettlementProgressionResult {
   handoffId: string;
   phase: ExecutableSettlementPhase;
@@ -47,6 +60,7 @@ export class OracleSettlementProgressionService {
     private readonly settlementStore: SettlementStore,
     private readonly orchestrator: DownstreamServiceOrchestrator,
     private readonly settlementService: SettlementService,
+    private readonly complianceStore: Pick<ComplianceStore, 'getTradeStatus' | 'getLatestDecision'>,
     private readonly now: () => Date = () => new Date(),
     private readonly deployment?: Pick<
       GatewayConfig,
@@ -54,15 +68,9 @@ export class OracleSettlementProgressionService {
     >,
   ) {}
 
-  async executeHandoff(
-    handoffId: string,
-    requestId: string,
-  ): Promise<OracleSettlementProgressionResult> {
-    const handoff = await this.settlementStore.getHandoff(handoffId);
-    if (!handoff) {
-      throw new GatewayError(404, 'NOT_FOUND', 'Settlement handoff not found', { handoffId });
-    }
-
+  /** Checks the stored instruction and picks its Oracle. Every path that can move funds uses it. */
+  resolveExecution(handoff: SettlementHandoffRecord): OracleExecutionTarget {
+    const { handoffId } = handoff;
     if (!/^\d+$/.test(handoff.tradeId)) {
       throw new GatewayError(
         409,
@@ -91,7 +99,6 @@ export class OracleSettlementProgressionService {
         'Stored progression differs from its immutable funded binding',
       );
     const phase = this.requireExecutablePhase(handoff);
-    const path = ORACLE_PATH_BY_PHASE[phase];
     let oracleService: DownstreamServiceKey;
     if (
       this.deployment &&
@@ -116,6 +123,20 @@ export class OracleSettlementProgressionService {
         );
       oracleService = `retained_oracle:${retained.chainId}:${retained.escrowAddress}`;
     }
+    return { phase, path: ORACLE_PATH_BY_PHASE[phase], oracleService, fundedBinding };
+  }
+
+  async executeHandoff(
+    handoffId: string,
+    requestId: string,
+  ): Promise<OracleSettlementProgressionResult> {
+    const handoff = await this.settlementStore.getHandoff(handoffId);
+    if (!handoff) {
+      throw new GatewayError(404, 'NOT_FOUND', 'Settlement handoff not found', { handoffId });
+    }
+
+    const { phase, path, oracleService, fundedBinding } = this.resolveExecution(handoff);
+    await this.assertNoComplianceHold(handoff);
     const response = await this.orchestrator.fetch(oracleService, {
       method: 'POST',
       path,
@@ -142,8 +163,52 @@ export class OracleSettlementProgressionService {
       );
     }
 
+    await this.recordOracleOutcome(
+      handoff,
+      { phase, path },
+      { ...body, status: oracleStatus },
+      requestId,
+      response.status,
+    );
+
+    return {
+      handoffId,
+      phase,
+      oraclePath: path,
+      disposition: body.idempotent === true ? 'already_completed' : 'submitted',
+      oracle: body,
+    };
+  }
+
+  private async assertNoComplianceHold({
+    handoffId,
+    tradeId,
+  }: SettlementHandoffRecord): Promise<void> {
+    let hold;
+    try {
+      hold = await findComplianceHold(tradeId, this.complianceStore);
+    } catch (error) {
+      throw new GatewayError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The compliance record could not be read',
+        { handoffId },
+        { reason: diagnosticReason(error) },
+      );
+    }
+    if (hold) throw new GatewayError(409, 'CONFLICT', hold, { handoffId, reason: COMPLIANCE_HOLD });
+  }
+
+  /** Records a transaction the Oracle reports. A repeat with the same request ID adds nothing. */
+  async recordOracleOutcome(
+    handoff: SettlementHandoffRecord,
+    { phase, path }: Pick<OracleExecutionTarget, 'phase' | 'path'>,
+    body: Record<string, unknown>,
+    requestId: string,
+    upstreamStatus: number,
+  ): Promise<void> {
     const executionStatus =
-      oracleStatus === 'CONFIRMED' && isOracleFinalized(body.finality) ? 'confirmed' : 'submitted';
+      body.status === 'CONFIRMED' && isOracleFinalized(body.finality) ? 'confirmed' : 'submitted';
     const txHash =
       typeof body.txHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(body.txHash)
         ? body.txHash
@@ -154,15 +219,15 @@ export class OracleSettlementProgressionService {
         'UPSTREAM_UNAVAILABLE',
         'Oracle returned an invalid transaction hash',
         {
-          handoffId,
+          handoffId: handoff.handoffId,
           phase,
-          upstreamStatus: response.status,
+          upstreamStatus,
         },
       );
     }
 
     await this.settlementService.recordExecutionEvent({
-      handoffId,
+      handoffId: handoff.handoffId,
       eventType: executionStatus,
       executionStatus,
       reconciliationStatus: handoff.reconciliationStatus,
@@ -176,20 +241,12 @@ export class OracleSettlementProgressionService {
         oracleIdempotencyKey: body.idempotencyKey,
         oracleBlockNumber: body.blockNumber,
         oracleIdempotent: body.idempotent === true,
-        oracleStatus,
+        oracleStatus: body.status,
         oracleFinality: body.finality ?? null,
       },
       observedAt: this.now().toISOString(),
       requestId,
     });
-
-    return {
-      handoffId,
-      phase,
-      oraclePath: path,
-      disposition: body.idempotent === true ? 'already_completed' : 'submitted',
-      oracle: body,
-    };
   }
 
   private requireExecutablePhase(handoff: SettlementHandoffRecord): ExecutableSettlementPhase {

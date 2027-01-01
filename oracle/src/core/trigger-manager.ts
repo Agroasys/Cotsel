@@ -9,7 +9,12 @@ import {
   updateTrigger,
 } from '../database/queries';
 import { generateActionKey, generateRequestId, generateIdempotencyKey } from '../utils/crypto';
-import { getErrorMessage, ValidationError } from '../utils/errors';
+import {
+  getErrorMessage,
+  SignerPendingError,
+  tradePausedMessage,
+  ValidationError,
+} from '../utils/errors';
 import { Logger } from '../utils/logger';
 import {
   incrementOracleRedriveAttempts,
@@ -21,10 +26,12 @@ import type { Notifier } from '@agroasys/notifications';
 import { approveTrigger, rejectTrigger } from '../database/queries';
 import { NOOP_ORACLE_ACTION_LOCK, type OracleActionLock } from './oracle-action-lock';
 import { createContainmentGuard, type ContainmentGuard } from './containment-guard';
-import { executeTriggerWithRetry } from './trigger-execution';
+import { executeTriggerWithRetry, resolveEarlierDispatch } from './trigger-execution';
+import { assertAwaitingRedrive, beforeStart, signerBusy } from './operator-command-checks';
 import { requireFundedBinding } from './funded-settlement-instruction';
 import {
   buildExistingTriggerResponse,
+  buildProcessedResponse,
   buildResponseFromTrigger,
   isActionAlreadyCompleted as isTriggerAlreadyCompleted,
   notifyTerminalStatus,
@@ -64,6 +71,9 @@ export class TriggerManager {
     });
 
     const latestTrigger = await getLatestTriggerByActionKey(actionKey);
+    if (request.expectedIdempotencyKey) {
+      assertAwaitingRedrive(latestTrigger, request.expectedIdempotencyKey);
+    }
     if (
       request.fundedBinding &&
       latestTrigger &&
@@ -103,7 +113,7 @@ export class TriggerManager {
     }
 
     if (request.isRedrive && latestTrigger?.status === TriggerStatus.EXHAUSTED_NEEDS_REDRIVE) {
-      return await this.handleRedrive(latestTrigger, request);
+      return this.withReservedSigner(() => this.handleRedrive(latestTrigger, request));
     }
 
     const existingRequestIdKey = `${actionKey}:${request.requestId}`;
@@ -196,12 +206,29 @@ export class TriggerManager {
    */
   private async assertTradeMayProgress(tradeId: string): Promise<void> {
     if (await this.sdkClient.isTradePaused(tradeId)) {
-      throw new ValidationError(
-        `Trade ${tradeId} is paused; oracle actions are blocked until an admin resumes it`,
-      );
+      throw new ValidationError(tradePausedMessage(tradeId));
     }
 
     await this.containmentGuard.assertMayProgress(tradeId);
+  }
+
+  /** An operator decision made too early must not be spent on a send that cannot start. */
+  private async assertSignerFree(idempotencyKey: string): Promise<void> {
+    try {
+      await resolveEarlierDispatch(this.sdkClient, idempotencyKey);
+    } catch (error) {
+      if (!(error instanceof SignerPendingError)) throw error;
+      throw signerBusy();
+    }
+  }
+
+  /**
+   * All trades share one signer. An operator decision holds it from the first check until its
+   * command ends, so a decision for another trade cannot take the signer in between.
+   */
+  private async withReservedSigner<T>(work: () => Promise<T>): Promise<T> {
+    const signerScope = await beforeStart(() => this.sdkClient.getDispatchSignerScope());
+    return this.actionLock.withFreeLock(`signer:${signerScope}`, work, signerBusy);
   }
 
   private async handleRedrive(
@@ -216,14 +243,16 @@ export class TriggerManager {
     // Guard before the retry machinery: a re-drive skips the executeTrigger
     // pause check, so re-assert it here and let the error propagate out (the
     // catch below would otherwise treat it as "already executed").
-    await this.sdkClient.assertFundedBinding(
-      requireFundedBinding(
-        exhaustedTrigger.funded_binding,
-        exhaustedTrigger.trade_id,
-        exhaustedTrigger.trigger_type,
-      ),
-    );
-    await this.assertTradeMayProgress(exhaustedTrigger.trade_id);
+    await beforeStart(async () => {
+      await this.sdkClient.assertFundedBinding(
+        requireFundedBinding(
+          exhaustedTrigger.funded_binding,
+          exhaustedTrigger.trade_id,
+          exhaustedTrigger.trigger_type,
+        ),
+      );
+      await this.assertTradeMayProgress(exhaustedTrigger.trade_id);
+    });
 
     if (
       exhaustedTrigger.dispatch_started_at ||
@@ -233,11 +262,12 @@ export class TriggerManager {
       throw new ValidationError(
         'Original execution requires independent reconciliation; re-drive cannot create another transaction',
       );
+    await beforeStart(() => this.assertSignerFree(exhaustedTrigger.idempotency_key));
 
     incrementOracleRedriveAttempts(exhaustedTrigger.action_key);
 
     try {
-      const trade = await this.sdkClient.getTrade(exhaustedTrigger.trade_id);
+      const trade = await beforeStart(() => this.sdkClient.getTrade(exhaustedTrigger.trade_id));
       StateValidator.validateTradeState(trade, exhaustedTrigger.trigger_type);
 
       Logger.info('Re-drive check: action still pending, creating new attempt', {
@@ -245,7 +275,8 @@ export class TriggerManager {
         tradeStatus: trade.status,
       });
 
-      const newRequestId = generateRequestId();
+      // A reviewed re-drive keeps its request ID, so a lost reply can be matched to its command.
+      const newRequestId = request.expectedIdempotencyKey ? request.requestId : generateRequestId();
       const newIdempotencyKey = generateIdempotencyKey(exhaustedTrigger.action_key);
 
       const newTrigger = await createTrigger({
@@ -273,7 +304,7 @@ export class TriggerManager {
         previousRequestId: exhaustedTrigger.request_id.substring(0, 16),
       });
 
-      return await this.executeWithRetry(newTrigger, exhaustedTrigger.action_key);
+      return await this.executeWithRetry(newTrigger, exhaustedTrigger.action_key, true);
     } catch (error: unknown) {
       Logger.error('Re-drive verification failed', {
         actionKey: exhaustedTrigger.action_key,
@@ -295,36 +326,42 @@ export class TriggerManager {
   }
 
   async resumeAfterApproval(idempotencyKey: string, actor: string): Promise<TriggerResponse> {
-    const updated = await approveTrigger(idempotencyKey, actor);
+    const { action_key: actionKey } = await this.requireTrigger(idempotencyKey);
 
-    if (!updated) {
-      const existing = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (!existing) {
-        throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
-      }
-      return buildResponseFromTrigger(existing, 'Trigger already processed');
-    }
-
-    return this.actionLock.withLock(updated.action_key, async () => {
-      const current = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (current && isTriggerAlreadyCompleted(current)) {
-        return this.handleExistingTrigger(current, current.action_key);
+    return this.actionLock.withLock(actionKey, async () => {
+      const current = await this.requireTrigger(idempotencyKey);
+      if (current.status !== TriggerStatus.PENDING_APPROVAL) {
+        return buildProcessedResponse(current);
       }
 
-      // Approval resumes straight into executeWithRetry, bypassing the
-      // executeTrigger checks, so re-assert them here.
-      await this.assertTradeMayProgress(updated.trade_id);
+      return this.withReservedSigner(async () => {
+        // Check before the approval is stored. An approval spent on a send that
+        // cannot start would leave a trigger that nothing can resume.
+        await beforeStart(async () => {
+          await this.sdkClient.assertFundedBinding(
+            requireFundedBinding(current.funded_binding, current.trade_id, current.trigger_type),
+          );
+          await this.assertTradeMayProgress(current.trade_id);
+          await this.assertSignerFree(idempotencyKey);
+        });
 
-      incrementOracleApproved(updated.action_key);
+        const approved = await approveTrigger(idempotencyKey, actor);
+        if (!approved) {
+          // A rejection does not take the action lock, so it can land in between.
+          return buildProcessedResponse(await this.requireTrigger(idempotencyKey));
+        }
 
-      Logger.audit('TRIGGER_APPROVED', updated.trade_id, {
-        actionKey: updated.action_key,
-        idempotencyKey,
-        actor,
-        approvedAt: updated.approved_at,
+        incrementOracleApproved(actionKey);
+
+        Logger.audit('TRIGGER_APPROVED', approved.trade_id, {
+          actionKey,
+          idempotencyKey,
+          actor,
+          approvedAt: approved.approved_at,
+        });
+
+        return this.executeWithRetry(approved, actionKey, true);
       });
-
-      return this.executeWithRetry(updated, updated.action_key);
     });
   }
 
@@ -336,11 +373,7 @@ export class TriggerManager {
     const updated = await rejectTrigger(idempotencyKey, actor, reason);
 
     if (!updated) {
-      const existing = await getTriggerByIdempotencyKey(idempotencyKey);
-      if (!existing) {
-        throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
-      }
-      return buildResponseFromTrigger(existing, 'Trigger already processed');
+      return buildProcessedResponse(await this.requireTrigger(idempotencyKey));
     }
 
     incrementOracleRejected(updated.action_key);
@@ -354,6 +387,12 @@ export class TriggerManager {
     });
 
     return buildResponseFromTrigger(updated, `Trigger rejected by ${actor}`);
+  }
+
+  private async requireTrigger(idempotencyKey: string): Promise<Trigger> {
+    const trigger = await getTriggerByIdempotencyKey(idempotencyKey);
+    if (!trigger) throw new ValidationError(`Trigger not found: ${idempotencyKey}`);
+    return trigger;
   }
 
   private async createNewTrigger(request: TriggerRequest, actionKey: string): Promise<Trigger> {
@@ -381,12 +420,24 @@ export class TriggerManager {
     return await createTrigger(data);
   }
 
-  private executeWithRetry(trigger: Trigger, actionKey: string): Promise<TriggerResponse> {
+  private executeWithRetry(
+    trigger: Trigger,
+    actionKey: string,
+    signerReserved = false,
+  ): Promise<TriggerResponse> {
     return executeTriggerWithRetry(trigger, actionKey, {
       sdkClient: this.sdkClient,
       maxAttempts: this.maxAttempts,
       baseDelayMs: this.baseDelayMs,
       containmentGuard: this.containmentGuard,
+      reserveSigner: async (claim) =>
+        signerReserved
+          ? claim()
+          : this.actionLock.withFreeLock(
+              `signer:${await this.sdkClient.getDispatchSignerScope()}`,
+              claim,
+              () => new SignerPendingError('The Oracle signer is reserved by another command'),
+            ),
       handleExistingTrigger: this.handleExistingTrigger.bind(this),
       notifyTerminalStatus: this.notifyTerminalStatus.bind(this),
     });

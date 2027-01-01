@@ -3,6 +3,7 @@ import { enqueueCreateTradeCommand } from './createTradeCommandStore';
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { queueColumns, queueFilters, queueOrder, undeliveredCallbackJoin } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'node:util';
@@ -21,6 +22,7 @@ import {
 import {
   ASSET_AMOUNT_SPEC,
   DISPLAY_AMOUNT_SPEC,
+  exactSettlementAmounts,
   assertSameMonetaryIntent,
   parseOptionalSettlementAmount,
   parseSettlementAmount,
@@ -63,6 +65,8 @@ interface SettlementHandoffRow {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  undeliveredCallback?: SettlementHandoffRecord['undeliveredCallback'];
+  stalled?: boolean;
   providerStatus: string | null;
   txHash: string | null;
   latestEventId: string | null;
@@ -150,6 +154,7 @@ function mapHandoffRow(row: SettlementHandoffRow): SettlementHandoffRecord {
       row.assetAmount === null
         ? null
         : storedSettlementAmountToNumber(row.assetAmount, 'assetAmount', ASSET_AMOUNT_SPEC),
+    exactAmounts: exactSettlementAmounts(row),
     ricardianHash: row.ricardianHash,
     externalReference: row.externalReference,
     metadata: row.metadata || {},
@@ -163,6 +168,8 @@ function mapHandoffRow(row: SettlementHandoffRow): SettlementHandoffRecord {
     latestEventDetail: row.latestEventDetail,
     latestEventAt: row.latestEventAt ? row.latestEventAt.toISOString() : null,
     callbackDeliveredAt: row.callbackDeliveredAt ? row.callbackDeliveredAt.toISOString() : null,
+    ...(row.undeliveredCallback ? { undeliveredCallback: row.undeliveredCallback } : {}),
+    ...(row.stalled ? { stalled: true } : {}),
     requestId: row.requestId,
     sourceApiKeyId: row.sourceApiKeyId,
     settlementTemplate:
@@ -197,11 +204,15 @@ function mapEventRow(row: SettlementExecutionEventRow): SettlementExecutionEvent
 }
 
 function buildHandoffFilterClause(
-  input: Pick<ListSettlementHandoffsInput, 'tradeId' | 'reconciliationStatus' | 'executionStatus'>,
+  input: Pick<
+    ListSettlementHandoffsInput,
+    'queue' | 'tradeId' | 'reconciliationStatus' | 'executionStatus'
+  >,
 ): { clause: string; params: string[] } {
   const filters: string[] = [];
   const params: string[] = [];
 
+  if (input.queue) filters.push(queueFilters[input.queue]);
   if (input.tradeId) {
     params.push(input.tradeId);
     filters.push(`trade_id = $${params.length}`);
@@ -405,8 +416,10 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
   const getHandoff = async (handoffId: string): Promise<SettlementHandoffRecord | null> => {
     const result = await pool.query<SettlementHandoffRow>(
       `SELECT
-         ${HANDOFF_COLUMNS}
+         ${HANDOFF_COLUMNS},
+         ${queueColumns}
        FROM settlement_handoffs
+       ${undeliveredCallbackJoin}
        WHERE handoff_id = $1`,
       [handoffId],
     );
@@ -560,10 +573,12 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
       const [rowsResult, summaryResult] = await Promise.all([
         pool.query<SettlementHandoffRow>(
           `SELECT
-             ${HANDOFF_COLUMNS}
+             ${HANDOFF_COLUMNS},
+             ${queueColumns}
            FROM settlement_handoffs
+           ${undeliveredCallbackJoin}
            ${clause}
-           ORDER BY updated_at DESC, handoff_id DESC
+           ORDER BY ${input.queue ? queueOrder : 'updated_at DESC, handoff_id DESC'}
            LIMIT $${params.length + 1}
            OFFSET $${params.length + 2}`,
           [...params, String(input.limit), String(input.offset)],
@@ -793,8 +808,10 @@ export function createPostgresSettlementStore(pool: Pool): SettlementStore {
 
       const result = await pool.query<SettlementHandoffRow>(
         `SELECT DISTINCT ON (trade_id)
-           ${HANDOFF_COLUMNS}
+           ${HANDOFF_COLUMNS},
+           ${queueColumns}
          FROM settlement_handoffs
+         ${undeliveredCallbackJoin}
          WHERE trade_id = ANY($1::text[])
          ORDER BY trade_id, updated_at DESC, handoff_id DESC`,
         [tradeIds],

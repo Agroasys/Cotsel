@@ -3,8 +3,8 @@
  */
 import { AbstractProvider } from 'ethers';
 import { diagnosticReason, GatewayError } from '../errors';
-import { Logger } from '../logging/logger';
 import { withTimeout } from './downstreamTimeout';
+import { collectActiveProposalIds, toSafeInteger } from './governanceProposalScan';
 
 export interface GovernanceStatusSnapshot {
   paused: boolean;
@@ -23,11 +23,14 @@ export interface GovernanceStatusSnapshot {
 }
 
 export interface UnpauseProposalState {
+  proposer?: string;
   proposalHash?: string | null;
   clearanceCertificateHash?: string | null;
   proposalNonce: string | null;
   expiresAt: string | null;
   hasActiveProposal: boolean;
+  /** Raised in an earlier governance epoch: the registry refuses to approve it. */
+  superseded: boolean;
   approvalCount: number;
   executed: boolean;
   /** The escrow's PauseScope and trade of the active proposal; null without one. */
@@ -40,11 +43,15 @@ export interface UnpauseProposalState {
 const PAUSE_SCOPES = ['GLOBAL', 'CLAIMS', 'TRADE'] as const;
 
 export interface GovernanceProposalState {
+  expiresAt?: string;
+  proposer?: string;
   proposalId: number;
   approvalCount: number;
   executed: boolean;
   cancelled: boolean;
   expired: boolean;
+  /** Raised in an earlier governance epoch: the escrow refuses to approve or execute it. */
+  superseded: boolean;
   etaSeconds: number;
   targetAddress: string;
 }
@@ -69,6 +76,7 @@ interface OracleUpdateProposal {
   eta: bigint;
   proposer: string;
   emergencyFastTrack: boolean;
+  epoch: bigint;
 }
 
 interface TreasuryPayoutReceiverProposal {
@@ -78,6 +86,7 @@ interface TreasuryPayoutReceiverProposal {
   createdAt: bigint;
   eta: bigint;
   proposer: string;
+  epoch: bigint;
 }
 
 export interface EscrowGovernanceReader {
@@ -86,6 +95,8 @@ export interface EscrowGovernanceReader {
 }
 
 export interface GovernanceMutationPreflightReader extends EscrowGovernanceReader {
+  /** The live approval threshold alone, without the proposal scan. */
+  getApprovalThreshold(): Promise<number>;
   getUnpauseProposalState(): Promise<UnpauseProposalState>;
   getOracleProposalState(proposalId: number): Promise<GovernanceProposalState | null>;
   getTreasuryPayoutReceiverProposalState(
@@ -109,6 +120,7 @@ export type GovernanceContractShape = {
   treasuryPayoutAddress(): Promise<string>;
   claimableUsdc(account: string): Promise<bigint>;
   governanceApprovals(): Promise<bigint>;
+  governanceEpoch(): Promise<bigint>;
   governanceTimelock(): Promise<bigint>;
   requiredApprovals(): Promise<bigint>;
   GOVERNANCE_PROPOSAL_TTL(): Promise<bigint>;
@@ -123,6 +135,9 @@ export type GovernanceContractShape = {
   }>;
   proposalHash?(): Promise<string>;
   certificateHash?(): Promise<string>;
+  clearanceCertificate?(): Promise<{ expiresAt: bigint; proposalNonce: bigint }>;
+  /** Whether protection changed after the active proposal, which makes approval revert. */
+  proposalProtectionChanged?(scope: bigint, tradeId: bigint): Promise<boolean>;
   oracleUpdateCounter(): Promise<bigint>;
   oracleUpdateHasApproved(id: bigint, account: string): Promise<boolean>;
   oracleUpdateProposals(id: bigint): Promise<OracleUpdateProposal>;
@@ -135,90 +150,10 @@ export type GovernanceContractShape = {
   treasuryPayoutAddressUpdateProposalCancelled(id: bigint): Promise<boolean>;
 };
 
-function toSafeInteger(value: bigint, field: string): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new GatewayError(
-      503,
-      'UPSTREAM_UNAVAILABLE',
-      `On-chain field '${field}' exceeds safe integer range`,
-    );
-  }
+const NO_CERTIFICATE = /^0x0{64}$/i;
 
-  return numeric;
-}
-
-// Hard upper bound on how many of the most-recent proposal IDs a single
-// governance-status read will scan. Proposal IDs are minted sequentially
-// on-chain (0..counter-1) and older entries necessarily resolve (execute,
-// cancel, or expire), so active proposals cluster at the high end of the range.
-// Bounding the scan keeps one dashboard read from fanning out an unbounded
-// number of RPC calls as the on-chain counters grow.
-const MAX_ACTIVE_PROPOSAL_SCAN = 256;
-
-// Cap on how many proposal IDs are read from the RPC provider at once, so even
-// a full-window scan issues a bounded number of simultaneous calls rather than
-// firing the entire window in parallel.
-const PROPOSAL_SCAN_CONCURRENCY = 16;
-
-// Enumerate the most-recent window of sequentially minted proposal IDs and keep
-// only the entries the contract still reports as active, so the gateway needs no
-// off-chain mirror of governance proposals. Anything older than the window is
-// treated as inactive (degraded behavior, surfaced via a warning log) because a
-// sequential proposal that old has necessarily resolved or expired.
-async function collectActiveProposalIds(
-  proposalSet: string,
-  proposalCounter: bigint,
-  chainTimeSeconds: bigint,
-  loadProposal: (proposalId: bigint) => Promise<{ createdAt: bigint; executed: boolean }>,
-  loadExpiry: (proposalId: bigint) => Promise<bigint>,
-  loadCancelled: (proposalId: bigint) => Promise<boolean>,
-): Promise<number[]> {
-  const windowSize = BigInt(MAX_ACTIVE_PROPOSAL_SCAN);
-  const windowStart = proposalCounter > windowSize ? proposalCounter - windowSize : 0n;
-
-  if (windowStart > 0n) {
-    Logger.warn('Governance proposal scan truncated to most-recent window', {
-      proposalSet,
-      proposalCounter: proposalCounter.toString(),
-      scannedFromId: windowStart.toString(),
-      windowSize: MAX_ACTIVE_PROPOSAL_SCAN,
-    });
-  }
-
-  const ids: bigint[] = [];
-  for (let id = windowStart; id < proposalCounter; id += 1n) {
-    ids.push(id);
-  }
-
-  const active: number[] = [];
-  for (let offset = 0; offset < ids.length; offset += PROPOSAL_SCAN_CONCURRENCY) {
-    const snapshots = await Promise.all(
-      ids.slice(offset, offset + PROPOSAL_SCAN_CONCURRENCY).map(async (proposalId) => {
-        const [proposal, expiresAt, cancelled] = await Promise.all([
-          loadProposal(proposalId),
-          loadExpiry(proposalId),
-          loadCancelled(proposalId),
-        ]);
-
-        const isActive =
-          proposal.createdAt > 0n &&
-          !proposal.executed &&
-          !cancelled &&
-          expiresAt >= chainTimeSeconds;
-        return isActive ? toSafeInteger(proposalId, 'proposalId') : null;
-      }),
-    );
-
-    for (const value of snapshots) {
-      if (value !== null) {
-        active.push(value);
-      }
-    }
-  }
-
-  return active;
-}
+/** A threshold only annotates recorded history, so a slow chain must not hold that page. */
+const THRESHOLD_READ_TIMEOUT_MS = 2_000;
 
 function chainReadFailure(
   message: string,
@@ -244,6 +179,8 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
       | 'proposalHash'
       | 'certificateHash'
       | 'recoverySnapshot'
+      | 'clearanceCertificate'
+      | 'proposalProtectionChanged'
     > = contract,
   ) {}
 
@@ -299,6 +236,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
           this.recoveryContract.unpauseProposal(),
           this.contract.oracleUpdateCounter(),
           this.contract.treasuryPayoutAddressUpdateCounter(),
+          this.contract.governanceEpoch(),
         ] as const),
       );
       const latestBlock = await this.runChainRead(
@@ -319,6 +257,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         unpauseProposal,
         oracleUpdateCounter,
         treasuryPayoutAddressUpdateCounter,
+        governanceEpoch,
       ] = snapshot;
 
       const chainTimeSeconds = BigInt(latestBlock?.timestamp ?? 0);
@@ -331,6 +270,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
               'oracleUpdate',
               oracleUpdateCounter,
               chainTimeSeconds,
+              governanceEpoch,
               (proposalId) => this.contract.oracleUpdateProposals(proposalId),
               (proposalId) => this.contract.oracleUpdateProposalExpiresAt(proposalId),
               (proposalId) => this.contract.oracleUpdateProposalCancelled(proposalId),
@@ -339,6 +279,7 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
               'treasuryPayoutAddressUpdate',
               treasuryPayoutAddressUpdateCounter,
               chainTimeSeconds,
+              governanceEpoch,
               (proposalId) => this.contract.treasuryPayoutAddressUpdateProposals(proposalId),
               (proposalId) =>
                 this.contract.treasuryPayoutAddressUpdateProposalExpiresAt(proposalId),
@@ -374,6 +315,21 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
     }
   }
 
+  async getApprovalThreshold(): Promise<number> {
+    try {
+      return toSafeInteger(
+        await this.runChainRead(
+          'getApprovalThreshold',
+          this.contract.governanceApprovals(),
+          Math.min(this.rpcReadTimeoutMs, THRESHOLD_READ_TIMEOUT_MS),
+        ),
+        'governanceApprovals',
+      );
+    } catch (error) {
+      throw chainReadFailure('Failed to read the governance approval threshold', error);
+    }
+  }
+
   async getUnpauseProposalState(): Promise<UnpauseProposalState> {
     try {
       const snapshot = this.recoveryContract.recoverySnapshot
@@ -382,30 +338,51 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
             this.recoveryContract.recoverySnapshot(),
           )
         : null;
-      const [hasActiveProposal, proposal, ttl] = await this.runChainRead(
-        'getUnpauseProposalState',
-        Promise.all([
-          snapshot
-            ? Promise.resolve(snapshot.hasActive)
-            : this.recoveryContract.hasActiveUnpauseProposal(),
-          snapshot ? Promise.resolve(snapshot.proposal) : this.recoveryContract.unpauseProposal(),
-          this.contract.GOVERNANCE_PROPOSAL_TTL(),
-        ]),
+      const certified = Boolean(
+        snapshot?.hasActive && !NO_CERTIFICATE.test(snapshot.certificateHash),
       );
+      const [hasActiveProposal, proposal, ttl, epoch, certificate, protectionChanged] =
+        await this.runChainRead(
+          'getUnpauseProposalState',
+          Promise.all([
+            snapshot
+              ? Promise.resolve(snapshot.hasActive)
+              : this.recoveryContract.hasActiveUnpauseProposal(),
+            snapshot ? Promise.resolve(snapshot.proposal) : this.recoveryContract.unpauseProposal(),
+            this.contract.GOVERNANCE_PROPOSAL_TTL(),
+            this.contract.governanceEpoch(),
+            certified ? this.recoveryContract.clearanceCertificate?.() : undefined,
+            snapshot?.hasActive
+              ? this.recoveryContract.proposalProtectionChanged?.(
+                  snapshot.proposal.scope,
+                  snapshot.proposal.tradeId,
+                )
+              : undefined,
+          ]),
+        );
+      if (certified && certificate?.proposalNonce !== proposal.proposalNonce) {
+        throw new Error('The clearance certificate does not belong to the active proposal');
+      }
+      // Approval ends when the proposal or its clearance certificate expires, whichever is first.
+      const proposalExpiry = proposal.createdAt + ttl;
+      const expiry =
+        certificate && certificate.expiresAt < proposalExpiry
+          ? certificate.expiresAt
+          : proposalExpiry;
 
       return {
         hasActiveProposal,
+        superseded: hasActiveProposal && (proposal.epoch !== epoch || protectionChanged === true),
         ...(hasActiveProposal && snapshot
           ? {
               proposalHash: snapshot.proposalHash,
               clearanceCertificateHash: snapshot.certificateHash,
             }
           : {}),
+        ...(hasActiveProposal ? { proposer: proposal.proposer } : {}),
         proposalNonce: hasActiveProposal ? proposal.proposalNonce.toString() : null,
         expiresAt: hasActiveProposal
-          ? new Date(
-              toSafeInteger(proposal.createdAt + ttl, 'unpauseProposal.expiresAt') * 1000,
-            ).toISOString()
+          ? new Date(toSafeInteger(expiry, 'unpauseProposal.expiresAt') * 1000).toISOString()
           : null,
         approvalCount: hasActiveProposal
           ? toSafeInteger(proposal.approvalCount, 'unpauseProposal.approvalCount')
@@ -433,12 +410,13 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         return null;
       }
 
-      const [proposal, expiresAt, cancelled] = await this.runChainRead(
+      const [proposal, expiresAt, cancelled, epoch] = await this.runChainRead(
         'getOracleProposalState.proposal',
         Promise.all([
           this.contract.oracleUpdateProposals(BigInt(proposalId)),
           this.contract.oracleUpdateProposalExpiresAt(BigInt(proposalId)),
           this.contract.oracleUpdateProposalCancelled(BigInt(proposalId)),
+          this.contract.governanceEpoch(),
         ]),
       );
 
@@ -452,7 +430,10 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         approvalCount: toSafeInteger(proposal.approvalCount, 'oracleUpdateProposal.approvalCount'),
         executed: proposal.executed,
         cancelled,
+        proposer: proposal.proposer,
+        expiresAt: new Date(expirySeconds * 1000).toISOString(),
         expired: expirySeconds < Math.floor(Date.now() / 1000),
+        superseded: proposal.epoch !== epoch,
         etaSeconds: toSafeInteger(proposal.eta, 'oracleUpdateProposal.eta'),
         targetAddress: proposal.newOracle,
       };
@@ -476,12 +457,13 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         return null;
       }
 
-      const [proposal, expiresAt, cancelled] = await this.runChainRead(
+      const [proposal, expiresAt, cancelled, epoch] = await this.runChainRead(
         'getTreasuryPayoutReceiverProposalState.proposal',
         Promise.all([
           this.contract.treasuryPayoutAddressUpdateProposals(BigInt(proposalId)),
           this.contract.treasuryPayoutAddressUpdateProposalExpiresAt(BigInt(proposalId)),
           this.contract.treasuryPayoutAddressUpdateProposalCancelled(BigInt(proposalId)),
+          this.contract.governanceEpoch(),
         ]),
       );
 
@@ -501,7 +483,10 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
         ),
         executed: proposal.executed,
         cancelled,
+        proposer: proposal.proposer,
+        expiresAt: new Date(expirySeconds * 1000).toISOString(),
         expired: expirySeconds < Math.floor(Date.now() / 1000),
+        superseded: proposal.epoch !== epoch,
         etaSeconds: toSafeInteger(proposal.eta, 'treasuryPayoutAddressUpdateProposal.eta'),
         targetAddress: proposal.newPayoutReceiver,
       };
@@ -569,18 +554,17 @@ export class GovernanceStatusService implements GovernanceMutationPreflightReade
     }
   }
 
-  private async runChainRead<T>(operation: string, promise: Promise<T>): Promise<T> {
-    return withTimeout(
-      promise,
-      this.rpcReadTimeoutMs,
-      'Timed out while reading governance state from chain',
-      {
-        details: {
-          upstream: 'chain-rpc',
-          operation,
-        },
+  private async runChainRead<T>(
+    operation: string,
+    promise: Promise<T>,
+    timeoutMs = this.rpcReadTimeoutMs,
+  ): Promise<T> {
+    return withTimeout(promise, timeoutMs, 'Timed out while reading governance state from chain', {
+      details: {
+        upstream: 'chain-rpc',
+        operation,
       },
-    );
+    });
   }
 }
 

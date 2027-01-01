@@ -5,6 +5,7 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
 import { exactTreasurySweepAvailable } from '../core/treasuryExactSweep';
+import type { TreasuryHistoryReader } from '../core/treasuryHistory';
 import { TreasuryReadReader } from '../core/treasuryReadService';
 import { TreasuryWorkflowClient } from '../core/treasuryWorkflowService';
 import { GatewayError } from '../errors';
@@ -27,6 +28,7 @@ import {
   parseRequiredString,
   type TreasuryAuditPayload,
 } from './treasuryRequest';
+import { registerTreasuryRecordReads } from './treasuryRecordReads';
 import { createTreasuryWriteGuards } from './treasuryGuards';
 import type { AuditLogStore } from '../core/auditLogStore';
 
@@ -35,6 +37,7 @@ export interface TreasuryRouterOptions {
   config: GatewayConfig;
   treasuryReadService: TreasuryReadReader;
   treasuryWorkflowService: TreasuryWorkflowClient;
+  treasuryHistory?: TreasuryHistoryReader;
   /** Records the step-up evidence of each privileged mutation (Cotsel#946). */
   auditLogStore?: AuditLogStore;
 }
@@ -147,18 +150,7 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
     }
   });
 
-  router.get('/treasury/sweep-batches/:batchId/trace', async (req, res, next) => {
-    try {
-      const result = await options.treasuryWorkflowService.getSweepBatchTrace(
-        parsePositiveInt(req.params.batchId, 'batchId'),
-        req.requestContext,
-      );
-
-      res.status(200).json(successResponse(result));
-    } catch (error) {
-      next(error);
-    }
-  });
+  registerTreasuryRecordReads(router, options);
 
   router.get('/treasury/entries/accounting', async (req, res, next) => {
     try {
@@ -183,19 +175,6 @@ export function createTreasuryRouter(options: TreasuryRouterOptions): Router {
         offset: parseOffset(req.query.offset),
         requestContext: req.requestContext,
       });
-
-      res.status(200).json(successResponse(result));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.get('/treasury/entries/:entryId/accounting', async (req, res, next) => {
-    try {
-      const result = await options.treasuryWorkflowService.getEntryAccounting(
-        parsePositiveInt(req.params.entryId, 'entryId'),
-        req.requestContext,
-      );
 
       res.status(200).json(successResponse(result));
     } catch (error) {

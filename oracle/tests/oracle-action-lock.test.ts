@@ -18,7 +18,8 @@ describe('Postgres oracle action lock', () => {
       .mockResolvedValueOnce(queryResult([]))
       .mockResolvedValueOnce(queryResult([{ unlocked: true }]));
     const release = jest.fn();
-    const client = { query, release } as unknown as PoolClient;
+    const events = { on: jest.fn(), removeListener: jest.fn() };
+    const client = { query, release, ...events } as unknown as PoolClient;
     const pool = { connect: jest.fn().mockResolvedValue(client) } as unknown as Pool;
     const lock = createPostgresOracleActionLock(pool);
     const work = jest.fn().mockResolvedValue('completed');
@@ -43,7 +44,8 @@ describe('Postgres oracle action lock', () => {
       .mockResolvedValueOnce(queryResult([]))
       .mockResolvedValueOnce(queryResult([{ unlocked: true }]));
     const release = jest.fn();
-    const client = { query, release } as unknown as PoolClient;
+    const events = { on: jest.fn(), removeListener: jest.fn() };
+    const client = { query, release, ...events } as unknown as PoolClient;
     const pool = { connect: jest.fn().mockResolvedValue(client) } as unknown as Pool;
     const lock = createPostgresOracleActionLock(pool);
 

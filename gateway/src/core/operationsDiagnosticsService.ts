@@ -220,7 +220,7 @@ export class OperationsDiagnosticsService implements OperationsDiagnosticsReader
     }
   }
 
-  private async readIndexer(): Promise<IndexerDiagnostic> {
+  async readIndexer(): Promise<IndexerDiagnostic> {
     const unavailable: IndexerDiagnostic = {
       state: 'unavailable',
       source: 'indexer_probe',

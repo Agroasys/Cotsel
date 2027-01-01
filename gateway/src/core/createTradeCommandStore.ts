@@ -5,10 +5,17 @@ import { GatewayError } from '../errors';
 import type { GaslessCreateTradeExecutionInput } from './gaslessExecutionTypes';
 import type { SettlementHandoffRecord } from './settlementStoreTypes';
 import { assertHandoffMatchesExecution } from './gaslessExecutionValidation';
+import {
+  COLUMNS,
+  COMMAND_OUTCOME,
+  PRIOR_EXECUTION,
+  REDRIVE_ELIGIBLE,
+  createCreateTradeCommandReads,
+  type CreateTradeCommandObservation,
+} from './createTradeCommandReads';
+
 const SIGNING_CLAIM_LOCK = 'gasless-create-trade:signing-claim';
 
-type CommandState =
-  'pending' | 'leased' | 'signing' | 'unknown' | 'completed' | 'observed' | 'dead_letter';
 type CommandEvent =
   | 'accepted'
   | 'claimed'
@@ -34,21 +41,6 @@ export interface CreateTradeCommandClaim {
   input: GaslessCreateTradeExecutionInput;
 }
 
-export interface CreateTradeCommandObservation {
-  commandId: string;
-  handoffId: string;
-  requestId: string;
-  state: CommandState;
-  generation: string;
-  attempts: number;
-  transactionHash: string | null;
-  outcomeStatus: string | null;
-  currentOutcomeHash: string | null;
-  currentOutcomeFailure: string | null;
-  failureCode: string | null;
-  updatedAt: Date;
-}
-
 export interface CreateTradeRedriveRequest {
   commandId: string;
   generation: string;
@@ -58,27 +50,11 @@ export interface CreateTradeRedriveRequest {
 }
 
 export const CREATE_TRADE_MAXIMUM_PENDING = 100;
-const COLUMNS = `c.command_id AS "commandId", c.handoff_id AS "handoffId", c.application_request_id AS "requestId", c.state,
-  c.generation::text, c.attempt_count AS attempts, c.transaction_hash AS "transactionHash",
-  o.outcome_status AS "outcomeStatus", o.transaction_hash AS "currentOutcomeHash",
-  o.failure_code AS "currentOutcomeFailure", c.failure_code AS "failureCode", c.updated_at AS "updatedAt"`;
 const UNTRACKED_COMMAND = "state='unknown' AND transaction_hash IS NULL";
 const SIGNER_BLOCKED = `EXISTS (
   SELECT 1 FROM gasless_create_trade_commands
   WHERE state IN ('signing', 'unknown') AND transaction_hash IS NULL
 )`;
-const COMMAND_OUTCOME = `o.application_request_id=c.application_request_id AND o.resource_id=c.handoff_id
-  AND o.resource_type='settlement_handoff' AND o.operation='create_trade'`;
-const PRIOR_EXECUTION = `EXISTS (
-  SELECT 1 FROM gasless_transaction_outcomes o
-  WHERE o.resource_type = 'settlement_handoff' AND o.resource_id = c.handoff_id
-    AND o.operation = 'create_trade'
-) OR EXISTS (
-  SELECT 1 FROM gasless_nonce_reservations n
-  WHERE n.resource_type = 'settlement_handoff' AND n.resource_id = c.handoff_id
-    AND n.operation = 'create_trade' AND n.reservation_status IN ('signing', 'signed')
-)`;
-
 export { createTradeCommandDraft } from './createTradeCommandIdentity';
 
 function deny(reason: string): never {
@@ -225,20 +201,8 @@ export function createPostgresCreateTradeCommandStore(
   }
 
   return {
+    ...createCreateTradeCommandReads(pool),
     leaseHeartbeatIntervalMs: Math.max(100, Math.floor((leaseSeconds * 1000) / 3)),
-    async inspect(commandId: string): Promise<CreateTradeCommandObservation | null> {
-      return (
-        (
-          await pool.query<CreateTradeCommandObservation>(
-            `SELECT ${COLUMNS} FROM gasless_create_trade_commands c
-             LEFT JOIN gasless_transaction_outcomes o ON ${COMMAND_OUTCOME}
-             WHERE c.command_id=$1`,
-            [commandId],
-          )
-        ).rows[0] ?? null
-      );
-    },
-
     async match(draft: CreateTradeCommandDraft): Promise<CreateTradeCommandObservation | null> {
       const result = await pool.query<
         CreateTradeCommandObservation & { fingerprint: string; owner: string }
@@ -454,7 +418,7 @@ export function createPostgresCreateTradeCommandStore(
       // Verification is read-only and runs outside a transaction. The final update rechecks all fences.
       const candidate = await pool.query<{ input: GaslessCreateTradeExecutionInput }>(
         `SELECT request_payload AS input FROM gasless_create_trade_commands c
-         WHERE command_id=$1 AND generation=$2 AND state='dead_letter' AND NOT (${PRIOR_EXECUTION})`,
+         WHERE command_id=$1 AND generation=$2 AND ${REDRIVE_ELIGIBLE}`,
         [input.commandId, input.generation],
       );
       if (!candidate.rows[0]) deny('command_redrive_precondition');
@@ -465,12 +429,7 @@ export function createPostgresCreateTradeCommandStore(
           `UPDATE gasless_create_trade_commands c
            SET state='pending', generation=generation+1, attempt_count=0, failure_code=NULL,
              available_at=clock_timestamp(), updated_at=clock_timestamp()
-           WHERE command_id=$1 AND generation=$2 AND state='dead_letter'
-             AND signing_started_at IS NULL AND NOT (${PRIOR_EXECUTION})
-             AND NOT EXISTS (
-               SELECT 1 FROM gasless_create_trade_attempts e
-               WHERE e.command_id=c.command_id AND e.event_type='redriven'
-             )
+           WHERE command_id=$1 AND generation=$2 AND ${REDRIVE_ELIGIBLE}
            RETURNING generation::text`,
           [input.commandId, input.generation],
         );

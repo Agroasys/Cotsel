@@ -38,7 +38,9 @@ Public read/reporting routes:
 - `GET /api/treasury/v1/sweep-batches`
 - `GET /api/treasury/v1/sweep-batches/:batchId`
 - `GET /api/treasury/v1/sweep-batches/:batchId/trace`
+- `GET /api/treasury/v1/sweep-batches/:batchId/history`
 - `GET /api/treasury/v1/entries/:entryId/partner-handoff`
+- `GET /api/treasury/v1/entries/:entryId/history`
 - `GET /api/treasury/v1/export?format=json|csv`
 - `GET /api/treasury/v1/reconciliation/control-summary`
 - `GET /api/treasury/v1/health`

@@ -4,7 +4,7 @@ import type { DownstreamServiceOrchestrator } from '../src/core/serviceOrchestra
 
 const config = {
   gaslessManagedSignerUrl: 'http://relayer:3006',
-  authBaseUrl: 'http://auth:3000/api/auth/v1',
+  authBaseUrl: 'http://auth:3000',
   reconciliationBaseUrl: 'http://reconciliation:9090',
   indexerCoverageUrl: 'http://indexer:4351/coverage',
   indexerRequestTimeoutMs: 10,

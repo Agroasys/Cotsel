@@ -79,6 +79,30 @@ describe('oracle rate-limit wiring', () => {
   });
 });
 
+test('the notification backlog stops at its limit and leaves the release limit alone', async () => {
+  const limiter = await createHttpRateLimiter({
+    enabled: true,
+    nodeEnv: 'development',
+    keyPrefix: 'notification-reads',
+    classifyRoute: oracleRateLimitPolicy,
+  });
+  const app = express();
+  app.use('/api/oracle', limiter.middleware, createRouter({} as never));
+  try {
+    await withServer(app, async (baseUrl) => {
+      for (let index = 0; index < 20; index += 1) {
+        expect((await request(baseUrl, '/api/oracle/notifications')).status).toBe(401);
+      }
+      expect((await request(baseUrl, '/api/oracle/notifications')).status).toBe(429);
+      expect(
+        (await request(baseUrl, '/api/oracle/release-stage1', { method: 'POST' })).status,
+      ).toBe(401);
+    });
+  } finally {
+    await limiter.close();
+  }
+});
+
 test('version polling cannot exhaust the financial-action rate bucket', async () => {
   const limiter = await createHttpRateLimiter({
     enabled: true,

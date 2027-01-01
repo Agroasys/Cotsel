@@ -1,0 +1,42 @@
+paths:
+  /operations/chain-posture:
+    get:
+      tags: [Operations]
+      summary: Compare the configured RPC providers and measure indexer lag
+      description: >
+        Requires operator-read access. The gateway asks each provider separately and compares the
+        block hash at the highest block that all responding providers report as final. Provider
+        URLs are never returned.
+      operationId: getChainPosture
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Provider and indexer observations. A provider that fails is reported, not hidden.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChainPostureResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/gasless-relayer/nonces:
+    get:
+      tags: [Operations]
+      summary: Read relayer nonce evidence and the transactions that block later ones
+      description: >
+        Requires operator-read access. Compares recorded nonce reservations with the chain. This
+        route signs, replaces and funds nothing.
+      operationId: getRelayerNoncePosture
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Nonce evidence for each recent signer on the configured chain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelayerNoncePostureResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }

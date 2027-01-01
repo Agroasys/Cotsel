@@ -55,6 +55,7 @@ async function approve(baseUrl: string, key: string, clearanceReview?: unknown) 
 
 const TRADE_PROPOSAL: UnpauseProposalState = {
   hasActiveProposal: true,
+  superseded: false,
   proposalNonce: '1',
   proposalHash: '0x' + '1'.repeat(64),
   expiresAt: new Date(Date.now() + 3600_000).toISOString(),

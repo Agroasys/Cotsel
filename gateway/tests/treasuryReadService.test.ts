@@ -23,6 +23,7 @@ describe('treasury read service', () => {
         activeOracleProposalIds: [],
         activeTreasuryPayoutReceiverProposalIds: [11],
       }),
+      getApprovalThreshold: jest.fn(),
       getUnpauseProposalState: jest.fn(),
       getOracleProposalState: jest.fn(),
       getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -68,6 +69,7 @@ describe('treasury read service', () => {
         sourceFreshAt: '2026-03-14T11:00:00.000Z',
         queriedAt: '2026-03-14T11:00:00.000Z',
         available: true,
+        state: 'current',
       },
     });
   });
@@ -91,6 +93,7 @@ describe('treasury read service', () => {
     const claimsPausedReader: GovernanceMutationPreflightReader = {
       checkReadiness: jest.fn(),
       getGovernanceStatus: jest.fn().mockResolvedValue(baseStatus),
+      getApprovalThreshold: jest.fn(),
       getUnpauseProposalState: jest.fn(),
       getOracleProposalState: jest.fn(),
       getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -137,6 +140,7 @@ describe('treasury read service', () => {
       getGovernanceStatus: jest
         .fn()
         .mockRejectedValue(new Error('RPC https://provider.example/key-secret failed')),
+      getApprovalThreshold: jest.fn(),
       getUnpauseProposalState: jest.fn(),
       getOracleProposalState: jest.fn(),
       getTreasuryPayoutReceiverProposalState: jest.fn(),
@@ -159,6 +163,7 @@ describe('treasury read service', () => {
       sourceFreshAt: null,
       queriedAt: '2026-03-14T11:00:00.000Z',
       available: false,
+      state: 'unavailable',
       degradedReason: 'Treasury source is unavailable',
     });
     expect(JSON.stringify(snapshot)).not.toMatch(/provider\.example|key-secret/u);

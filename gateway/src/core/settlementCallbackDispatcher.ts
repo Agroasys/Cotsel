@@ -6,6 +6,7 @@ import { GatewayError } from '../errors';
 import { GatewayConfig } from '../config/env';
 import { Logger } from '../logging/logger';
 import { SettlementStore } from './settlementStore';
+import type { SettlementCallbackDeliveryRecord } from './settlementStoreTypes';
 import { createServiceAuthHeaders } from './serviceAuth';
 import type { GatewayErrorHandlerWorkflow } from './errorHandlerWorkflow';
 
@@ -106,13 +107,20 @@ export class SettlementCallbackDispatcher {
     }
   }
 
-  async replayDeadLetterDelivery(deliveryId: string): Promise<void> {
+  /** Attempts a dead-lettered delivery once and returns the status recorded for it afterwards. */
+  async replayDeadLetterDelivery(
+    deliveryId: string,
+  ): Promise<SettlementCallbackDeliveryRecord['status']> {
     const requeued = await this.store.requeueCallbackDelivery(deliveryId, this.now().toISOString());
-    if (!requeued) {
-      throw new Error(`Settlement callback delivery is not eligible for replay: ${deliveryId}`);
-    }
+    if (requeued) await this.processDelivery(deliveryId);
 
-    await this.processDelivery(deliveryId);
+    const delivery = await this.store.getCallbackDelivery(deliveryId);
+    if (!delivery) {
+      throw new GatewayError(404, 'NOT_FOUND', 'Settlement callback delivery not found', {
+        deliveryId,
+      });
+    }
+    return delivery.status;
   }
 
   private async processDelivery(deliveryId: string): Promise<void> {

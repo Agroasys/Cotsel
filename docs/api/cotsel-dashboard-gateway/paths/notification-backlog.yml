@@ -1,0 +1,51 @@
+paths:
+  /operations/notifications:
+    get:
+      tags: [Operations]
+      summary: Summarize undelivered notifications for each owning service
+      description: Requires operator-read access. A service that cannot answer is reported, not hidden.
+      operationId: getNotificationBacklogSummary
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: One entry for each service that owns a notification outbox.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationBacklogSummaryResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }
+  /operations/notifications/{service}:
+    get:
+      tags: [Operations]
+      summary: List the undelivered notifications of one owning service
+      description: >
+        Requires operator-read access. Returns delivery evidence without the alert text or webhook
+        address. This route retries nothing. The owning service redrives a dead letter with the
+        notifications runbook.
+      operationId: listNotificationBacklog
+      parameters:
+        - in: path
+          name: service
+          required: true
+          schema: { type: string, enum: [oracle, reconciliation, indexer] }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, maximum: 999999, default: 0 }
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: One page, newest alert first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationBacklogPageResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }

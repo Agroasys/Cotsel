@@ -31,6 +31,7 @@ export interface AuditFeedCursor {
 export interface ListAuditFeedInput {
   eventType?: string;
   actorUserId?: string;
+  requestId?: string;
   limit: number;
   cursor?: string;
 }
@@ -152,6 +153,10 @@ export function createPostgresAuditFeedStore(pool: Pool): AuditFeedStore {
         conditions.push(`event_type = $${values.length}`);
       }
 
+      if (input.requestId) {
+        values.push(input.requestId);
+        conditions.push(`request_id = $${values.length}`);
+      }
       if (input.actorUserId) {
         values.push(input.actorUserId);
         conditions.push(`actor_user_id = $${values.length}`);
@@ -211,6 +216,8 @@ export function createInMemoryAuditFeedStore(initial: AuditFeedEvent[] = []): Au
         candidates = candidates.filter((event) => event.eventType === input.eventType);
       }
 
+      if (input.requestId)
+        candidates = candidates.filter((event) => event.requestId === input.requestId);
       if (input.actorUserId) {
         candidates = candidates.filter((event) => event.actor.userId === input.actorUserId);
       }

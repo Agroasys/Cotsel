@@ -69,7 +69,7 @@ export interface FailedOperationCaptureInput {
   targetService: string;
   route: string;
   method: string;
-  requestContext: Pick<RequestContext, 'requestId' | 'correlationId'>;
+  requestContext: RequestContext;
   requestPayload?: Record<string, unknown> | null;
   idempotencyKey?: string | null;
   actionKey?: string | null;
@@ -147,6 +147,7 @@ export class GatewayErrorHandlerWorkflow {
       failedAt: new Date().toISOString(),
       metadata: {
         replaySpec: input.replaySpec,
+        startedAt: new Date(input.requestContext.startedAtMs).toISOString(),
         ...(principal ? { principalSnapshot: principal } : {}),
       },
     });
@@ -277,12 +278,43 @@ function restorePrincipal(snapshot: FailedOperationPrincipalSnapshot): GatewayPr
   };
 }
 
+/** A record made before the start time was stored has only the time of its first failure. */
+function firstAttemptedAt(record: FailedOperationRecord): string {
+  const { startedAt } = record.metadata;
+  return typeof startedAt === 'string' ? startedAt : record.firstFailedAt;
+}
+
 export class GatewayFailedOperationReplayer {
   constructor(
     private readonly failedOperationStore: FailedOperationStore,
     private readonly complianceService: ComplianceService,
     private readonly settlementCallbackDispatcher: SettlementCallbackDispatcher,
   ) {}
+
+  /**
+   * The delivery row decides the outcome. An undelivered callback stays open so
+   * that it can be replayed again after the receiver recovers.
+   */
+  private async replayCallback(failedOperationId: string, deliveryId: string): Promise<void> {
+    const deliveryStatus =
+      await this.settlementCallbackDispatcher.replayDeadLetterDelivery(deliveryId);
+    if (deliveryStatus === 'delivered') return;
+    const details = { failedOperationId, deliveryStatus };
+    if (deliveryStatus === 'pending' || deliveryStatus === 'delivering') {
+      throw new GatewayError(
+        409,
+        'CONFLICT',
+        'Another delivery attempt is already in progress for this callback',
+        details,
+      );
+    }
+    throw new GatewayError(
+      502,
+      'UPSTREAM_UNAVAILABLE',
+      'The receiver did not confirm the callback',
+      details,
+    );
+  }
 
   async replay(failedOperationId: string): Promise<FailedOperationRecord> {
     const record = await this.failedOperationStore.get(failedOperationId);
@@ -300,6 +332,14 @@ export class GatewayFailedOperationReplayer {
     }
 
     const replayedAt = new Date().toISOString();
+
+    if (replaySpec.type === 'settlement.callback_delivery') {
+      await this.replayCallback(failedOperationId, replaySpec.deliveryId);
+      await this.failedOperationStore.markReplayed(failedOperationId, replayedAt, {
+        replayResult: 'succeeded',
+      });
+      return (await this.failedOperationStore.get(failedOperationId))!;
+    }
 
     try {
       const principalSnapshot = (record.metadata.principalSnapshot as
@@ -320,56 +360,34 @@ export class GatewayFailedOperationReplayer {
         writeEnabled: false,
       };
 
+      const context = {
+        principal: restorePrincipal(principalSnapshot),
+        requestContext: {
+          requestId: record.requestId,
+          correlationId: record.correlationId ?? record.requestId,
+          startedAtMs: Date.now(),
+        },
+        routePath: replaySpec.routePath,
+        idempotencyKey: record.idempotencyKey || record.operationKey,
+        // A replay repeats an old intent. It must not replace a state that the author did not see.
+        unchangedSince: firstAttemptedAt(record),
+      };
       switch (replaySpec.type) {
-        case 'compliance.create_decision': {
-          const principal = restorePrincipal(principalSnapshot);
-          await this.complianceService.createDecision({
-            ...replaySpec.payload,
-            principal,
-            requestContext: {
-              requestId: record.requestId,
-              correlationId: record.correlationId ?? record.requestId,
-              startedAtMs: Date.now(),
-            },
-            routePath: replaySpec.routePath,
-            idempotencyKey: record.idempotencyKey || record.operationKey,
-          });
+        case 'compliance.create_decision':
+          await this.complianceService.createDecision({ ...replaySpec.payload, ...context });
           break;
-        }
-        case 'compliance.block_oracle_progression': {
-          const principal = restorePrincipal(principalSnapshot);
+        case 'compliance.block_oracle_progression':
           await this.complianceService.blockOracleProgression({
             ...replaySpec.payload,
-            principal,
-            requestContext: {
-              requestId: record.requestId,
-              correlationId: record.correlationId ?? record.requestId,
-              startedAtMs: Date.now(),
-            },
-            routePath: replaySpec.routePath,
-            idempotencyKey: record.idempotencyKey || record.operationKey,
+            ...context,
           });
           break;
-        }
-        case 'compliance.resume_oracle_progression': {
-          const principal = restorePrincipal(principalSnapshot);
+        case 'compliance.resume_oracle_progression':
           await this.complianceService.resumeOracleProgression({
             ...replaySpec.payload,
-            principal,
-            requestContext: {
-              requestId: record.requestId,
-              correlationId: record.correlationId ?? record.requestId,
-              startedAtMs: Date.now(),
-            },
-            routePath: replaySpec.routePath,
-            idempotencyKey: record.idempotencyKey || record.operationKey,
+            ...context,
           });
           break;
-        }
-        case 'settlement.callback_delivery': {
-          await this.settlementCallbackDispatcher.replayDeadLetterDelivery(replaySpec.deliveryId);
-          break;
-        }
         default:
           throw new Error(`Unsupported replay type ${(replaySpec as { type: string }).type}`);
       }

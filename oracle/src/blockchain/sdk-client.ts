@@ -224,11 +224,8 @@ export class SDKClient {
     Logger.info('Querying on-chain trade state', { tradeId });
     const trade = await this.sdk.getTrade(tradeId);
 
-    if (
-      !trade ||
-      trade.tradeId === '0' ||
-      trade.buyer === '0x0000000000000000000000000000000000000000'
-    ) {
+    // The first trade has ID 0. Only a missing trade has no buyer.
+    if (!trade || trade.buyer === '0x0000000000000000000000000000000000000000') {
       const { ValidationError } = await import('../utils/errors');
       throw new ValidationError(`Trade ${tradeId} does not exist on-chain`);
     }

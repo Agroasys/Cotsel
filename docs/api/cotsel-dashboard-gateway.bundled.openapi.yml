@@ -413,6 +413,11 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: requestId
+          in: query
+          description: Exact request identifier of the recorded action.
+          schema:
+            type: string
         - name: eventType
           in: query
           schema:
@@ -754,6 +759,15 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XRequestId'
         - $ref: '#/components/parameters/XCorrelationId'
+        - name: queue
+          in: query
+          description: Filter exceptions and rank by critical, high, then review. Oldest handoff first within each group. A stalled handoff ranks as review. The delivery queue also lists a handoff whose latest callback arrived while an earlier one is failed or dead-lettered.
+          schema:
+            type: string
+            enum:
+              - attention
+              - delivery
+              - execution
         - name: tradeId
           in: query
           schema:
@@ -1157,6 +1171,8 @@ paths:
         requires the existing buyer-signed user-action route. Stored phases cannot be substituted.
         Governed dispute resolutions are deliberately rejected and must follow their administrative workflow.
         The stored trade identifier must be a numeric on-chain Cotsel trade id.
+        A compliance hold returns 409 with details.reason compliance_hold and sends nothing. Retry with the same
+        Idempotency-Key after the hold is lifted.
       operationId: executeSettlementHandoffOracleProgression
       security: []
       parameters:
@@ -1562,6 +1578,111 @@ paths:
           description: Inventory exceeds the automatic observation bound or is inconsistent.
         '503':
           description: Operation inventory is unavailable.
+  /governance/reviews:
+    get:
+      tags:
+        - Governance
+      operationId: listGovernanceReviews
+      summary: Read active proposals and signer-specific review conflicts
+      description: Eligibility is an observation. Preparation revalidates the proposal and requires current signer authority. A trade recovery is eligible only while its reconciliation evidence verifies. A recovery that binds a clearance certificate also needs that certificate's review at preparation. Proposals from an earlier governance epoch are not listed.
+      parameters:
+        - name: signer
+          in: query
+          schema:
+            type: string
+            pattern: ^0x[a-fA-F0-9]{40}$
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999999
+      responses:
+        '200':
+          description: Up to eight proposals from the active governance scan.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                  - timestamp
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  timestamp:
+                    type: string
+                    format: date-time
+                  data:
+                    type: object
+                    required:
+                      - items
+                      - signer
+                      - partial
+                      - nextOffset
+                      - queriedAt
+                    properties:
+                      signer:
+                        type:
+                          - string
+                          - 'null'
+                      partial:
+                        type: boolean
+                      nextOffset:
+                        type:
+                          - integer
+                          - 'null'
+                      queriedAt:
+                        type: string
+                        format: date-time
+                      items:
+                        type: array
+                        maxItems: 8
+                        items:
+                          type: object
+                          required:
+                            - category
+                            - reference
+                            - target
+                            - count
+                            - required
+                            - expiresAt
+                            - state
+                          properties:
+                            category:
+                              type: string
+                              enum:
+                                - oracle
+                                - payout
+                                - unpause
+                            reference:
+                              type: string
+                            target:
+                              type: string
+                            count:
+                              type: integer
+                            required:
+                              type: integer
+                            expiresAt:
+                              type: string
+                              format: date-time
+                            state:
+                              type: string
+                              enum:
+                                - pending
+                                - expired
+                                - quorum
+                                - proposer
+                                - reviewed
+                                - eligible
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
   /governance/status:
     get:
       tags:
@@ -3925,7 +4046,7 @@ paths:
           schema:
             type: integer
             minimum: 0
-            maximum: 1000000
+            maximum: 999999
             default: 0
         - in: query
           name: handoffId
@@ -3953,6 +4074,51 @@ paths:
                   timestamp:
                     type: string
                     format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/create-trade-commands:
+    get:
+      tags:
+        - Operations
+      summary: List durable create-trade commands
+      description: Requires operator-read access. Latest change first, without the stored authorization payload.
+      operationId: listCreateTradeCommands
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: unresolved
+          description: When true, only commands with no recorded final result.
+          schema:
+            type: boolean
+            default: false
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999999
+            default: 0
+      responses:
+        '200':
+          description: One page of command observations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTradeCommandListResponse'
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -4036,6 +4202,590 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/failed-operations:
+    get:
+      tags:
+        - Operations
+      summary: List recorded failed operations
+      description: Requires operator-read access. Newest failure first.
+      operationId: listFailedOperations
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: failureState
+          schema:
+            type: string
+            enum:
+              - open
+              - replayed
+              - replay_failed
+        - in: query
+          name: replayEligible
+          schema:
+            type: boolean
+        - in: query
+          name: handoffId
+          description: Only the callback failures of this settlement handoff.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999999
+            default: 0
+      responses:
+        '200':
+          description: One page of failed operations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedOperationListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/failed-operations/{failedOperationId}:
+    get:
+      tags:
+        - Operations
+      summary: Read one failed operation
+      operationId: getFailedOperation
+      parameters:
+        - $ref: '#/components/parameters/FailedOperationId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: The recorded failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedOperationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/failed-operations/{failedOperationId}/replay:
+    post:
+      tags:
+        - Operations
+      summary: Replay one open failed operation
+      description: |
+        Requires operator write access, operations:replay, recent step-up, and an idempotency key. Compliance operations also require compliance:write, and are refused when the trade's compliance state changed after the first attempt began. A callback is replayed only when its receiver accepts it; otherwise the operation stays open.
+      operationId: replayFailedOperation
+      parameters:
+        - $ref: '#/components/parameters/FailedOperationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '202':
+          description: The operation was replayed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedOperationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '502':
+          description: The callback receiver did not accept the delivery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/chain-posture:
+    get:
+      tags:
+        - Operations
+      summary: Compare the configured RPC providers and measure indexer lag
+      description: |
+        Requires operator-read access. The gateway asks each provider separately and compares the block hash at the highest block that all responding providers report as final. Provider URLs are never returned.
+      operationId: getChainPosture
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Provider and indexer observations. A provider that fails is reported, not hidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChainPostureResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/gasless-relayer/nonces:
+    get:
+      tags:
+        - Operations
+      summary: Read relayer nonce evidence and the transactions that block later ones
+      description: |
+        Requires operator-read access. Compares recorded nonce reservations with the chain. This route signs, replaces and funds nothing.
+      operationId: getRelayerNoncePosture
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Nonce evidence for each recent signer on the configured chain.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelayerNoncePostureResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/notifications:
+    get:
+      tags:
+        - Operations
+      summary: Summarize undelivered notifications for each owning service
+      description: Requires operator-read access. A service that cannot answer is reported, not hidden.
+      operationId: getNotificationBacklogSummary
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: One entry for each service that owns a notification outbox.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationBacklogSummaryResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/notifications/{service}:
+    get:
+      tags:
+        - Operations
+      summary: List the undelivered notifications of one owning service
+      description: |
+        Requires operator-read access. Returns delivery evidence without the alert text or webhook address. This route retries nothing. The owning service redrives a dead letter with the notifications runbook.
+      operationId: listNotificationBacklog
+      parameters:
+        - in: path
+          name: service
+          required: true
+          schema:
+            type: string
+            enum:
+              - oracle
+              - reconciliation
+              - indexer
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999999
+            default: 0
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: One page, newest alert first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationBacklogPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /trades/{tradeId}/disputes:
+    get:
+      tags:
+        - Trades
+      summary: List the on-chain dispute proposals of one trade
+      description: |
+        Requires operator-read access. Returns indexed proposals and their transactions. A proposal that awaits approvals can still be refused on chain after a governance change. Agroasys owns the commercial case, so this route does not return it.
+      operationId: listTradeDisputes
+      parameters:
+        - in: path
+          name: tradeId
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Proposals, newest first. An empty list means that none was recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradeDisputesResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /treasury/entries/{recordId}/history:
+    get:
+      tags:
+        - Treasury
+      summary: Read the adjustment and correction history of one ledger entry
+      description: |
+        Requires treasury-read access. Combines the append-only records that Treasury owns. An approved correction names the conflict that it resolves and its approval. This API has no correction command.
+      operationId: getTreasuryEntryHistory
+      parameters:
+        - in: path
+          name: recordId
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Records, newest first. An empty list means that nothing was recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryRecordHistoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /treasury/sweep-batches/{recordId}/history:
+    get:
+      tags:
+        - Treasury
+      summary: Read the adjustment and correction history of one sweep batch
+      description: |
+        Requires treasury-read access. Combines the append-only records that Treasury owns. An approved correction names the conflict that it resolves and its approval. This API has no correction command.
+      operationId: getTreasurySweepBatchHistory
+      parameters:
+        - in: path
+          name: recordId
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Records, newest first. An empty list means that nothing was recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryRecordHistoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers:
+    get:
+      tags:
+        - Operations
+      summary: List Oracle triggers
+      description: |
+        Requires operator-read access. Reads the Oracle of the current deployment only, most recently updated first. Triggers of earlier deployments are not included.
+      operationId: listOracleTriggers
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+        - in: query
+          name: status
+          schema:
+            $ref: '#/components/schemas/OracleTriggerStatus'
+        - in: query
+          name: tradeId
+          schema:
+            type: string
+            pattern: ^[0-9]{1,78}$
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999999
+            default: 0
+      responses:
+        '200':
+          description: One page of Oracle triggers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}:
+    get:
+      tags:
+        - Operations
+      summary: Review one Oracle trigger
+      description: |
+        Requires operator-read access. Returns the evidence checks and the actions that they allow. Each command runs the same checks again before it sends anything.
+      operationId: reviewOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: The trigger, its checks and its permitted actions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerReviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/approve:
+    post:
+      tags:
+        - Operations
+      summary: Approve a trigger that waits for a decision
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. The Oracle then sends the settlement transaction. An outcome of unknown means that the Oracle may still act. Read the trigger again and do not send the command again.
+      operationId: approveOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerApproveRequest'
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/reject:
+    post:
+      tags:
+        - Operations
+      summary: Reject a trigger that waits for a decision
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. No evidence check can stop a rejection. An outcome of unknown means that the Oracle may still act. Read the trigger again and do not send the command again.
+      operationId: rejectOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerRejectRequest'
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/redrive:
+    post:
+      tags:
+        - Operations
+      summary: Re-drive an exhausted trigger once
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. Refused after a dispatch has started, or when an earlier attempt also ran out. An outcome of unknown means that the Oracle may still act. Read the trigger again and do not send the command again.
+      operationId: redriveOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerRedriveRequest'
+      responses:
+        '202':
+          description: The command was sent once. Read outcome for its result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailableError'
+  /operations/oracle-triggers/{tradeId}/{triggerId}/record:
+    post:
+      tags:
+        - Operations
+      summary: Record a sent transaction on its handoff
+      description: |
+        Requires operator write access, membership in GATEWAY_ORACLE_OPERATOR_ALLOWLIST, recent step-up, and an idempotency key. The actor comes from the session. This sends nothing to the Oracle. It is allowed only when the Oracle has sent the transaction and the handoff has no transaction.
+      operationId: recordOracleTrigger
+      parameters:
+        - $ref: '#/components/parameters/OracleTriggerTradeId'
+        - $ref: '#/components/parameters/OracleTriggerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OracleTriggerRejectRequest'
+      responses:
+        '202':
+          description: Read handoffRecorded for the result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OracleTriggerCommandResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
         '503':
@@ -4143,6 +4893,27 @@ components:
       schema:
         type: string
         format: uuid
+    FailedOperationId:
+      in: path
+      name: failedOperationId
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-zA-Z0-9-]{1,64}$
+    OracleTriggerTradeId:
+      in: path
+      name: tradeId
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]{1,78}$
+    OracleTriggerId:
+      in: path
+      name: triggerId
+      required: true
+      schema:
+        type: integer
+        minimum: 1
   responses:
     BadRequestError:
       description: Request validation failed.
@@ -4365,6 +5136,7 @@ components:
         - governanceWrite
         - complianceWrite
         - operationsReplay
+        - oracleTriggerOperate
         - treasuryRead
         - treasuryPrepare
         - treasuryApprove
@@ -4378,6 +5150,9 @@ components:
         operationsReplay:
           type: boolean
           description: True only when the operator has explicit authority to replay failed control-plane operations.
+        oracleTriggerOperate:
+          type: boolean
+          description: True when the account is listed in GATEWAY_ORACLE_OPERATOR_ALLOWLIST and may write.
         treasuryRead:
           type: boolean
         treasuryPrepare:
@@ -5831,6 +6606,7 @@ components:
           type: string
         actorWallet:
           type: string
+          nullable: true
         actorRole:
           type: string
         reason:
@@ -5874,6 +6650,7 @@ components:
           type: string
         actorWallet:
           type: string
+          nullable: true
         actorRole:
           type: string
         requestId:
@@ -6235,6 +7012,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         executionStatus:
@@ -6243,6 +7022,15 @@ components:
           $ref: '#/components/schemas/SettlementReconciliationStatus'
         callbackStatus:
           $ref: '#/components/schemas/SettlementCallbackStatus'
+        undeliveredCallback:
+          type:
+            - string
+            - 'null'
+          enum:
+            - dead_letter
+            - failed
+            - null
+          description: The worst callback of any event that is still undelivered. The latest event's callback can be delivered while an earlier one is not.
         providerStatus:
           type:
             - string
@@ -6417,7 +7205,6 @@ components:
         - ricardianHash
         - settlement
         - complianceDecisions
-        - governanceActions
         - freshness
       properties:
         tradeId:
@@ -6433,6 +7220,7 @@ components:
           items:
             $ref: '#/components/schemas/ComplianceDecision'
         governanceActions:
+          description: Optional trade-scoped records. Omission means this source did not supply a governance history.
           type: array
           items:
             $ref: '#/components/schemas/GovernanceAction'
@@ -6558,6 +7346,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         assetSymbol:
@@ -7914,6 +8704,37 @@ components:
         timestamp:
           type: string
           format: date-time
+    ExactSettlementUnit:
+      type: object
+      required:
+        - baseUnits
+        - scale
+        - symbol
+      properties:
+        baseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]{0,77})$
+        symbol:
+          type: string
+          minLength: 1
+        scale:
+          type: integer
+          enum:
+            - 2
+            - 6
+    ExactSettlementAmounts:
+      type: object
+      description: Stored display and settlement amounts. Legacy numeric fields are for display only.
+      required:
+        - display
+        - asset
+      properties:
+        display:
+          $ref: '#/components/schemas/ExactSettlementUnit'
+        asset:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ExactSettlementUnit'
     ReconciliationRecord:
       type: object
       required:
@@ -7956,6 +8777,29 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
+        priority:
+          type:
+            - string
+            - 'null'
+          enum:
+            - critical
+            - high
+            - review
+            - null
+        undeliveredCallback:
+          type:
+            - string
+            - 'null'
+          enum:
+            - dead_letter
+            - failed
+            - null
+          description: The worst callback of any event that is still undelivered. The latest event's callback can be delivered while an earlier one is not.
+        stalled:
+          type: boolean
+          description: The handoff is in flight and not matched, and its latest settlement event is more than one hour old. Callback updates are not progress.
         displayAmount:
           type: number
         assetSymbol:
@@ -8063,6 +8907,103 @@ components:
         timestamp:
           type: string
           format: date-time
+    SettlementInvestigation:
+      type: object
+      description: Latest 25 transaction and callback records per handoff. Null indicates an unavailable source. Finality reflects retained dual RPC evidence at observation time.
+      required:
+        - handoffId
+        - attempts
+        - deliveries
+        - attemptsTruncated
+        - deliveriesTruncated
+      properties:
+        handoffId:
+          type: string
+        attemptsTruncated:
+          type: boolean
+        deliveriesTruncated:
+          type: boolean
+        attempts:
+          type:
+            - array
+            - 'null'
+          maxItems: 25
+          items:
+            type: object
+            required:
+              - transactionHash
+              - observedHash
+              - chainId
+              - operation
+              - status
+              - blockNumber
+              - observedAt
+              - finality
+            properties:
+              transactionHash:
+                type: string
+              observedHash:
+                type:
+                  - string
+                  - 'null'
+              chainId:
+                type: string
+              operation:
+                type: string
+              status:
+                type: string
+                enum:
+                  - broadcast_pending
+                  - broadcast_unknown
+                  - confirmation_pending
+                  - confirmed
+                  - reverted
+                  - replaced
+                  - failed
+              blockNumber:
+                type:
+                  - string
+                  - 'null'
+              observedAt:
+                type: string
+                format: date-time
+              finality:
+                type: string
+                enum:
+                  - unknown
+                  - finalized
+                  - orphaned
+        deliveries:
+          type:
+            - array
+            - 'null'
+          maxItems: 25
+          items:
+            type: object
+            required:
+              - eventId
+              - status
+              - attemptCount
+              - lastAttemptedAt
+              - deliveredAt
+            properties:
+              eventId:
+                type: string
+              status:
+                type: string
+              attemptCount:
+                type: integer
+                minimum: 0
+              lastAttemptedAt:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
+              deliveredAt:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
     ReconciliationDetailPayload:
       type: object
       required:
@@ -8074,6 +9015,26 @@ components:
           oneOf:
             - type: 'null'
             - $ref: '#/components/schemas/ReconciliationRecord'
+        supplierTranches:
+          type: object
+          description: Bound supplier amounts in base units. These terms do not establish release.
+          required:
+            - firstBaseUnits
+            - secondBaseUnits
+            - asset
+          properties:
+            asset:
+              type: string
+              enum:
+                - USDC
+            firstBaseUnits:
+              type: string
+              pattern: ^[0-9]+$
+            secondBaseUnits:
+              type: string
+              pattern: ^[0-9]+$
+        investigation:
+          $ref: '#/components/schemas/SettlementInvestigation'
         events:
           type: array
           items:
@@ -8110,6 +9071,79 @@ components:
         - findings
         - evidence
       properties:
+        recoveryActions:
+          type:
+            - object
+            - 'null'
+          description: Governance records bound to this trade and incident. An unpause approval does not establish a commercial correction.
+          required:
+            - items
+            - partial
+          properties:
+            partial:
+              type: boolean
+            items:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - tradeId
+                  - incidentReference
+                  - actionId
+                  - requestId
+                  - method
+                  - requestedBy
+                  - ticketRef
+                  - createdAt
+                  - status
+                  - verification
+                  - transactionHash
+                  - recheck
+                  - checkedAt
+                  - clearedRunKey
+                properties:
+                  tradeId:
+                    type: string
+                  incidentReference:
+                    type: string
+                  actionId:
+                    type: string
+                  requestId:
+                    type: string
+                  method:
+                    type: string
+                  requestedBy:
+                    type: string
+                  ticketRef:
+                    type: string
+                  createdAt:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                  verification:
+                    type: string
+                  transactionHash:
+                    type:
+                      - string
+                      - 'null'
+                  recheck:
+                    type: string
+                    enum:
+                      - verified
+                      - failed
+                      - unmatched
+                      - unavailable
+                  checkedAt:
+                    type:
+                      - string
+                      - 'null'
+                    format: date-time
+                  clearedRunKey:
+                    type:
+                      - string
+                      - 'null'
         freezeRequestId:
           type:
             - string
@@ -8867,6 +9901,12 @@ components:
           format: date-time
         available:
           type: boolean
+        state:
+          type: string
+          enum:
+            - current
+            - unavailable
+          description: Present on the treasury snapshot, which reads the chain directly.
         degradedReason:
           type: string
     TreasuryBalanceSnapshot:
@@ -11949,7 +12989,7 @@ components:
             offset:
               type: integer
               minimum: 0
-              maximum: 1000000
+              maximum: 999999
             hasMore:
               type: boolean
         items:
@@ -12034,6 +13074,9 @@ components:
           type:
             - string
             - 'null'
+        redriveEligible:
+          type: boolean
+          description: Pre-signing dead letter with no prior execution or redrive. Authorization and verification are rechecked on submission.
         currentOutcomeFailure:
           type:
             - string
@@ -12059,6 +13102,50 @@ components:
         timestamp:
           type: string
           format: date-time
+    CreateTradeCommandListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - items
+            - pagination
+            - generatedAt
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/CreateTradeCommandObservation'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+            generatedAt:
+              type: string
+              format: date-time
+        timestamp:
+          type: string
+          format: date-time
     CreateTradeCommandNullableResponse:
       type: object
       required:
@@ -12072,6 +13159,1169 @@ components:
           anyOf:
             - $ref: '#/components/schemas/CreateTradeCommandObservation'
             - type: 'null'
+        timestamp:
+          type: string
+          format: date-time
+    FailedOperation:
+      type: object
+      additionalProperties: false
+      description: Operator view of a recorded failure. The stored payload, target URL and author session are never returned.
+      required:
+        - failedOperationId
+        - operationType
+        - targetService
+        - handoffId
+        - deliveryId
+        - tradeId
+        - complianceIntent
+        - requestId
+        - correlationId
+        - failureState
+        - replayEligible
+        - retryCount
+        - errorClass
+        - errorCode
+        - firstFailedAt
+        - lastFailedAt
+        - lastReplayedAt
+      properties:
+        failedOperationId:
+          type: string
+        operationType:
+          type: string
+        targetService:
+          type: string
+        handoffId:
+          type:
+            - string
+            - 'null'
+        deliveryId:
+          type:
+            - string
+            - 'null'
+        tradeId:
+          type:
+            - string
+            - 'null'
+        complianceIntent:
+          description: What a replay repeats. Null for an operation that is not a compliance operation.
+          oneOf:
+            - $ref: '#/components/schemas/ComplianceReplayIntent'
+            - type: 'null'
+        requestId:
+          type: string
+        correlationId:
+          type:
+            - string
+            - 'null'
+        failureState:
+          type: string
+          enum:
+            - open
+            - replayed
+            - replay_failed
+        replayEligible:
+          type: boolean
+        retryCount:
+          type: integer
+          minimum: 1
+        errorClass:
+          type: string
+          enum:
+            - client_contract
+            - upstream_business
+            - infrastructure
+            - unexpected
+        errorCode:
+          type: string
+        firstFailedAt:
+          type: string
+          format: date-time
+        lastFailedAt:
+          type: string
+          format: date-time
+        lastReplayedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+    ComplianceReplayIntent:
+      type: object
+      additionalProperties: false
+      description: The reason text, evidence, subject and provider reference are never returned.
+      required:
+        - decisionType
+        - result
+        - reasonCode
+        - overrideWindowEndsAt
+        - decisionId
+      properties:
+        decisionType:
+          type:
+            - string
+            - 'null'
+          enum:
+            - KYB
+            - KYT
+            - SANCTIONS
+            - null
+        result:
+          type:
+            - string
+            - 'null'
+          enum:
+            - ALLOW
+            - DENY
+            - null
+        reasonCode:
+          type: string
+        overrideWindowEndsAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        decisionId:
+          type:
+            - string
+            - 'null'
+          description: The decision that a hold or its release names, if the author gave one.
+    FailedOperationResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          $ref: '#/components/schemas/FailedOperation'
+        timestamp:
+          type: string
+          format: date-time
+    FailedOperationListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - items
+            - pagination
+            - generatedAt
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/FailedOperation'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+            generatedAt:
+              type: string
+              format: date-time
+        timestamp:
+          type: string
+          format: date-time
+    ChainPostureResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - source
+            - queriedAt
+            - agreement
+            - comparedBlock
+            - providers
+            - indexer
+          properties:
+            source:
+              const: gateway_rpc
+            queriedAt:
+              type: string
+              format: date-time
+            agreement:
+              type: string
+              enum:
+                - agreed
+                - diverged
+                - not_compared
+            comparedBlock:
+              type:
+                - string
+                - 'null'
+              pattern: ^[0-9]+$
+            providers:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - label
+                  - state
+                  - latestBlock
+                  - finalizedBlock
+                  - comparedHash
+                properties:
+                  label:
+                    type: string
+                  state:
+                    type: string
+                    enum:
+                      - responding
+                      - unavailable
+                      - wrong_chain
+                      - contract_missing
+                  latestBlock:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^[0-9]+$
+                  finalizedBlock:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^[0-9]+$
+                  comparedHash:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^0x[0-9a-fA-F]{64}$
+            indexer:
+              type: object
+              additionalProperties: false
+              required:
+                - checkpointBlock
+                - finalizedBlock
+                - lagBlocks
+                - canonical
+              properties:
+                checkpointBlock:
+                  type:
+                    - string
+                    - 'null'
+                  pattern: ^[0-9]+$
+                finalizedBlock:
+                  type:
+                    - string
+                    - 'null'
+                  pattern: ^[0-9]+$
+                lagBlocks:
+                  type:
+                    - string
+                    - 'null'
+                  pattern: ^[0-9]+$
+                canonical:
+                  type:
+                    - boolean
+                    - 'null'
+        timestamp:
+          type: string
+          format: date-time
+    RelayerNoncePostureResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - source
+            - queriedAt
+            - signers
+            - complete
+          properties:
+            source:
+              const: gasless_nonce_reservations
+            queriedAt:
+              type: string
+              format: date-time
+            complete:
+              type: boolean
+            signers:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - signerAddress
+                  - chainNonce
+                  - pendingNonce
+                  - highestReservedNonce
+                  - missingNonce
+                  - unresolved
+                  - blockers
+                properties:
+                  signerAddress:
+                    type: string
+                    pattern: ^0x[0-9a-f]{40}$
+                  chainNonce:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^[0-9]+$
+                  pendingNonce:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^[0-9]+$
+                  highestReservedNonce:
+                    type: string
+                    pattern: ^[0-9]+$
+                  missingNonce:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^[0-9]+$
+                  unresolved:
+                    type: integer
+                    minimum: 0
+                  blockers:
+                    type: array
+                    maxItems: 20
+                    items:
+                      $ref: '#/components/schemas/RelayerNonceBlocker'
+        timestamp:
+          type: string
+          format: date-time
+    RelayerNonceBlocker:
+      type: object
+      additionalProperties: false
+      required:
+        - nonce
+        - reservationStatus
+        - outcomeStatus
+        - failureCode
+        - resourceType
+        - resourceId
+        - operation
+        - requestId
+        - transactionHash
+        - reservedAt
+      properties:
+        nonce:
+          type: string
+          pattern: ^[0-9]+$
+        reservationStatus:
+          type: string
+          enum:
+            - reserved
+            - signing
+            - signed
+        outcomeStatus:
+          type:
+            - string
+            - 'null'
+        failureCode:
+          type:
+            - string
+            - 'null'
+        resourceType:
+          type: string
+        resourceId:
+          type: string
+        operation:
+          type: string
+        requestId:
+          type: string
+        transactionHash:
+          type:
+            - string
+            - 'null'
+          pattern: ^0x[0-9a-fA-F]{64}$
+        reservedAt:
+          type: string
+          format: date-time
+    NotificationBacklogStats:
+      type: object
+      additionalProperties: false
+      required:
+        - pending
+        - oldestPendingAgeMs
+        - deadLetters
+        - awaitingEscalation
+      properties:
+        pending:
+          type: integer
+          minimum: 0
+        oldestPendingAgeMs:
+          type:
+            - integer
+            - 'null'
+          minimum: 0
+        deadLetters:
+          type: integer
+          minimum: 0
+        awaitingEscalation:
+          type: integer
+          minimum: 0
+    UndeliveredNotification:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - eventType
+        - severity
+        - state
+        - attempts
+        - occurrences
+        - lastError
+        - createdAt
+        - lastSeenAt
+        - nextAttemptAt
+        - deadLetteredAt
+        - escalatedAt
+        - escalationReason
+        - escalationAttempts
+        - escalationLastError
+        - redrivenAs
+        - tradeId
+        - requestId
+      properties:
+        id:
+          type: string
+        eventType:
+          type: string
+        severity:
+          type: string
+          enum:
+            - info
+            - warning
+            - critical
+        state:
+          type: string
+          enum:
+            - PENDING
+            - DEAD_LETTER
+        attempts:
+          type: integer
+          minimum: 0
+        occurrences:
+          type: integer
+          minimum: 0
+        lastError:
+          type:
+            - string
+            - 'null'
+        createdAt:
+          type: string
+          format: date-time
+        lastSeenAt:
+          type: string
+          format: date-time
+        nextAttemptAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        deadLetteredAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        escalatedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        escalationReason:
+          type:
+            - string
+            - 'null'
+          enum:
+            - DEAD_LETTER
+            - DELIVERY_OVERDUE
+            - null
+        escalationAttempts:
+          type: integer
+          minimum: 0
+        escalationLastError:
+          type:
+            - string
+            - 'null'
+        redrivenAs:
+          type:
+            - string
+            - 'null'
+        tradeId:
+          type:
+            - string
+            - 'null'
+        requestId:
+          type:
+            - string
+            - 'null'
+    NotificationBacklogSummaryResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - services
+          properties:
+            services:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - service
+                  - state
+                  - observedAt
+                  - stats
+                properties:
+                  service:
+                    type: string
+                    enum:
+                      - oracle
+                      - reconciliation
+                      - indexer
+                  state:
+                    type: string
+                    enum:
+                      - available
+                      - unavailable
+                      - not_configured
+                  observedAt:
+                    type:
+                      - string
+                      - 'null'
+                    format: date-time
+                  stats:
+                    anyOf:
+                      - $ref: '#/components/schemas/NotificationBacklogStats'
+                      - type: 'null'
+        timestamp:
+          type: string
+          format: date-time
+    NotificationBacklogPageResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - service
+            - observedAt
+            - stats
+            - items
+            - pagination
+          properties:
+            service:
+              type: string
+              enum:
+                - oracle
+                - reconciliation
+                - indexer
+            observedAt:
+              type: string
+              format: date-time
+            stats:
+              $ref: '#/components/schemas/NotificationBacklogStats'
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/UndeliveredNotification'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+        timestamp:
+          type: string
+          format: date-time
+    TradeDisputeProposal:
+      type: object
+      additionalProperties: false
+      required:
+        - proposalId
+        - resolution
+        - state
+        - approvalCount
+        - requiredApprovals
+        - proposer
+        - createdAt
+        - expiresAt
+        - events
+      properties:
+        proposalId:
+          type: string
+        resolution:
+          type: string
+          enum:
+            - refund_buyer
+            - release_supplier
+        state:
+          type: string
+          enum:
+            - awaiting_approvals
+            - executed
+            - expired
+            - cancelled
+            - superseded
+        approvalCount:
+          type: integer
+          minimum: 0
+        requiredApprovals:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+        proposer:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        events:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - action
+              - actor
+              - at
+              - txHash
+            properties:
+              action:
+                type: string
+                enum:
+                  - proposed
+                  - approved
+                  - finalized
+                  - cancelled
+              actor:
+                type:
+                  - string
+                  - 'null'
+              at:
+                type: string
+                format: date-time
+              txHash:
+                type: string
+    TradeDisputesResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - tradeId
+            - proposals
+            - complete
+            - sourceFreshAt
+          properties:
+            tradeId:
+              type: string
+            proposals:
+              type: array
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/TradeDisputeProposal'
+            complete:
+              type: boolean
+            sourceFreshAt:
+              type: string
+              format: date-time
+        timestamp:
+          type: string
+          format: date-time
+    TreasuryHistoryRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - kind
+        - at
+        - status
+        - otherStatus
+        - actor
+        - detail
+        - evidenceReference
+        - approvalReference
+        - resolvesConflictId
+        - resolved
+        - applied
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - payout_state
+            - allocation
+            - release
+            - provider_evidence
+            - batch_evidence
+            - conflict
+            - correction
+            - bank_confirmation
+            - realization
+        at:
+          type: string
+          format: date-time
+        status:
+          type: string
+        otherStatus:
+          type:
+            - string
+            - 'null'
+        actor:
+          type:
+            - string
+            - 'null'
+        detail:
+          type:
+            - string
+            - 'null'
+        evidenceReference:
+          type:
+            - string
+            - 'null'
+        approvalReference:
+          type:
+            - string
+            - 'null'
+        resolvesConflictId:
+          type:
+            - integer
+            - 'null'
+        resolved:
+          type:
+            - boolean
+            - 'null'
+        applied:
+          type:
+            - boolean
+            - 'null'
+    TreasuryRecordHistoryResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - scope
+            - recordId
+            - records
+            - complete
+          properties:
+            scope:
+              type: string
+              enum:
+                - entry
+                - batch
+            recordId:
+              type: integer
+              minimum: 1
+            records:
+              type: array
+              maxItems: 200
+              items:
+                $ref: '#/components/schemas/TreasuryHistoryRecord'
+            complete:
+              type: boolean
+        timestamp:
+          type: string
+          format: date-time
+    OracleTriggerStatus:
+      type: string
+      enum:
+        - PENDING
+        - EXECUTING
+        - SUBMITTED
+        - CONFIRMED
+        - FAILED
+        - EXHAUSTED_NEEDS_REDRIVE
+        - TERMINAL_FAILURE
+        - PENDING_APPROVAL
+        - REJECTED
+    OracleTriggerAction:
+      type: string
+      enum:
+        - approve
+        - reject
+        - redrive
+        - record
+    OracleTrigger:
+      type: object
+      additionalProperties: false
+      description: Operator view of a trigger. The funded instruction, idempotency key and signer are never returned.
+      required:
+        - id
+        - tradeId
+        - triggerType
+        - status
+        - actionKey
+        - requestId
+        - attemptCount
+        - txHash
+        - blockNumber
+        - confirmationStage
+        - errorType
+        - lastError
+        - createdAt
+        - updatedAt
+        - submittedAt
+        - confirmedAt
+        - dispatchStartedAt
+        - approvedBy
+        - approvedAt
+        - rejectedBy
+        - rejectedAt
+        - rejectionReason
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        tradeId:
+          type: string
+        triggerType:
+          type: string
+        status:
+          $ref: '#/components/schemas/OracleTriggerStatus'
+        actionKey:
+          type: string
+        requestId:
+          type: string
+        attemptCount:
+          type: integer
+          minimum: 0
+        txHash:
+          type:
+            - string
+            - 'null'
+        blockNumber:
+          type:
+            - integer
+            - 'null'
+          minimum: 0
+        confirmationStage:
+          type:
+            - string
+            - 'null'
+        errorType:
+          type:
+            - string
+            - 'null'
+        lastError:
+          type:
+            - string
+            - 'null'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        confirmedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        dispatchStartedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        approvedBy:
+          type:
+            - string
+            - 'null'
+        approvedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        rejectedBy:
+          type:
+            - string
+            - 'null'
+        rejectedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        rejectionReason:
+          type:
+            - string
+            - 'null'
+    OracleTriggerCheck:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - state
+        - detail
+      properties:
+        name:
+          type: string
+          enum:
+            - latest_trigger
+            - first_decision
+            - nothing_sent
+            - funded_instruction
+            - compliance_clear
+        state:
+          type: string
+          enum:
+            - passed
+            - blocked
+            - unavailable
+        detail:
+          type:
+            - string
+            - 'null'
+    OracleTriggerAudit:
+      type: object
+      required:
+        - reason
+        - ticketRef
+      properties:
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 2000
+        ticketRef:
+          type: string
+          minLength: 2
+          maxLength: 128
+        evidenceReferences:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 3
+            maxLength: 500
+    OracleTriggerEvidencedAudit:
+      allOf:
+        - $ref: '#/components/schemas/OracleTriggerAudit'
+        - type: object
+          required:
+            - evidenceReferences
+          properties:
+            evidenceReferences:
+              type: array
+              minItems: 1
+    OracleTriggerApproveRequest:
+      type: object
+      required:
+        - audit
+      properties:
+        audit:
+          $ref: '#/components/schemas/OracleTriggerEvidencedAudit'
+    OracleTriggerRejectRequest:
+      type: object
+      required:
+        - audit
+      properties:
+        audit:
+          $ref: '#/components/schemas/OracleTriggerAudit'
+    OracleTriggerRedriveRequest:
+      type: object
+      required:
+        - audit
+        - decidedBy
+      properties:
+        audit:
+          $ref: '#/components/schemas/OracleTriggerEvidencedAudit'
+        decidedBy:
+          type: string
+          minLength: 1
+          description: The on-call engineer who decided on the re-drive.
+    OracleTriggerListResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - items
+            - pagination
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OracleTrigger'
+            pagination:
+              type: object
+              additionalProperties: false
+              required:
+                - limit
+                - offset
+                - hasMore
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                offset:
+                  type: integer
+                  minimum: 0
+                hasMore:
+                  type: boolean
+        timestamp:
+          type: string
+          format: date-time
+    OracleTriggerReviewResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - trigger
+            - handoffId
+            - checks
+            - allowedActions
+          properties:
+            trigger:
+              $ref: '#/components/schemas/OracleTrigger'
+            handoffId:
+              type:
+                - string
+                - 'null'
+            checks:
+              type: array
+              items:
+                $ref: '#/components/schemas/OracleTriggerCheck'
+            allowedActions:
+              type: array
+              items:
+                $ref: '#/components/schemas/OracleTriggerAction'
+        timestamp:
+          type: string
+          format: date-time
+    OracleTriggerCommandResponse:
+      type: object
+      required:
+        - success
+        - data
+        - timestamp
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - action
+            - outcome
+            - trigger
+            - handoffRecorded
+          properties:
+            action:
+              $ref: '#/components/schemas/OracleTriggerAction'
+            outcome:
+              type: string
+              enum:
+                - submitted
+                - rejected
+                - exhausted
+                - failed
+                - unknown
+            trigger:
+              oneOf:
+                - $ref: '#/components/schemas/OracleTrigger'
+                - type: 'null'
+            handoffRecorded:
+              type:
+                - boolean
+                - 'null'
+              description: False when a transaction was sent but its settlement handoff could not be updated.
         timestamp:
           type: string
           format: date-time

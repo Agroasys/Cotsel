@@ -1,0 +1,28 @@
+paths:
+  /trades/{tradeId}/disputes:
+    get:
+      tags: [Trades]
+      summary: List the on-chain dispute proposals of one trade
+      description: >
+        Requires operator-read access. Returns indexed proposals and their transactions. A proposal
+        that awaits approvals can still be refused on chain after a governance change. Agroasys owns
+        the commercial case, so this route does not return it.
+      operationId: listTradeDisputes
+      parameters:
+        - in: path
+          name: tradeId
+          required: true
+          schema: { type: string, minLength: 1 }
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/XCorrelationId'
+      responses:
+        '200':
+          description: Proposals, newest first. An empty list means that none was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TradeDisputesResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '502': { $ref: '#/components/responses/UpstreamUnavailableError' }
+        '503': { $ref: '#/components/responses/UpstreamUnavailableError' }

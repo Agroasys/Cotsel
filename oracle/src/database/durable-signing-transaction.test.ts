@@ -11,7 +11,9 @@ test.each([false, true])(
       if (sql === 'ROLLBACK' && rollbackFails) throw new Error('disconnected');
       return { rows: [] };
     });
-    const pool = { connect: async () => ({ query, release }) } as unknown as Pool;
+    const pool = {
+      connect: async () => ({ query, on: jest.fn(), removeListener: jest.fn(), release }),
+    } as unknown as Pool;
     await expect(durableSigningTransaction(pool, async () => 'must not escape')).rejects.toThrow(
       'commit response lost',
     );

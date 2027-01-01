@@ -21,6 +21,7 @@ function createGovernanceContractMock(
       .mockResolvedValue('0x0000000000000000000000000000000000000000'),
     claimableUsdc: jest.fn().mockResolvedValue(0n),
     governanceApprovals: jest.fn().mockResolvedValue(0n),
+    governanceEpoch: jest.fn().mockResolvedValue(4n),
     governanceTimelock: jest.fn().mockResolvedValue(0n),
     requiredApprovals: jest.fn().mockResolvedValue(0n),
     GOVERNANCE_PROPOSAL_TTL: jest.fn().mockResolvedValue(86400n),
@@ -47,6 +48,7 @@ function createGovernanceContractMock(
       eta: 0n,
       proposer: '0x0000000000000000000000000000000000000000',
       emergencyFastTrack: false,
+      epoch: 4n,
     }),
     oracleUpdateProposalExpiresAt: jest.fn().mockResolvedValue(0n),
     oracleUpdateProposalCancelled: jest.fn().mockResolvedValue(false),
@@ -59,6 +61,7 @@ function createGovernanceContractMock(
       createdAt: 0n,
       eta: 0n,
       proposer: '0x0000000000000000000000000000000000000000',
+      epoch: 4n,
     }),
     treasuryPayoutAddressUpdateProposalExpiresAt: jest.fn().mockResolvedValue(0n),
     treasuryPayoutAddressUpdateProposalCancelled: jest.fn().mockResolvedValue(false),
@@ -103,9 +106,9 @@ describe('GovernanceStatusService', () => {
         treasuryPayoutAddressUpdateCounter: jest.fn().mockResolvedValue(2n),
         oracleUpdateProposals: jest
           .fn()
-          .mockResolvedValueOnce({ createdAt: 10n, executed: false })
-          .mockResolvedValueOnce({ createdAt: 11n, executed: true })
-          .mockResolvedValueOnce({ createdAt: 12n, executed: false }),
+          .mockResolvedValueOnce({ createdAt: 10n, executed: false, epoch: 4n })
+          .mockResolvedValueOnce({ createdAt: 11n, executed: true, epoch: 4n })
+          .mockResolvedValueOnce({ createdAt: 12n, executed: false, epoch: 4n }),
         oracleUpdateProposalExpiresAt: jest
           .fn()
           .mockResolvedValueOnce(4102444800n)
@@ -118,8 +121,8 @@ describe('GovernanceStatusService', () => {
           .mockResolvedValueOnce(false),
         treasuryPayoutAddressUpdateProposals: jest
           .fn()
-          .mockResolvedValueOnce({ createdAt: 20n, executed: false })
-          .mockResolvedValueOnce({ createdAt: 21n, executed: false }),
+          .mockResolvedValueOnce({ createdAt: 20n, executed: false, epoch: 4n })
+          .mockResolvedValueOnce({ createdAt: 21n, executed: false, epoch: 4n }),
         treasuryPayoutAddressUpdateProposalExpiresAt: jest
           .fn()
           .mockResolvedValueOnce(4102444800n)
@@ -207,12 +210,14 @@ describe('GovernanceStatusService', () => {
           epoch: 0n,
         }),
         oracleUpdateCounter: jest.fn().mockResolvedValue(1n),
-        oracleUpdateProposals: jest.fn().mockResolvedValue({ createdAt: 10n, executed: false }),
+        oracleUpdateProposals: jest
+          .fn()
+          .mockResolvedValue({ createdAt: 10n, executed: false, epoch: 4n }),
         oracleUpdateProposalExpiresAt: jest.fn().mockResolvedValue(600n),
         oracleUpdateProposalCancelled: jest.fn().mockResolvedValue(false),
         treasuryPayoutAddressUpdateProposals: jest
           .fn()
-          .mockResolvedValue({ createdAt: 0n, executed: false }),
+          .mockResolvedValue({ createdAt: 0n, executed: false, epoch: 4n }),
         treasuryPayoutAddressUpdateProposalExpiresAt: jest.fn().mockResolvedValue(0n),
         treasuryPayoutAddressUpdateProposalCancelled: jest.fn().mockResolvedValue(false),
       }),
@@ -236,7 +241,9 @@ describe('GovernanceStatusService', () => {
     // proposal IDs should ever be read from the RPC provider for a single status
     // request, capping the fan-out regardless of how large the counter grows.
     const oracleUpdateCounter = 5000n;
-    const oracleUpdateProposals = jest.fn().mockResolvedValue({ createdAt: 0n, executed: false });
+    const oracleUpdateProposals = jest
+      .fn()
+      .mockResolvedValue({ createdAt: 0n, executed: false, epoch: 4n });
     const oracleUpdateProposalExpiresAt = jest.fn().mockResolvedValue(0n);
     const oracleUpdateProposalCancelled = jest.fn().mockResolvedValue(false);
 
@@ -319,4 +326,125 @@ it('reads the proposal nonce from the same tuple as its trade and incident', asy
     expiresAt: new Date((100 + 86400) * 1000).toISOString(),
   });
   expect(contract.unpauseProposal).toHaveBeenCalledTimes(1);
+});
+
+describe('proposals the escrow no longer accepts', () => {
+  const provider = {
+    getNetwork: jest.fn().mockResolvedValue({ chainId: 31337n }),
+    getBlock: jest.fn().mockResolvedValue({ timestamp: 1000 }),
+  } as unknown as JsonRpcProvider;
+  const service = (
+    overrides: Partial<GovernanceContract>,
+    recovery?: ConstructorParameters<typeof GovernanceStatusService>[4],
+    timeoutMs = 8000,
+  ) => {
+    const contract = createGovernanceContractMock(overrides);
+    return new GovernanceStatusService(provider, contract, 31337, timeoutMs, recovery ?? contract);
+  };
+  const later = 4102444800n;
+
+  test('omits proposals from an earlier governance epoch and marks a direct read', async () => {
+    const reader = service({
+      oracleUpdateCounter: jest.fn().mockResolvedValue(2n),
+      oracleUpdateProposals: jest.fn(async (id: bigint) => ({
+        newOracle: '0x1',
+        approvalCount: 2n,
+        executed: false,
+        createdAt: 10n,
+        eta: 20n,
+        proposer: '0x2',
+        emergencyFastTrack: false,
+        epoch: id === 0n ? 3n : 4n,
+      })),
+      oracleUpdateProposalExpiresAt: jest.fn().mockResolvedValue(later),
+      treasuryPayoutAddressUpdateCounter: jest.fn().mockResolvedValue(1n),
+      treasuryPayoutAddressUpdateProposals: jest.fn().mockResolvedValue({
+        newPayoutReceiver: '0x3',
+        approvalCount: 1n,
+        executed: false,
+        createdAt: 10n,
+        eta: 20n,
+        proposer: '0x2',
+        epoch: 3n,
+      }),
+      treasuryPayoutAddressUpdateProposalExpiresAt: jest.fn().mockResolvedValue(later),
+    });
+    expect(await reader.getGovernanceStatus()).toMatchObject({
+      activeOracleProposalIds: [1],
+      activeTreasuryPayoutReceiverProposalIds: [],
+    });
+    expect(await reader.getOracleProposalState(0)).toMatchObject({ superseded: true });
+    expect(await reader.getOracleProposalState(1)).toMatchObject({ superseded: false });
+    expect(await reader.getTreasuryPayoutReceiverProposalState(0)).toMatchObject({
+      superseded: true,
+    });
+  });
+
+  const recovery = (
+    epoch: bigint,
+    certificate: { expiresAt: bigint; proposalNonce: bigint },
+    protectionChanged = false,
+  ) => {
+    const proposal = {
+      scope: 2n,
+      tradeId: 42n,
+      incidentRef: `0x${'12'.repeat(32)}`,
+      approvalCount: 1n,
+      executed: false,
+      createdAt: 100n,
+      proposer: '0x0000000000000000000000000000000000000099',
+      epoch,
+      proposalNonce: 7n,
+    };
+    return {
+      hasActiveUnpauseProposal: jest.fn(),
+      unpauseProposal: jest.fn(),
+      unpauseHasApproved: jest.fn(),
+      recoverySnapshot: jest.fn().mockResolvedValue({
+        proposal,
+        hasActive: true,
+        proposalHash: `0x${'a'.repeat(64)}`,
+        certificateHash: `0x${'b'.repeat(64)}`,
+      }),
+      clearanceCertificate: jest.fn().mockResolvedValue(certificate),
+      proposalProtectionChanged: jest.fn().mockResolvedValue(protectionChanged),
+    };
+  };
+
+  test('ends an unpause at the earlier of the proposal and certificate expiry', async () => {
+    const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+    const read = (epoch: bigint, expiresAt: bigint, proposalNonce = 7n) =>
+      service({}, recovery(epoch, { expiresAt, proposalNonce })).getUnpauseProposalState();
+    expect(await read(4n, 400n)).toMatchObject({ expiresAt: at(400), superseded: false });
+    expect(await read(3n, later)).toMatchObject({ expiresAt: at(100 + 86400), superseded: true });
+    await expect(read(4n, 400n, 8n)).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  test('marks an unpause as superseded when protection changed after the proposal', async () => {
+    const changed = recovery(4n, { expiresAt: later, proposalNonce: 7n }, true);
+    expect(await service({}, changed).getUnpauseProposalState()).toMatchObject({
+      superseded: true,
+    });
+    expect(changed.proposalProtectionChanged).toHaveBeenCalledWith(2n, 42n);
+  });
+
+  test('reads the threshold alone and gives up before the general chain timeout', async () => {
+    const governanceApprovals = jest.fn().mockResolvedValue(2n);
+    const oracleUpdateCounter = jest.fn();
+    expect(await service({ governanceApprovals, oracleUpdateCounter }).getApprovalThreshold()).toBe(
+      2,
+    );
+    expect(oracleUpdateCounter).not.toHaveBeenCalled();
+    jest.useFakeTimers();
+    try {
+      const slow = service({ governanceApprovals: () => new Promise(() => undefined) });
+      const outcome = expect(slow.getApprovalThreshold()).rejects.toMatchObject({
+        statusCode: 503,
+      });
+      await jest.advanceTimersByTimeAsync(2_000);
+      await outcome;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

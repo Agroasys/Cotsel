@@ -16,6 +16,9 @@ import {
   classifyError,
   determineNextStatus,
   publicFailureMessage,
+  SignerPendingError,
+  TradeContainedError,
+  tradePausedMessage,
   ValidationError,
 } from '../utils/errors';
 import { incrementOracleExhaustedRetries } from '../metrics/counters';
@@ -29,6 +32,8 @@ export type TriggerExecutionDependencies = {
   maxAttempts: number;
   baseDelayMs: number;
   containmentGuard: ContainmentGuard;
+  /** Keeps other senders out while the signer is checked and claimed. */
+  reserveSigner: (work: () => Promise<boolean>) => Promise<boolean>;
   handleExistingTrigger: (trigger: Trigger, actionKey: string) => TriggerResponse;
   notifyTerminalStatus: (
     trigger: Trigger,
@@ -38,6 +43,32 @@ export type TriggerExecutionDependencies = {
     attempt: number,
   ) => Promise<void>;
 };
+/**
+ * The signer sends one transaction at a time. This records the earlier one as final, or throws a
+ * `SignerPendingError` while that is not proven.
+ * Returns the signer scope that a new dispatch must claim.
+ */
+export async function resolveEarlierDispatch(
+  sdkClient: SDKClient,
+  idempotencyKey: string,
+): Promise<string> {
+  const signerScope = await sdkClient.getDispatchSignerScope();
+  const unresolved = await getUnresolvedSignerDispatch(signerScope);
+  if (unresolved && unresolved.idempotency_key !== idempotencyKey) {
+    if (!unresolved.tx_hash || unresolved.dispatch_signer_scope !== signerScope)
+      throw new SignerPendingError(
+        'Oracle signer has an unresolved original dispatch; new sends are blocked',
+      );
+    const finality = await sdkClient
+      .verifyDispatchFinality(signerScope, unresolved.tx_hash)
+      .catch((error: unknown) => {
+        throw error instanceof ValidationError ? new SignerPendingError(error.message) : error;
+      });
+    await resolveSignerDispatch(unresolved.idempotency_key, finality);
+  }
+  return signerScope;
+}
+
 /** Read-only retries end at the durable dispatch claim. A claimed send is never repeated. */
 export async function executeTriggerWithRetry(
   trigger: Trigger,
@@ -49,6 +80,7 @@ export async function executeTriggerWithRetry(
     maxAttempts,
     baseDelayMs,
     containmentGuard,
+    reserveSigner,
     handleExistingTrigger,
     notifyTerminalStatus,
   } = dependencies;
@@ -84,23 +116,20 @@ export async function executeTriggerWithRetry(
         trigger.trigger_type,
       );
       await sdkClient.assertFundedBinding(binding);
+      // Waiting for the signer takes time, so a pause can land after the first check.
+      if (await sdkClient.isTradePaused(trigger.trade_id))
+        throw new TradeContainedError(trigger.trade_id, null, tradePausedMessage(trigger.trade_id));
       await containmentGuard.assertMayProgress(trigger.trade_id);
-      const signerScope = await sdkClient.getDispatchSignerScope();
-      const unresolved = await getUnresolvedSignerDispatch(signerScope);
-      if (unresolved && unresolved.idempotency_key !== trigger.idempotency_key) {
-        if (!unresolved.tx_hash || unresolved.dispatch_signer_scope !== signerScope)
-          throw new ValidationError(
-            'Oracle signer has an unresolved original dispatch; new sends are blocked',
-          );
-        await resolveSignerDispatch(
-          unresolved.idempotency_key,
-          await sdkClient.verifyDispatchFinality(signerScope, unresolved.tx_hash),
-        );
-      }
-      if (!(await claimTriggerDispatch(trigger.idempotency_key, signerScope))) {
+      const claimed = await reserveSigner(async () =>
+        claimTriggerDispatch(
+          trigger.idempotency_key,
+          await resolveEarlierDispatch(sdkClient, trigger.idempotency_key),
+        ),
+      );
+      if (!claimed) {
         const original = await getTriggerByIdempotencyKey(trigger.idempotency_key);
         if (!original?.dispatch_started_at)
-          throw new ValidationError('Oracle signer dispatch is reserved; new sends are blocked');
+          throw new SignerPendingError('Oracle signer dispatch is reserved; new sends are blocked');
         return handleExistingTrigger(original, actionKey);
       }
       dispatchClaimed = true;

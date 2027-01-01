@@ -14,6 +14,7 @@ test('real freeze review and preparation routes share the gateway write budget',
   const { server, baseUrl } = await startGovernanceEvidenceServer(
     {
       hasActiveProposal: false,
+      superseded: false,
       approvalCount: 0,
       executed: false,
       scope: 'GLOBAL',

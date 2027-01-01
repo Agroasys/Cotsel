@@ -13,6 +13,7 @@ const supplier = new Wallet('0x' + '22'.repeat(32));
 export async function createBoundUserActionFixture(
   action: GaslessUserAction = 'finalize_after_inspection_acceptance',
   deadline = '2000000000',
+  tradeId = '7',
 ) {
   const signer = action === 'finalize_after_dispute_window' ? supplier : buyer;
   const escrow = '0x' + '33'.repeat(20),
@@ -28,7 +29,7 @@ export async function createBoundUserActionFixture(
         { name: 'deadline', type: 'uint256' },
       ],
     },
-    { user: signer.address, action: USER_ACTION_IDS[action], tradeId: '7', nonce: '9', deadline },
+    { user: signer.address, action: USER_ACTION_IDS[action], tradeId, nonce: '9', deadline },
   );
   const input: GaslessUserActionExecutionInput = {
     action,
@@ -41,7 +42,7 @@ export async function createBoundUserActionFixture(
     expiresAt: new Date(Number(deadline) * 1000).toISOString(),
     payloadHash: '0x' + 'b'.repeat(64),
     userAddress: signer.address,
-    tradeId: '7',
+    tradeId,
     userAuthorization: { nonce: '9', deadline, signature },
     requestId: 'request',
     sourceApiKeyId: 'owner',
@@ -63,7 +64,7 @@ export async function createBoundUserActionFixture(
     escrowAddress: escrow,
     tokenAddress: token,
     deploymentIdentity: `84532:${escrow}:${token}`,
-    tradeId: '7',
+    tradeId,
     nonce: '9',
     deadline,
     expiresAt: input.expiresAt,

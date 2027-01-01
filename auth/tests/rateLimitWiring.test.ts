@@ -143,6 +143,27 @@ describe('auth rate-limit wiring', () => {
     }
   });
 
+  test('session reads serve every operator behind the Gateway and still have a limit', async () => {
+    const { app, close } = await buildApp();
+    const read = async (baseUrl: string) =>
+      (await request(baseUrl, '/api/auth/v1/session', { headers: { Authorization: 'Bearer s' } }))
+        .status;
+
+    try {
+      await withServer(app, async (baseUrl) => {
+        for (let sent = 0; sent < 1200; sent += 100) {
+          const statuses = await Promise.all(Array.from({ length: 100 }, () => read(baseUrl)));
+          expect(new Set(statuses)).toEqual(new Set([200]));
+        }
+        expect(await read(baseUrl)).toBe(429);
+        const revoke = await request(baseUrl, '/api/auth/v1/session/revoke', { method: 'POST' });
+        expect(revoke.status).not.toBe(429);
+      });
+    } finally {
+      await close();
+    }
+  });
+
   test('trusted session exchange uses its own throttle', async () => {
     const { app, close } = await buildApp();
     const exchange = (baseUrl: string) =>

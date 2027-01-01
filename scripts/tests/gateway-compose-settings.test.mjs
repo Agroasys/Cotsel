@@ -10,6 +10,7 @@ const FORWARDED = [
   'GATEWAY_STEP_UP_ACCEPTED_STRENGTHS',
   'GATEWAY_STEP_UP_ENFORCEMENT',
   'GATEWAY_TEMPLATE_ACTIVATION_ALLOWLIST',
+  'GATEWAY_ORACLE_OPERATOR_ALLOWLIST',
 ];
 
 test('the gateway compose service forwards its step-up and template settings', () => {

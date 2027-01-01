@@ -4,6 +4,7 @@
 import { Router } from 'express';
 import { GatewayConfig } from '../config/env';
 import { AuthSessionClient } from '../core/authSessionClient';
+import type { TradeDisputeReader } from '../core/tradeDisputes';
 import { parseTradeRegistryQuery } from '../core/tradeRegistryQuery';
 import { TradeReadReader } from '../core/tradeReadService';
 import { GatewayError } from '../errors';
@@ -14,6 +15,7 @@ export interface TradeRouterOptions {
   authSessionClient: AuthSessionClient;
   config: GatewayConfig;
   tradeReadService: TradeReadReader;
+  tradeDisputeService?: TradeDisputeReader;
 }
 
 export function createTradeRouter(options: TradeRouterOptions): Router {
@@ -52,6 +54,20 @@ export function createTradeRouter(options: TradeRouterOptions): Router {
         ...successResponse(snapshot.item),
         freshness: snapshot.freshness,
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/trades/:tradeId/disputes', async (req, res, next) => {
+    try {
+      if (!options.tradeDisputeService) {
+        throw new GatewayError(503, 'UPSTREAM_UNAVAILABLE', 'Dispute records are not configured');
+      }
+      const { tradeId } = req.params;
+      const disputes = await options.tradeDisputeService.read(tradeId);
+      if (!disputes) throw new GatewayError(404, 'NOT_FOUND', 'Trade not found', { tradeId });
+      res.status(200).json(successResponse(disputes));
     } catch (error) {
       next(error);
     }

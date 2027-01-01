@@ -1,0 +1,94 @@
+components:
+  parameters:
+    FailedOperationId:
+      in: path
+      name: failedOperationId
+      required: true
+      schema: { type: string, pattern: '^[a-zA-Z0-9-]{1,64}$' }
+  schemas:
+    FailedOperation:
+      type: object
+      additionalProperties: false
+      description: Operator view of a recorded failure. The stored payload, target URL and author session are never returned.
+      required:
+        - failedOperationId
+        - operationType
+        - targetService
+        - handoffId
+        - deliveryId
+        - tradeId
+        - complianceIntent
+        - requestId
+        - correlationId
+        - failureState
+        - replayEligible
+        - retryCount
+        - errorClass
+        - errorCode
+        - firstFailedAt
+        - lastFailedAt
+        - lastReplayedAt
+      properties:
+        failedOperationId: { type: string }
+        operationType: { type: string }
+        targetService: { type: string }
+        handoffId: { type: [string, 'null'] }
+        deliveryId: { type: [string, 'null'] }
+        tradeId: { type: [string, 'null'] }
+        complianceIntent:
+          description: What a replay repeats. Null for an operation that is not a compliance operation.
+          oneOf:
+            - $ref: '#/components/schemas/ComplianceReplayIntent'
+            - type: 'null'
+        requestId: { type: string }
+        correlationId: { type: [string, 'null'] }
+        failureState: { type: string, enum: [open, replayed, replay_failed] }
+        replayEligible: { type: boolean }
+        retryCount: { type: integer, minimum: 1 }
+        errorClass:
+          { type: string, enum: [client_contract, upstream_business, infrastructure, unexpected] }
+        errorCode: { type: string }
+        firstFailedAt: { type: string, format: date-time }
+        lastFailedAt: { type: string, format: date-time }
+        lastReplayedAt: { type: [string, 'null'], format: date-time }
+    ComplianceReplayIntent:
+      type: object
+      additionalProperties: false
+      description: The reason text, evidence, subject and provider reference are never returned.
+      required: [decisionType, result, reasonCode, overrideWindowEndsAt, decisionId]
+      properties:
+        decisionType: { type: [string, 'null'], enum: [KYB, KYT, SANCTIONS, null] }
+        result: { type: [string, 'null'], enum: [ALLOW, DENY, null] }
+        reasonCode: { type: string }
+        overrideWindowEndsAt: { type: [string, 'null'], format: date-time }
+        decisionId:
+          type: [string, 'null']
+          description: The decision that a hold or its release names, if the author gave one.
+    FailedOperationResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data: { $ref: '#/components/schemas/FailedOperation' }
+        timestamp: { type: string, format: date-time }
+    FailedOperationListResponse:
+      type: object
+      required: [success, data, timestamp]
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, pagination, generatedAt]
+          properties:
+            items: { type: array, items: { $ref: '#/components/schemas/FailedOperation' } }
+            pagination:
+              type: object
+              additionalProperties: false
+              required: [limit, offset, hasMore]
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 200 }
+                offset: { type: integer, minimum: 0 }
+                hasMore: { type: boolean }
+            generatedAt: { type: string, format: date-time }
+        timestamp: { type: string, format: date-time }

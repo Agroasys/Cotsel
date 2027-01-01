@@ -69,6 +69,8 @@ if (require.main === module) {
               assertMayProgress: async (tradeId) =>
                 assert.equal(await sdkClient.isTradePaused(tradeId), false),
             },
+            // One sender runs here. The earlier release does not read this dependency.
+            reserveSigner: (work) => work(),
             handleExistingTrigger: () => {
               throw new Error('Fixture unexpectedly retried an owned command');
             },

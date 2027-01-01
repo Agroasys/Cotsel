@@ -182,6 +182,7 @@ describe('trade read service', () => {
         executionStatus: 'confirmed',
         reconciliationStatus: 'matched',
         callbackStatus: 'delivered',
+        undeliveredCallback: null,
         providerStatus: 'confirmed',
         txHash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         externalReference: 'EXT-1',

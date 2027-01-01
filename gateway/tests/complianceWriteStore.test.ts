@@ -120,6 +120,8 @@ describe('createPostgresComplianceWriteStore', () => {
     const { pool, query, release } = createPoolMocks();
     query
       .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({}) // trade lock
+      .mockResolvedValueOnce({ rows: [{ decidedAt: null, blockUpdatedAt: null }] })
       .mockResolvedValueOnce({}) // decision insert
       .mockRejectedValueOnce(new Error('audit insert failed'))
       .mockResolvedValueOnce({}); // ROLLBACK
@@ -131,7 +133,7 @@ describe('createPostgresComplianceWriteStore', () => {
     ).rejects.toThrow('audit insert failed');
 
     expect(query).toHaveBeenNthCalledWith(1, 'BEGIN');
-    expect(query).toHaveBeenNthCalledWith(4, 'ROLLBACK');
+    expect(query).toHaveBeenNthCalledWith(6, 'ROLLBACK');
     expect(
       query.mock.calls.some(([sql]) => typeof sql === 'string' && sql.includes('COMMIT')),
     ).toBe(false);
@@ -144,6 +146,8 @@ describe('createPostgresComplianceWriteStore', () => {
     const { pool, query, release } = createPoolMocks();
     query
       .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({}) // trade lock
+      .mockResolvedValueOnce({ rows: [{ decidedAt: null, blockUpdatedAt: null }] })
       .mockResolvedValueOnce({}) // block upsert
       .mockRejectedValueOnce(new Error('block audit insert failed'))
       .mockResolvedValueOnce({}); // ROLLBACK
@@ -163,7 +167,7 @@ describe('createPostgresComplianceWriteStore', () => {
     ).rejects.toThrow('block audit insert failed');
 
     expect(query).toHaveBeenNthCalledWith(1, 'BEGIN');
-    expect(query).toHaveBeenNthCalledWith(4, 'ROLLBACK');
+    expect(query).toHaveBeenNthCalledWith(6, 'ROLLBACK');
     expect(
       query.mock.calls.some(([sql]) => typeof sql === 'string' && sql.includes('COMMIT')),
     ).toBe(false);

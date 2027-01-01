@@ -37,7 +37,7 @@ describeLocal('owned user-action inventory API with actual PostgreSQL projection
     await db.close();
     jest.restoreAllMocks();
   });
-  async function setup(executed = false) {
+  async function setup(executed = false, tradeId = '7') {
     const f = await userActionEngineFixture(
       db.runtime,
       'finalize_after_inspection_acceptance',
@@ -45,6 +45,7 @@ describeLocal('owned user-action inventory API with actual PostgreSQL projection
       'inventory',
       '2000000000',
       operation,
+      tradeId,
     );
     if (executed) await executeDormantUserAction(f.ports, f.input);
     else await f.requests.accept(f.input, await verifyUserAction(f.ports, f.input));
@@ -76,7 +77,7 @@ describeLocal('owned user-action inventory API with actual PostgreSQL projection
       extraRouter: router,
     });
     server = await new Promise<Server>((resolve) => {
-      const instance = app.listen(0, () => resolve(instance));
+      const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Address missing');
@@ -206,6 +207,34 @@ describeLocal('owned user-action inventory API with actual PostgreSQL projection
       expect(JSON.stringify(jest.mocked(method).mock.calls)).not.toContain('sensitive');
     }
   });
+  // The stored proof is untyped JSON, and the tests change single fields of it.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function withProjection(original: any, tradeId: string) {
+    return {
+      ...original,
+      projectionCoverage: {
+        version: 'cotsel.financial-projection-coverage.v1',
+        tradeId,
+        indexer: { blockNumber: '200', blockHash: original.finalizedBlockHash },
+        reconciliation: {
+          runKey: 'retained-run:fixture',
+          blockNumber: '180',
+          blockHash: '0x' + 'c'.repeat(64),
+          verifiedAt: new Date().toISOString(),
+        },
+      },
+    };
+  }
+  test('returns the retained evidence of the first trade, which has ID 0', async () => {
+    const f = await setup(true, '0');
+    const { rows } = await db.runtime.query(
+      'SELECT finality_evidence FROM gasless_transaction_outcomes',
+    );
+    await db.owner.query('UPDATE gasless_transaction_outcomes SET finality_evidence=$1', [
+      withProjection(rows[0].finality_evidence, '0'),
+    ]);
+    expect((await f.get()).status).toBe(200);
+  });
   test.each([
     'chain_private',
     'chain_mismatch',
@@ -233,20 +262,7 @@ describeLocal('owned user-action inventory API with actual PostgreSQL projection
       await db.runtime.query('SELECT finality_evidence FROM gasless_transaction_outcomes')
     ).rows[0].finality_evidence;
     const privateText = 'PRIVATE_PROVIDER_TOKEN_FIXTURE';
-    const proof = {
-      ...original,
-      projectionCoverage: {
-        version: 'cotsel.financial-projection-coverage.v1',
-        tradeId: '7',
-        indexer: { blockNumber: '200', blockHash: original.finalizedBlockHash },
-        reconciliation: {
-          runKey: 'retained-run:fixture',
-          blockNumber: '180',
-          blockHash: '0x' + 'c'.repeat(64),
-          verifiedAt: new Date().toISOString(),
-        },
-      },
-    };
+    const proof = withProjection(original, '7');
     await db.owner.query('UPDATE gasless_transaction_outcomes SET finality_evidence=$1', [proof]);
     expect((await f.get()).status).toBe(200);
     switch (fault) {

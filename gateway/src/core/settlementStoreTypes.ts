@@ -58,6 +58,7 @@ export type SettlementCallbackStatus = (typeof SETTLEMENT_CALLBACK_STATUSES)[num
 export type SettlementEventType = (typeof SETTLEMENT_EVENT_TYPES)[number];
 
 export interface SettlementHandoffRecord {
+  exactAmounts?: ReturnType<typeof import('./settlementAmount').exactSettlementAmounts>;
   executionBinding?: SettlementExecutionBinding | null;
   handoffId: string;
   platformId: string;
@@ -75,6 +76,10 @@ export interface SettlementHandoffRecord {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  /** The worst outstanding callback of any event. Set by list and detail reads. */
+  undeliveredCallback?: 'dead_letter' | 'failed' | null;
+  /** In flight, but without a settlement event for an hour. */
+  stalled?: boolean;
   providerStatus: string | null;
   txHash: string | null;
   latestEventId: string | null;
@@ -184,6 +189,7 @@ export interface SettlementCallbackPlan {
 }
 
 export interface TradeSettlementProjection {
+  exactAmounts?: ReturnType<typeof import('./settlementAmount').exactSettlementAmounts>;
   handoffId: string;
   platformId: string;
   platformHandoffId: string;
@@ -196,6 +202,7 @@ export interface TradeSettlementProjection {
   executionStatus: SettlementExecutionStatus;
   reconciliationStatus: SettlementReconciliationStatus;
   callbackStatus: SettlementCallbackStatus;
+  undeliveredCallback: SettlementHandoffRecord['undeliveredCallback'];
   providerStatus: string | null;
   txHash: string | null;
   externalReference: string | null;
@@ -210,6 +217,7 @@ export interface TradeSettlementProjection {
 }
 
 export interface ListSettlementHandoffsInput {
+  queue?: import('./settlementQueue').Queue;
   tradeId?: string;
   reconciliationStatus?: SettlementReconciliationStatus;
   executionStatus?: SettlementExecutionStatus;

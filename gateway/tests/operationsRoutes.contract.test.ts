@@ -224,7 +224,7 @@ async function startServer(
   });
 
   const server = await new Promise<Server>((resolve) => {
-    const instance = app.listen(0, () => resolve(instance));
+    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
 
   const address = server.address();
@@ -449,16 +449,20 @@ describe('gateway operations summary route contract', () => {
       expect(failedOperationStore.list).toHaveBeenCalledWith({
         failureState: 'open',
         replayEligible: true,
+        page: { limit: 51, offset: 0 },
       });
       expect(payload.data.items).toHaveLength(1);
+      expect(payload.data.pagination).toEqual({ limit: 50, offset: 0, hasMore: false });
       expect(payload.data.items[0]).toEqual(
         expect.objectContaining({
           failedOperationId: 'failed-op-1',
           replayEligible: true,
           failureState: 'open',
-          requestPayload: null,
+          errorCode: 'CALLBACK_503',
         }),
       );
+      const privateValues = ['redacted-by-route', 'session-1', 'admin-1', '/settlement/callbacks'];
+      for (const value of privateValues) expect(JSON.stringify(payload)).not.toContain(value);
     } finally {
       server.close();
     }
@@ -753,7 +757,6 @@ describe('gateway operations summary route contract', () => {
         expect.objectContaining({
           failedOperationId: 'failed-op-1',
           failureState: 'replayed',
-          requestPayload: null,
         }),
       );
     } finally {

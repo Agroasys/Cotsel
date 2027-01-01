@@ -125,3 +125,6 @@ After a rewind, `/ready` and `/coverage` return HTTP 503 until replay writes a v
 Startup also fails when the RPC cannot
 serve the `finalized` block tag or the stored checkpoint is not on the
 configured chain. See [service-readiness](../docs/runbooks/service-readiness.md).
+
+`GET /notifications` on the same port returns the notification backlog of the indexer. It returns HTTP 503 when the
+backlog is not configured or cannot be read. The endpoint has no authentication, so keep the port on the internal network.

@@ -1,6 +1,7 @@
 import { serviceVersion } from '@agroasys/shared-edge';
 import { RequestHandler, Router } from 'express';
 import type { ReadinessResult } from '@agroasys/shared-edge';
+import { recordHistoryHandler } from './recordHistory';
 import { TreasuryController } from './controller';
 import type { IngestionFreshnessAssessment } from '../core/ingestionFreshness';
 
@@ -165,6 +166,11 @@ export function createRouter(
     controller.getTreasuryPartnerHandoff.bind(controller),
   );
   router.get(
+    '/entries/:entryId/history',
+    ...protectedMiddlewares,
+    recordHistoryHandler('entry', 'entryId'),
+  );
+  router.get(
     '/accounting-periods',
     ...protectedMiddlewares,
     controller.listAccountingPeriods.bind(controller),
@@ -193,6 +199,11 @@ export function createRouter(
     '/sweep-batches/:batchId/trace',
     ...protectedMiddlewares,
     controller.getSweepBatchTrace.bind(controller),
+  );
+  router.get(
+    '/sweep-batches/:batchId/history',
+    ...protectedMiddlewares,
+    recordHistoryHandler('batch', 'batchId'),
   );
   router.get('/export', ...protectedMiddlewares, controller.exportEntries.bind(controller));
   let exportsController: Promise<import('./exportSnapshots').ExportSnapshotsController> | undefined;

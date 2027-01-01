@@ -71,7 +71,7 @@ export function registerGovernanceTreasuryPrepareRoutes(
             proposalId,
           });
         }
-        if (proposal.executed || proposal.cancelled || proposal.expired) {
+        if (proposal.executed || proposal.cancelled || proposal.expired || proposal.superseded) {
           throw new GatewayError(
             409,
             'CONFLICT',
@@ -125,7 +125,7 @@ export function registerGovernanceTreasuryPrepareRoutes(
             proposalId,
           });
         }
-        if (proposal.executed || proposal.cancelled || proposal.expired) {
+        if (proposal.executed || proposal.cancelled || proposal.expired || proposal.superseded) {
           throw new GatewayError(
             409,
             'CONFLICT',

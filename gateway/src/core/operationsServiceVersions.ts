@@ -52,7 +52,7 @@ export class OperationsServiceVersions implements OperationsVersionsReader {
       ...authenticated,
       this.readPrivate('indexer', this.config.indexerCoverageUrl, '/version', true),
       this.readPrivate('reconciliation', this.config.reconciliationBaseUrl, '/version'),
-      this.readPrivate('auth', this.config.authBaseUrl, '/version'),
+      this.readPrivate('auth', this.config.authBaseUrl, '/api/auth/v1/version'),
       this.readPrivate('relayer', this.config.gaslessManagedSignerUrl, '/api/relayer/version'),
       Promise.resolve({
         key: 'notifications',

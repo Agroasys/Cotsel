@@ -174,6 +174,8 @@ components:
           type: string
         displayCurrency:
           type: string
+        exactAmounts:
+          $ref: '#/components/schemas/ExactSettlementAmounts'
         displayAmount:
           type: number
         executionStatus:
@@ -182,6 +184,10 @@ components:
           $ref: '#/components/schemas/SettlementReconciliationStatus'
         callbackStatus:
           $ref: '#/components/schemas/SettlementCallbackStatus'
+        undeliveredCallback:
+          type: [string, 'null']
+          enum: [dead_letter, failed, null]
+          description: The worst callback of any event that is still undelivered. The latest event's callback can be delivered while an earlier one is not.
         providerStatus:
           type:
             - string
@@ -352,7 +358,6 @@ components:
         - ricardianHash
         - settlement
         - complianceDecisions
-        - governanceActions
         - freshness
       properties:
         tradeId:
@@ -368,6 +373,7 @@ components:
           items:
             $ref: '#/components/schemas/ComplianceDecision'
         governanceActions:
+          description: Optional trade-scoped records. Omission means this source did not supply a governance history.
           type: array
           items:
             $ref: '#/components/schemas/GovernanceAction'

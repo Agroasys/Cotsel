@@ -9,6 +9,7 @@ Source of truth implementation:
 - `gateway/src/core/failedOperationStore.ts`
 - `gateway/src/core/errorHandlerWorkflow.ts`
 - `gateway/src/core/settlementCallbackDispatcher.ts`
+- `gateway/src/routes/failedOperations.ts`
 - `scripts/gateway-dead-letter-workflow.mjs`
 
 ## What is persisted
@@ -54,6 +55,11 @@ Operator rule:
   operator capability
 - dashboard/API replay requires a step-up check before idempotency. In enforce mode, missing or stale assurance returns `403 FORBIDDEN` with `details.reason=step_up_required` without replay.
 - dashboard/API replay is accepted only while the failed-operation record is still `open` and `replayEligible=true`
+- replaying a compliance operation also requires the operator's own `compliance:write` capability
+- a compliance replay is refused with `409` when the trade's compliance state changed after the first attempt began.
+  Record a new decision instead: replaying the old one could lift a newer hold or denial. The check and the write use one
+  lock for each trade, so a decision that is recorded at the same time cannot be replaced
+- before a compliance replay, compare `complianceIntent` in the record with the current compliance state of the trade
 - preserve the original intent identity: replay keeps the same `requestId`, `correlationId`, and `idempotencyKey`
 - treat replay as a controlled reattempt of the same logical action, not a new operator request
 
@@ -115,7 +121,9 @@ curl -fsS -X POST \
 4. Confirm the record remains `open` and `replayEligible=true`.
 5. Confirm the operator has the `operations:replay` capability when using the dashboard/API route.
 6. Run the replay command.
-7. Confirm the record transitions to `replayed`. If replay fails, it transitions to `replay_failed` and retains the latest terminal error.
+7. Confirm the record transitions to `replayed`. A failed compliance replay transitions to `replay_failed` and retains the
+   latest terminal error. A callback counts as replayed only when the receiver accepted it; otherwise the route returns
+   `502` (not accepted) or `409` (an attempt is already in progress) and the record stays `open`.
 8. Attach the replay output to the incident or operator evidence packet.
 
 ## Incident ownership

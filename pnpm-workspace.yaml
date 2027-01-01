@@ -19,8 +19,9 @@ packages:
 linkWorkspacePackages: true
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  # Exact security release for GHSA-3924-r96c-gp9w. Remove after 2026-12-07 19:39 UTC.
-  - minimatch@11.0.10
+  # Exact security release for GHSA-p9q2-3w37-w9wr. Remove after 2027-01-01 21:30 UTC.
+  - minimatch@11.0.25
+  - '@isaacs/nonrecursive-glob-match@1.1.13'
   # Security fix GHSA-j3cq-92fq-qg5f; the Gateway dev dependency pins 8.7.2.
   - express-rate-limit@8.7.2
   # Security fix for GHSA-7q85-xj36-vmfc. Keep the exception version-specific.
@@ -55,11 +56,11 @@ minimumReleaseAgeExclude:
   - serialize-javascript
   # Security fix for GHSA-2m8v-j782-fhvr. Keep the exception version-specific.
   - socket.io-parser@4.2.7
-  # Security fixes for GHSA-5p4m-2wfm-xmqj and GHSA-2883-xcg3-v3hh. The patched
-  # 3.15.2 and 4.3.2 releases are inside the 10080-minute window. Listed by bare
-  # name because pnpm 10 matches this setting on package name only. The overrides
-  # block below pins the resolved version.
-  - js-yaml
+  # Exact patched releases for GHSA-2xrw-5p2q-h55j and the ws advisories.
+  - js-yaml@3.15.3
+  - js-yaml@4.3.3
+  - ws@7.5.16
+  - ws@8.23.4
   # Security fix for GHSA-mrwp-f3q8-3g9p, pinned below while within the release-age window.
   - follow-redirects
   # GHSA-rfgr-cjwv-66j6: patched releases in their existing major lines.
@@ -68,7 +69,9 @@ minimumReleaseAgeExclude:
 overrides:
   # Reviewed fixes for GHSA-w3gc-668g-rf8f and GHSA-3924-r96c-gp9w.
   cross-spawn@>=7 <7.1.1: 7.1.1
-  minimatch@>=11.0.6 <=11.0.9: 11.0.10
+  minimatch@>=11.0.0 <11.0.25: 11.0.25
+  'minimatch@11.0.25>@isaacs/nonrecursive-glob-match': 1.1.13
+  'minimatch@11.0.25>brace-expansion': 5.1.6
   # GHSA-7mx3-vvmw-hjmv affects every earlier GraphQL Tools utils major (PR #865);
   # GHSA-c4qx-w738-7hr3 affects 10.10.1 through 12.0.1.
   '@babel/core@<=7.29.0': 7.29.6
@@ -104,8 +107,8 @@ overrides:
   handlebars@<4.7.10: 4.7.10
   immutable: 4.3.9
   js-cookie: 3.0.7
-  js-yaml@<3.15.2: 3.15.2
-  js-yaml@>=4.0.0 <4.3.2: 4.3.2
+  js-yaml@<3.15.3: 3.15.3
+  js-yaml@>=4.0.0 <4.3.3: 4.3.3
   lodash: 4.18.1
   # GHSA-477h-4r7f-fvrx affects long-password hashing in older pbkdf2 releases.
   pbkdf2@<=3.1.6: 3.1.7
@@ -121,8 +124,8 @@ overrides:
   # GHSA-xjj6-f33q-929c and GHSA-4qv8-2p9j-2685.
   undici@<7: 6.29.1
   uuid@<11.1.1: 11.1.1
-  ws@>=7 <7.5.14: 7.5.14
-  ws@>=8 <8.23.0: 8.23.0
+  ws@>=7 <7.5.16: 7.5.16
+  ws@>=8 <8.23.4: 8.23.4
   # GHSA-mrhx-c7xc-m3w5 (viem > abitype > zod).
   zod@>=4 <4.6.6: 4.6.6
 

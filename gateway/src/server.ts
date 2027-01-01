@@ -1,5 +1,4 @@
 import { createGatewayShutdown } from './serverShutdown';
-import { OperationsServiceVersions } from './core/operationsServiceVersions';
 import { createUserActionInventoryReader } from './core/userActionEngine/inventory';
 import { resolveUserActionRetirementDependency } from './config/userActionRetirement';
 import { loadReconciliationEvidenceConfig } from './config/reconciliationEvidenceConfig';
@@ -7,6 +6,7 @@ import {
   createContainmentEvidenceService,
   UNCONFIGURED_CONTAINMENT_EVIDENCE,
 } from './core/containmentEvidence';
+import { createPostgresGovernanceActionStore } from './core/governancePostgresStore';
 import { createReconciliationContainmentRouter } from './routes/reconciliationContainments';
 import { createPostgresFreezeReviewStore } from './core/freezeReviewStore';
 /**
@@ -46,19 +46,23 @@ import { createConfiguredGaslessSettlementService } from './core/gaslessSettleme
 import { createPostgresManagedSignerValidationRecorder } from './core/managedSignerAuditStore';
 import { createGaslessTransactionOutcomeRuntime } from './core/gaslessTransactionOutcomeRuntime';
 import { SettlementService } from './core/settlementService';
+import { TradeDisputeService } from './core/tradeDisputes';
 import { TradeReadService } from './core/tradeReadService';
 import { IndexerGraphqlClient } from './core/indexerGraphqlClient';
 import { createGovernanceRuntime } from './governanceRuntime';
 import { EvidenceReadService } from './core/evidenceReadService';
+import { createOperationsHealthChecks } from './core/operationsHealthChecks';
 import { OperationsSummaryService } from './core/operationsSummaryService';
-import { OperationsDiagnosticsService } from './core/operationsDiagnosticsService';
+import { createOperationsDiagnosticReaders } from './core/operationsDiagnosticReaders';
 import { OverviewService } from './core/overviewService';
+import { TreasuryHistoryService } from './core/treasuryHistory';
 import { TreasuryReadService } from './core/treasuryReadService';
 import { TreasuryWorkflowService } from './core/treasuryWorkflowService';
 import { ReconciliationReadService } from './core/reconciliationReadService';
 import { RicardianClient } from './core/ricardianClient';
 import { createConfiguredDownstreamServiceRegistry } from './core/configuredServiceRegistry';
 import { ServiceOrchestrator } from './core/serviceOrchestrator';
+import { OracleTriggerOperations } from './core/oracleTriggerOperations';
 import { OracleSettlementProgressionService } from './core/oracleSettlementProgressionService';
 import { Logger } from './logging/logger';
 import { createAccessLogRouter } from './routes/accessLogs';
@@ -155,13 +159,14 @@ const failedOperationReplayer = new GatewayFailedOperationReplayer(
   settlementCallbackDispatcher,
 );
 const treasuryReadService = new TreasuryReadService(governanceStatusService);
-const reconciliationReadService = new ReconciliationReadService(settlementStore);
+const reconciliationReadService = ReconciliationReadService.fromPostgres(settlementStore, pool);
 const downstreamServiceRegistry = createConfiguredDownstreamServiceRegistry(config);
 const orchestrator = new ServiceOrchestrator(downstreamServiceRegistry);
 const oracleSettlementProgressionService = new OracleSettlementProgressionService(
   settlementStore,
   orchestrator,
   settlementService,
+  complianceStore,
   () => new Date(),
   config,
 );
@@ -199,60 +204,9 @@ const evidenceBundleService = new GatewayEvidenceBundleService(
   config.ricardianBaseUrl,
 );
 
-const operationsSummaryService = new OperationsSummaryService([
-  {
-    key: 'oracle',
-    name: 'Oracle',
-    source: 'oracle_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.oracleBaseUrl ? async () => orchestrator.probeHealth('oracle') : undefined,
-  },
-  {
-    key: 'indexer',
-    name: 'Indexer',
-    source: 'indexer_graphql',
-    staleAfterMs: 120_000,
-    timeoutMs: config.indexerRequestTimeoutMs,
-    check: async () => indexerClient.checkHealth(120_000),
-  },
-  {
-    key: 'reconciliation',
-    name: 'Reconciliation',
-    source: 'reconciliation_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.reconciliationBaseUrl
-      ? async () => orchestrator.probeHealth('reconciliation')
-      : undefined,
-  },
-  {
-    key: 'treasury',
-    name: 'Treasury',
-    source: 'treasury_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.treasuryBaseUrl ? async () => orchestrator.probeHealth('treasury') : undefined,
-  },
-  {
-    key: 'ricardian',
-    name: 'Ricardian Engine',
-    source: 'ricardian_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.ricardianBaseUrl ? async () => orchestrator.probeHealth('ricardian') : undefined,
-  },
-  {
-    key: 'notifications',
-    name: 'Notifications',
-    source: 'notifications_http',
-    staleAfterMs: 120_000,
-    timeoutMs: config.downstreamReadTimeoutMs ?? 5_000,
-    check: config.notificationsBaseUrl
-      ? async () => orchestrator.probeHealth('notifications')
-      : undefined,
-  },
-]);
+const operationsSummaryService = new OperationsSummaryService(
+  createOperationsHealthChecks(config, orchestrator, indexerClient),
+);
 
 const readinessCheck = createGatewayReadinessCheck({
   auth: (requestId) => authSessionClient.checkReadiness(requestId),
@@ -357,6 +311,7 @@ async function bootstrap(): Promise<void> {
   );
   extraRouter.use(
     createReconciliationContainmentRouter({
+      governanceActionStore: createPostgresGovernanceActionStore(pool),
       authSessionClient,
       config,
       containmentEvidence,
@@ -369,6 +324,7 @@ async function bootstrap(): Promise<void> {
       config,
       treasuryReadService,
       treasuryWorkflowService,
+      treasuryHistory: new TreasuryHistoryService(orchestrator),
       auditLogStore,
     }),
   );
@@ -377,6 +333,7 @@ async function bootstrap(): Promise<void> {
       authSessionClient,
       config,
       tradeReadService,
+      tradeDisputeService: new TradeDisputeService(indexerClient),
     }),
   );
   extraRouter.use(
@@ -421,15 +378,13 @@ async function bootstrap(): Promise<void> {
       config,
       auditLogStore,
       operationsSummaryService,
-      operationsDiagnosticsService: new OperationsDiagnosticsService(
-        config,
-        loadPackageVersion(),
-        pool,
-        undefined,
-        undefined,
-        new OperationsServiceVersions(config, orchestrator),
-      ),
+      ...createOperationsDiagnosticReaders(config, loadPackageVersion(), pool, orchestrator),
       gaslessSettlementService,
+      oracleTriggerOperator: new OracleTriggerOperations(
+        orchestrator,
+        { settlementStore, complianceStore, progression: oracleSettlementProgressionService },
+        auditLogStore,
+      ),
       failedOperationStore,
       failedOperationReplayer,
       idempotencyStore,

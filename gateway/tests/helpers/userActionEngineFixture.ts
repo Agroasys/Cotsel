@@ -29,8 +29,9 @@ export async function userActionEngineFixture(
   label = 'one',
   deadline = '2000000000',
   operation = `operation-${label}`,
+  tradeId = '7',
 ) {
-  const fixture = await createBoundUserActionFixture(action, deadline);
+  const fixture = await createBoundUserActionFixture(action, deadline, tradeId);
   fixture.input.handoffId = `handoff-${label}`;
   fixture.input.actionPackageId = fixture.binding.packageId = `package-${label}`;
   fixture.input.sourceOperationId = fixture.binding.sourceOperationId = operation;
@@ -43,7 +44,7 @@ export async function userActionEngineFixture(
   const handoff = await service.createHandoff({
     platformId: 'agroasys',
     platformHandoffId: fixture.input.handoffId,
-    tradeId: '7',
+    tradeId,
     phase: 'gasless_user_action',
     settlementChannel: 'cotsel_escrow',
     displayCurrency: 'USD',

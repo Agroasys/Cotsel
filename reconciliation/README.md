@@ -32,7 +32,12 @@ After building, run:
 pnpm run healthcheck
 ```
 
-Reconciliation is a worker process (no HTTP server), so readiness is exposed through process startup + healthcheck command rather than `/ready`.
+Reconciliation is a worker process. Its readiness is exposed through process startup + healthcheck command rather than `/ready`.
+
+## Internal evidence server
+
+`GET /notifications` on the internal health server returns the notification backlog of the worker. It returns HTTP 503
+when the backlog cannot be read.
 
 ## Observability
 

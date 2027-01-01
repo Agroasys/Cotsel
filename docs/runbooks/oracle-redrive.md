@@ -53,6 +53,8 @@ Logistics event signal
 
 If the pre-condition fails, the trigger is moved to `TERMINAL_FAILURE` (non-retryable) and must not be re-driven.
 
+The Oracle signer sends one transaction at a time. While an earlier command or transaction still holds the signer, a new trigger waits for its retries. Then it moves to `EXHAUSTED_NEEDS_REDRIVE`. Re-drive it after the earlier transaction is final. If the platform already tried again and that trigger also stopped, the dashboard refuses the re-drive. In that case, ask the platform to send a new request after the earlier transaction is final.
+
 **[5] Transaction submission** — oracle signs and submits the release transaction. Execution is bounded by `ORACLE_RETRY_ATTEMPTS` with exponential backoff capped at `30 s`.
 
 **[6] Confirmation polling** — oracle polls for on-chain confirmation at `10 s` intervals, with soft-timeout warning at `5 m` and hard-timeout at `30 m` (trigger moves to `EXHAUSTED_NEEDS_REDRIVE` if confirmation is not observed).
@@ -129,6 +131,8 @@ packet with:
 - Indexer GraphQL readiness output and latest indexed block/freshness evidence.
 - Reconciliation diagnostics for the affected `tradeId`.
 - On-chain trade state proving the action has not already completed.
+- Compliance status of the trade, without a block, a denial, or an expired override. The signed
+  request below does not check it.
 - Incident/change ticket reference approving the manual redrive attempt.
 - Named operator and on-call engineer decision: `redrive`, `monitor`, or
   `pause automation`.
@@ -192,6 +196,23 @@ scripts/cotsel.sh logs reconciliation
 scripts/cotsel.sh logs indexer-graphql
 ```
 
+### Redrive, approve, or reject in Cotsel Dash
+
+Use **Operations > Oracle triggers** for a trade of the current deployment. Your account must be in
+`GATEWAY_ORACLE_OPERATOR_ALLOWLIST` and you must have a recent step-up.
+
+1. Open the trigger and read its checks.
+2. Enter the ticket, the reason, and the evidence. For a redrive, also enter the on-call engineer
+   who made the decision.
+3. Submit the command one time.
+4. If the outcome is `unknown`, do not submit it again. Read the trigger until its status changes.
+5. If the trigger has a transaction but its settlement handoff does not, select **Record on handoff**.
+   The action appears two minutes after the send. It sends nothing to the oracle.
+
+The gateway applies the approval checklist and the limit of one redrive for each incident. If it
+refuses a second redrive, escalate to the Service Owner. The gateway does not serve triggers of an
+earlier deployment. For those, use the signed request below.
+
 Example re-drive request:
 
 ```bash
@@ -200,8 +221,17 @@ curl -X POST http://127.0.0.1:3001/api/oracle/redrive \
   -H "Authorization: Bearer ${ORACLE_API_KEY}" \
   -H "x-timestamp: <unix-ms>" \
   -H "x-signature: <hmac-sha256>" \
-  -d '{"tradeId":"123","triggerType":"RELEASE_STAGE_1","requestId":"manual-redrive-001"}'
+  -d '{"tradeId":"123","triggerType":"RELEASE_STAGE_1","requestId":"manual-redrive-001","expectedIdempotencyKey":"<reviewed idempotency key>"}'
 ```
+
+`expectedIdempotencyKey` names the trigger that you reviewed. The oracle answers `409` if that
+trigger is no longer the latest one, or no longer waits for a redrive. Always send it. Without it,
+a repeated request can redrive the replacement trigger.
+
+The oracle signer sends one transaction at a time. If an earlier transaction is not final, an approval
+or a redrive returns `409` with `SignerBusy`. The trigger does not change. Wait until the earlier
+transaction is final, then send the command again with a new idempotency key. If the earlier transaction has no hash, escalate
+to the oracle service owner.
 
 ## Expected Results
 
@@ -274,6 +304,12 @@ Before calling `/approve`, verify all of the following:
    - `CONFIRM_ARRIVAL` -> trade must be `IN_TRANSIT`
    - `FINALIZE_TRADE` -> trade must be `ARRIVAL_CONFIRMED` and dispute window expired
 4. Confirm no recent `CONFIRMED` or `SUBMITTED` trigger exists for the same `action_key`.
+
+If the trade is paused or contained, `/approve` refuses with `400` or `409` and the trigger stays
+`PENDING_APPROVAL`. Approve it again after the pause or containment ends.
+
+If the oracle cannot complete a check, it returns `503` with `NotStarted`. The trigger did not change
+and nothing was sent. Try again when the chain provider or the database is available.
 
 All approve and reject actions are also emitted as `audit`-level log entries
 (`TRIGGER_APPROVED`, `TRIGGER_REJECTED`) searchable by `idempotencyKey` and `tradeId`.

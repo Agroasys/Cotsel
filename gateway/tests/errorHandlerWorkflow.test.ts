@@ -87,6 +87,7 @@ describe('gateway error handler workflow', () => {
       requestContext: {
         requestId: 'req-1',
         correlationId: 'corr-1',
+        startedAtMs: Date.now(),
       },
       requestPayload: { tradeId: 'TRD-1' },
       idempotencyKey: 'idem-1',
@@ -125,6 +126,7 @@ describe('gateway error handler workflow', () => {
       requestContext: {
         requestId: 'req-1',
         correlationId: 'corr-1',
+        startedAtMs: Date.now(),
       },
       requestPayload: { tradeId: 'TRD-1' },
       idempotencyKey: 'idem-1',
@@ -233,7 +235,8 @@ describe('gateway error handler workflow', () => {
       createDecision: jest.fn().mockResolvedValue({
         decisionId: 'decision-1',
       }),
-    } as Pick<ComplianceService, 'createDecision'> as ComplianceService;
+      getTradeStatus: jest.fn().mockResolvedValue(null),
+    } as Pick<ComplianceService, 'createDecision' | 'getTradeStatus'> as ComplianceService;
 
     const replayer = new GatewayFailedOperationReplayer(
       failedOperationStore,
@@ -277,6 +280,7 @@ describe('gateway error handler workflow', () => {
       requestContext: {
         requestId: 'req-1',
         correlationId: 'corr-1',
+        startedAtMs: Date.now(),
       },
       requestPayload: { tradeId: 'TRD-1' },
       idempotencyKey: 'idem-1',
@@ -316,6 +320,7 @@ describe('gateway error handler workflow', () => {
         requestContext: {
           requestId: 'req-1',
           correlationId: 'corr-1',
+          startedAtMs: Date.now(),
         },
         requestPayload: { tradeId: 'TRD-2' },
         idempotencyKey: 'idem-1',

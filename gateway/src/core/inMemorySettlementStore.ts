@@ -1,6 +1,7 @@
 /**
  * SPDX-License-Identifier: Apache-2.0
  */
+import { byPriority, inQueue, isStalled, undeliveredCallback } from './settlementQueue';
 import { randomUUID } from 'crypto';
 import { projectSettlementTrade } from './settlementTradeProjection';
 import { isDeepStrictEqual } from 'util';
@@ -13,6 +14,7 @@ import { AGROASYS_LAUNCH_TEMPLATE_V1, settlementTemplateHash } from '@agroasys/s
 import {
   ASSET_AMOUNT_SPEC,
   DISPLAY_AMOUNT_SPEC,
+  exactSettlementAmounts,
   assertSameMonetaryIntent,
   parseOptionalSettlementAmount,
   parseSettlementAmount,
@@ -53,6 +55,12 @@ export function createInMemorySettlementStore(
     [...handoffs.values()]
       .filter((record) => record.tradeId === tradeId)
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+
+  const withQueueState = (record: SettlementHandoffRecord): SettlementHandoffRecord => ({
+    ...record,
+    undeliveredCallback: undeliveredCallback(record.handoffId, deliveries.values()),
+    stalled: isStalled(record),
+  });
 
   return {
     async createHandoff(input) {
@@ -119,6 +127,7 @@ export function createInMemorySettlementStore(
         phase: input.phase,
         settlementChannel: input.settlementChannel,
         displayCurrency: input.displayCurrency,
+        exactAmounts: exactSettlementAmounts(intent),
         displayAmount: settlementAmountToNumber(intent.displayAmount),
         assetSymbol: intent.assetSymbol,
         assetAmount:
@@ -151,7 +160,7 @@ export function createInMemorySettlementStore(
 
     async getHandoff(handoffId) {
       const record = handoffs.get(handoffId);
-      return record ? structuredClone(record) : null;
+      return record ? withQueueState(structuredClone(record)) : null;
     },
 
     async getHandoffByPlatformRef(platformId, platformHandoffId) {
@@ -161,6 +170,7 @@ export function createInMemorySettlementStore(
 
     async listHandoffs(input) {
       const filtered = [...handoffs.values()]
+        .map(withQueueState)
         .filter((record) => (input.tradeId ? record.tradeId === input.tradeId : true))
         .filter((record) =>
           input.reconciliationStatus
@@ -170,11 +180,11 @@ export function createInMemorySettlementStore(
         .filter((record) =>
           input.executionStatus ? record.executionStatus === input.executionStatus : true,
         )
+        .filter((h) => !input.queue || inQueue(h, input.queue))
         .sort((left, right) => {
+          if (input.queue) return byPriority(left, right);
           const updatedOrder = right.updatedAt.localeCompare(left.updatedAt);
-          if (updatedOrder !== 0) {
-            return updatedOrder;
-          }
+          if (updatedOrder !== 0) return updatedOrder;
 
           return right.handoffId.localeCompare(left.handoffId);
         });
@@ -184,7 +194,11 @@ export function createInMemorySettlementStore(
           .slice(input.offset, input.offset + input.limit)
           .map((record) => structuredClone(record)),
         total: filtered.length,
-        sourceFreshAt: filtered[0]?.updatedAt ?? null,
+        sourceFreshAt:
+          filtered
+            .map((h) => h.updatedAt)
+            .sort()
+            .pop() ?? null,
       };
     },
 
@@ -477,7 +491,7 @@ export function createInMemorySettlementStore(
         if (!record) {
           continue;
         }
-        map.set(tradeId, projectSettlementTrade(record));
+        map.set(tradeId, projectSettlementTrade(withQueueState(record)));
       }
       return map;
     },

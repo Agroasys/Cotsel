@@ -63,6 +63,8 @@ export interface ComplianceDecisionCreateInput {
   requestContext: RequestContext;
   routePath: string;
   idempotencyKey: string;
+  /** Set by a replay: refuse the write if the state of the trade changed after this time. */
+  unchangedSince?: string;
 }
 
 export interface ComplianceOperationalControlInput {
@@ -74,6 +76,8 @@ export interface ComplianceOperationalControlInput {
   requestContext: RequestContext;
   routePath: string;
   idempotencyKey: string;
+  /** Set by a replay: refuse the write if the state of the trade changed after this time. */
+  unchangedSince?: string;
 }
 
 function validateStringField(
@@ -439,19 +443,6 @@ export class ComplianceService {
     private readonly writeStore: ComplianceWriteStore,
   ) {}
 
-  private async nextDecisionTimestamp(tradeId: string): Promise<string> {
-    const latestDecision = await this.store.getLatestDecision(tradeId);
-    const nowMs = Date.now();
-
-    if (!latestDecision) {
-      return new Date(nowMs).toISOString();
-    }
-
-    const latestMs = Date.parse(latestDecision.decidedAt);
-    const decidedAtMs = Number.isNaN(latestMs) ? nowMs : Math.max(nowMs, latestMs + 1);
-    return new Date(decidedAtMs).toISOString();
-  }
-
   async getDecision(decisionId: string): Promise<ComplianceDecisionRecord | null> {
     return this.store.getDecision(decisionId);
   }
@@ -532,10 +523,8 @@ export class ComplianceService {
   }
 
   async createDecision(input: ComplianceDecisionCreateInput): Promise<ComplianceDecisionRecord> {
-    const [decidedAt, existingBlock] = await Promise.all([
-      this.nextDecisionTimestamp(input.tradeId),
-      this.store.getOracleProgressionBlock(input.tradeId),
-    ]);
+    const existingBlock = await this.store.getOracleProgressionBlock(input.tradeId);
+    const decidedAt = new Date().toISOString();
     const actorId = resolveComplianceActorId(input.principal);
 
     const decision: ComplianceDecisionRecord = {
@@ -594,7 +583,7 @@ export class ComplianceService {
       },
     };
 
-    return this.writeStore.saveDecisionWithAudit(decision, auditEntry);
+    return this.writeStore.saveDecisionWithAudit(decision, auditEntry, input.unchangedSince);
   }
 
   async blockOracleProgression(
@@ -654,7 +643,7 @@ export class ComplianceService {
       metadata: blockAuditMetadata(block, input.idempotencyKey),
     };
 
-    await this.writeStore.saveBlockStateWithAudit(block, auditEntry);
+    await this.writeStore.saveBlockStateWithAudit(block, auditEntry, input.unchangedSince);
     return this.requireTradeStatus(input.tradeId);
   }
 
@@ -760,7 +749,7 @@ export class ComplianceService {
       metadata: blockAuditMetadata(block, input.idempotencyKey),
     };
 
-    await this.writeStore.saveBlockStateWithAudit(block, auditEntry);
+    await this.writeStore.saveBlockStateWithAudit(block, auditEntry, input.unchangedSince);
     return this.requireTradeStatus(input.tradeId);
   }
 

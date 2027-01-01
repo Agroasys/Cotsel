@@ -213,6 +213,7 @@ describe('TriggerManager — manual approval gate', () => {
       approved_at: new Date(),
     });
 
+    (mockGetTriggerByIdempotencyKey as jest.Mock).mockResolvedValue(buildTrigger());
     (mockApproveTrigger as jest.Mock).mockResolvedValue(approved);
     (mockUpdateTrigger as jest.Mock).mockResolvedValue(undefined);
 
@@ -249,14 +250,8 @@ describe('TriggerManager — manual approval gate', () => {
   });
 
   it('resumeAfterApproval: declines to submit when the trade is admin-paused', async () => {
-    const approved = buildTrigger({
-      status: TriggerStatus.PENDING,
-      approved_by: 'operator@agroasys',
-      approved_at: new Date(),
-    });
-
-    (mockApproveTrigger as jest.Mock).mockResolvedValue(approved);
-    (mockGetTriggerByIdempotencyKey as jest.Mock).mockResolvedValue(approved);
+    const pending = buildTrigger();
+    (mockGetTriggerByIdempotencyKey as jest.Mock).mockResolvedValue(pending);
 
     const sdkClient: TriggerManagerSdkClient = {
       getDispatchSignerScope: jest
@@ -274,8 +269,9 @@ describe('TriggerManager — manual approval gate', () => {
     const manager = new TriggerManager(sdkClient, 3, 0, undefined, true);
 
     await expect(
-      manager.resumeAfterApproval(approved.idempotency_key, 'operator@agroasys'),
+      manager.resumeAfterApproval(pending.idempotency_key, 'operator@agroasys'),
     ).rejects.toThrow(/paused/);
+    expect(mockApproveTrigger).not.toHaveBeenCalled();
 
     expect(sdkClient.isTradePaused).toHaveBeenCalledWith('1');
     expect(sdkClient.releaseFundsStage1).not.toHaveBeenCalled();

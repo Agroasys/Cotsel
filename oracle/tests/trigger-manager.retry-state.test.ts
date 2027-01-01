@@ -118,6 +118,7 @@ describe('TriggerManager retry and idempotency states', () => {
     mockedGetLatestTriggerByActionKey.mockResolvedValue(latest);
     const lockedActionKeys: string[] = [];
     const actionLock = {
+      withFreeLock: async <T>(_key: string, work: () => Promise<T>) => work(),
       async withLock<T>(actionKey: string, work: () => Promise<T>): Promise<T> {
         lockedActionKeys.push(actionKey);
         return work();
@@ -451,6 +452,7 @@ describe('TriggerManager retry and idempotency states', () => {
         assertFundedBinding: async () => {},
         isTradePaused: async () => false,
         getTrade: async () => buildTrade(1),
+        getDispatchSignerScope: async () => '31337:0x3333333333333333333333333333333333333333',
         releaseFundsStage1: send,
       } as never,
       1,

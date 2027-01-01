@@ -110,7 +110,7 @@ async function startServer(
   });
 
   const server = await new Promise<Server>((resolve) => {
-    const instance = app.listen(0, () => resolve(instance));
+    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
 
   const address = server.address();
@@ -214,6 +214,8 @@ describe('gateway capabilities route contract', () => {
       expect(payload.data.actions.governanceWrite).toBe(true);
       expect(payload.data.actions.complianceWrite).toBe(true);
       expect(payload.data.actions.operationsReplay).toBe(true);
+      // Every administrator has the capabilities above. This one is granted by name only.
+      expect(payload.data.actions.oracleTriggerOperate).toBe(false);
       expect(payload.data.actions.treasuryRead).toBe(true);
       expect(payload.data.actions.treasuryPrepare).toBe(true);
       expect(payload.data.actions.treasuryApprove).toBe(true);

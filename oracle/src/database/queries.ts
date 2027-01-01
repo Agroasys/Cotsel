@@ -78,6 +78,7 @@ export async function listTriggers(input: {
   status?: TriggerStatus;
   tradeId?: string;
   limit?: number;
+  offset?: number;
 }): Promise<Trigger[]> {
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -92,13 +93,13 @@ export async function listTriggers(input: {
     conditions.push(`trade_id = $${params.length}`);
   }
 
-  params.push(Math.min(Math.max(input.limit ?? 100, 1), 200));
+  params.push(Math.min(Math.max(input.limit ?? 100, 1), 200), input.offset ?? 0);
   const result = await pool.query(
     `SELECT *
      FROM oracle_triggers
      ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
-     ORDER BY updated_at DESC, created_at DESC
-     LIMIT $${params.length}`,
+     ORDER BY updated_at DESC, created_at DESC, id DESC
+     LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );
   return result.rows;

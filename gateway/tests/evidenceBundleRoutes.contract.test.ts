@@ -83,6 +83,7 @@ const trade: DashboardTradeRecord = {
     executionStatus: 'confirmed',
     reconciliationStatus: 'matched',
     callbackStatus: 'delivered',
+    undeliveredCallback: null,
     providerStatus: 'ok',
     txHash: '0xsettlement',
     externalReference: 'ref-247',

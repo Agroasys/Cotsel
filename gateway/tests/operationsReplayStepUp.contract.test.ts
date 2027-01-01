@@ -71,7 +71,11 @@ async function harness(operation: (typeof complianceOperations)[number]) {
     targetService: 'gateway_compliance_write',
     route: routePath,
     method: 'POST',
-    requestContext: { requestId: 'original-request', correlationId: 'original-correlation' },
+    requestContext: {
+      requestId: 'original-request',
+      correlationId: 'original-correlation',
+      startedAtMs: Date.now(),
+    },
     idempotencyKey: 'original-idempotency-key',
     principal,
     replaySpec:
@@ -214,6 +218,24 @@ describe('failed-operation replay step-up boundary', () => {
       }),
     );
   });
+
+  test.each(complianceOperations)(
+    'refuses %s replay by an operator without compliance authority',
+    async (operation) => {
+      const h = await harness(operation);
+      h.session.authentication = freshStepUp();
+      h.session.capabilities = ['operations:replay'];
+      const response = await h.replay();
+      expect(response.status).toBe(403);
+      expect(response.json()).toMatchObject({
+        error: { message: expect.stringContaining('compliance:write') },
+      });
+      for (const call of h.calls) expect(call).not.toHaveBeenCalled();
+      expect(await h.failedOperationStore.get(h.record.failedOperationId)).toMatchObject({
+        failureState: 'open',
+      });
+    },
+  );
 
   test('refuses replay before mutation when the freshness audit cannot be persisted', async () => {
     const h = await harness('compliance.create_decision');

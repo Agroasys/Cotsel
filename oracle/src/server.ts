@@ -191,7 +191,7 @@ async function bootstrap() {
       containmentMode:
         isContainmentConfigured(config) || isContainmentRequired(config) ? 'required' : 'disabled',
     });
-    const router = createRouter(controller, readinessCheck);
+    const router = createRouter(controller, readinessCheck, serviceNotifications.dispatcher);
     app.use('/api/oracle', requestRateLimiter.middleware, router);
 
     app.use(errorHandler);
